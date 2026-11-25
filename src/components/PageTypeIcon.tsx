@@ -1,0 +1,38 @@
+import type { PageType } from '../types/note';
+import {
+  CalendarIcon,
+  CanvasBoardIcon,
+  DumbbellIcon,
+  FileDocIcon,
+  HashFeedIcon,
+  KanbanIcon,
+  ListChecksIcon,
+  QuadrantIcon,
+} from './Icons';
+
+interface PageTypeIconProps {
+  type: PageType;
+  size?: number;
+}
+
+export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
+  switch (type) {
+    case 'agenda':
+      return <CalendarIcon size={size} />;
+    case 'kanban':
+      return <KanbanIcon size={size} />;
+    case 'matrix':
+      return <QuadrantIcon size={size} />;
+    case 'checklist':
+      return <ListChecksIcon size={size} />;
+    case 'stream':
+      return <HashFeedIcon size={size} />;
+    case 'canvas':
+      return <CanvasBoardIcon size={size} />;
+    case 'routine':
+      return <DumbbellIcon size={size} />;
+    case 'note':
+    default:
+      return <FileDocIcon size={size} />;
+  }
+}

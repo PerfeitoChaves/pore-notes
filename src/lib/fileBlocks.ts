@@ -1,0 +1,38 @@
+import {
+  createAttachmentBlock,
+  createAudioBlock,
+  createGifBlock,
+  createImageBlock,
+  createVideoBlock,
+  type EditorBlock,
+} from './blocks';
+import { detectDroppedFileKind, formatFileSize, saveMediaFile } from './mediaStore';
+
+/**
+ * Persists a dropped or pasted File into IndexedDB and builds the corresponding EditorBlock.
+ */
+export async function fileToEditorBlock(file: File): Promise<EditorBlock | null> {
+  const kind = detectDroppedFileKind(file);
+  if (kind === 'other') return null;
+
+  const meta = await saveMediaFile(file);
+  const src = `media:${meta.id}`;
+  const sizeLabel = formatFileSize(meta.size);
+  const cleanTitle = file.name.replace(/\.[^.]+$/, '') || file.name;
+
+  switch (kind) {
+    case 'gif':
+      return createGifBlock(src, cleanTitle, 'md', 'left');
+    case 'image':
+      return createImageBlock(src, cleanTitle, 'md', 'left');
+    case 'audio':
+      return createAudioBlock(src, file.name, sizeLabel);
+    case 'video':
+      return createVideoBlock(src, cleanTitle, 'md');
+    case 'pdf':
+    case 'docx':
+    case 'excel':
+    case 'md':
+      return createAttachmentBlock(kind, src, file.name, sizeLabel);
+  }
+}

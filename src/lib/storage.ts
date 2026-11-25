@@ -1,0 +1,905 @@
+import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes';
+import type {
+  EditorFont,
+  Note,
+  NoteLockPayload,
+  PageType,
+  ThemeMode,
+  UserPrefs,
+  ViewMode,
+  WorkspaceCategory,
+  WorkspaceFolder,
+  WorkspaceStructure,
+} from '../types/note';
+import {
+  VALID_PAGE_TYPES,
+  createDefaultPageContent,
+  exportPageToMarkdown,
+  getNotePageType,
+} from './pageTypes';
+export { getPlainExcerpt } from './plainExcerpt';
+
+export const NOTES_STORAGE_KEY = 'pore.notes.v1';
+export const WORKSPACE_STORAGE_KEY = 'pore.workspace.v1';
+export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
+
+const DEFAULT_PREFS: UserPrefs = {
+  theme: 'light',
+  font: 'inter',
+  fontSize: 16,
+  viewMode: 'blocks',
+  sidebarOpen: true,
+  autoLockMinutes: 15,
+};
+
+const VALID_FONTS = new Set<EditorFont>([
+  'inter',
+  'plex',
+  'space',
+  'jetbrains',
+  'fira',
+  'newsreader',
+  'lora',
+  'caveat',
+]);
+
+const VALID_VIEW_MODES = new Set<ViewMode>(['blocks', 'markdown', 'read', 'split']);
+
+function normalizeLock(raw: unknown): NoteLockPayload | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (
+    (candidate.v === 'aes-gcm' || candidate.v === 'fallback') &&
+    typeof candidate.salt === 'string' &&
+    typeof candidate.iv === 'string' &&
+    typeof candidate.ciphertext === 'string'
+  ) {
+    return {
+      v: candidate.v,
+      salt: candidate.salt,
+      iv: candidate.iv,
+      ciphertext: candidate.ciphertext,
+    };
+  }
+  return undefined;
+}
+
+function normalizeNote(item: unknown): Note | null {
+  if (!item || typeof item !== 'object') return null;
+  const candidate = item as Record<string, unknown>;
+  if (
+    typeof candidate.id !== 'string' ||
+    typeof candidate.title !== 'string' ||
+    typeof candidate.content !== 'string' ||
+    typeof candidate.pinned !== 'boolean' ||
+    typeof candidate.createdAt !== 'number' ||
+    typeof candidate.updatedAt !== 'number'
+  ) {
+    return null;
+  }
+
+  const lock = normalizeLock(candidate.lock);
+  const pageType: PageType =
+    typeof candidate.pageType === 'string' &&
+    VALID_PAGE_TYPES.has(candidate.pageType as PageType)
+      ? (candidate.pageType as PageType)
+      : 'note';
+
+  return {
+    id: candidate.id,
+    title: candidate.title,
+    content: lock ? '' : candidate.content,
+    pageType,
+    pinned: candidate.pinned,
+    parentId: typeof candidate.parentId === 'string' ? candidate.parentId : null,
+    folderId: typeof candidate.folderId === 'string' ? candidate.folderId : null,
+    categoryId: typeof candidate.categoryId === 'string' ? candidate.categoryId : null,
+    icon: typeof candidate.icon === 'string' ? candidate.icon : undefined,
+    archived: Boolean(candidate.archived),
+    lock,
+    createdAt: candidate.createdAt,
+    updatedAt: candidate.updatedAt,
+  };
+}
+
+/**
+ * Loads notes from localStorage. Seeds sample workspace only when no notes key exists yet.
+ */
+export function loadNotes(): Note[] {
+  try {
+    const raw = localStorage.getItem(NOTES_STORAGE_KEY);
+    if (raw === null) {
+      const seed = createSeedWorkspace();
+      saveNotes(seed.notes);
+      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) {
+        saveWorkspaceStructure(seed.structure);
+      }
+      return seed.notes;
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.map(normalizeNote).filter((n): n is Note => n !== null);
+  } catch {
+    return createSeedNotes();
+  }
+}
+
+/**
+ * Persists notes to localStorage safely.
+ */
+export function saveNotes(notes: Note[]): boolean {
+  try {
+    localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeFolder(item: unknown): WorkspaceFolder | null {
+  if (!item || typeof item !== 'object') return null;
+  const candidate = item as Record<string, unknown>;
+  if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') {
+    return null;
+  }
+  const name = candidate.name.trim();
+  if (!name) return null;
+  return {
+    id: candidate.id,
+    name,
+    icon: typeof candidate.icon === 'string' ? candidate.icon : undefined,
+    parentId: typeof candidate.parentId === 'string' ? candidate.parentId : null,
+    collapsed: Boolean(candidate.collapsed),
+    archived: Boolean(candidate.archived),
+    createdAt: typeof candidate.createdAt === 'number' ? candidate.createdAt : Date.now(),
+  };
+}
+
+function normalizeCategory(item: unknown): WorkspaceCategory | null {
+  if (!item || typeof item !== 'object') return null;
+  const candidate = item as Record<string, unknown>;
+  if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') {
+    return null;
+  }
+  const name = candidate.name.trim();
+  if (!name) return null;
+  return {
+    id: candidate.id,
+    name,
+    folderId: typeof candidate.folderId === 'string' ? candidate.folderId : null,
+    collapsed: Boolean(candidate.collapsed),
+    createdAt: typeof candidate.createdAt === 'number' ? candidate.createdAt : Date.now(),
+  };
+}
+
+/**
+ * Loads persisted workspace folders and categories safely without altering existing user notes.
+ */
+export function loadWorkspaceStructure(): WorkspaceStructure {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+    if (raw === null) {
+      if (localStorage.getItem(NOTES_STORAGE_KEY) === null) {
+        const seed = createSeedWorkspace();
+        saveWorkspaceStructure(seed.structure);
+        return seed.structure;
+      }
+      return { folders: [], categories: [] };
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const folders = Array.isArray(parsed?.folders)
+      ? parsed.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
+      : [];
+    const folderIds = new Set(folders.map((f) => f.id));
+    const safeFolders = folders.map((f) => ({
+      ...f,
+      parentId: f.parentId && folderIds.has(f.parentId) && f.parentId !== f.id ? f.parentId : null,
+    }));
+    const categories = Array.isArray(parsed?.categories)
+      ? parsed.categories
+          .map(normalizeCategory)
+          .filter((c): c is WorkspaceCategory => c !== null)
+          .map((c) => ({
+            ...c,
+            folderId: c.folderId && folderIds.has(c.folderId) ? c.folderId : null,
+          }))
+      : [];
+    return { folders: safeFolders, categories };
+  } catch {
+    return { folders: [], categories: [] };
+  }
+}
+
+/**
+ * Persists workspace folders and categories to localStorage safely.
+ */
+export function saveWorkspaceStructure(structure: WorkspaceStructure): boolean {
+  try {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(structure));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createFolder(
+  name: string,
+  parentId: string | null = null,
+  icon?: string,
+): WorkspaceFolder {
+  const now = Date.now();
+  const id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `wsf_${crypto.randomUUID().slice(0, 8)}`
+      : `wsf_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id,
+    name: name.trim() || 'Nova pasta',
+    icon,
+    parentId,
+    collapsed: false,
+    archived: false,
+    createdAt: now,
+  };
+}
+
+export function createCategory(
+  name: string,
+  folderId: string | null = null,
+): WorkspaceCategory {
+  const now = Date.now();
+  const id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? `wsc_${crypto.randomUUID().slice(0, 8)}`
+      : `wsc_${now}_${Math.random().toString(36).slice(2, 6)}`;
+  return {
+    id,
+    name: name.trim() || 'Nova categoria',
+    folderId,
+    collapsed: false,
+    createdAt: now,
+  };
+}
+
+function isThemeMode(val: unknown): val is ThemeMode {
+  return val === 'light' || val === 'dark';
+}
+
+function migrateFont(val: unknown): EditorFont {
+  if (val === 'sans') return 'inter';
+  if (val === 'mono') return 'jetbrains';
+  if (val === 'serif') return 'newsreader';
+  if (typeof val === 'string' && VALID_FONTS.has(val as EditorFont)) {
+    return val as EditorFont;
+  }
+  return DEFAULT_PREFS.font;
+}
+
+function migrateViewMode(val: unknown): ViewMode {
+  if (val === 'write') return 'blocks';
+  if (typeof val === 'string' && VALID_VIEW_MODES.has(val as ViewMode)) {
+    return val as ViewMode;
+  }
+  return DEFAULT_PREFS.viewMode;
+}
+
+export function clampFontSize(size: number): number {
+  if (!Number.isFinite(size)) return DEFAULT_PREFS.fontSize;
+  return Math.max(13, Math.min(24, Math.round(size)));
+}
+
+const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
+
+export function normalizeAutoLockMinutes(val: unknown): number {
+  if (typeof val === 'number' && Number.isFinite(val) && VALID_AUTO_LOCK_MINUTES.has(val)) {
+    return val;
+  }
+  return DEFAULT_PREFS.autoLockMinutes;
+}
+
+/**
+ * Loads persisted UI preferences with safe migration and defaults.
+ */
+export function loadPrefs(): UserPrefs {
+  try {
+    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      theme: isThemeMode(parsed.theme) ? parsed.theme : DEFAULT_PREFS.theme,
+      font: migrateFont(parsed.font),
+      fontSize:
+        typeof parsed.fontSize === 'number'
+          ? clampFontSize(parsed.fontSize)
+          : DEFAULT_PREFS.fontSize,
+      viewMode: migrateViewMode(parsed.viewMode),
+      sidebarOpen:
+        typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : DEFAULT_PREFS.sidebarOpen,
+      autoLockMinutes: normalizeAutoLockMinutes(parsed.autoLockMinutes),
+    };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+/**
+ * Saves UI preferences to localStorage.
+ */
+export function savePrefs(prefs: UserPrefs): void {
+  try {
+    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+/**
+ * Creates a new Note entity with unique ID and current timestamps.
+ */
+export function createNote(
+  partial?: Partial<
+    Pick<
+      Note,
+      | 'title'
+      | 'content'
+      | 'pageType'
+      | 'pinned'
+      | 'parentId'
+      | 'folderId'
+      | 'categoryId'
+      | 'icon'
+      | 'archived'
+    >
+  >,
+): Note {
+  const now = Date.now();
+  const id =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `note-${now}-${Math.random().toString(36).slice(2, 8)}`;
+  const pageType: PageType =
+    partial?.pageType && VALID_PAGE_TYPES.has(partial.pageType)
+      ? partial.pageType
+      : 'note';
+  const defaultContent =
+    partial?.content !== undefined
+      ? partial.content
+      : pageType !== 'note'
+        ? createDefaultPageContent(pageType)
+        : '';
+
+  return {
+    id,
+    title: partial?.title ?? '',
+    content: defaultContent,
+    pageType,
+    pinned: partial?.pinned ?? false,
+    parentId: partial?.parentId ?? null,
+    folderId: partial?.folderId ?? null,
+    categoryId: partial?.categoryId ?? null,
+    icon: partial?.icon,
+    archived: Boolean(partial?.archived),
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/**
+ * Collects all descendant folder IDs for a workspace folder, cycle-safely.
+ */
+export function getFolderDescendantIds(
+  folders: WorkspaceFolder[],
+  rootFolderId: string,
+): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const folder of folders) {
+    if (folder.parentId) {
+      const list = childrenByParent.get(folder.parentId) ?? [];
+      list.push(folder.id);
+      childrenByParent.set(folder.parentId, list);
+    }
+  }
+
+  const descendants: string[] = [];
+  const queue: string[] = [...(childrenByParent.get(rootFolderId) ?? [])];
+  const seen = new Set<string>([rootFolderId]);
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    descendants.push(id);
+    const kids = childrenByParent.get(id);
+    if (kids) queue.push(...kids);
+  }
+  return descendants;
+}
+
+/**
+ * Returns the full path from root folder down to target folderId (inclusive).
+ */
+export function getFolderPath(
+  folders: WorkspaceFolder[],
+  folderId: string,
+): WorkspaceFolder[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const path: WorkspaceFolder[] = [];
+  const visited = new Set<string>();
+
+  let current = byId.get(folderId);
+  while (current) {
+    if (visited.has(current.id)) break;
+    visited.add(current.id);
+    path.unshift(current);
+    current = current.parentId ? byId.get(current.parentId) : undefined;
+  }
+  return path;
+}
+
+/**
+ * Returns the ancestor chain from root parent down to the immediate parent of folderId.
+ */
+export function getFolderAncestors(
+  folders: WorkspaceFolder[],
+  folderId: string,
+): WorkspaceFolder[] {
+  const path = getFolderPath(folders, folderId);
+  return path.length > 0 ? path.slice(0, -1) : [];
+}
+
+/**
+ * Collects all folder IDs that are directly archived or nested under an archived folder.
+ */
+export function getArchivedFolderIdSet(folders: WorkspaceFolder[]): Set<string> {
+  const archivedIds = new Set<string>();
+  for (const folder of folders) {
+    if (folder.archived) {
+      archivedIds.add(folder.id);
+      for (const descId of getFolderDescendantIds(folders, folder.id)) {
+        archivedIds.add(descId);
+      }
+    }
+  }
+  return archivedIds;
+}
+
+/**
+ * Checks whether a note is archived directly or via an archived owning folder.
+ */
+export function isNoteEffectivelyArchived(
+  note: Note,
+  folders: WorkspaceFolder[],
+  categories: WorkspaceCategory[],
+  archivedFolderIds?: Set<string>,
+): boolean {
+  if (note.archived) return true;
+  const archivedFolders = archivedFolderIds ?? getArchivedFolderIdSet(folders);
+  if (archivedFolders.size === 0) return false;
+  const cat = note.categoryId
+    ? categories.find((c) => c.id === note.categoryId) ?? null
+    : null;
+  const effectiveFolderId = cat ? cat.folderId : note.folderId ?? null;
+  return Boolean(effectiveFolderId && archivedFolders.has(effectiveFolderId));
+}
+
+/**
+ * Returns top-level notes belonging to a folder (directly or via its categories),
+ * optionally including descendant subfolders without duplicates.
+ */
+export function getNotesInFolder(
+  notes: Note[],
+  folders: WorkspaceFolder[],
+  categories: WorkspaceCategory[],
+  folderId: string,
+  recursive = true,
+  includeArchived = false,
+): Note[] {
+  const archivedFolderIds = includeArchived ? null : getArchivedFolderIdSet(folders);
+  const targetFolderIds = new Set<string>();
+  if (includeArchived || !archivedFolderIds?.has(folderId)) {
+    targetFolderIds.add(folderId);
+    if (recursive) {
+      for (const descId of getFolderDescendantIds(folders, folderId)) {
+        if (includeArchived || !archivedFolderIds?.has(descId)) {
+          targetFolderIds.add(descId);
+        }
+      }
+    }
+  }
+
+  const noteIdSet = new Set(notes.map((n) => n.id));
+  const categoryFolderMap = new Map(categories.map((c) => [c.id, c.folderId]));
+  const seenNoteIds = new Set<string>();
+  const result: Note[] = [];
+
+  for (const note of notes) {
+    if (!includeArchived && note.archived) continue;
+    if (note.parentId && noteIdSet.has(note.parentId)) continue;
+    const effectiveFolderId =
+      note.categoryId && categoryFolderMap.has(note.categoryId)
+        ? categoryFolderMap.get(note.categoryId) ?? null
+        : note.folderId ?? null;
+    if (effectiveFolderId && targetFolderIds.has(effectiveFolderId) && !seenNoteIds.has(note.id)) {
+      seenNoteIds.add(note.id);
+      result.push(note);
+    }
+  }
+  return result;
+}
+
+/**
+ * Returns top-level notes belonging directly to a category.
+ */
+export function getNotesInCategory(
+  notes: Note[],
+  categoryId: string,
+  includeArchived = false,
+): Note[] {
+  const noteIdSet = new Set(notes.map((n) => n.id));
+  return notes.filter(
+    (note) =>
+      (includeArchived || !note.archived) &&
+      (!note.parentId || !noteIdSet.has(note.parentId)) &&
+      note.categoryId === categoryId,
+  );
+}
+
+/**
+ * Returns the ancestor chain from root parent down to the immediate parent of noteId.
+ */
+export function getNoteAncestors(notes: Note[], noteId: string): Note[] {
+  const byId = new Map(notes.map((n) => [n.id, n]));
+  const ancestors: Note[] = [];
+  const visited = new Set<string>([noteId]);
+
+  let current = byId.get(noteId);
+  while (current?.parentId) {
+    if (visited.has(current.parentId)) break;
+    visited.add(current.parentId);
+    const parent = byId.get(current.parentId);
+    if (!parent) break;
+    ancestors.unshift(parent);
+    current = parent;
+  }
+  return ancestors;
+}
+
+/**
+ * Collects all descendant subpage IDs for a note.
+ */
+export function getDescendantIds(notes: Note[], rootId: string): string[] {
+  const childrenByParent = new Map<string, string[]>();
+  for (const note of notes) {
+    if (note.parentId) {
+      const list = childrenByParent.get(note.parentId) ?? [];
+      list.push(note.id);
+      childrenByParent.set(note.parentId, list);
+    }
+  }
+
+  const descendants: string[] = [];
+  const queue: string[] = [...(childrenByParent.get(rootId) ?? [])];
+  const seen = new Set<string>([rootId]);
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    descendants.push(id);
+    const kids = childrenByParent.get(id);
+    if (kids) queue.push(...kids);
+  }
+  return descendants;
+}
+
+/**
+ * Extracts unique lowercase #tags from note content, ignoring code blocks, inline code, and headings.
+ */
+export function extractTags(content: string): string[] {
+  if (!content) return [];
+  const stripped = content
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]+`/g, ' ')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, ' ');
+
+  const seen = new Set<string>();
+  const regex = /(?:^|[\s([{"'])#([\p{L}\p{N}_-]{2,32})/gu;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(stripped)) !== null) {
+    const tag = match[1].toLowerCase();
+    if (/^[0-9a-f]{3,8}$/i.test(tag)) continue;
+    seen.add(tag);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Computes word count, character count, and estimated reading time in minutes.
+ */
+export function getTextStats(
+  title: string,
+  content: string,
+): { words: number; chars: number; readingMinutes: number } {
+  const combined = [title.trim(), content.trim()].filter(Boolean).join(' ');
+  const chars = content.length + title.length;
+  if (!combined) {
+    return { words: 0, chars: 0, readingMinutes: 0 };
+  }
+  const words = combined.split(/\s+/).filter(Boolean).length;
+  const readingMinutes = Math.max(1, Math.ceil(words / 200));
+  return { words, chars, readingMinutes };
+}
+
+const SHORT_MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+/**
+ * Formats a timestamp into a concise pt-BR relative date label.
+ */
+export function formatRelativeTime(timestamp: number): string {
+  const now = Date.now();
+  const diffMs = Math.max(0, now - timestamp);
+  const diffMin = Math.floor(diffMs / 60_000);
+
+  if (diffMin < 1) return 'agora';
+  if (diffMin < 60) return `${diffMin} min`;
+
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} h`;
+
+  const target = new Date(timestamp);
+  const today = new Date(now);
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+  const targetDay = new Date(target.getFullYear(), target.getMonth(), target.getDate());
+
+  if (targetDay.getTime() === yesterday.getTime()) {
+    return 'ontem';
+  }
+
+  const day = target.getDate();
+  const month = SHORT_MONTHS[target.getMonth()] ?? '';
+  if (target.getFullYear() !== today.getFullYear()) {
+    return `${day} ${month} ${target.getFullYear()}`;
+  }
+  return `${day} ${month}`;
+}
+
+function slugifyFilename(title: string): string {
+  const normalized = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || 'nota';
+}
+
+/**
+ * Triggers download of a note as a clean Markdown (.md) file.
+ */
+export function exportNoteAsMarkdown(note: Note): void {
+  const titleLine = note.title.trim() ? `# ${note.title.trim()}\n\n` : '';
+  const bodyContent =
+    getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
+  const body = `${titleLine}${bodyContent}`;
+  const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${slugifyFilename(note.title)}.md`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Extracts note title and body from an imported Markdown/text file.
+ */
+export function parseImportedMarkdown(filename: string, raw: string): { title: string; content: string } {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0);
+
+  if (firstNonEmptyIdx !== -1) {
+    const h1Match = lines[firstNonEmptyIdx].match(/^#\s+(.+)$/);
+    if (h1Match) {
+      const title = h1Match[1].trim();
+      const rest = lines.slice(firstNonEmptyIdx + 1);
+      while (rest.length > 0 && rest[0].trim() === '') {
+        rest.shift();
+      }
+      return { title, content: rest.join('\n') };
+    }
+  }
+
+  const fallbackTitle = filename.replace(/\.(md|markdown|txt)$/i, '').trim() || 'Nota importada';
+  return { title: fallbackTitle, content: normalized.trim() };
+}
+
+/* ─────────────────────────── Workspace Backup (.json) ─────────────────────────── */
+
+export interface WorkspaceBackupPayload {
+  app: 'pore.';
+  version: 1;
+  exportedAt: number;
+  notes: Note[];
+  structure: WorkspaceStructure;
+  prefs: UserPrefs;
+}
+
+function getLocalDateStamp(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function exportWorkspaceBackup(
+  notes: Note[],
+  structure: WorkspaceStructure,
+  prefs: UserPrefs,
+): void {
+  const payload: WorkspaceBackupPayload = {
+    app: 'pore.',
+    version: 1,
+    exportedAt: Date.now(),
+    notes: notes.map((n) => (n.lock ? { ...n, content: '' } : n)),
+    structure,
+    prefs,
+  };
+  const json = JSON.stringify(payload, null, 2);
+  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `pore-backup-${getLocalDateStamp()}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function parseWorkspaceBackup(
+  raw: string,
+): { notes: Note[]; structure: WorkspaceStructure; prefs: UserPrefs } | null {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return null;
+
+    const hasNotes = Array.isArray(parsed.notes);
+    const hasStructure = parsed.structure && typeof parsed.structure === 'object';
+    if (!hasNotes && !hasStructure) return null;
+
+    const notes = hasNotes
+      ? (parsed.notes as unknown[]).map(normalizeNote).filter((n): n is Note => n !== null)
+      : [];
+
+    const rawStruct = (hasStructure ? parsed.structure : {}) as Record<string, unknown>;
+    const rawFolders = Array.isArray(rawStruct.folders)
+      ? rawStruct.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
+      : [];
+    const folderIds = new Set(rawFolders.map((f) => f.id));
+    const safeFolders = rawFolders.map((f) => ({
+      ...f,
+      parentId:
+        f.parentId && folderIds.has(f.parentId) && f.parentId !== f.id ? f.parentId : null,
+    }));
+
+    const rawCats = Array.isArray(rawStruct.categories)
+      ? rawStruct.categories
+          .map(normalizeCategory)
+          .filter((c): c is WorkspaceCategory => c !== null)
+          .map((c) => ({
+            ...c,
+            folderId: c.folderId && folderIds.has(c.folderId) ? c.folderId : null,
+          }))
+      : [];
+
+    const noteIds = new Set(notes.map((n) => n.id));
+    const catIds = new Set(rawCats.map((c) => c.id));
+    const catFolderMap = new Map(rawCats.map((c) => [c.id, c.folderId]));
+    const safeNotes = notes.map((n) => {
+      const validCatId = n.categoryId && catIds.has(n.categoryId) ? n.categoryId : null;
+      const validFolderId = validCatId
+        ? catFolderMap.get(validCatId) ?? null
+        : n.folderId && folderIds.has(n.folderId)
+          ? n.folderId
+          : null;
+      const validParentId =
+        n.parentId && noteIds.has(n.parentId) && n.parentId !== n.id ? n.parentId : null;
+      return {
+        ...n,
+        parentId: validParentId,
+        folderId: validFolderId,
+        categoryId: validCatId,
+      };
+    });
+
+    const rawPrefs =
+      parsed.prefs && typeof parsed.prefs === 'object'
+        ? (parsed.prefs as Record<string, unknown>)
+        : {};
+    const prefs: UserPrefs = {
+      theme: isThemeMode(rawPrefs.theme) ? rawPrefs.theme : DEFAULT_PREFS.theme,
+      font: migrateFont(rawPrefs.font),
+      fontSize:
+        typeof rawPrefs.fontSize === 'number'
+          ? clampFontSize(rawPrefs.fontSize)
+          : DEFAULT_PREFS.fontSize,
+      viewMode: migrateViewMode(rawPrefs.viewMode),
+      sidebarOpen:
+        typeof rawPrefs.sidebarOpen === 'boolean'
+          ? rawPrefs.sidebarOpen
+          : DEFAULT_PREFS.sidebarOpen,
+      autoLockMinutes: normalizeAutoLockMinutes(rawPrefs.autoLockMinutes),
+    };
+
+    return {
+      notes: safeNotes,
+      structure: { folders: safeFolders, categories: rawCats },
+      prefs,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/* ─────────────────────────── Wiki-links [[...]] ─────────────────────────── */
+
+export function normalizeWikiTarget(str: string): string {
+  return str
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function resolveWikiLinkNote(target: string, notes: Note[]): Note | null {
+  const key = normalizeWikiTarget(target);
+  if (!key) return null;
+  let archivedMatch: Note | null = null;
+  for (const n of notes) {
+    if (normalizeWikiTarget(n.title) === key) {
+      if (!n.archived) return n;
+      if (!archivedMatch) archivedMatch = n;
+    }
+  }
+  return archivedMatch;
+}
+
+export function extractWikiLinks(text: string): string[] {
+  if (!text) return [];
+  const results: string[] = [];
+  const seen = new Set<string>();
+  const regex = /\[\[([^\]\n]{1,120})\]\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const raw = m[1].trim();
+    if (!raw || /^subpage:/i.test(raw)) continue;
+    const key = normalizeWikiTarget(raw);
+    if (key && !seen.has(key)) {
+      seen.add(key);
+      results.push(raw);
+    }
+  }
+  return results;
+}
+
+export function getNoteBacklinks(note: Note, allNotes: Note[]): Note[] {
+  const targetKey = normalizeWikiTarget(note.title);
+  if (!targetKey) return [];
+  const results: Note[] = [];
+  for (const candidate of allNotes) {
+    if (candidate.id === note.id || candidate.archived) continue;
+    if (candidate.lock && !candidate.content) continue;
+    const links = extractWikiLinks(candidate.content);
+    if (links.some((link) => normalizeWikiTarget(link) === targetKey)) {
+      results.push(candidate);
+    }
+  }
+  return results;
+}
