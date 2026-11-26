@@ -47,9 +47,28 @@ const PENDING_KEYS: Record<RecordKey, string> = {
   workspace: 'pore.workspace.pending.v1',
 };
 
-type Backend = 'idb' | 'local';
+/**
+ * Set once IndexedDB holds the workspace (its localStorage copies are then removed). If a later
+ * start cannot open IndexedDB and finds no local copy, the data exists but is unreachable: the
+ * app must not seed or save, or that new data would later replace the real workspace.
+ */
+const IDB_MARKER_KEY = 'pore.idb.v1';
 
-let backend: Backend = 'local';
+/** `unavailable`: saved data exists in IndexedDB but cannot be opened right now. */
+export type PersistenceStatus = 'idb' | 'local' | 'unavailable';
+
+let backend: PersistenceStatus = 'local';
+let markerWritten = false;
+
+function markIdbHoldsData(): void {
+  if (markerWritten) return;
+  try {
+    localStorage.setItem(IDB_MARKER_KEY, '1');
+    markerWritten = true;
+  } catch {
+    // Retried on the next successful write
+  }
+}
 let db: IDBDatabase | null = null;
 let initPromise: Promise<void> | null = null;
 let lastSavedAt = 0;
@@ -181,8 +200,10 @@ async function initIdb(): Promise<void> {
   // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
   // winner fails; the newest data is in memory and the next save retries. localStorage copies
   // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
-  if (toWrite.length === 0 || (await idbPut(database, toWrite))) {
-    keys.forEach(removeLocalCopies);
+  const copied = toWrite.length === 0 || (await idbPut(database, toWrite));
+  if (copied) keys.forEach(removeLocalCopies);
+  if (stored.some((rec) => rec !== undefined) || (copied && toWrite.length > 0)) {
+    markIdbHoldsData();
   }
 
   db = database;
@@ -199,6 +220,22 @@ function initLocal(): void {
       lastSavedAt = Math.max(lastSavedAt, best.savedAt);
     }
   }
+  const nothingLoaded = loaded.notes === undefined && loaded.workspace === undefined;
+  if (nothingLoaded && readLocal(IDB_MARKER_KEY) !== null) {
+    backend = 'unavailable';
+  }
+}
+
+export function getPersistenceStatus(): PersistenceStatus {
+  return backend;
+}
+
+/**
+ * Gives up on an unreachable IndexedDB workspace so the app can start a new one.
+ * Only for an explicit user choice: if IndexedDB comes back, the new data may replace the old.
+ */
+export function forgetUnreachableWorkspace(): void {
+  removeLocal(IDB_MARKER_KEY);
 }
 
 /** Loads notes and workspace into memory. Call once and await it before rendering. */
@@ -229,6 +266,9 @@ export function writeRecord(
   data: unknown,
   options: { urgent?: boolean } = {},
 ): Promise<boolean> {
+  // Saved data exists but is unreachable: writing anything now could later replace it.
+  if (backend === 'unavailable') return Promise.resolve(false);
+
   loaded[key] = data;
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
@@ -255,6 +295,7 @@ export function writeRecord(
   }
 
   return idbPut(db, [[key, record]]).then((ok) => {
+    if (ok) markIdbHoldsData();
     const pending = pendingSavedAt[key];
     if (ok && pending !== undefined && record.savedAt >= pending) {
       removeLocal(PENDING_KEYS[key]);

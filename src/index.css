@@ -698,6 +698,58 @@ a:focus-visible {
   opacity: 0.85;
 }
 
+.storage-unavailable {
+  box-sizing: border-box;
+  max-width: 520px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 96px 16px 48px;
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+.storage-unavailable h1 {
+  margin: 0 0 16px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.storage-unavailable p {
+  margin: 0 0 12px;
+  color: var(--ink-secondary);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.storage-unavailable-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+.storage-unavailable-primary,
+.storage-unavailable-secondary {
+  padding: 8px 14px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.storage-unavailable-primary {
+  border: 0;
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.storage-unavailable-secondary {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--ink-secondary);
+}
+
 /* Quieter outline variant of the error pill: a nudge, not an alarm. */
 .backup-reminder-pill {
   flex-shrink: 0;

@@ -1,7 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
-import { initPersistence, requestPersistentStorage } from './lib/persistence';
+import { StorageUnavailable } from './components/StorageUnavailable';
+import {
+  getPersistenceStatus,
+  initPersistence,
+  requestPersistentStorage,
+} from './lib/persistence';
 import './index.css';
 
 requestPersistentStorage();
@@ -11,7 +16,7 @@ requestPersistentStorage();
 void initPersistence().then(() => {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <App />
+      {getPersistenceStatus() === 'unavailable' ? <StorageUnavailable /> : <App />}
     </StrictMode>,
   );
 });
