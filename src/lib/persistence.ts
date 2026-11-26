@@ -129,10 +129,17 @@ function newest(...records: (StoredRecord | null | undefined)[]): StoredRecord |
   return best;
 }
 
-function removeLocalCopies(key: RecordKey): void {
-  removeLocal(LEGACY_KEYS[key]);
-  removeLocal(LEGACY_VERSION_KEYS[key]);
-  removeLocal(PENDING_KEYS[key]);
+/**
+ * After IndexedDB commits `committedSavedAt`, drops the localStorage copies it supersedes.
+ * Each copy is re-read and checked as stored: another tab may have written a newer one since.
+ */
+function removeLocalCopiesIfSuperseded(key: RecordKey, committedSavedAt: number): void {
+  const legacy = readLegacy(key);
+  if (legacy && legacy.savedAt <= committedSavedAt) {
+    removeLocal(LEGACY_KEYS[key]);
+    removeLocal(LEGACY_VERSION_KEYS[key]);
+  }
+  removeSnapshotIfSuperseded(key, committedSavedAt);
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -182,6 +189,7 @@ async function initIdb(): Promise<void> {
   const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
 
   const toWrite: [RecordKey, StoredRecord][] = [];
+  const winners: Partial<Record<RecordKey, StoredRecord>> = {};
 
   keys.forEach((key, i) => {
     // Legacy data (first run, or saved by the fallback while IndexedDB was unavailable) and a
@@ -190,7 +198,10 @@ async function initIdb(): Promise<void> {
     const pending = readPending(key);
     const best = newest(stored[i], legacy, pending);
     if (best && best !== stored[i]) toWrite.push([key, best]);
-    if (best) loaded[key] = best.data;
+    if (best) {
+      loaded[key] = best.data;
+      winners[key] = best;
+    }
     for (const rec of [stored[i], legacy, pending]) {
       if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
@@ -200,7 +211,12 @@ async function initIdb(): Promise<void> {
   // winner fails; the newest data is in memory and the next save retries. localStorage copies
   // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
   const copied = toWrite.length === 0 || (await idbPut(database, toWrite));
-  if (copied) keys.forEach(removeLocalCopies);
+  if (copied) {
+    for (const key of keys) {
+      const winner = winners[key];
+      if (winner) removeLocalCopiesIfSuperseded(key, winner.savedAt);
+    }
+  }
   if (stored.some((rec) => rec !== undefined) || (copied && toWrite.length > 0)) {
     markIdbHoldsData();
   }
