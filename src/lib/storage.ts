@@ -17,10 +17,9 @@ import {
   exportPageToMarkdown,
   getNotePageType,
 } from './pageTypes';
+import { hasRecord, readRecord, writeRecord } from './persistence';
 export { getPlainExcerpt } from './plainExcerpt';
 
-export const NOTES_STORAGE_KEY = 'pore.notes.v1';
-export const WORKSPACE_STORAGE_KEY = 'pore.workspace.v1';
 export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
 
 const DEFAULT_PREFS: UserPrefs = {
@@ -103,20 +102,20 @@ function normalizeNote(item: unknown): Note | null {
 }
 
 /**
- * Loads notes from localStorage. Seeds sample workspace only when no notes key exists yet.
+ * Returns the notes loaded by `initPersistence()`. Seeds the sample workspace only when
+ * nothing has ever been saved.
  */
 export function loadNotes(): Note[] {
   try {
-    const raw = localStorage.getItem(NOTES_STORAGE_KEY);
-    if (raw === null) {
+    if (!hasRecord('notes')) {
       const seed = createSeedWorkspace();
-      saveNotes(seed.notes);
-      if (localStorage.getItem(WORKSPACE_STORAGE_KEY) === null) {
-        saveWorkspaceStructure(seed.structure);
+      void saveNotes(seed.notes);
+      if (!hasRecord('workspace')) {
+        void saveWorkspaceStructure(seed.structure);
       }
       return seed.notes;
     }
-    const parsed: unknown = JSON.parse(raw);
+    const parsed = readRecord('notes');
     if (!Array.isArray(parsed)) {
       return [];
     }
@@ -127,15 +126,11 @@ export function loadNotes(): Note[] {
 }
 
 /**
- * Persists notes to localStorage safely.
+ * Persists notes (IndexedDB, or localStorage where IndexedDB is unavailable).
+ * Resolves true once stored; false if the browser refused the write (e.g. quota).
  */
-export function saveNotes(notes: Note[]): boolean {
-  try {
-    localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(notes));
-    return true;
-  } catch {
-    return false;
-  }
+export function saveNotes(notes: Note[], options?: { urgent?: boolean }): Promise<boolean> {
+  return writeRecord('notes', notes, options);
 }
 
 function normalizeFolder(item: unknown): WorkspaceFolder | null {
@@ -179,16 +174,15 @@ function normalizeCategory(item: unknown): WorkspaceCategory | null {
  */
 export function loadWorkspaceStructure(): WorkspaceStructure {
   try {
-    const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
-    if (raw === null) {
-      if (localStorage.getItem(NOTES_STORAGE_KEY) === null) {
+    if (!hasRecord('workspace')) {
+      if (!hasRecord('notes')) {
         const seed = createSeedWorkspace();
-        saveWorkspaceStructure(seed.structure);
+        void saveWorkspaceStructure(seed.structure);
         return seed.structure;
       }
       return { folders: [], categories: [] };
     }
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const parsed = readRecord('workspace') as Record<string, unknown>;
     const folders = Array.isArray(parsed?.folders)
       ? parsed.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
       : [];
@@ -213,14 +207,62 @@ export function loadWorkspaceStructure(): WorkspaceStructure {
 }
 
 /**
- * Persists workspace folders and categories to localStorage safely.
+ * Persists workspace folders and categories. Resolves true once stored.
  */
-export function saveWorkspaceStructure(structure: WorkspaceStructure): boolean {
+export function saveWorkspaceStructure(
+  structure: WorkspaceStructure,
+  options?: { urgent?: boolean },
+): Promise<boolean> {
+  return writeRecord('workspace', structure, options);
+}
+
+const BACKUP_STATE_KEY = 'pore.backup.v1';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface BackupState {
+  lastExportAt: number | null;
+  /** When reminder tracking started; stands in for the last export until the first one. */
+  since: number;
+}
+
+function readBackupState(): BackupState {
   try {
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(structure));
-    return true;
+    const parsed = JSON.parse(localStorage.getItem(BACKUP_STATE_KEY) ?? 'null') as
+      | Partial<BackupState>
+      | null;
+    if (parsed && typeof parsed.since === 'number') {
+      return {
+        since: parsed.since,
+        lastExportAt: typeof parsed.lastExportAt === 'number' ? parsed.lastExportAt : null,
+      };
+    }
   } catch {
-    return false;
+    // Fall through to a fresh state
+  }
+  const fresh: BackupState = { lastExportAt: null, since: Date.now() };
+  try {
+    localStorage.setItem(BACKUP_STATE_KEY, JSON.stringify(fresh));
+  } catch {
+    // Ignore storage errors
+  }
+  return fresh;
+}
+
+/** Whole days since the last backup export (or since tracking started, if never exported). */
+export function getDaysSinceBackup(): number {
+  const state = readBackupState();
+  return Math.floor((Date.now() - (state.lastExportAt ?? state.since)) / DAY_MS);
+}
+
+export function markBackupExported(): void {
+  try {
+    const state = readBackupState();
+    localStorage.setItem(
+      BACKUP_STATE_KEY,
+      JSON.stringify({ ...state, lastExportAt: Date.now() } satisfies BackupState),
+    );
+  } catch {
+    // Ignore storage errors
   }
 }
 

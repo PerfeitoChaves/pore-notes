@@ -25,6 +25,8 @@ import type { PinModalMode } from './PinModal';
 interface TopBarProps {
   sidebarOpen: boolean;
   saveState: SaveState;
+  /** Days since the last backup export, when a reminder is due; null hides it. */
+  backupDueDays?: number | null;
   viewMode: ViewMode;
   theme: ThemeMode;
   focusMode: boolean;
@@ -63,6 +65,7 @@ const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = 
 export function TopBar({
   sidebarOpen,
   saveState,
+  backupDueDays = null,
   viewMode,
   theme,
   focusMode,
@@ -224,6 +227,17 @@ export function TopBar({
             title="O navegador recusou salvar (armazenamento cheio ou bloqueado). Suas últimas alterações ainda não estão guardadas. Clique para exportar um backup agora e depois libere espaço removendo mídias ou notas antigas."
           >
             Erro ao salvar · Exportar backup
+          </button>
+        )}
+
+        {saveState !== 'error' && backupDueDays !== null && (
+          <button
+            type="button"
+            className="backup-reminder-pill"
+            onClick={onExportBackup}
+            title="Suas notas ficam só neste navegador. Exporte um backup (.json) e guarde-o em outro lugar, como uma pasta sincronizada na nuvem."
+          >
+            Sem backup há {backupDueDays} dias · Exportar
           </button>
         )}
       </div>

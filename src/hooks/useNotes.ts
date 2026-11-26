@@ -93,6 +93,10 @@ export function useNotes() {
   const hasPendingStructureSaveRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const noteSaveSeqRef = useRef(0);
+  const noteWritesInFlightRef = useRef(0);
+  const structureSaveSeqRef = useRef(0);
+  const structureWritesInFlightRef = useRef(0);
 
   latestNotesRef.current = notes;
   latestFoldersRef.current = folders;
@@ -133,25 +137,39 @@ export function useNotes() {
   }, []);
 
   /**
-   * Writes notes to storage. On failure the save stays pending, so the next
+   * Writes notes to storage (async). On failure the save stays pending, so the next
    * edit, tab hide or unload retries it instead of silently dropping changes.
+   * Only the newest write sets the status; results of older, superseded writes are ignored.
    */
   const persistNow = useCallback(
-    (list: Note[]): boolean => {
-      const ok = saveNotes(serializeForStorage(list));
-      hasPendingSaveRef.current = !ok;
-      setSaveState(ok ? 'saved' : 'error');
-      return ok;
+    (list: Note[], options?: { urgent?: boolean }) => {
+      const seq = ++noteSaveSeqRef.current;
+      hasPendingSaveRef.current = false;
+      noteWritesInFlightRef.current += 1;
+      void saveNotes(serializeForStorage(list), options).then((ok) => {
+        noteWritesInFlightRef.current -= 1;
+        if (seq !== noteSaveSeqRef.current) return;
+        hasPendingSaveRef.current = !ok;
+        setSaveState(ok ? 'saved' : 'error');
+      });
     },
     [serializeForStorage],
   );
 
-  const persistStructureNow = useCallback((structure: WorkspaceStructure): boolean => {
-    const ok = saveWorkspaceStructure(structure);
-    hasPendingStructureSaveRef.current = !ok;
-    setStructureSaveFailed(!ok);
-    return ok;
-  }, []);
+  const persistStructureNow = useCallback(
+    (structure: WorkspaceStructure, options?: { urgent?: boolean }) => {
+      const seq = ++structureSaveSeqRef.current;
+      hasPendingStructureSaveRef.current = false;
+      structureWritesInFlightRef.current += 1;
+      void saveWorkspaceStructure(structure, options).then((ok) => {
+        structureWritesInFlightRef.current -= 1;
+        if (seq !== structureSaveSeqRef.current) return;
+        hasPendingStructureSaveRef.current = !ok;
+        setStructureSaveFailed(!ok);
+      });
+    },
+    [],
+  );
 
   const getBackupSnapshot = useCallback(async (): Promise<{
     notes: Note[];
@@ -240,14 +258,16 @@ export function useNotes() {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    if (hasPendingSaveRef.current) {
-      persistNow(latestNotesRef.current);
+    // The page may be closing: an IndexedDB write still in flight might never commit,
+    // so rewrite with `urgent`, which also leaves a synchronous snapshot behind.
+    if (hasPendingSaveRef.current || noteWritesInFlightRef.current > 0) {
+      persistNow(latestNotesRef.current, { urgent: true });
     }
-    if (hasPendingStructureSaveRef.current) {
-      persistStructureNow({
-        folders: latestFoldersRef.current,
-        categories: latestCategoriesRef.current,
-      });
+    if (hasPendingStructureSaveRef.current || structureWritesInFlightRef.current > 0) {
+      persistStructureNow(
+        { folders: latestFoldersRef.current, categories: latestCategoriesRef.current },
+        { urgent: true },
+      );
     }
   }, [persistNow, persistStructureNow]);
 
