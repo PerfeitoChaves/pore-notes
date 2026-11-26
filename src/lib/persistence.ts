@@ -73,7 +73,6 @@ let db: IDBDatabase | null = null;
 let initPromise: Promise<void> | null = null;
 let lastSavedAt = 0;
 const loaded: Partial<Record<RecordKey, unknown>> = {};
-const pendingSavedAt: Partial<Record<RecordKey, number>> = {};
 
 function nextSavedAt(): number {
   lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
@@ -283,7 +282,7 @@ export function writeRecord(
       localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(data));
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
-      removeLocal(PENDING_KEYS[key]);
+      removeSnapshotIfSuperseded(key, record.savedAt);
       return Promise.resolve(true);
     } catch {
       return Promise.resolve(false);
@@ -293,21 +292,28 @@ export function writeRecord(
   if (options.urgent) {
     try {
       localStorage.setItem(PENDING_KEYS[key], JSON.stringify(record));
-      pendingSavedAt[key] = record.savedAt;
     } catch {
       // Best effort only: IndexedDB is still the real write below.
     }
   }
 
   return idbPut(db, [[key, record]]).then((ok) => {
-    if (ok) markIdbHoldsData();
-    const pending = pendingSavedAt[key];
-    if (ok && pending !== undefined && record.savedAt >= pending) {
-      removeLocal(PENDING_KEYS[key]);
-      delete pendingSavedAt[key];
+    if (ok) {
+      markIdbHoldsData();
+      removeSnapshotIfSuperseded(key, record.savedAt);
     }
     return ok;
   });
+}
+
+/**
+ * Drops the close snapshot only if what just committed is at least as new. The snapshot key is
+ * shared by all tabs, so it is checked as stored: another tab may have replaced it with newer
+ * edits whose own write has not committed yet.
+ */
+function removeSnapshotIfSuperseded(key: RecordKey, committedSavedAt: number): void {
+  const snapshot = readPending(key);
+  if (snapshot && snapshot.savedAt <= committedSavedAt) removeLocal(PENDING_KEYS[key]);
 }
 
 /** Asks the browser not to evict this site's data under storage pressure. */
