@@ -1,0 +1,403 @@
+/**
+ * Durable storage for notes and workspace structure.
+ *
+ * Data lives in IndexedDB (no ~5 MB localStorage cap, async writes). `initPersistence()`
+ * runs once before React renders and loads everything into memory, so the rest of the
+ * app can keep reading synchronously. Existing localStorage data is migrated on first run
+ * and the old keys are removed only after IndexedDB has committed the copy.
+ *
+ * IndexedDB writes are async, so a write started while the page is closing may not land.
+ * `writeRecord(..., { urgent: true })` also stores a synchronous snapshot in localStorage.
+ * Where IndexedDB is unavailable, records are saved to the legacy localStorage keys instead.
+ *
+ * Every copy carries a `savedAt` version. On start, the newest of the IndexedDB record, the
+ * legacy key and the close snapshot wins, and the localStorage copies are removed only once
+ * IndexedDB holds the winner.
+ */
+
+const DB_NAME = 'pore.data.v1';
+const STORE_NAME = 'kv';
+const DB_VERSION = 1;
+
+export type RecordKey = 'notes' | 'workspace';
+
+interface StoredRecord {
+  savedAt: number;
+  data: unknown;
+}
+
+/**
+ * Pre-IndexedDB location of each record (plain JSON, format unchanged). Also where the
+ * localStorage fallback saves.
+ */
+const LEGACY_KEYS: Record<RecordKey, string> = {
+  notes: 'pore.notes.v1',
+  workspace: 'pore.workspace.v1',
+};
+
+/** `savedAt` of the legacy key's data, written by the fallback. Absent = pre-IndexedDB data (0). */
+const LEGACY_VERSION_KEYS: Record<RecordKey, string> = {
+  notes: 'pore.notes.savedAt.v1',
+  workspace: 'pore.workspace.savedAt.v1',
+};
+
+/** Synchronous snapshot written on page hide/unload, in a `StoredRecord` envelope. */
+const PENDING_KEYS: Record<RecordKey, string> = {
+  notes: 'pore.notes.pending.v1',
+  workspace: 'pore.workspace.pending.v1',
+};
+
+/**
+ * Set once IndexedDB holds the workspace. If a later start cannot open IndexedDB, the real data
+ * exists but is unreachable: the app must not seed or save, or that new data would later
+ * replace the real workspace.
+ */
+const IDB_MARKER_KEY = 'pore.idb.v1';
+
+/** `unavailable`: saved data exists in IndexedDB but cannot be opened right now. */
+export type PersistenceStatus = 'idb' | 'local' | 'unavailable';
+
+let backend: PersistenceStatus = 'local';
+let markerWritten = false;
+let suspended = false;
+const inFlightWrites = new Set<Promise<boolean>>();
+
+function markIdbHoldsData(): void {
+  if (markerWritten) return;
+  try {
+    localStorage.setItem(IDB_MARKER_KEY, '1');
+    markerWritten = true;
+  } catch {
+    // Retried on the next successful write
+  }
+}
+let db: IDBDatabase | null = null;
+let initPromise: Promise<void> | null = null;
+let lastSavedAt = 0;
+const loaded: Partial<Record<RecordKey, unknown>> = {};
+
+function nextSavedAt(): number {
+  lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
+  return lastSavedAt;
+}
+
+function readLocal(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function removeLocal(key: string): void {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function parseJson(raw: string | null): { ok: true; value: unknown } | { ok: false } {
+  if (raw === null) return { ok: false };
+  try {
+    return { ok: true, value: JSON.parse(raw) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function readPending(key: RecordKey): StoredRecord | null {
+  const parsed = parseJson(readLocal(PENDING_KEYS[key]));
+  if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') return null;
+  const rec = parsed.value as Partial<StoredRecord>;
+  return typeof rec.savedAt === 'number' && 'data' in rec
+    ? { savedAt: rec.savedAt, data: rec.data }
+    : null;
+}
+
+function readLegacy(key: RecordKey): StoredRecord | null {
+  const parsed = parseJson(readLocal(LEGACY_KEYS[key]));
+  if (!parsed.ok) return null;
+  const version = Number(readLocal(LEGACY_VERSION_KEYS[key]));
+  return { savedAt: Number.isFinite(version) ? version : 0, data: parsed.value };
+}
+
+/** Newest copy by `savedAt`; earlier entries win ties (pass the primary store first). */
+function newest(...records: (StoredRecord | null | undefined)[]): StoredRecord | undefined {
+  let best: StoredRecord | undefined;
+  for (const rec of records) {
+    if (rec && (!best || rec.savedAt > best.savedAt)) best = rec;
+  }
+  return best;
+}
+
+/**
+ * After IndexedDB commits `committedSavedAt`, drops the localStorage copies it supersedes.
+ * Each copy is re-read and checked as stored: another tab may have written a newer one since.
+ */
+function removeLocalCopiesIfSuperseded(key: RecordKey, committedSavedAt: number): void {
+  const legacy = readLegacy(key);
+  if (legacy && legacy.savedAt <= committedSavedAt) {
+    removeLocal(LEGACY_KEYS[key]);
+    removeLocal(LEGACY_VERSION_KEYS[key]);
+  }
+  removeSnapshotIfSuperseded(key, committedSavedAt);
+}
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB indisponível neste navegador.'));
+      return;
+    }
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+        request.result.createObjectStore(STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('Erro ao abrir o banco de notas.'));
+  });
+}
+
+function idbGet(database: IDBDatabase, key: RecordKey): Promise<StoredRecord | undefined> {
+  return new Promise((resolve, reject) => {
+    const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
+    request.onsuccess = () => resolve(request.result as StoredRecord | undefined);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** Resolves true once the transaction commits; false on error or abort (e.g. quota). */
+function idbPut(database: IDBDatabase, entries: [RecordKey, StoredRecord][]): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const [key, record] of entries) store.put(record, key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+/**
+ * Writes each record only if it is newer than what IndexedDB holds *now*, checked inside the same
+ * read-write transaction so another tab cannot commit in between. Resolves to the record that
+ * IndexedDB holds per key afterwards (the candidate, or a newer one already there), or null if
+ * the transaction failed.
+ */
+function idbPutIfNewer(
+  database: IDBDatabase,
+  entries: [RecordKey, StoredRecord][],
+): Promise<Partial<Record<RecordKey, StoredRecord>> | null> {
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const result: Partial<Record<RecordKey, StoredRecord>> = {};
+      for (const [key, candidate] of entries) {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          const current = request.result as StoredRecord | undefined;
+          if (current && current.savedAt >= candidate.savedAt) {
+            result[key] = current;
+          } else {
+            store.put(candidate, key);
+            result[key] = candidate;
+          }
+        };
+      }
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function initIdb(): Promise<void> {
+  const database = await openDb();
+  const keys: RecordKey[] = ['notes', 'workspace'];
+  const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
+
+  const toWrite: [RecordKey, StoredRecord][] = [];
+  const winners: Partial<Record<RecordKey, StoredRecord>> = {};
+
+  keys.forEach((key, i) => {
+    // Legacy data (first run, or saved by the fallback while IndexedDB was unavailable) and a
+    // close snapshot compete with the IndexedDB record; the newest wins.
+    const legacy = readLegacy(key);
+    const pending = readPending(key);
+    const best = newest(stored[i], legacy, pending);
+    if (best && best !== stored[i]) toWrite.push([key, best]);
+    if (best) {
+      loaded[key] = best.data;
+      winners[key] = best;
+    }
+    for (const rec of [stored[i], legacy, pending]) {
+      if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
+    }
+  });
+
+  // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
+  // winner fails; the newest data is in memory and the next save retries. localStorage copies
+  // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
+  const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
+  if (committed) {
+    for (const key of keys) {
+      // Another tab may have committed something newer since the reads above: load that instead.
+      const winner = committed[key] ?? winners[key];
+      if (!winner) continue;
+      loaded[key] = winner.data;
+      lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
+      removeLocalCopiesIfSuperseded(key, winner.savedAt);
+    }
+  }
+  if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
+    markIdbHoldsData();
+  }
+
+  db = database;
+  backend = 'idb';
+}
+
+function initLocal(): void {
+  // Once IndexedDB has held the workspace it is the source of truth. Whatever survives in
+  // localStorage (a close snapshot of one record, say) may be partial or older than it, and
+  // seeding or saving on top would later replace the real data. So refuse to run at all;
+  // the local copies stay untouched for the next successful start to reconcile.
+  if (readLocal(IDB_MARKER_KEY) !== null) {
+    backend = 'unavailable';
+    return;
+  }
+
+  backend = 'local';
+  for (const key of ['notes', 'workspace'] as RecordKey[]) {
+    const best = newest(readLegacy(key), readPending(key));
+    // Only fill in what is found; never drop data that is already loaded.
+    if (best) {
+      loaded[key] = best.data;
+      lastSavedAt = Math.max(lastSavedAt, best.savedAt);
+    }
+  }
+}
+
+export function getPersistenceStatus(): PersistenceStatus {
+  return backend;
+}
+
+/**
+ * Gives up on an unreachable IndexedDB workspace so the app can start a new one.
+ * Only for an explicit user choice: if IndexedDB comes back, the new data may replace the old.
+ */
+export function forgetUnreachableWorkspace(): void {
+  removeLocal(IDB_MARKER_KEY);
+}
+
+/** Loads notes and workspace into memory. Call once and await it before rendering. */
+export function initPersistence(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initIdb().catch(() => initLocal());
+  }
+  return initPromise;
+}
+
+/** Whether a record has ever been saved. */
+export function hasRecord(key: RecordKey): boolean {
+  return loaded[key] !== undefined;
+}
+
+/** The in-memory copy loaded at startup (or last written), as raw untyped data. */
+export function readRecord(key: RecordKey): unknown {
+  return loaded[key];
+}
+
+/**
+ * Saves a record. Resolves true once it is durably stored.
+ * `urgent` is for page hide/unload: it also writes a synchronous localStorage snapshot
+ * in case the page dies before IndexedDB commits.
+ */
+export function writeRecord(
+  key: RecordKey,
+  data: unknown,
+  options: { urgent?: boolean } = {},
+): Promise<boolean> {
+  // Saved data exists but is unreachable: writing anything now could later replace it.
+  // Suspended: another tab owns the workspace now, and this tab's data may be stale.
+  if (backend === 'unavailable' || suspended) return Promise.resolve(false);
+
+  loaded[key] = data;
+
+  const record: StoredRecord = { savedAt: nextSavedAt(), data };
+
+  if (backend === 'local' || !db) {
+    try {
+      localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(data));
+      // Versioned so that, once IndexedDB is back, these edits beat its older copy.
+      localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
+      removeSnapshotIfSuperseded(key, record.savedAt);
+      return Promise.resolve(true);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  if (options.urgent) {
+    try {
+      localStorage.setItem(PENDING_KEYS[key], JSON.stringify(record));
+    } catch {
+      // Best effort only: IndexedDB is still the real write below.
+    }
+  }
+
+  const write = idbPut(db, [[key, record]]).then((ok) => {
+    if (ok) {
+      markIdbHoldsData();
+      removeSnapshotIfSuperseded(key, record.savedAt);
+    }
+    return ok;
+  });
+  inFlightWrites.add(write);
+  void write.finally(() => inFlightWrites.delete(write));
+  return write;
+}
+
+/** Resolves once every write started so far has committed or failed. */
+export async function whenWritesSettled(): Promise<void> {
+  await Promise.allSettled([...inFlightWrites]);
+}
+
+/**
+ * Stops all further writes. Used when another tab takes over the workspace: anything this tab
+ * saved afterwards could overwrite that tab's newer edits.
+ */
+export function suspendPersistence(): void {
+  suspended = true;
+}
+
+/**
+ * Drops the close snapshot only if what just committed is at least as new. The snapshot key is
+ * shared by all tabs, so it is checked as stored: another tab may have replaced it with newer
+ * edits whose own write has not committed yet.
+ */
+function removeSnapshotIfSuperseded(key: RecordKey, committedSavedAt: number): void {
+  const snapshot = readPending(key);
+  if (snapshot && snapshot.savedAt <= committedSavedAt) removeLocal(PENDING_KEYS[key]);
+}
+
+/** Asks the browser not to evict this site's data under storage pressure. */
+export function requestPersistentStorage(): void {
+  try {
+    void navigator.storage?.persist?.().catch(() => {
+      // Ignore: the browser decides, and data is still stored either way.
+    });
+  } catch {
+    // Ignore unsupported environments
+  }
+}

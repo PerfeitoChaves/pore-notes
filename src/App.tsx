@@ -61,11 +61,17 @@ import {
 import {
   exportNoteAsMarkdown,
   exportWorkspaceBackup,
+  getDaysSinceBackup,
   getDescendantIds,
   getFolderPath,
   getNoteAncestors,
+  markBackupExported,
   parseWorkspaceBackup,
 } from './lib/storage';
+
+/** Show the backup reminder once the last export is at least this old. */
+const BACKUP_REMINDER_DAYS = 7;
+const HOUR_MS = 60 * 60 * 1000;
 import type { Note, PageType, UserPrefs, WorkspaceStructure } from './types/note';
 
 type PageCreateTarget =
@@ -396,9 +402,19 @@ export function App() {
     });
   }, [lockAllNotes, showFeedback]);
 
+  const [daysSinceBackup, setDaysSinceBackup] = useState(() => getDaysSinceBackup());
+
+  useEffect(() => {
+    // The app may stay open for days; re-check hourly so the reminder shows up without a reload.
+    const timer = window.setInterval(() => setDaysSinceBackup(getDaysSinceBackup()), HOUR_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const handleExportBackup = useCallback(async () => {
     const snap = await getBackupSnapshot();
     exportWorkspaceBackup(snap.notes, snap.structure, prefs);
+    markBackupExported();
+    setDaysSinceBackup(0);
     showFeedback('Backup completo (.json) exportado');
   }, [getBackupSnapshot, prefs, showFeedback]);
 
@@ -1071,6 +1087,9 @@ export function App() {
         <TopBar
           sidebarOpen={effectiveSidebarOpen}
           saveState={saveState}
+          backupDueDays={
+            notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS ? daysSinceBackup : null
+          }
           viewMode={effectiveViewMode}
           theme={prefs.theme}
           focusMode={focusMode}

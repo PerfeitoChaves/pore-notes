@@ -1,13 +1,80 @@
-import { StrictMode } from 'react';
-import { createRoot } from 'react-dom/client';
+import { StrictMode, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { App } from './App';
+import { OpenElsewhere } from './components/OpenElsewhere';
+import { StorageUnavailable } from './components/StorageUnavailable';
+import {
+  getPersistenceStatus,
+  initPersistence,
+  requestPersistentStorage,
+  suspendPersistence,
+  whenWritesSettled,
+} from './lib/persistence';
+import {
+  acquireTabLock,
+  isTabLockSupported,
+  onTakeoverRequest,
+  releaseTabLock,
+  requestTakeover,
+} from './lib/tabLock';
 import './index.css';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+const container = document.getElementById('root')!;
+let root: Root = createRoot(container);
+
+function render(node: ReactNode): void {
+  root.render(<StrictMode>{node}</StrictMode>);
+}
+
+/** Unmounts the app (its cleanup flushes pending edits) and mounts a fresh root. */
+function replaceRoot(node: ReactNode): void {
+  root.unmount();
+  root = createRoot(container);
+  render(node);
+}
+
+/** Takes the workspace over from the owning tab, then reloads to start as the owner. */
+async function useHere(force: boolean): Promise<void> {
+  if (!force) requestTakeover();
+  const owner = await acquireTabLock(force ? 'steal' : 'wait');
+  if (owner) window.location.reload();
+}
+
+const openElsewhere = <OpenElsewhere onUseHere={(force) => void useHere(force)} />;
+
+/** Another tab asked to take over: save everything, stop writing, then let go. */
+async function handOver(): Promise<void> {
+  replaceRoot(openElsewhere);
+  await whenWritesSettled();
+  suspendPersistence();
+  releaseTabLock();
+}
+
+/** Another tab forced a takeover: stop writing at once, before the app's cleanup can save. */
+function lockLost(): void {
+  suspendPersistence();
+  replaceRoot(openElsewhere);
+}
+
+async function start(): Promise<void> {
+  requestPersistentStorage();
+
+  if (isTabLockSupported()) {
+    const owner = await acquireTabLock('try', lockLost);
+    if (!owner) {
+      render(openElsewhere);
+      return;
+    }
+    onTakeoverRequest(() => void handOver());
+  }
+
+  // Notes load from IndexedDB before the first render, so the app never shows seed or
+  // empty content while real data is still loading.
+  await initPersistence();
+  render(getPersistenceStatus() === 'unavailable' ? <StorageUnavailable /> : <App />);
+}
+
+void start();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
