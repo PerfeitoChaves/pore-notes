@@ -50,6 +50,7 @@ interface TopBarProps {
   onLockAll?: () => void;
   onOpenPinModal: (mode: PinModalMode) => void;
   onOpenPalette: () => void;
+  onExportBackup: () => void;
 }
 
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
@@ -87,6 +88,7 @@ export function TopBar({
   onLockAll,
   onOpenPinModal,
   onOpenPalette,
+  onExportBackup,
 }: TopBarProps) {
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
@@ -206,11 +208,23 @@ export function TopBar({
             </span>
           </nav>
         ) : (
-          hasActiveNote && (
+          hasActiveNote && saveState !== 'error' && (
             <span className="save-indicator" aria-live="polite">
               {isLocked ? 'Protegida' : saveState === 'saving' ? 'Salvando…' : 'Salvo'}
             </span>
           )
+        )}
+
+        {saveState === 'error' && (
+          <button
+            type="button"
+            className="save-error-pill"
+            role="alert"
+            onClick={onExportBackup}
+            title="O navegador recusou salvar (armazenamento cheio ou bloqueado). Suas últimas alterações ainda não estão guardadas. Clique para exportar um backup agora e depois libere espaço removendo mídias ou notas antigas."
+          >
+            Erro ao salvar · Exportar backup
+          </button>
         )}
       </div>
 
