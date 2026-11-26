@@ -48,9 +48,9 @@ const PENDING_KEYS: Record<RecordKey, string> = {
 };
 
 /**
- * Set once IndexedDB holds the workspace (its localStorage copies are then removed). If a later
- * start cannot open IndexedDB and finds no local copy, the data exists but is unreachable: the
- * app must not seed or save, or that new data would later replace the real workspace.
+ * Set once IndexedDB holds the workspace. If a later start cannot open IndexedDB, the real data
+ * exists but is unreachable: the app must not seed or save, or that new data would later
+ * replace the real workspace.
  */
 const IDB_MARKER_KEY = 'pore.idb.v1';
 
@@ -211,6 +211,15 @@ async function initIdb(): Promise<void> {
 }
 
 function initLocal(): void {
+  // Once IndexedDB has held the workspace it is the source of truth. Whatever survives in
+  // localStorage (a close snapshot of one record, say) may be partial or older than it, and
+  // seeding or saving on top would later replace the real data. So refuse to run at all;
+  // the local copies stay untouched for the next successful start to reconcile.
+  if (readLocal(IDB_MARKER_KEY) !== null) {
+    backend = 'unavailable';
+    return;
+  }
+
   backend = 'local';
   for (const key of ['notes', 'workspace'] as RecordKey[]) {
     const best = newest(readLegacy(key), readPending(key));
@@ -219,10 +228,6 @@ function initLocal(): void {
       loaded[key] = best.data;
       lastSavedAt = Math.max(lastSavedAt, best.savedAt);
     }
-  }
-  const nothingLoaded = loaded.notes === undefined && loaded.workspace === undefined;
-  if (nothingLoaded && readLocal(IDB_MARKER_KEY) !== null) {
-    backend = 'unavailable';
   }
 }
 
