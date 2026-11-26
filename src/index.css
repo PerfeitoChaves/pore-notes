@@ -698,7 +698,7 @@ a:focus-visible {
   opacity: 0.85;
 }
 
-.storage-unavailable {
+.notice-screen {
   box-sizing: border-box;
   max-width: 520px;
   min-height: 100vh;
@@ -708,29 +708,29 @@ a:focus-visible {
   color: var(--ink-primary);
 }
 
-.storage-unavailable h1 {
+.notice-screen h1 {
   margin: 0 0 16px;
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
 
-.storage-unavailable p {
+.notice-screen p {
   margin: 0 0 12px;
   color: var(--ink-secondary);
   font-size: 15px;
   line-height: 1.6;
 }
 
-.storage-unavailable-actions {
+.notice-screen-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 24px;
 }
 
-.storage-unavailable-primary,
-.storage-unavailable-secondary {
+.notice-screen-primary,
+.notice-screen-secondary {
   padding: 8px 14px;
   border-radius: 8px;
   font: inherit;
@@ -738,13 +738,13 @@ a:focus-visible {
   cursor: pointer;
 }
 
-.storage-unavailable-primary {
+.notice-screen-primary {
   border: 0;
   background: var(--accent-solid);
   color: var(--accent-contrast);
 }
 
-.storage-unavailable-secondary {
+.notice-screen-secondary {
   border: 1px solid var(--border-strong);
   background: transparent;
   color: var(--ink-secondary);

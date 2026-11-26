@@ -16,7 +16,7 @@ export function StorageUnavailable() {
   };
 
   return (
-    <main className="storage-unavailable" role="alert">
+    <main className="notice-screen" role="alert">
       <h1>Não foi possível abrir suas notas</h1>
       <p>
         Suas notas estão salvas neste navegador, mas o armazenamento (IndexedDB) não respondeu
@@ -26,11 +26,11 @@ export function StorageUnavailable() {
         Tente recarregar. Se continuar, feche outras abas do pore., saia do modo anônimo e
         confira se o navegador não está bloqueando dados deste site.
       </p>
-      <div className="storage-unavailable-actions">
-        <button type="button" className="storage-unavailable-primary" onClick={() => window.location.reload()}>
+      <div className="notice-screen-actions">
+        <button type="button" className="notice-screen-primary" onClick={() => window.location.reload()}>
           Tentar de novo
         </button>
-        <button type="button" className="storage-unavailable-secondary" onClick={startFresh}>
+        <button type="button" className="notice-screen-secondary" onClick={startFresh}>
           Começar um espaço novo
         </button>
       </div>

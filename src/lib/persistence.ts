@@ -59,6 +59,8 @@ export type PersistenceStatus = 'idb' | 'local' | 'unavailable';
 
 let backend: PersistenceStatus = 'local';
 let markerWritten = false;
+let suspended = false;
+const inFlightWrites = new Set<Promise<boolean>>();
 
 function markIdbHoldsData(): void {
   if (markerWritten) return;
@@ -327,7 +329,8 @@ export function writeRecord(
   options: { urgent?: boolean } = {},
 ): Promise<boolean> {
   // Saved data exists but is unreachable: writing anything now could later replace it.
-  if (backend === 'unavailable') return Promise.resolve(false);
+  // Suspended: another tab owns the workspace now, and this tab's data may be stale.
+  if (backend === 'unavailable' || suspended) return Promise.resolve(false);
 
   loaded[key] = data;
 
@@ -353,13 +356,29 @@ export function writeRecord(
     }
   }
 
-  return idbPut(db, [[key, record]]).then((ok) => {
+  const write = idbPut(db, [[key, record]]).then((ok) => {
     if (ok) {
       markIdbHoldsData();
       removeSnapshotIfSuperseded(key, record.savedAt);
     }
     return ok;
   });
+  inFlightWrites.add(write);
+  void write.finally(() => inFlightWrites.delete(write));
+  return write;
+}
+
+/** Resolves once every write started so far has committed or failed. */
+export async function whenWritesSettled(): Promise<void> {
+  await Promise.allSettled([...inFlightWrites]);
+}
+
+/**
+ * Stops all further writes. Used when another tab takes over the workspace: anything this tab
+ * saved afterwards could overwrite that tab's newer edits.
+ */
+export function suspendPersistence(): void {
+  suspended = true;
 }
 
 /**
