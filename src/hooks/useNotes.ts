@@ -74,7 +74,11 @@ export function useNotes() {
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [saveState, setSaveState] = useState<SaveState>('saved');
+  const [noteSaveState, setSaveState] = useState<SaveState>('saved');
+  // Folder/category writes fail independently of note writes (e.g. storage quota full),
+  // so track them separately and surface either failure as an error.
+  const [structureSaveFailed, setStructureSaveFailed] = useState(false);
+  const saveState: SaveState = structureSaveFailed ? 'error' : noteSaveState;
   const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
 
   const latestNotesRef = useRef<Note[]>(notes);
@@ -128,14 +132,26 @@ export function useNotes() {
     });
   }, []);
 
+  /**
+   * Writes notes to storage. On failure the save stays pending, so the next
+   * edit, tab hide or unload retries it instead of silently dropping changes.
+   */
   const persistNow = useCallback(
-    (list: Note[]) => {
-      saveNotes(serializeForStorage(list));
-      hasPendingSaveRef.current = false;
-      setSaveState('saved');
+    (list: Note[]): boolean => {
+      const ok = saveNotes(serializeForStorage(list));
+      hasPendingSaveRef.current = !ok;
+      setSaveState(ok ? 'saved' : 'error');
+      return ok;
     },
     [serializeForStorage],
   );
+
+  const persistStructureNow = useCallback((structure: WorkspaceStructure): boolean => {
+    const ok = saveWorkspaceStructure(structure);
+    hasPendingStructureSaveRef.current = !ok;
+    setStructureSaveFailed(!ok);
+    return ok;
+  }, []);
 
   const getBackupSnapshot = useCallback(async (): Promise<{
     notes: Note[];
@@ -195,13 +211,12 @@ export function useNotes() {
       setSearchQuery('');
       setSelectedTag(null);
 
-      saveNotes(backup.notes);
-      saveWorkspaceStructure(backup.structure);
-
       setNotes(backup.notes);
       setFolders(backup.structure.folders);
       setCategories(backup.structure.categories);
-      setSaveState('saved');
+
+      persistNow(backup.notes);
+      persistStructureNow(backup.structure);
 
       const archFolderIds = getArchivedFolderIdSet(backup.structure.folders);
       const firstActive = sortNotes(
@@ -217,7 +232,7 @@ export function useNotes() {
       )[0];
       setActiveNoteId(firstActive?.id ?? null);
     },
-    [],
+    [persistNow, persistStructureNow],
   );
 
   const flushSaveSync = useCallback(() => {
@@ -226,28 +241,23 @@ export function useNotes() {
       saveTimerRef.current = null;
     }
     if (hasPendingSaveRef.current) {
-      saveNotes(serializeForStorage(latestNotesRef.current));
-      hasPendingSaveRef.current = false;
-      setSaveState('saved');
+      persistNow(latestNotesRef.current);
     }
     if (hasPendingStructureSaveRef.current) {
-      saveWorkspaceStructure({
+      persistStructureNow({
         folders: latestFoldersRef.current,
         categories: latestCategoriesRef.current,
       });
-      hasPendingStructureSaveRef.current = false;
     }
-  }, [serializeForStorage]);
+  }, [persistNow, persistStructureNow]);
 
   useEffect(() => {
     if (isFirstStructureRenderRef.current) {
       isFirstStructureRenderRef.current = false;
       return;
     }
-    hasPendingStructureSaveRef.current = true;
-    saveWorkspaceStructure({ folders, categories });
-    hasPendingStructureSaveRef.current = false;
-  }, [folders, categories]);
+    persistStructureNow({ folders, categories });
+  }, [folders, categories, persistStructureNow]);
 
   useEffect(() => {
     if (isFirstRenderRef.current) {
@@ -289,6 +299,9 @@ export function useNotes() {
           }
         }
         persistNow(latestNotesRef.current);
+      }).catch(() => {
+        // Encryption failed: keep the save pending and say so instead of hanging on "Salvando…".
+        setSaveState('error');
       });
     }, 150);
   }, [notes, persistNow]);

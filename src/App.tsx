@@ -1098,6 +1098,7 @@ export function App() {
             if (activeNote) setPinModal({ noteId: activeNote.id, mode });
           }}
           onOpenPalette={() => setPaletteOpen(true)}
+          onExportBackup={() => void handleExportBackup()}
         />
 
         {!myDayOpen && !activeFolder && activeNote && activeArchived && (

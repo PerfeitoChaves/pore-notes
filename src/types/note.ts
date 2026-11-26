@@ -93,4 +93,4 @@ export interface UserPrefs {
   autoLockMinutes: number;
 }
 
-export type SaveState = 'idle' | 'saving' | 'saved';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
