@@ -7,8 +7,12 @@
  * and the old keys are removed only after IndexedDB has committed the copy.
  *
  * IndexedDB writes are async, so a write started while the page is closing may not land.
- * `writeRecord(..., { urgent: true })` also stores a synchronous snapshot in localStorage;
- * on the next start the newer of that snapshot and the IndexedDB copy wins.
+ * `writeRecord(..., { urgent: true })` also stores a synchronous snapshot in localStorage.
+ * Where IndexedDB is unavailable, records are saved to the legacy localStorage keys instead.
+ *
+ * Every copy carries a `savedAt` version. On start, the newest of the IndexedDB record, the
+ * legacy key and the close snapshot wins, and the localStorage copies are removed only once
+ * IndexedDB holds the winner.
  */
 
 const DB_NAME = 'pore.data.v1';
@@ -22,10 +26,19 @@ interface StoredRecord {
   data: unknown;
 }
 
-/** Pre-IndexedDB location of each record (plain JSON, no envelope). */
+/**
+ * Pre-IndexedDB location of each record (plain JSON, format unchanged). Also where the
+ * localStorage fallback saves.
+ */
 const LEGACY_KEYS: Record<RecordKey, string> = {
   notes: 'pore.notes.v1',
   workspace: 'pore.workspace.v1',
+};
+
+/** `savedAt` of the legacy key's data, written by the fallback. Absent = pre-IndexedDB data (0). */
+const LEGACY_VERSION_KEYS: Record<RecordKey, string> = {
+  notes: 'pore.notes.savedAt.v1',
+  workspace: 'pore.workspace.savedAt.v1',
 };
 
 /** Synchronous snapshot written on page hide/unload, in a `StoredRecord` envelope. */
@@ -73,13 +86,35 @@ function parseJson(raw: string | null): { ok: true; value: unknown } | { ok: fal
   }
 }
 
-function parsePending(raw: string | null): StoredRecord | null {
-  const parsed = parseJson(raw);
+function readPending(key: RecordKey): StoredRecord | null {
+  const parsed = parseJson(readLocal(PENDING_KEYS[key]));
   if (!parsed.ok || !parsed.value || typeof parsed.value !== 'object') return null;
   const rec = parsed.value as Partial<StoredRecord>;
   return typeof rec.savedAt === 'number' && 'data' in rec
     ? { savedAt: rec.savedAt, data: rec.data }
     : null;
+}
+
+function readLegacy(key: RecordKey): StoredRecord | null {
+  const parsed = parseJson(readLocal(LEGACY_KEYS[key]));
+  if (!parsed.ok) return null;
+  const version = Number(readLocal(LEGACY_VERSION_KEYS[key]));
+  return { savedAt: Number.isFinite(version) ? version : 0, data: parsed.value };
+}
+
+/** Newest copy by `savedAt`; earlier entries win ties (pass the primary store first). */
+function newest(...records: (StoredRecord | null | undefined)[]): StoredRecord | undefined {
+  let best: StoredRecord | undefined;
+  for (const rec of records) {
+    if (rec && (!best || rec.savedAt > best.savedAt)) best = rec;
+  }
+  return best;
+}
+
+function removeLocalCopies(key: RecordKey): void {
+  removeLocal(LEGACY_KEYS[key]);
+  removeLocal(LEGACY_VERSION_KEYS[key]);
+  removeLocal(PENDING_KEYS[key]);
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -129,45 +164,26 @@ async function initIdb(): Promise<void> {
   const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
 
   const toWrite: [RecordKey, StoredRecord][] = [];
-  const legacyToRemove: string[] = [];
-  const pendingToRemove: string[] = [];
 
   keys.forEach((key, i) => {
-    let current = stored[i];
-
-    // First run on IndexedDB: copy the localStorage data over.
-    if (current === undefined) {
-      const legacy = parseJson(readLocal(LEGACY_KEYS[key]));
-      if (legacy.ok) {
-        current = { savedAt: 0, data: legacy.value };
-        toWrite.push([key, current]);
-      }
-    }
-    // Legacy keys are dropped only once IndexedDB holds a copy (now, or from an earlier run).
-    if (current !== undefined && readLocal(LEGACY_KEYS[key]) !== null) {
-      legacyToRemove.push(LEGACY_KEYS[key]);
-    }
-
-    // A snapshot left by an unfinished write on page close wins if it is newer.
-    const pending = parsePending(readLocal(PENDING_KEYS[key]));
-    if (pending && (current === undefined || pending.savedAt > current.savedAt)) {
-      current = pending;
-      toWrite.push([key, pending]);
-    }
-    if (readLocal(PENDING_KEYS[key]) !== null) pendingToRemove.push(PENDING_KEYS[key]);
-
-    if (current !== undefined) {
-      loaded[key] = current.data;
-      lastSavedAt = Math.max(lastSavedAt, current.savedAt);
+    // Legacy data (first run, or saved by the fallback while IndexedDB was unavailable) and a
+    // close snapshot compete with the IndexedDB record; the newest wins.
+    const legacy = readLegacy(key);
+    const pending = readPending(key);
+    const best = newest(stored[i], legacy, pending);
+    if (best && best !== stored[i]) toWrite.push([key, best]);
+    if (best) loaded[key] = best.data;
+    for (const rec of [stored[i], legacy, pending]) {
+      if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
   });
 
-  if (toWrite.length > 0 && !(await idbPut(database, toWrite))) {
-    // Could not copy into IndexedDB: keep every localStorage key and keep using them.
-    throw new Error('Falha ao migrar notas para o IndexedDB.');
+  // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
+  // winner fails; the newest data is in memory and the next save retries. localStorage copies
+  // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
+  if (toWrite.length === 0 || (await idbPut(database, toWrite))) {
+    keys.forEach(removeLocalCopies);
   }
-  legacyToRemove.forEach(removeLocal);
-  pendingToRemove.forEach(removeLocal);
 
   db = database;
   backend = 'idb';
@@ -176,13 +192,12 @@ async function initIdb(): Promise<void> {
 function initLocal(): void {
   backend = 'local';
   for (const key of ['notes', 'workspace'] as RecordKey[]) {
-    // A pending snapshot only exists if IndexedDB was used before, so it is the newest copy.
-    // It is left in place; the next successful save writes the legacy key.
-    const pending = parsePending(readLocal(PENDING_KEYS[key]));
-    const legacy = parseJson(readLocal(LEGACY_KEYS[key]));
-    if (pending) loaded[key] = pending.data;
-    else if (legacy.ok) loaded[key] = legacy.value;
-    else delete loaded[key];
+    const best = newest(readLegacy(key), readPending(key));
+    // Only fill in what is found; never drop data that is already loaded.
+    if (best) {
+      loaded[key] = best.data;
+      lastSavedAt = Math.max(lastSavedAt, best.savedAt);
+    }
   }
 }
 
@@ -216,17 +231,19 @@ export function writeRecord(
 ): Promise<boolean> {
   loaded[key] = data;
 
+  const record: StoredRecord = { savedAt: nextSavedAt(), data };
+
   if (backend === 'local' || !db) {
     try {
       localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(data));
+      // Versioned so that, once IndexedDB is back, these edits beat its older copy.
+      localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeLocal(PENDING_KEYS[key]);
       return Promise.resolve(true);
     } catch {
       return Promise.resolve(false);
     }
   }
-
-  const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
   if (options.urgent) {
     try {

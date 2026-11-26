@@ -149,8 +149,14 @@ export function useNotes() {
       void saveNotes(serializeForStorage(list), options).then((ok) => {
         noteWritesInFlightRef.current -= 1;
         if (seq !== noteSaveSeqRef.current) return;
-        hasPendingSaveRef.current = !ok;
-        setSaveState(ok ? 'saved' : 'error');
+        if (!ok) {
+          hasPendingSaveRef.current = true;
+          setSaveState('error');
+          return;
+        }
+        // Never clear the pending flag on success: an edit made while this write was in
+        // flight is still waiting for its debounced write, and a flush must still save it.
+        if (!hasPendingSaveRef.current) setSaveState('saved');
       });
     },
     [serializeForStorage],
@@ -164,7 +170,7 @@ export function useNotes() {
       void saveWorkspaceStructure(structure, options).then((ok) => {
         structureWritesInFlightRef.current -= 1;
         if (seq !== structureSaveSeqRef.current) return;
-        hasPendingStructureSaveRef.current = !ok;
+        if (!ok) hasPendingStructureSaveRef.current = true;
         setStructureSaveFailed(!ok);
       });
     },
