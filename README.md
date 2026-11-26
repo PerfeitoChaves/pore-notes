@@ -26,3 +26,16 @@ npm run dev
 npm run build
 npm run preview
 ```
+
+## App para Windows (.exe)
+
+O pore. também roda como aplicativo de desktop (Electron), sem navegador nem servidor:
+
+```bash
+npm run desktop        # abre o app a partir do build atual
+npm run desktop:dist   # gera o instalador em release/pore Setup <versão>.exe
+```
+
+- As notas do app ficam no perfil dele (`%APPDATA%\pore`), separadas das do navegador. Para levar notas de um para o outro, use **Exportar/Importar backup**.
+- Links abrem no navegador padrão, e só uma instância do app roda por vez.
+- O instalador não é assinado: na primeira execução o Windows pode mostrar "O Windows protegeu o computador". Clique em **Mais informações → Executar assim mesmo**.

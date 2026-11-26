@@ -9,6 +9,8 @@ export function usePwaInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
+    // The Windows desktop build (Electron) is already an installed app.
+    if (navigator.userAgent.includes('Electron/')) return true;
     const matchStandalone =
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(display-mode: standalone)').matches;
