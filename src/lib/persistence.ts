@@ -183,6 +183,42 @@ function idbPut(database: IDBDatabase, entries: [RecordKey, StoredRecord][]): Pr
   });
 }
 
+/**
+ * Writes each record only if it is newer than what IndexedDB holds *now*, checked inside the same
+ * read-write transaction so another tab cannot commit in between. Resolves to the record that
+ * IndexedDB holds per key afterwards (the candidate, or a newer one already there), or null if
+ * the transaction failed.
+ */
+function idbPutIfNewer(
+  database: IDBDatabase,
+  entries: [RecordKey, StoredRecord][],
+): Promise<Partial<Record<RecordKey, StoredRecord>> | null> {
+  return new Promise((resolve) => {
+    try {
+      const tx = database.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const result: Partial<Record<RecordKey, StoredRecord>> = {};
+      for (const [key, candidate] of entries) {
+        const request = store.get(key);
+        request.onsuccess = () => {
+          const current = request.result as StoredRecord | undefined;
+          if (current && current.savedAt >= candidate.savedAt) {
+            result[key] = current;
+          } else {
+            store.put(candidate, key);
+            result[key] = candidate;
+          }
+        };
+      }
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 async function initIdb(): Promise<void> {
   const database = await openDb();
   const keys: RecordKey[] = ['notes', 'workspace'];
@@ -210,14 +246,18 @@ async function initIdb(): Promise<void> {
   // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
   // winner fails; the newest data is in memory and the next save retries. localStorage copies
   // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
-  const copied = toWrite.length === 0 || (await idbPut(database, toWrite));
-  if (copied) {
+  const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
+  if (committed) {
     for (const key of keys) {
-      const winner = winners[key];
-      if (winner) removeLocalCopiesIfSuperseded(key, winner.savedAt);
+      // Another tab may have committed something newer since the reads above: load that instead.
+      const winner = committed[key] ?? winners[key];
+      if (!winner) continue;
+      loaded[key] = winner.data;
+      lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
+      removeLocalCopiesIfSuperseded(key, winner.savedAt);
     }
   }
-  if (stored.some((rec) => rec !== undefined) || (copied && toWrite.length > 0)) {
+  if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
     markIdbHoldsData();
   }
 
