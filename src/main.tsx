@@ -22,6 +22,25 @@ import './index.css';
 
 markDesktopFrame();
 
+// App de desktop: antes de fechar a janela, termina de salvar e avisa que pode fechar.
+window.chrome?.webview?.addEventListener('message', (ev: MessageEvent) => {
+  let msg: { type?: string } | null = null;
+  try {
+    msg = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+  } catch {
+    return;
+  }
+  if (msg?.type !== 'host-before-close') return;
+  // Os salvamentos pendentes rodam no "beforeunload"; depois espera terminarem.
+  window.dispatchEvent(new Event('beforeunload'));
+  void Promise.race([
+    whenWritesSettled().then(() => new Promise((r) => setTimeout(r, 250))),
+    new Promise((r) => setTimeout(r, 2000)),
+  ]).finally(() => {
+    window.chrome?.webview?.postMessage(JSON.stringify({ type: 'host-ready-to-close' }));
+  });
+});
+
 const container = document.getElementById('root')!;
 let root: Root = createRoot(container);
 

@@ -182,6 +182,9 @@ namespace PoreDesktop
             return 0;
         }
 
+        // Definido pelo laço da bandeja: encerra o app de vez.
+        private static Action requestAppExit;
+
         internal static void ShowOrFocusMainWindow(bool exitOnClose)
         {
             if (activeMainWindow != null && !activeMainWindow.IsDisposed)
@@ -190,13 +193,15 @@ namespace PoreDesktop
                 return;
             }
 
-            activeMainWindow = new PoreMainWindow(exitOnClose);
+            // Sempre "fechar = sair": a janela não se esconde mais na bandeja.
+            activeMainWindow = new PoreMainWindow(true);
             activeMainWindow.FormClosed += (s, e) =>
             {
                 if (ReferenceEquals(activeMainWindow, s))
                 {
                     activeMainWindow = null;
                 }
+                if (requestAppExit != null) requestAppExit();
             };
             activeMainWindow.Show();
             activeMainWindow.RestoreAndActivate();
@@ -323,7 +328,7 @@ namespace PoreDesktop
             heartbeatTimer.Tick += (s, e) => PostSimple(HeartbeatUrl);
             heartbeatTimer.Start();
 
-            exitItem.Click += (s, e) =>
+            Action exitApp = () =>
             {
                 ipcTimer.Stop();
                 heartbeatTimer.Stop();
@@ -333,9 +338,13 @@ namespace PoreDesktop
                     activeMainWindow.ForceShutdown();
                 }
                 trayIcon.Visible = false;
+                // O servidor local se desliga sozinho alguns segundos depois do "bye".
                 PostSimple(ByeUrl);
                 Application.Exit();
             };
+            exitItem.Click += (s, e) => exitApp();
+            // Fechar a janela no X encerra o app inteiro (não fica em segundo plano).
+            requestAppExit = exitApp;
 
             Application.Run();
             ipcTimer.Dispose();
@@ -1336,8 +1345,17 @@ namespace PoreDesktop
             FormClosing += HandleFormClosing;
         }
 
+        private void FinishClose()
+        {
+            if (closeFlushDone || IsDisposed) return;
+            closeFlushDone = true;
+            forceClosing = true;
+            Close();
+        }
+
         public void ForceShutdown()
         {
+            closeFlushDone = true;
             forceClosing = true;
             if (!IsDisposed)
             {
@@ -1377,8 +1395,32 @@ namespace PoreDesktop
             }
         }
 
+        private bool closeFlushDone;
+        private bool closeFlushRequested;
+
         private void HandleFormClosing(object sender, FormClosingEventArgs e)
         {
+            if (!closeFlushDone && webViewsReady && uiWebView.CoreWebView2 != null &&
+                e.CloseReason != CloseReason.WindowsShutDown && e.CloseReason != CloseReason.TaskManagerClosing)
+            {
+                e.Cancel = true;
+                if (closeFlushRequested) return;
+                closeFlushRequested = true;
+                Hide(); // some na hora pro usuário; o salvamento termina por trás
+                Dictionary<string, object> ask = new Dictionary<string, object>();
+                ask["type"] = "host-before-close";
+                PostToUi(ask);
+                System.Windows.Forms.Timer fallback = new System.Windows.Forms.Timer();
+                fallback.Interval = 2500;
+                fallback.Tick += (s, ev) =>
+                {
+                    fallback.Stop();
+                    fallback.Dispose();
+                    FinishClose();
+                };
+                fallback.Start();
+                return;
+            }
             if (!exitOnClose && !forceClosing && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
@@ -2002,6 +2044,12 @@ namespace PoreDesktop
             if (type == "win-query")
             {
                 PostWindowState();
+                return;
+            }
+
+            if (type == "host-ready-to-close")
+            {
+                FinishClose();
                 return;
             }
 
