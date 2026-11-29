@@ -16416,3 +16416,158 @@ a:focus-visible {
   background-color: var(--bg-hover);
   color: var(--ink-secondary);
 }
+
+/* =========================================================
+   FAVORITOS: ESTILOS, ARRASTAR E MENU · FOTO DO SITE
+   ========================================================= */
+.pore-browser-bookmarks-bar {
+  gap: 2px;
+  scrollbar-width: none;
+}
+
+.pore-browser-bookmarks-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pore-browser-bm-chip {
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.pore-browser-bm-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pore-bm-chip--icon {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.pore-browser-bm-chip.is-dragging {
+  opacity: 0.4;
+}
+
+.pore-browser-bm-chip.is-drop-target {
+  box-shadow: inset 2px 0 0 var(--ink-primary);
+  background-color: var(--bg-hover);
+}
+
+.pore-bm-initial {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.pore-bm-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14);
+}
+
+.pore-bm-menu > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  text-align: left;
+}
+
+.pore-bm-menu > button:hover {
+  background-color: var(--bg-hover);
+}
+
+.pore-bm-menu > button.is-danger {
+  color: var(--danger, #dc2626);
+}
+
+.pore-bm-menu-label {
+  padding: 4px 10px 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.pore-bm-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+}
+
+.pore-bm-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.pore-bm-edit input {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.pore-bm-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pore-bm-edit-actions button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  border: 1px solid var(--border-hairline);
+}
+
+.pore-bm-edit-actions button.is-primary {
+  background-color: var(--ink-primary);
+  border-color: var(--ink-primary);
+  color: var(--bg-canvas);
+}
+
+.pore-browser-native-host {
+  position: relative;
+}
+
+.pore-browser-snapshot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  pointer-events: none;
+}

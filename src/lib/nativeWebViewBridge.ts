@@ -79,6 +79,13 @@ export interface NativeWebViewContextActionEvent {
   linkUrl?: string;
 }
 
+/** Foto (JPEG em data URL) do site, tirada antes de esconder o WebView. */
+export interface NativeWebViewSnapshotEvent {
+  type: 'wv2-snapshot';
+  tabId?: string;
+  dataUrl: string;
+}
+
 export type NativeWebViewEvent =
   | NativeWebViewStateEvent
   | NativeWebViewReadyEvent
@@ -88,7 +95,8 @@ export type NativeWebViewEvent =
   | NativeWebViewExtensionToastEvent
   | NativeWebViewDownloadEvent
   | NativeWebViewShortcutEvent
-  | NativeWebViewContextActionEvent;
+  | NativeWebViewContextActionEvent
+  | NativeWebViewSnapshotEvent;
 
 export interface NativeExtractedPage {
   url: string;

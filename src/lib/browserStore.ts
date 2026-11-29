@@ -3,12 +3,15 @@ import { makePageItemId, type BrowserSearchEngine } from './pageTypes';
 export type TrackingPreventionMode = 'None' | 'Basic' | 'Balanced' | 'Strict';
 export type WebColorSchemeMode = 'Auto' | 'Light' | 'Dark';
 export type BookmarksBarDisplay = 'always' | 'newtab' | 'never';
+/** Como cada favorito aparece na barra: ícone e nome, só ícone ou só nome. */
+export type BookmarkChipStyle = 'both' | 'icon' | 'name';
 export type BrowserTabGroupColor = 'none' | 'blue' | 'violet' | 'emerald' | 'amber' | 'rose';
 
 export interface BrowserPreferences {
   defaultEngine: BrowserSearchEngine;
   homePageUrl: string;
   bookmarksBarMode: BookmarksBarDisplay;
+  bookmarksBarStyle: BookmarkChipStyle;
   trackingPrevention: TrackingPreventionMode;
   colorScheme: WebColorSchemeMode;
   defaultZoom: number;
@@ -26,6 +29,8 @@ export interface GlobalBrowserBookmark {
   folder: string;
   faviconUrl?: string;
   createdAt: number;
+  /** Sobrescreve o estilo da barra só para este favorito. */
+  display?: BookmarkChipStyle;
 }
 
 export interface GlobalBrowserHistoryEntry {
@@ -75,6 +80,7 @@ export const DEFAULT_BROWSER_PREFERENCES: BrowserPreferences = {
   defaultEngine: 'duckduckgo',
   homePageUrl: '',
   bookmarksBarMode: 'newtab',
+  bookmarksBarStyle: 'both',
   trackingPrevention: 'Balanced',
   colorScheme: 'Auto',
   defaultZoom: 1,
@@ -133,6 +139,24 @@ function makeDefaultHubTabs(): { hubTabs: BrowserHubTab[]; hubActiveTabId: strin
   };
 }
 
+function isChipStyle(v: unknown): v is BookmarkChipStyle {
+  return v === 'both' || v === 'icon' || v === 'name';
+}
+
+/** Mesma página? Ignora protocolo, www, #âncora e barra final. */
+export function sameBookmarkUrl(a: string, b: string): boolean {
+  const norm = (raw: string) => {
+    try {
+      const u = new URL(raw.trim());
+      const path = u.pathname.replace(/\/+$/, '');
+      return `${u.hostname.toLowerCase().replace(/^www\./, '')}${path}${u.search}`;
+    } catch {
+      return raw.trim();
+    }
+  };
+  return norm(a) === norm(b);
+}
+
 let cachedStore: BrowserStoreState | null = null;
 const listeners = new Set<(state: BrowserStoreState) => void>();
 
@@ -159,6 +183,9 @@ function safeLoadStore(): BrowserStoreState {
         rawSettings.bookmarksBarMode === 'always' || rawSettings.bookmarksBarMode === 'never'
           ? rawSettings.bookmarksBarMode
           : 'newtab',
+      bookmarksBarStyle: isChipStyle(rawSettings.bookmarksBarStyle)
+        ? rawSettings.bookmarksBarStyle
+        : 'both',
       trackingPrevention:
         rawSettings.trackingPrevention === 'None' ||
         rawSettings.trackingPrevention === 'Basic' ||
@@ -201,6 +228,7 @@ function safeLoadStore(): BrowserStoreState {
           folder: typeof item.folder === 'string' && item.folder.trim() ? item.folder.trim() : 'Geral',
           faviconUrl: typeof item.faviconUrl === 'string' ? item.faviconUrl : undefined,
           createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
+          display: isChipStyle(item.display) ? item.display : undefined,
         });
       }
     }
@@ -341,7 +369,7 @@ export function upsertGlobalBookmark(input: {
   const title = input.title.trim() || cleanUrl;
 
   const existingIdx = cur.bookmarks.findIndex((b) =>
-    input.id ? b.id === input.id : b.url === cleanUrl,
+    input.id ? b.id === input.id : sameBookmarkUrl(b.url, cleanUrl),
   );
   const nextBookmarks = [...cur.bookmarks];
   if (existingIdx >= 0) {
@@ -353,7 +381,7 @@ export function upsertGlobalBookmark(input: {
       faviconUrl: input.faviconUrl ?? nextBookmarks[existingIdx].faviconUrl,
     };
   } else {
-    nextBookmarks.unshift({
+    nextBookmarks.push({
       id: makePageItemId('bm'),
       title,
       url: cleanUrl,
@@ -372,8 +400,38 @@ export function removeGlobalBookmark(idOrUrl: string): BrowserStoreState {
   const cur = getBrowserStore();
   return commitStore({
     ...cur,
-    bookmarks: cur.bookmarks.filter((b) => b.id !== idOrUrl && b.url !== idOrUrl),
+    bookmarks: cur.bookmarks.filter((b) => b.id !== idOrUrl && !sameBookmarkUrl(b.url, idOrUrl)),
   });
+}
+
+/** Edita só alguns campos de um favorito (nome, endereço, estilo). */
+export function patchGlobalBookmark(
+  id: string,
+  patch: Partial<Pick<GlobalBrowserBookmark, 'title' | 'url' | 'display' | 'folder'>>,
+): BrowserStoreState {
+  const cur = getBrowserStore();
+  return commitStore({
+    ...cur,
+    bookmarks: cur.bookmarks.map((b) => {
+      if (b.id !== id) return b;
+      const next = { ...b, ...patch };
+      next.title = next.title.trim() || next.url;
+      next.url = next.url.trim() || b.url;
+      return next;
+    }),
+  });
+}
+
+/** Move o favorito `id` para a posição de `targetId` (arrastar e soltar). */
+export function moveGlobalBookmark(id: string, targetId: string): BrowserStoreState {
+  const cur = getBrowserStore();
+  const list = [...cur.bookmarks];
+  const from = list.findIndex((b) => b.id === id);
+  const to = list.findIndex((b) => b.id === targetId);
+  if (from < 0 || to < 0 || from === to) return cur;
+  const [moved] = list.splice(from, 1);
+  list.splice(to, 0, moved);
+  return commitStore({ ...cur, bookmarks: list });
 }
 
 export function mergeLegacyBookmarks(
@@ -421,7 +479,12 @@ export function recordBrowserVisit(input: {
   const now = Date.now();
 
   const existing = cur.history.find((h) => h.url === cleanUrl);
-  if (existing && now - existing.visitedAt < 2500 && existing.title === title) {
+  if (
+    existing &&
+    now - existing.visitedAt < 2500 &&
+    existing.title === title &&
+    (!input.faviconUrl || existing.faviconUrl === input.faviconUrl)
+  ) {
     return cur;
   }
 
@@ -437,8 +500,16 @@ export function recordBrowserVisit(input: {
     ...filtered,
   ].slice(0, MAX_HISTORY_ITEMS);
 
+  const bookmarks =
+    input.faviconUrl && cur.bookmarks.some((b) => !b.faviconUrl && sameBookmarkUrl(b.url, cleanUrl))
+      ? cur.bookmarks.map((b) =>
+          !b.faviconUrl && sameBookmarkUrl(b.url, cleanUrl) ? { ...b, faviconUrl: input.faviconUrl } : b,
+        )
+      : cur.bookmarks;
+
   return commitStore({
     ...cur,
+    bookmarks,
     history: nextHistory,
   });
 }

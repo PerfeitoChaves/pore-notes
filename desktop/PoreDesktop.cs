@@ -754,6 +754,9 @@ namespace PoreDesktop
         private string activeTabId = "default";
         private Rectangle lastStageRect = new Rectangle(0, 0, 100, 100);
         private bool lastStageVisible = false;
+        // Foto do site antes de esconder o WebView (menus/janelas do app por cima).
+        private int boundsSeq = 0;
+        private bool snapshotInFlight = false;
 
         // Applied browser settings for profile & new tabs
         private double configuredZoom = 1.0;
@@ -1426,6 +1429,28 @@ namespace PoreDesktop
 
             if (type == "wv2-bounds")
             {
+                bool hiding = !(msg.ContainsKey("visible") && Convert.ToBoolean(msg["visible"]));
+                bool wantsSnapshot = msg.ContainsKey("snapshot") && Convert.ToBoolean(msg["snapshot"]);
+                if (hiding && snapshotInFlight)
+                {
+                    // A foto em andamento já vai esconder o WebView quando terminar.
+                    return;
+                }
+                int seq = ++boundsSeq;
+                if (hiding && wantsSnapshot && lastStageVisible)
+                {
+                    snapshotInFlight = true;
+                    try
+                    {
+                        await PostSnapshotAsync(activeTabId);
+                    }
+                    finally
+                    {
+                        snapshotInFlight = false;
+                    }
+                    // Se nesse meio tempo pediram para mostrar de novo, não esconde.
+                    if (seq != boundsSeq) return;
+                }
                 ApplyBoundsMessage(msg);
                 return;
             }
@@ -2264,6 +2289,29 @@ namespace PoreDesktop
             payload["requestId"] = requestId;
             payload["rawResult"] = rawResult;
             PostToUi(payload);
+        }
+
+        private async Task PostSnapshotAsync(string tabId)
+        {
+            WebView2 view;
+            if (!tabViews.TryGetValue(tabId, out view) || view.CoreWebView2 == null || !view.Visible) return;
+            try
+            {
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms);
+                    if (ms.Length == 0 || ms.Length > 12 * 1024 * 1024) return;
+                    Dictionary<string, object> payload = new Dictionary<string, object>();
+                    payload["type"] = "wv2-snapshot";
+                    payload["tabId"] = tabId;
+                    payload["dataUrl"] = "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
+                    PostToUi(payload);
+                }
+            }
+            catch
+            {
+                // sem foto: o app mostra o aviso de texto no lugar
+            }
         }
 
         private void ApplyBoundsMessage(Dictionary<string, object> msg)

@@ -15,6 +15,7 @@ import {
   recordBrowserVisit,
   removeGlobalBookmark,
   restoreSpecificClosedTab,
+  sameBookmarkUrl,
   subscribeBrowserStore,
   updateBrowserPreferences,
   updateHubTabsState,
@@ -72,6 +73,7 @@ import {
 } from '../Icons';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { BrowserDrawers, type BrowserDrawerTab, type DrawerTabRuntime } from './BrowserDrawers';
+import { BookmarksBar } from './BookmarksBar';
 import { PageNotesPanel } from './PageNotesPanel';
 import { WebStartPage, computeTopSites } from './WebStartPage';
 import {
@@ -278,6 +280,7 @@ export function BrowserPage({
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
+  const [siteSnapshot, setSiteSnapshot] = useState<{ tabId: string; dataUrl: string } | null>(null);
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   const [barSubmenu, setBarSubmenu] = useState<'browser' | 'app' | null>(null);
   const barMenuRef = useRef<HTMLDivElement>(null);
@@ -1140,10 +1143,23 @@ export function BrowserPage({
       !engineMenuOpen &&
       !isOverlayOpen;
 
+    // Algo do app cobre o site (menu, configurações…): o WebView nativo não
+    // pode ficar por baixo do HTML, então tira uma foto do site antes de escondê-lo.
+    const coveredByOverlay =
+      isSurfaceOwner &&
+      Boolean(currentUrl) &&
+      effectiveViewMode === 'browse' &&
+      (engineMenuOpen || isOverlayOpen);
+    if (shouldShow) setSiteSnapshot(null);
+
     const pushBounds = () => {
       const el = viewportRef.current;
       if (!shouldShow || !el) {
-        sendNativeWebViewMessage({ type: 'wv2-bounds', visible: false });
+        sendNativeWebViewMessage({
+          type: 'wv2-bounds',
+          visible: false,
+          snapshot: coveredByOverlay,
+        });
         return;
       }
       const rect = el.getBoundingClientRect();
@@ -1358,7 +1374,7 @@ export function BrowserPage({
   };
 
   const isBookmarked = Boolean(
-    currentUrl && store.bookmarks.some((b) => b.url === currentUrl),
+    currentUrl && store.bookmarks.some((b) => sameBookmarkUrl(b.url, currentUrl)),
   );
 
   const toggleBookmark = () => {
@@ -1641,6 +1657,9 @@ export function BrowserPage({
     return onNativeWebViewMessage((msg) => {
       if (msg.type === 'wv2-context-action' && isSurfaceOwner) {
         contextActionRef.current(msg);
+      }
+      if (msg.type === 'wv2-snapshot' && isSurfaceOwner && msg.dataUrl.startsWith('data:image/')) {
+        setSiteSnapshot({ tabId: msg.tabId || '', dataUrl: msg.dataUrl });
       }
     });
   }, [isNativeWv2, isSurfaceOwner]);
@@ -2255,34 +2274,20 @@ export function BrowserPage({
         </div>
       </header>
 
-      {/* Bookmarks Bar (newtab default, or always) */}
-      {showBookmarksBar && (
-        <div className="pore-browser-bookmarks-bar" aria-label="Barra de Favoritos">
-          {store.bookmarks.slice(0, 12).map((bm) => (
-            <button
-              key={bm.id}
-              type="button"
-              className="pore-browser-bm-chip"
-              title={`${bm.title} (${bm.url})`}
-              onClick={(e) => {
-                if (e.ctrlKey || e.metaKey) {
-                  handleNewTab(bm.url);
-                } else {
-                  navigateToUrl(bm.url, true, 'browse');
-                }
-              }}
-              onAuxClick={(e) => {
-                if (e.button === 1) {
-                  e.preventDefault();
-                  handleNewTab(bm.url);
-                }
-              }}
-            >
-              {bm.faviconUrl && <img src={bm.faviconUrl} alt="" className="pore-browser-favicon" />}
-              <span>{bm.title}</span>
-            </button>
-          ))}
-        </div>
+      {/* Barra de favoritos */}
+      {showBookmarksBar && store.bookmarks.length > 0 && (
+        <BookmarksBar
+          bookmarks={store.bookmarks}
+          barStyle={store.settings.bookmarksBarStyle}
+          onOpen={(url, newTab) => {
+            if (newTab) {
+              handleNewTab(url);
+            } else {
+              navigateToUrl(url, true, 'browse');
+            }
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {isNativeBrowseActive && activeTabRuntime.isLoading && (
@@ -2468,6 +2473,9 @@ export function BrowserPage({
               </div>
             ) : (
               <div className="pore-browser-native-host">
+                {siteSnapshot && siteSnapshot.tabId === activeTabId && (isOverlayOpen || engineMenuOpen) ? (
+                  <img className="pore-browser-snapshot" src={siteSnapshot.dataUrl} alt="" />
+                ) : (
                 <span>
                   {isOverlayOpen || engineMenuOpen
                     ? 'Pausado visualmente enquanto menu está aberto.'
@@ -2475,6 +2483,7 @@ export function BrowserPage({
                       ? `Carregando ${currentUrl}…`
                       : `${currentUrl}`}
                 </span>
+                )}
               </div>
             )
           ) : (
