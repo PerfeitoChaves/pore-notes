@@ -17365,3 +17365,221 @@ a:focus-visible {
 .pore-browser-page--flow.is-blank .pore-omnibox-wrap {
   visibility: hidden;
 }
+
+/* "Agora": grupos, tags, multiseleção */
+.agora-group {
+  --grp: #94a3b8;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-bottom: 4px;
+  border-radius: 11px;
+  padding: 2px 0 3px;
+  background-color: color-mix(in srgb, var(--grp) 9%, transparent);
+}
+
+.agora-group--blue { --grp: #3b82f6; }
+.agora-group--violet { --grp: #8b5cf6; }
+.agora-group--emerald { --grp: #10b981; }
+.agora-group--amber { --grp: #f59e0b; }
+.agora-group--rose { --grp: #f43f5e; }
+.agora-group--gray { --grp: #94a3b8; }
+
+.agora-group-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 4px 0 2px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.agora-group-head.is-drop-group {
+  background-color: color-mix(in srgb, var(--grp) 22%, transparent);
+}
+
+.agora-group-caret {
+  width: 18px;
+  height: 18px;
+  font-size: 10px;
+  color: var(--ink-muted);
+}
+
+.agora-group-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background-color: var(--grp);
+  flex-shrink: 0;
+}
+
+.agora-group-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.agora-group-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  outline: none;
+}
+
+.agora-group-count {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.agora-group-action {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  opacity: 0;
+}
+
+.agora-group-head:hover .agora-group-action,
+.agora-group-action:focus-visible {
+  opacity: 1;
+}
+
+.agora-group-action:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.agora-group-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 10px;
+  animation: pore-hyper-fade 160ms ease-out both;
+}
+
+/* Arrastar: soltar EM CIMA agrupa; borda de cima/baixo só reordena. */
+.sidebar-webtab.is-drop-group {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink-primary) 45%, transparent);
+  background-color: var(--bg-hover);
+}
+
+.sidebar-webtab.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--ink-primary);
+}
+
+.sidebar-webtab.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--ink-primary);
+}
+
+.sidebar-webtab.is-selected {
+  background-color: color-mix(in srgb, #3b82f6 16%, transparent);
+  color: var(--ink-primary);
+}
+
+.agora-tag {
+  flex-shrink: 0;
+  max-width: 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background-color: var(--bg-hover);
+  color: var(--ink-muted);
+}
+
+.agora-ungroup-zone {
+  margin: 2px 0;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px dashed var(--border-strong);
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.agora-ungroup-zone.is-over {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.agora-batch {
+  position: sticky;
+  bottom: 0;
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: color-mix(in srgb, var(--ink-primary) 92%, transparent);
+  color: var(--bg-canvas);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  animation: pore-hyper-menu-in var(--hyper-pop-dur, 400ms) var(--hyper-pop, ease) both;
+  transform-origin: bottom center;
+  z-index: 3;
+}
+
+.agora-batch button {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: inherit;
+}
+
+.agora-batch button:hover {
+  background-color: color-mix(in srgb, var(--bg-canvas) 16%, transparent);
+}
+
+.agora-batch .is-danger {
+  color: #fca5a5;
+}
+
+.agora-batch-count {
+  flex: 1;
+  padding-left: 6px;
+  font-size: 11px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.agora-batch-x {
+  margin-left: auto;
+}
+
+.agora-batch-tag {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  padding-left: 6px;
+}
+
+.agora-batch-tag input {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  border: none;
+  outline: none;
+  border-radius: 6px;
+  padding: 0 6px;
+  background-color: color-mix(in srgb, var(--bg-canvas) 14%, transparent);
+  color: inherit;
+  font-size: 12px;
+}

@@ -83,6 +83,8 @@ interface SidebarProps {
   /** Notas abertas (abas de nota) para a seção "Agora". */
   openNotes?: Note[];
   onCloseNoteTab?: (id: string) => void;
+  onTogglePinNote?: (id: string) => void;
+  onTagNotes?: (ids: string[], tag: string) => void;
   onOpenMyDay: () => void;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
@@ -179,6 +181,8 @@ export function Sidebar({
   onWebTabCommand,
   openNotes,
   onCloseNoteTab,
+  onTogglePinNote,
+  onTagNotes,
   onOpenMyDay,
   onOpenTemplates,
   onOpenAppSettings,
@@ -1518,6 +1522,8 @@ export function Sidebar({
               activeNoteId={activeNoteId}
               onSelectNote={onSelectNote}
               onCloseNote={onCloseNoteTab}
+              onTogglePinNote={onTogglePinNote}
+              onTagNotes={onTagNotes}
             />
           )}
 

@@ -2432,6 +2432,23 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onWebTabCommand={handleSidebarWebTab}
         openNotes={openTabs}
         onCloseNoteTab={handleCloseTab}
+        onTogglePinNote={(id) => togglePin(id)}
+        onTagNotes={(ids, tag) => {
+          // Tag em nota = "#tag" no texto: entra no filtro de tags da barra lateral.
+          const clean = tag
+            .replace(/^#/, '')
+            .trim()
+            .replace(/\s+/g, '-')
+            .replace(/[^\p{L}\p{N}_-]/gu, '');
+          if (!clean) return;
+          const already = new RegExp(`(^|\\s)#${clean}(\\s|$)`, 'iu');
+          for (const id of ids) {
+            const n = activeNotes.find((x) => x.id === id);
+            if (!n || n.lock || (n.pageType ?? 'note') !== 'note' || already.test(n.content)) continue;
+            appendToNote(id, `#${clean}`);
+          }
+          showFeedback(`#${clean} aplicada`);
+        }}
         myDayOpen={myDayOpen}
         myDayPendingCount={myDayPendingCount}
         showExcerpts={prefs.showSidebarExcerpts}
