@@ -17707,3 +17707,43 @@ a:focus-visible {
     padding: 8px var(--sb-inset);
   }
 }
+
+/* Endereço: domínio principal em destaque, resto em cinza (como Chrome/Edge).
+   Ao clicar no campo, volta a URL inteira normal pra editar. */
+.pore-omnibox-field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.pore-omnibox-field .pore-omnibox-input {
+  width: 100%;
+}
+
+.pore-omnibox-input.is-dressed {
+  color: transparent;
+}
+
+.pore-omnibox-dressed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+  white-space: pre;
+  overflow: hidden;
+  font-size: 12.5px;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 24px), transparent);
+}
+
+.pore-omnibox-dressed .is-main {
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.pore-omnibox-dressed .is-dim {
+  color: var(--ink-muted);
+}

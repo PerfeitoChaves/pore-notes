@@ -109,6 +109,35 @@ export interface BrowserAppChrome {
   onOpenAppSettings: () => void;
 }
 
+// Domínios com dois níveis no fim (ex.: globo.com.br → "globo.com.br" inteiro é o principal).
+const TWO_LEVEL_SUFFIXES = new Set([
+  'com.br', 'net.br', 'org.br', 'gov.br', 'edu.br', 'art.br', 'blog.br', 'app.br',
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au', 'co.jp', 'ne.jp',
+  'co.nz', 'com.ar', 'com.mx', 'com.pt', 'co.in', 'com.cn', 'co.kr', 'com.tr',
+]);
+
+/**
+ * Divide a URL para exibir: "https://www." (cinza) + "youtube.com" (destaque)
+ * + "/watch?v=…" (cinza). Devolve null se não for uma URL http(s).
+ */
+function splitUrlForDisplay(raw: string): { before: string; main: string; after: string } | null {
+  const text = raw.trim();
+  const m = /^(https?:\/\/)([^/?#\s]+)(.*)$/i.exec(text);
+  if (!m) return null;
+  const [, scheme, hostPort, rest] = m;
+  const host = hostPort.replace(/:\d+$/, '');
+  const port = hostPort.slice(host.length);
+  if (/^[\d.]+$/.test(host) || host === 'localhost' || !host.includes('.')) {
+    return { before: scheme, main: host, after: port + rest };
+  }
+  const labels = host.split('.');
+  const lastTwo = labels.slice(-2).join('.');
+  const take = TWO_LEVEL_SUFFIXES.has(lastTwo) && labels.length >= 3 ? 3 : 2;
+  const main = labels.slice(-take).join('.');
+  const sub = host.slice(0, host.length - main.length);
+  return { before: scheme + sub, main, after: port + rest };
+}
+
 /** Estrela de favorito (vazada ou cheia). */
 function StarIcon({ filled = false }: { filled?: boolean }) {
   return (
@@ -284,6 +313,7 @@ export function BrowserPage({
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
+  const [urlFocused, setUrlFocused] = useState(false);
   // Barra lateral se movendo: o site (janela nativa) não acompanha transform,
   // então some por um instante e uma foto borrada desliza no lugar dele.
   const [sidebarMoving, setSidebarMoving] = useState(false);
@@ -2088,16 +2118,40 @@ export function BrowserPage({
               )}
             </span>
 
-            <input
-              ref={urlInputRef}
-              type="text"
-              data-grammar-ignore="true"
-              className="pore-omnibox-input"
-              value={addressInput}
-              onChange={(e) => setAddressInput(e.target.value)}
-              placeholder={`Buscar no ${selectedEngineOption.shortLabel} ou digitar URL…`}
-              aria-label="Endereço URL ou busca"
-            />
+            <span className="pore-omnibox-field">
+              <input
+                ref={urlInputRef}
+                type="text"
+                data-grammar-ignore="true"
+                className={`pore-omnibox-input${
+                  !urlFocused && splitUrlForDisplay(addressInput) ? ' is-dressed' : ''
+                }`}
+                value={addressInput}
+                onChange={(e) => setAddressInput(e.target.value)}
+                onFocus={(e) => {
+                  setUrlFocused(true);
+                  e.currentTarget.select();
+                }}
+                onBlur={() => setUrlFocused(false)}
+                placeholder={`Buscar no ${selectedEngineOption.shortLabel} ou digitar URL…`}
+                aria-label="Endereço URL ou busca"
+              />
+              {!urlFocused && splitUrlForDisplay(addressInput) && (
+                // Só visual: domínio principal em destaque, o resto em cinza.
+                <span className="pore-omnibox-dressed" aria-hidden="true">
+                  {(() => {
+                    const parts = splitUrlForDisplay(addressInput)!;
+                    return (
+                      <>
+                        <span className="is-dim">{parts.before}</span>
+                        <span className="is-main">{parts.main}</span>
+                        <span className="is-dim">{parts.after}</span>
+                      </>
+                    );
+                  })()}
+                </span>
+              )}
+            </span>
 
             {currentUrl && (
               <div className="pore-omnibox-tail">
