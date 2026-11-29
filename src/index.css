@@ -17604,9 +17604,12 @@ a:focus-visible {
     padding: 0 var(--sb-inset) 0 calc(var(--sb-inset) + var(--sb-pad));
   }
 
+  aside.sidebar .sidebar-search-wrap {
+    padding-left: var(--sb-inset);
+    padding-right: var(--sb-inset);
+  }
+
   aside.sidebar .sidebar-search {
-    margin-left: var(--sb-inset);
-    margin-right: var(--sb-inset);
     padding: 0 var(--sb-pad);
     border-radius: var(--sb-radius);
   }
