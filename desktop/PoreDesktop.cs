@@ -2307,6 +2307,8 @@ namespace PoreDesktop
                     payload["dataUrl"] = "data:image/jpeg;base64," + Convert.ToBase64String(ms.ToArray());
                     PostToUi(payload);
                 }
+                // Dá tempo do app pintar a foto por baixo antes de esconder o site (evita piscar).
+                await Task.Delay(90);
             }
             catch
             {

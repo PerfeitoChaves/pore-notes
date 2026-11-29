@@ -7,6 +7,7 @@ import {
   type DragEvent,
   type FormEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   getBrowserStore,
   mergeLegacyBookmarks,
@@ -280,7 +281,11 @@ export function BrowserPage({
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
-  const [siteSnapshot, setSiteSnapshot] = useState<{ tabId: string; dataUrl: string } | null>(null);
+  const [siteSnapshot, setSiteSnapshot] = useState<{
+    tabId: string;
+    url: string;
+    dataUrl: string;
+  } | null>(null);
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   const [barSubmenu, setBarSubmenu] = useState<'browser' | 'app' | null>(null);
   const barMenuRef = useRef<HTMLDivElement>(null);
@@ -323,6 +328,8 @@ export function BrowserPage({
   const effectiveCachedTitle = isPrimaryHub ? hubReaderState.cachedTitle : data.cachedTitle;
   const effectiveCachedSiteName = isPrimaryHub ? hubReaderState.cachedSiteName : data.cachedSiteName;
   const effectiveCachedMarkdown = isPrimaryHub ? hubReaderState.cachedMarkdown : data.cachedMarkdown;
+  const latestCurrentUrlRef = useRef(currentUrl);
+  latestCurrentUrlRef.current = currentUrl;
   const effectiveViewModeRef = useRef(effectiveViewMode);
   effectiveViewModeRef.current = effectiveViewMode;
 
@@ -1150,7 +1157,6 @@ export function BrowserPage({
       Boolean(currentUrl) &&
       effectiveViewMode === 'browse' &&
       (engineMenuOpen || isOverlayOpen);
-    if (shouldShow) setSiteSnapshot(null);
 
     const pushBounds = () => {
       const el = viewportRef.current;
@@ -1659,7 +1665,11 @@ export function BrowserPage({
         contextActionRef.current(msg);
       }
       if (msg.type === 'wv2-snapshot' && isSurfaceOwner && msg.dataUrl.startsWith('data:image/')) {
-        setSiteSnapshot({ tabId: msg.tabId || '', dataUrl: msg.dataUrl });
+        setSiteSnapshot({
+          tabId: msg.tabId || '',
+          url: latestCurrentUrlRef.current,
+          dataUrl: msg.dataUrl,
+        });
       }
     });
   }, [isNativeWv2, isSurfaceOwner]);
@@ -2473,7 +2483,7 @@ export function BrowserPage({
               </div>
             ) : (
               <div className="pore-browser-native-host">
-                {siteSnapshot && siteSnapshot.tabId === activeTabId && (isOverlayOpen || engineMenuOpen) ? (
+                {siteSnapshot && siteSnapshot.tabId === activeTabId && siteSnapshot.url === currentUrl ? (
                   <img className="pore-browser-snapshot" src={siteSnapshot.dataUrl} alt="" />
                 ) : (
                 <span>
@@ -2562,7 +2572,7 @@ export function BrowserPage({
         )}
       </div>
 
-      {contextTab && tabContextMenu && (
+      {contextTab && tabContextMenu && createPortal(
         <div
           ref={tabMenuRef}
           className="context-menu pore-tab-context-menu"
@@ -2620,7 +2630,8 @@ export function BrowserPage({
           >
             Fechar aba (Ctrl+W)
           </button>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

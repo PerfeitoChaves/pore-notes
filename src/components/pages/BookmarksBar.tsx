@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
 import {
   moveGlobalBookmark,
   patchGlobalBookmark,
@@ -144,7 +145,7 @@ export function BookmarksBar({ bookmarks, barStyle, onOpen, onNotify }: Bookmark
         );
       })}
 
-      {menu && target && (
+      {menu && target && createPortal(
         <div
           ref={menuRef}
           className="context-menu pore-bm-menu"
@@ -255,7 +256,8 @@ export function BookmarksBar({ bookmarks, barStyle, onOpen, onNotify }: Bookmark
               </button>
             </>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
