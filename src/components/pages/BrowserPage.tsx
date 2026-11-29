@@ -293,6 +293,11 @@ export function BrowserPage({
     url: string;
     dataUrl: string;
   } | null>(null);
+  // Foto do site já guardada pra esta página? Então menus abrem sem esperar captura.
+  const hasCachedSnapshotRef = useRef(false);
+  hasCachedSnapshotRef.current = Boolean(
+    siteSnapshot && siteSnapshot.tabId === activeTabId && siteSnapshot.url === currentUrl,
+  );
   const [barMenuOpen, setBarMenuOpen] = useState(false);
   const [barSubmenu, setBarSubmenu] = useState<'browser' | 'app' | null>(null);
   const barMenuRef = useRef<HTMLDivElement>(null);
@@ -1134,8 +1139,19 @@ export function BrowserPage({
 
   useEffect(() => {
     if (!isNativeWv2) return;
+    let lastOverlay = hasVisibleModalOverlay();
     const syncOverlayFlag = () => {
       const next = hasVisibleModalOverlay();
+      if (next && !lastOverlay) {
+        // Menu/janela acabou de abrir: esconde o site JÁ (antes do React), senão
+        // o menu fica por baixo do site até a próxima volta do React = "delay".
+        sendNativeWebViewMessage({
+          type: 'wv2-bounds',
+          visible: false,
+          snapshot: !hasCachedSnapshotRef.current,
+        });
+      }
+      lastOverlay = next;
       setIsOverlayOpen((prev) => (prev === next ? prev : next));
     };
     syncOverlayFlag();
@@ -1174,7 +1190,7 @@ export function BrowserPage({
         sendNativeWebViewMessage({
           type: 'wv2-bounds',
           visible: false,
-          snapshot: coveredByOverlay,
+          snapshot: coveredByOverlay && !hasCachedSnapshotRef.current,
         });
         lastSentKey = '';
         return;

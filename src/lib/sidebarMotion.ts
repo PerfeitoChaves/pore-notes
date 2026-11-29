@@ -20,7 +20,20 @@ export interface SidebarMotionDetail {
   durationMs: number;
 }
 
-const EASING = 'cubic-bezier(0.3, 0.1, 0.1, 1)';
+const FALLBACK_EASING = 'cubic-bezier(0.25, 1, 0.3, 1)';
+
+/** Mola macia do tema (estilo HyperOS), definida no CSS como --hyper-surface. */
+function surfaceEasing(): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue('--hyper-surface').trim();
+  if (!v) return FALLBACK_EASING;
+  try {
+    // Confere se o navegador aceita a curva (linear() é recente).
+    document.createElement('div').animate([{ opacity: 1 }, { opacity: 1 }], { duration: 1, easing: v }).cancel();
+    return v;
+  } catch {
+    return FALLBACK_EASING;
+  }
+}
 const ANIM_ID = 'pore-sidebar-motion';
 
 // Estilo inline (o React não mexe nele, ao contrário do className).
@@ -88,7 +101,7 @@ export function animateSidebarToggle(): boolean | null {
     }),
   );
 
-  const timing: KeyframeAnimationOptions = { duration, easing: EASING, id: ANIM_ID };
+  const timing: KeyframeAnimationOptions = { duration, easing: surfaceEasing(), id: ANIM_ID };
   main.animate([{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }], timing);
 
   if (open) {

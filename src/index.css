@@ -16813,3 +16813,132 @@ a:focus-visible {
 .pore-browser-page--compact .pore-browser-viewport--card {
   padding: 0 4px 4px;
 }
+
+/* =========================================================
+   MOVIMENTO ESTILO HYPEROS (molas físicas)
+   - Menus nascem do botão que os abriu (scale + opacidade), passam um
+     pouquinho do tamanho e assentam devagar; fundo de vidro desfocado.
+   - Tokens de mola usados no app todo (barra lateral, diálogos, páginas).
+   As curvas são molas amortecidas calculadas ponto a ponto (linear()).
+   ========================================================= */
+:root {
+  /* Fallback para navegadores sem linear(): curva com leve passada. */
+  --hyper-pop: cubic-bezier(0.2, 1.25, 0.35, 1);
+  --hyper-surface: cubic-bezier(0.25, 1, 0.3, 1);
+  --hyper-pop-dur: 420ms;
+  --hyper-surface-dur: 360ms;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    /* Mola "viva" (ζ≈0,62): ~8% de passada — menus, popovers. */
+    --hyper-pop: linear(0, 0.046, 0.1589, 0.3069, 0.4655, 0.6176, 0.7521, 0.8634, 0.9496, 1.0115,
+      1.0519, 1.0744, 1.0831, 1.0817, 1.0737, 1.062, 1.0489, 1.0359, 1.0241, 1.0142, 1.0063, 1.0005,
+      0.9966, 0.9942, 0.9932, 0.9931, 0.9936, 0.9945, 0.9956, 0.9967, 0.9977, 0.9986, 0.9993, 0.9998,
+      1.0002, 1.0004, 1.0006, 1.0006, 1.0006, 1.0005, 1);
+    /* Mola macia (ζ≈0,82): ~1% de passada — superfícies grandes (barra lateral, páginas). */
+    --hyper-surface: linear(0, 0.0411, 0.1384, 0.262, 0.392, 0.5159, 0.6269, 0.7216, 0.7994, 0.8612,
+      0.9088, 0.9442, 0.9696, 0.9872, 0.9986, 1.0056, 1.0094, 1.0109, 1.011, 1.0102, 1.009, 1.0076,
+      1.0061, 1.0048, 1.0037, 1.0027, 1.0019, 1.0013, 1.0008, 1.0005, 1.0002, 1.0001, 1);
+  }
+}
+
+/* Os tokens de mola que o resto do app já usa passam a ser os do HyperOS. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --spring-pop: var(--hyper-pop);
+    --spring-fluid: var(--hyper-surface);
+    --ease-panel: var(--hyper-surface);
+    --dur-panel: var(--hyper-surface-dur);
+  }
+}
+
+@keyframes pore-hyper-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pore-hyper-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.pore-bar-menu,
+.pore-bm-menu,
+.pore-tab-context-menu,
+.pore-engine-popover,
+.pore-startpage-hits {
+  animation:
+    pore-hyper-menu-in var(--hyper-pop-dur) var(--hyper-pop) both,
+    pore-hyper-fade 160ms ease-out both;
+  background-color: color-mix(in srgb, var(--bg-canvas) 80%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  will-change: transform, opacity;
+}
+
+/* Cada menu cresce a partir do ponto de onde veio. */
+.pore-bar-menu {
+  transform-origin: top right;
+}
+
+.pore-bar-submenu {
+  transform-origin: top right;
+  animation-duration: 360ms, 140ms;
+}
+
+.pore-bm-menu,
+.pore-tab-context-menu {
+  transform-origin: top left;
+}
+
+.pore-engine-popover {
+  transform-origin: top left;
+}
+
+.pore-startpage-hits {
+  transform-origin: top center;
+  animation-duration: 340ms, 140ms;
+}
+
+/* Itens do menu: retorno tátil ao apertar (encolhe e volta com mola). */
+.pore-bar-menu button,
+.pore-bm-menu > button,
+.pore-tab-context-menu button {
+  transition:
+    background-color 120ms ease,
+    transform 300ms var(--hyper-pop);
+}
+
+.pore-bar-menu button:active,
+.pore-bm-menu > button:active,
+.pore-tab-context-menu button:active {
+  transform: scale(0.97);
+  transition-duration: 80ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pore-bar-menu,
+  .pore-bm-menu,
+  .pore-tab-context-menu,
+  .pore-engine-popover,
+  .pore-startpage-hits {
+    animation: pore-hyper-fade 1ms both;
+  }
+
+  .pore-bar-menu button:active,
+  .pore-bm-menu > button:active,
+  .pore-tab-context-menu button:active {
+    transform: none;
+  }
+}
