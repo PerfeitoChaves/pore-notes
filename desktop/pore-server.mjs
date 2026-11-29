@@ -174,8 +174,16 @@ function listSnapshotFiles() {
   }
 }
 
+function localDateKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 function maybeWriteDailySnapshot(notesRecord) {
-  const today = new Date().toISOString().slice(0, 10);
+  // Local calendar day, so a late-evening save does not count as "tomorrow" (UTC).
+  const today = localDateKey();
   const snapPath = path.join(SNAPSHOTS_DIR, `notes-${today}.json`);
   if (!fs.existsSync(snapPath)) {
     writeJsonAtomic(snapPath, notesRecord);
@@ -195,10 +203,20 @@ function maybeWriteDailySnapshot(notesRecord) {
 }
 
 function resolveSafeFile(urlPathname) {
-  const cleanPath = decodeURIComponent(urlPathname.split('?')[0] || '/');
+  let cleanPath;
+  try {
+    cleanPath = decodeURIComponent(urlPathname.split('?')[0] || '/');
+  } catch {
+    // Malformed percent-encoding (e.g. "/%E0"): treat as not found instead of throwing.
+    return null;
+  }
+  if (cleanPath.includes('\0')) {
+    return null;
+  }
   const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
   const resolved = path.resolve(DIST_DIR, rel);
-  if (!resolved.startsWith(DIST_DIR)) {
+  const relToDist = path.relative(DIST_DIR, resolved);
+  if (relToDist.startsWith('..') || path.isAbsolute(relToDist)) {
     return null;
   }
   if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
@@ -208,8 +226,31 @@ function resolveSafeFile(urlPathname) {
   return fs.existsSync(indexHtml) ? indexHtml : null;
 }
 
-const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+function sendInternalError(res) {
+  if (res.headersSent) {
+    res.destroy();
+    return;
+  }
+  sendJson(res, 500, { ok: false, error: 'Erro interno do servidor local' });
+}
+
+const server = http.createServer((req, res) => {
+  // Any error in a handler must answer the request, never crash the process
+  // (an unhandled rejection would stop the vault from saving until the app restarts).
+  handleRequest(req, res).catch((err) => {
+    console.error('[pore-server]', err);
+    sendInternalError(res);
+  });
+});
+
+async function handleRequest(req, res) {
+  let url;
+  try {
+    url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+  } catch {
+    sendJson(res, 400, { ok: false, error: 'URL inválida' });
+    return;
+  }
 
   if (url.pathname === '/__pore_ping') {
     if (!isTrustedLocalRequest(req, false)) {
@@ -479,8 +520,10 @@ const server = http.createServer(async (req, res) => {
     'X-Content-Type-Options': 'nosniff',
     'X-Frame-Options': 'DENY',
   });
-  fs.createReadStream(filePath).pipe(res);
-});
+  const stream = fs.createReadStream(filePath);
+  stream.on('error', () => res.destroy());
+  stream.pipe(res);
+}
 
 if (MANAGED) {
   const watchdog = setInterval(() => {

@@ -35,6 +35,78 @@
   let closeTimer = null;
   let apiTimer = null;
   let rafId = null;
+  let menuOpen = false;
+
+  // Privacy: the online check sends the field's text to api.languagetool.org.
+  // It is OFF by default and only runs on sites the person explicitly enabled
+  // (stored in the extension's own storage, never in the page's localStorage).
+  const ONLINE_SITES_KEY = 'poreAssistantOnlineSites';
+  const siteKey = location.hostname.toLowerCase();
+  let onlineAllowedHere = false;
+  const extStorage =
+    typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local ? chrome.storage.local : null;
+
+  if (extStorage) {
+    try {
+      extStorage.get(ONLINE_SITES_KEY, (data) => {
+        const sites = (data && data[ONLINE_SITES_KEY]) || {};
+        onlineAllowedHere = sites[siteKey] === true;
+        if (onlineAllowedHere && activeEl) scheduleDeepCheck(activeEl);
+      });
+    } catch {}
+  }
+
+  function setOnlineAllowedHere(allowed) {
+    onlineAllowedHere = allowed;
+    if (!allowed) grammarCache.clear();
+    if (!extStorage) return;
+    try {
+      extStorage.get(ONLINE_SITES_KEY, (data) => {
+        const sites = Object.assign({}, (data && data[ONLINE_SITES_KEY]) || {});
+        if (allowed) sites[siteKey] = true;
+        else delete sites[siteKey];
+        const next = {};
+        next[ONLINE_SITES_KEY] = sites;
+        extStorage.set(next);
+      });
+    } catch {}
+  }
+
+  const SENSITIVE_AUTOCOMPLETE = /\b(cc-|one-time-code|current-password|new-password|username|email|tel)/i;
+  const SENSITIVE_NAME = /(senha|password|passwd|token|otp|cvv|cvc|card|cartao|cartão|cpf|cnpj|iban|pin\b)/i;
+
+  function isSensitiveField(el) {
+    const ac = el.getAttribute('autocomplete') || '';
+    if (SENSITIVE_AUTOCOMPLETE.test(ac)) return true;
+    const hint = [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')]
+      .filter(Boolean)
+      .join(' ');
+    return SENSITIVE_NAME.test(hint);
+  }
+
+  function buildOnlineToggle() {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'pore-ext-link';
+    if (!extStorage) {
+      toggle.textContent = 'Revisão online indisponível';
+      toggle.disabled = true;
+      return toggle;
+    }
+    toggle.textContent = onlineAllowedHere
+      ? 'Desligar revisão online neste site'
+      : 'Ligar revisão online neste site';
+    toggle.title = onlineAllowedHere
+      ? 'O texto deixa de ser enviado ao LanguageTool neste site.'
+      : 'Envia o texto digitado neste site para api.languagetool.org para uma revisão mais completa.';
+    toggle.addEventListener('click', () => {
+      setOnlineAllowedHere(!onlineAllowedHere);
+      menuOpen = false;
+      if (onlineAllowedHere && activeEl) scheduleDeepCheck(activeEl);
+      render();
+    });
+    return toggle;
+  }
 
   function ensureLayer() {
     if (layer && layer.isConnected) return layer;
@@ -284,11 +356,34 @@
       badge.addEventListener('mousedown', (e) => e.preventDefault());
       badge.addEventListener('click', () => {
         if (issues.length) {
+          menuOpen = false;
           openKey = openKey === issues[0].id ? null : issues[0].id;
-          render();
+        } else {
+          openKey = null;
+          menuOpen = !menuOpen;
         }
+        render();
       });
       host.appendChild(badge);
+
+      if (menuOpen && !openIssueObj) {
+        const menu = document.createElement('div');
+        menu.className = 'pore-ext-popover';
+        menu.style.left = Math.max(10, Math.min(window.innerWidth - 270, box.right - 260)) + 'px';
+        const menuBelow = box.bottom + 90 < window.innerHeight;
+        menu.style.top = (menuBelow ? box.bottom + 6 : Math.max(10, box.bottom - 110)) + 'px';
+        menu.addEventListener('mousedown', (e) => e.preventDefault());
+        const status = document.createElement('p');
+        status.className = 'pore-ext-msg';
+        status.textContent = onlineAllowedHere
+          ? 'Revisão online ligada neste site (LanguageTool).'
+          : 'Só revisão local neste site. Nada é enviado para fora.';
+        const menuFoot = document.createElement('div');
+        menuFoot.className = 'pore-ext-foot';
+        menuFoot.appendChild(buildOnlineToggle());
+        menu.append(status, menuFoot);
+        host.appendChild(menu);
+      }
     }
 
     if (openIssueObj) {
@@ -345,6 +440,7 @@
         render();
       });
       foot.appendChild(ign);
+      foot.appendChild(buildOnlineToggle());
 
       pop.append(head, msg, fixes, foot);
       host.appendChild(pop);
@@ -360,12 +456,15 @@
   }
 
   function scheduleDeepCheck(el) {
+    if (!onlineAllowedHere || isSensitiveField(el)) return;
     const text = (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)
       ? el.value
       : (el.innerText || '');
     if (!text || text.trim().length < 5 || grammarCache.has(text)) return;
     if (apiTimer) clearTimeout(apiTimer);
     apiTimer = setTimeout(() => {
+      // The person may have switched the online review off while this was pending.
+      if (!onlineAllowedHere || isSensitiveField(el)) return;
       const form = new URLSearchParams();
       form.set('text', text.slice(0, 6000));
       form.set('language', 'pt-BR');
@@ -398,6 +497,7 @@
 
   document.addEventListener('focusin', (e) => {
     if (isEditableTarget(e.target)) {
+      if (activeEl !== e.target) menuOpen = false;
       activeEl = e.target;
       scheduleRender();
       scheduleDeepCheck(activeEl);

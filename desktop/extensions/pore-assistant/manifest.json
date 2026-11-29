@@ -1,14 +1,27 @@
 {
   "manifest_version": 3,
   "name": "pore. Assistente de Escrita (QuillBot Inline)",
-  "version": "1.0.0",
-  "description": "Marca erros ortográficos e gramaticais proativamente em campos de texto (Discord, WhatsApp Web, X, Gmail) e corrige com 1 clique.",
+  "version": "1.1.0",
+  "description": "Marca erros de ortografia e gramática em campos de texto. Revisão online (LanguageTool) só nos sites que você ligar.",
+  "permissions": [
+    "storage"
+  ],
   "content_scripts": [
     {
-      "matches": ["http://*/*", "https://*/*"],
-      "exclude_matches": ["http://127.0.0.1/*", "http://localhost/*"],
-      "js": ["assistant.js"],
-      "css": ["assistant.css"],
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "js": [
+        "assistant.js"
+      ],
+      "css": [
+        "assistant.css"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }

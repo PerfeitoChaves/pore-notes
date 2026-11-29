@@ -1,5 +1,8 @@
-import dns from 'node:dns/promises';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import zlib from 'node:zlib';
 
 const MAX_WEB_BYTES = 6 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
@@ -11,31 +14,112 @@ const BROWSER_USER_AGENT =
 const API_USER_AGENT = 'PoreNotes/1.0 (Desktop Knowledge Studio; local-first)';
 const SEARCH_TIMEOUT_MS = 8_000;
 
+const BLOCKED_SUBNETS = [
+  // IPv4: "this network", private, CGNAT, loopback, link-local, IETF/test/benchmark ranges, multicast, reserved
+  ['0.0.0.0', 8, 'ipv4'],
+  ['10.0.0.0', 8, 'ipv4'],
+  ['100.64.0.0', 10, 'ipv4'],
+  ['127.0.0.0', 8, 'ipv4'],
+  ['169.254.0.0', 16, 'ipv4'],
+  ['172.16.0.0', 12, 'ipv4'],
+  ['192.0.0.0', 24, 'ipv4'],
+  ['192.0.2.0', 24, 'ipv4'],
+  ['192.88.99.0', 24, 'ipv4'],
+  ['192.168.0.0', 16, 'ipv4'],
+  ['198.18.0.0', 15, 'ipv4'],
+  ['198.51.100.0', 24, 'ipv4'],
+  ['203.0.113.0', 24, 'ipv4'],
+  ['224.0.0.0', 4, 'ipv4'],
+  ['240.0.0.0', 4, 'ipv4'],
+  // IPv6: unspecified, loopback, NAT64 (can embed private IPv4), discard,
+  // Teredo, documentation, 6to4, unique-local, link-local, site-local, multicast
+  ['::', 128, 'ipv6'],
+  ['::1', 128, 'ipv6'],
+  ['64:ff9b::', 96, 'ipv6'],
+  ['64:ff9b:1::', 48, 'ipv6'],
+  ['100::', 64, 'ipv6'],
+  ['2001::', 32, 'ipv6'],
+  ['2001:db8::', 32, 'ipv6'],
+  ['2002::', 16, 'ipv6'],
+  ['fc00::', 7, 'ipv6'],
+  ['fe80::', 10, 'ipv6'],
+  ['fec0::', 10, 'ipv6'],
+  ['ff00::', 8, 'ipv6'],
+];
+
+const blockedAddresses = new net.BlockList();
+for (const [prefix, bits, family] of BLOCKED_SUBNETS) {
+  blockedAddresses.addSubnet(prefix, bits, family);
+}
+
 export function isPrivateOrReservedIp(rawIp) {
-  const ip = String(rawIp || '').trim().toLowerCase();
+  let ip = String(rawIp || '').trim().toLowerCase();
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
   if (!ip) return true;
 
-  if (ip.startsWith('::ffff:')) {
-    return isPrivateOrReservedIp(ip.slice(7));
+  // IPv4-mapped ("::ffff:127.0.0.1" or "::ffff:7f00:1"): judge the embedded IPv4.
+  // (Do not add ::ffff:0:0/96 to the BlockList: Node matches every plain IPv4 against it.)
+  const mapped = ip.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (mapped) return isPrivateOrReservedIp(mapped[1]);
+  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
   }
 
-  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
-  }
+  const family = net.isIP(ip);
+  if (family === 4) return blockedAddresses.check(ip, 'ipv4');
+  if (family === 6) return blockedAddresses.check(ip, 'ipv6');
+  // Not a valid IP literal: refuse rather than guess.
+  return true;
+}
 
-  if (ip === '::' || ip === '::1') return true;
-  if (/^f[cd]/i.test(ip)) return true; // fc00::/7 ULA
-  if (/^fe[89ab]/i.test(ip)) return true; // fe80::/10 link-local
-  return false;
+class BlockedDestinationError extends Error {
+  constructor(message = 'Destino resolveu para endereço privado ou reservado.') {
+    super(message);
+    this.name = 'BlockedDestinationError';
+    this.code = 'EPORE_BLOCKED';
+  }
+}
+
+/**
+ * DNS lookup used for every outbound connection. Validating here (at connect time)
+ * instead of in a separate pre-check closes the DNS-rebinding gap: the address we
+ * check is exactly the address the socket connects to.
+ */
+function safeLookup(hostname, options, callback) {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  const opts = typeof options === 'number' ? { family: options } : options || {};
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err);
+      return;
+    }
+    const list = Array.isArray(addresses) ? addresses : [];
+    if (list.length === 0) {
+      const notFound = new Error(`Domínio "${hostname}" sem endereço válido.`);
+      notFound.code = 'ENOTFOUND';
+      callback(notFound);
+      return;
+    }
+    for (const entry of list) {
+      if (isPrivateOrReservedIp(entry.address)) {
+        callback(new BlockedDestinationError());
+        return;
+      }
+    }
+    if (opts.all) {
+      callback(null, list);
+    } else {
+      callback(null, list[0].address, list[0].family);
+    }
+  });
 }
 
 export async function assertSafePublicUrl(rawUrl) {
@@ -50,7 +134,11 @@ export async function assertSafePublicUrl(rawUrl) {
     throw new Error('Apenas endereços HTTP ou HTTPS são permitidos.');
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs com usuário ou senha embutidos não são permitidas.');
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     !hostname ||
     hostname === 'localhost' ||
@@ -61,30 +149,11 @@ export async function assertSafePublicUrl(rawUrl) {
     throw new Error('Endereços locais ou internos não são permitidos.');
   }
 
-  if (net.isIP(hostname) !== 0) {
-    if (isPrivateOrReservedIp(hostname)) {
-      throw new Error('IP privado ou reservado bloqueado.');
-    }
-    return parsed.href;
+  if (net.isIP(hostname) !== 0 && isPrivateOrReservedIp(hostname)) {
+    throw new Error('IP privado ou reservado bloqueado.');
   }
 
-  let resolved;
-  try {
-    resolved = await dns.lookup(hostname, { all: true });
-  } catch {
-    throw new Error(`Não foi possível resolver o domínio "${hostname}".`);
-  }
-
-  if (!Array.isArray(resolved) || resolved.length === 0) {
-    throw new Error(`Domínio "${hostname}" sem endereço válido.`);
-  }
-
-  for (const entry of resolved) {
-    if (isPrivateOrReservedIp(entry.address)) {
-      throw new Error('Destino resolveu para endereço privado ou reservado.');
-    }
-  }
-
+  // Hostnames are validated by safeLookup when the connection is opened.
   return parsed.href;
 }
 
@@ -133,27 +202,75 @@ function decodeBufferWithCharset(buf, charset) {
   }
 }
 
-async function readStreamWithLimit(res, maxBytes) {
-  if (!res.body) return Buffer.alloc(0);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      try {
-        await reader.cancel();
-      } catch {
-        // ignore cancel error
-      }
-      throw new Error('Página excedeu o limite de tamanho permitido (6 MB).');
-    }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
+function decompressStream(res) {
+  const encoding = String(res.headers['content-encoding'] || '').trim().toLowerCase();
+  if (encoding === 'gzip' || encoding === 'x-gzip') return res.pipe(zlib.createGunzip());
+  if (encoding === 'deflate') return res.pipe(zlib.createInflate());
+  if (encoding === 'br') return res.pipe(zlib.createBrotliDecompress());
+  return res;
+}
+
+/** One GET without following redirects. The size limit applies to the decompressed body. */
+function requestOnce(targetUrl, maxBytes, signal) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const client = parsed.protocol === 'https:' ? https : http;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const req = client.request(
+      parsed,
+      {
+        method: 'GET',
+        agent: false,
+        lookup: safeLookup,
+        signal,
+        headers: {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
+          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
+          'Accept-Encoding': 'gzip, deflate, br',
+        },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400) {
+          res.resume();
+          finish(resolve, { status, location: res.headers.location || '' });
+          return;
+        }
+
+        const body = decompressStream(res);
+        const chunks = [];
+        let total = 0;
+        body.on('data', (chunk) => {
+          total += chunk.length;
+          if (total > maxBytes) {
+            req.destroy();
+            body.destroy();
+            finish(reject, new Error('Página excedeu o limite de tamanho permitido (6 MB).'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        body.on('end', () => {
+          finish(resolve, {
+            status,
+            contentType: String(res.headers['content-type'] || 'text/html; charset=utf-8'),
+            buffer: Buffer.concat(chunks),
+          });
+        });
+        body.on('error', (err) => finish(reject, err));
+        res.on('error', (err) => finish(reject, err));
+      },
+    );
+    req.on('error', (err) => finish(reject, err));
+    req.end();
+  });
 }
 
 export async function fetchSafePublicUrl(initialUrl, maxBytes = MAX_WEB_BYTES, timeoutMs = REQUEST_TIMEOUT_MS) {
@@ -163,43 +280,43 @@ export async function fetchSafePublicUrl(initialUrl, maxBytes = MAX_WEB_BYTES, t
 
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const res = await fetch(currentUrl, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: controller.signal,
-        headers: {
-          'User-Agent': BROWSER_USER_AGENT,
-          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,text/plain;q=0.8,*/*;q=0.5',
-          'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-        },
-      });
+      const result = await requestOnce(currentUrl, maxBytes, controller.signal);
 
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) {
+      if (result.status >= 300 && result.status < 400) {
+        if (!result.location) {
           throw new Error('Redirecionamento sem destino.');
         }
-        const nextUrl = new URL(location, currentUrl).href;
+        const nextUrl = new URL(result.location, currentUrl).href;
         currentUrl = await assertSafePublicUrl(nextUrl);
         continue;
       }
 
-      const contentType = res.headers.get('content-type') || 'text/html; charset=utf-8';
-      const buf = await readStreamWithLimit(res, maxBytes);
-      const charset = detectCharset(contentType, buf);
-      const text = decodeBufferWithCharset(buf, charset);
+      const charset = detectCharset(result.contentType, result.buffer);
+      const text = decodeBufferWithCharset(result.buffer, charset);
 
       return {
         finalUrl: currentUrl,
-        status: res.status,
-        contentType,
+        status: result.status,
+        contentType: result.contentType,
         text,
       };
     }
     throw new Error('Muitos redirecionamentos consecutivos.');
   } catch (err) {
-    if (err?.name === 'AbortError') {
+    if (err?.name === 'AbortError' || controller.signal.aborted) {
       throw new Error('Tempo limite esgotado ao carregar o site.');
+    }
+    if (err?.code === 'EPORE_BLOCKED') {
+      throw new Error('Destino resolveu para endereço privado ou reservado.');
+    }
+    if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') {
+      let host = '';
+      try {
+        host = new URL(currentUrl).hostname;
+      } catch {
+        host = '';
+      }
+      throw new Error(`Não foi possível resolver o domínio "${host}".`);
     }
     throw err;
   } finally {
@@ -250,7 +367,6 @@ function buildNavBridgeSnippet(finalUrl) {
       if (!/^https?:\\/\\//i.test(abs)) return;
       e.preventDefault();
       window.parent.postMessage({ type: 'pore-browser-nav', url: abs }, '*');
-      window.location.assign('/__pore_web/proxy?url=' + encodeURIComponent(abs));
     } catch(err) {}
   }, true);
   document.addEventListener('submit', function(e) {
@@ -269,18 +385,23 @@ function buildNavBridgeSnippet(finalUrl) {
       if (!/^https?:\\/\\//i.test(abs)) return;
       e.preventDefault();
       window.parent.postMessage({ type: 'pore-browser-nav', url: abs }, '*');
-      window.location.assign('/__pore_web/proxy?url=' + encodeURIComponent(abs));
     } catch(err) {}
   }, true);
 })();
 </script>`;
 }
 
+// Proxied pages are third-party HTML served from the app's own origin. The CSP sandbox
+// forces an opaque origin even if the page is ever opened outside the sandboxed iframe,
+// so it can never read the app's storage or call the local vault endpoints.
+const PROXY_SANDBOX_CSP = 'sandbox allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
+
 function sendHtml(res, statusCode, html) {
   res.writeHead(statusCode, {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': PROXY_SANDBOX_CSP,
   });
   res.end(html);
 }

@@ -320,7 +320,34 @@ namespace PoreDesktop
 
             System.Windows.Forms.Timer heartbeatTimer = new System.Windows.Forms.Timer();
             heartbeatTimer.Interval = 15000;
-            heartbeatTimer.Tick += (s, e) => PostSimple(HeartbeatUrl);
+            string trayExeDir = AppDomain.CurrentDomain.BaseDirectory;
+            string trayServerScript = Path.Combine(trayExeDir, "desktop", "pore-server.mjs");
+            int heartbeatBusy = 0;
+            // Runs off the UI thread so a dead or slow server never freezes the window,
+            // and relaunches the local server if it stopped responding.
+            heartbeatTimer.Tick += (s, e) =>
+            {
+                if (Interlocked.CompareExchange(ref heartbeatBusy, 1, 0) != 0) return;
+                ThreadPool.QueueUserWorkItem(_ =>
+                {
+                    try
+                    {
+                        if (!IsServerAlive())
+                        {
+                            EnsureServerAlive(trayExeDir, trayServerScript);
+                        }
+                        PostSimple(HeartbeatUrl);
+                    }
+                    catch
+                    {
+                        // best effort
+                    }
+                    finally
+                    {
+                        Interlocked.Exchange(ref heartbeatBusy, 0);
+                    }
+                });
+            };
             heartbeatTimer.Start();
 
             exitItem.Click += (s, e) =>
@@ -912,8 +939,11 @@ namespace PoreDesktop
         {
             try
             {
-                string markerPath = Path.Combine(userDataDir, ".pore-assistant-v1.seeded");
+                // v2: the assistant now needs the "storage" permission (online review is opt-in
+                // per site), so an older install is removed and re-added from the current folder.
+                string markerPath = Path.Combine(userDataDir, ".pore-assistant-v2.seeded");
                 if (File.Exists(markerPath)) return;
+                bool upgradingFromV1 = File.Exists(Path.Combine(userDataDir, ".pore-assistant-v1.seeded"));
 
                 string assistantDir = Path.Combine(
                     AppDomain.CurrentDomain.BaseDirectory,
@@ -926,18 +956,27 @@ namespace PoreDesktop
                 IReadOnlyList<CoreWebView2BrowserExtension> installed =
                     await uiWebView.CoreWebView2.Profile.GetBrowserExtensionsAsync();
                 bool alreadyInstalled = false;
+                bool removedForUpgrade = false;
                 foreach (CoreWebView2BrowserExtension ext in installed)
                 {
                     if (ext != null &&
                         !string.IsNullOrEmpty(ext.Name) &&
                         ext.Name.IndexOf("Assistente de Escrita", StringComparison.OrdinalIgnoreCase) >= 0)
                     {
+                        if (upgradingFromV1)
+                        {
+                            await ext.RemoveAsync();
+                            removedForUpgrade = true;
+                            continue;
+                        }
                         alreadyInstalled = true;
                         break;
                     }
                 }
 
-                if (!alreadyInstalled)
+                // If the person had removed the v1 assistant on purpose, do not bring it back.
+                bool shouldInstall = !alreadyInstalled && (!upgradingFromV1 || removedForUpgrade);
+                if (shouldInstall)
                 {
                     await uiWebView.CoreWebView2.Profile.AddBrowserExtensionAsync(assistantDir);
                 }
@@ -1437,14 +1476,13 @@ namespace PoreDesktop
                 if (Program.IsSafeExternalHttpUrl(initialUrl) || tabViews.ContainsKey(activeTabId))
                 {
                     WebView2 tabView = await EnsureTabWebViewAsync(activeTabId, "");
-                    if (Program.IsSafeExternalHttpUrl(initialUrl) &&
-                        string.IsNullOrEmpty(tabView.CoreWebView2.Source) ||
-                        string.Equals(tabView.CoreWebView2.Source, "about:blank", StringComparison.OrdinalIgnoreCase))
+                    string currentTabSource = tabView.CoreWebView2.Source;
+                    bool tabIsEmpty =
+                        string.IsNullOrEmpty(currentTabSource) ||
+                        string.Equals(currentTabSource, "about:blank", StringComparison.OrdinalIgnoreCase);
+                    if (tabIsEmpty && Program.IsSafeExternalHttpUrl(initialUrl))
                     {
-                        if (Program.IsSafeExternalHttpUrl(initialUrl))
-                        {
-                            tabView.CoreWebView2.Navigate(initialUrl);
-                        }
+                        tabView.CoreWebView2.Navigate(initialUrl);
                     }
                     if (lastStageVisible && lastStageRect.Width >= 24 && lastStageRect.Height >= 24)
                     {
