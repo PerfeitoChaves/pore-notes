@@ -1908,10 +1908,12 @@ export function BrowserPage({
     : null;
   const contextTabRt = contextTab ? tabStates[contextTab.id] : undefined;
 
-  // Favoritos ficam na janela do navegador: na nova aba (padrão) ou sempre.
+  // Favoritos ficam na janela do navegador: na nova aba viram cartõezinhos;
+  // dentro das páginas, pílulas no cartão (só com "Mostrar sempre").
   const showBookmarksBar =
-    store.settings.bookmarksBarMode === 'always' ||
-    (store.settings.bookmarksBarMode === 'newtab' && !currentUrl);
+    store.settings.bookmarksBarMode === 'always' && Boolean(currentUrl);
+  const showFavoriteTiles =
+    store.settings.bookmarksBarMode !== 'never' && store.bookmarks.length > 0;
 
   const enabledExtensionsCount = useMemo(
     () => installedExtensions.filter((e) => e.isEnabled).length,
@@ -2603,6 +2605,20 @@ export function BrowserPage({
               sites={topSites}
               readLater={readLaterItems}
               history={store.history}
+              favorites={
+                showFavoriteTiles ? (
+                  <BookmarksBar
+                    variant="tiles"
+                    bookmarks={store.bookmarks}
+                    barStyle={store.settings.bookmarksBarStyle}
+                    onOpen={(url, newTab) => {
+                      if (newTab) handleNewTab(url);
+                      else navigateToUrl(url, true, 'browse');
+                    }}
+                    onNotify={onNotify}
+                  />
+                ) : undefined
+              }
               closedTabTitle={store.closedTabs[0]?.title}
               onReopenClosedTab={() => handleReopenClosedTab()}
               onOpenUrl={(url) => navigateToUrl(url, true, 'browse')}

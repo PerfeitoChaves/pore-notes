@@ -21,6 +21,8 @@ interface BookmarksBarProps {
   barStyle: BookmarkChipStyle;
   onOpen: (url: string, newTab: boolean) => void;
   onNotify: (msg: string) => void;
+  /** "bar": pílulas dentro do cartão do site. "tiles": cartõezinhos na nova aba. */
+  variant?: 'bar' | 'tiles';
 }
 
 const STYLE_LABELS: [BookmarkChipStyle, string][] = [
@@ -28,6 +30,15 @@ const STYLE_LABELS: [BookmarkChipStyle, string][] = [
   ['icon', 'Só ícone'],
   ['name', 'Só nome'],
 ];
+
+function siteFavicon(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' ? `${u.origin}/favicon.ico` : '';
+  } catch {
+    return '';
+  }
+}
 
 function hostInitial(url: string, title: string): string {
   try {
@@ -37,12 +48,20 @@ function hostInitial(url: string, title: string): string {
   }
 }
 
-export function BookmarksBar({ bookmarks, barStyle, onOpen, onNotify }: BookmarksBarProps) {
+export function BookmarksBar({
+  bookmarks,
+  barStyle,
+  onOpen,
+  onNotify,
+  variant = 'bar',
+}: BookmarksBarProps) {
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState('');
   const [draftUrl, setDraftUrl] = useState('');
   const [dragId, setDragId] = useState<string | null>(null);
+  // Favoritos sem ícone salvo: tenta o /favicon.ico do próprio site; se falhar, letra.
+  const [iconFailed, setIconFailed] = useState<Set<string>>(new Set());
   const [overId, setOverId] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -90,7 +109,10 @@ export function BookmarksBar({ bookmarks, barStyle, onOpen, onNotify }: Bookmark
   };
 
   return (
-    <div className="pore-browser-bookmarks-bar" aria-label="Barra de favoritos">
+    <div
+      className={`pore-browser-bookmarks-bar pore-favs pore-favs--${variant}`}
+      aria-label="Favoritos"
+    >
       {bookmarks.map((bm) => {
         const style = bm.display ?? barStyle;
         const showIcon = style !== 'name';
@@ -134,13 +156,21 @@ export function BookmarksBar({ bookmarks, barStyle, onOpen, onNotify }: Bookmark
               setOverId(null);
             }}
           >
-            {showIcon &&
-              (bm.faviconUrl ? (
-                <img src={bm.faviconUrl} alt="" className="pore-browser-favicon" draggable={false} />
-              ) : (
-                <span className="pore-bm-initial">{hostInitial(bm.url, bm.title)}</span>
-              ))}
-            {showName && <span>{bm.title}</span>}
+            {(showIcon || variant === 'tiles') && (
+              <span className="pore-fav-icon">
+                {!iconFailed.has(bm.id) && (bm.faviconUrl || siteFavicon(bm.url)) ? (
+                  <img
+                    src={bm.faviconUrl || siteFavicon(bm.url)}
+                    alt=""
+                    draggable={false}
+                    onError={() => setIconFailed((prev) => new Set(prev).add(bm.id))}
+                  />
+                ) : (
+                  <span className="pore-bm-initial">{hostInitial(bm.url, bm.title)}</span>
+                )}
+              </span>
+            )}
+            {(showName || variant === 'tiles') && <span className="pore-fav-label">{bm.title}</span>}
           </button>
         );
       })}

@@ -1,4 +1,11 @@
-import { useMemo, useState, type FormEvent, type KeyboardEvent, type RefObject } from 'react';
+import {
+  useMemo,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import type { GlobalBrowserHistoryEntry } from '../../lib/browserStore';
 import { PAGE_TYPE_LIST } from '../../lib/pageTypes';
 import { getPlainExcerpt } from '../../lib/plainExcerpt';
@@ -118,6 +125,8 @@ interface WebStartPageProps {
   sites: StartSite[];
   readLater: ReadLaterItem[];
   history?: GlobalBrowserHistoryEntry[];
+  /** Favoritos (cartõezinhos) mostrados embaixo dos "continuar". */
+  favorites?: ReactNode;
   closedTabTitle?: string;
   onReopenClosedTab: () => void;
   onOpenUrl: (url: string) => void;
@@ -159,6 +168,7 @@ export function WebStartPage({
   sites,
   readLater,
   history = [],
+  favorites,
   closedTabTitle,
   onReopenClosedTab,
   onOpenUrl,
@@ -402,7 +412,14 @@ export function WebStartPage({
           </div>
         )}
 
-        {!trimmed && (
+        {!trimmed && favorites && (
+          <section className="pf-favs-section" aria-label="Favoritos">
+            <h3>Favoritos</h3>
+            {favorites}
+          </section>
+        )}
+
+        {!trimmed && !favorites && (
           <div className="pore-startpage-sites" aria-label="Sites">
             {closedTabTitle && (
               <button

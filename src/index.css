@@ -17747,3 +17747,170 @@ a:focus-visible {
 .pore-omnibox-dressed .is-dim {
   color: var(--ink-muted);
 }
+
+/* =========================================================
+   FAVORITOS NO ESTILO PORE. FLOW
+   ========================================================= */
+.pore-fav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pore-fav-icon img {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.pore-fav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Dentro do cartão do site: pílulas suaves, sem faixa nem borda. */
+.pore-favs--bar {
+  height: 40px;
+  gap: 4px;
+  padding: 0 8px;
+  background-color: transparent;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pore-favs--bar .pore-browser-bm-chip {
+  height: 28px;
+  max-width: 180px;
+  padding: 0 12px 0 8px;
+  gap: 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  background-color: transparent;
+  transition:
+    background-color 120ms ease,
+    transform 320ms var(--hyper-pop, ease);
+}
+
+.pore-favs--bar .pore-bm-chip--icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+}
+
+.pore-favs--bar .pore-browser-bm-chip:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.pore-favs--bar .pore-browser-bm-chip:active {
+  transform: scale(0.95);
+  transition-duration: 80ms;
+}
+
+/* Nova aba: cartõezinhos, como os "continuar". */
+.pf-favs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pf-favs-section h3 {
+  margin: 0;
+  padding: 4px 4px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.pore-favs--tiles {
+  height: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  overflow: visible;
+}
+
+.pore-favs--tiles .pore-browser-bm-chip {
+  height: 84px;
+  max-width: none;
+  padding: 12px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 14px;
+  background-color: var(--pf-card, var(--bg-canvas));
+  box-shadow: var(--pf-shadow, 0 4px 18px rgba(0, 0, 0, 0.06));
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  transition:
+    transform 340ms var(--hyper-pop, ease),
+    box-shadow 200ms ease,
+    color 120ms ease;
+}
+
+.pore-favs--tiles .pore-browser-bm-chip:hover {
+  transform: translateY(-2px);
+  color: var(--ink-primary);
+}
+
+.pore-favs--tiles .pore-browser-bm-chip:active {
+  transform: scale(0.95);
+  transition-duration: 80ms;
+}
+
+.pore-favs--tiles .pore-fav-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background-color: var(--bg-sidebar);
+}
+
+.pore-favs--tiles .pore-fav-icon img {
+  width: 18px;
+  height: 18px;
+}
+
+.pore-favs--tiles .pore-bm-initial {
+  width: auto;
+  height: auto;
+  border: none;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.pore-favs--tiles .pore-fav-label {
+  max-width: 100%;
+  text-align: center;
+}
+
+/* Arrastar pra reordenar: o cartão "levanta"; o alvo ganha uma marca. */
+.pore-favs .pore-browser-bm-chip.is-dragging {
+  opacity: 0.5;
+  transform: scale(0.96);
+}
+
+.pore-favs--tiles .pore-browser-bm-chip.is-drop-target {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--ink-primary) 40%, transparent),
+    var(--pf-shadow, 0 4px 18px rgba(0, 0, 0, 0.06));
+}
+
+.pore-favs--bar .pore-browser-bm-chip.is-drop-target {
+  box-shadow: inset 2px 0 0 var(--ink-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pore-favs .pore-browser-bm-chip {
+    transition: none;
+  }
+}
