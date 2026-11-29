@@ -17583,3 +17583,124 @@ a:focus-visible {
   color: inherit;
   font-size: 12px;
 }
+
+/* =========================================================
+   BARRA LATERAL: RITMO ÚNICO (grade de 4 px)
+   - Toda linha: 30 px de altura, caixa a 8 px da borda, 8 px de recuo interno.
+   - Ícone sempre na mesma coluna (16 px), texto sempre a 8 px dele.
+   - Títulos de seção: 16 px de respiro em cima, 4 px embaixo, alinhados ao ícone.
+   ========================================================= */
+@media (min-width: 768px) {
+  aside.sidebar {
+    --sb-row: 30px;
+    --sb-inset: 8px;
+    --sb-pad: 8px;
+    --sb-icon: 16px;
+    --sb-gap: 8px;
+    --sb-radius: 8px;
+  }
+
+  aside.sidebar .sidebar-header {
+    padding: 0 var(--sb-inset) 0 calc(var(--sb-inset) + var(--sb-pad));
+  }
+
+  aside.sidebar .sidebar-search {
+    margin-left: var(--sb-inset);
+    margin-right: var(--sb-inset);
+    padding: 0 var(--sb-pad);
+    border-radius: var(--sb-radius);
+  }
+
+  aside.sidebar .pf-side-sec {
+    padding: 16px calc(var(--sb-inset) + var(--sb-pad)) 4px;
+    line-height: 16px;
+  }
+
+  aside.sidebar .pf-side-sec:first-of-type {
+    padding-top: 12px;
+  }
+
+  /* Containers sem margem própria: quem dá o recuo é a linha. */
+  aside.sidebar .sidebar-webtabs,
+  aside.sidebar .pf-pinned {
+    margin: 0;
+    padding: 0 var(--sb-inset);
+    gap: 2px;
+  }
+
+  aside.sidebar .sidebar-myday-btn {
+    height: var(--sb-row);
+    margin: 0 var(--sb-inset) 2px;
+    padding: 0 var(--sb-pad);
+    border-radius: var(--sb-radius);
+    font-size: 13px;
+  }
+
+  aside.sidebar .sidebar-myday-left {
+    gap: var(--sb-gap);
+  }
+
+  aside.sidebar .sidebar-myday-left > svg {
+    width: var(--sb-icon);
+    flex-shrink: 0;
+  }
+
+  aside.sidebar .sidebar-webtab {
+    height: var(--sb-row);
+    min-height: var(--sb-row);
+    padding: 0 4px 0 var(--sb-pad);
+    gap: var(--sb-gap);
+    border-radius: var(--sb-radius);
+    font-size: 13px;
+  }
+
+  aside.sidebar .sidebar-webtab-icon {
+    width: var(--sb-icon);
+    height: var(--sb-icon);
+  }
+
+  aside.sidebar .sidebar-webtab-close,
+  aside.sidebar .sidebar-webtab-pin {
+    width: 22px;
+    height: 22px;
+  }
+
+  /* Grupos: cabeçalho com o mesmo ritmo; itens recuados 12 px. */
+  aside.sidebar .agora-group {
+    margin: 2px 0 6px;
+    padding: 0 0 4px;
+    gap: 2px;
+  }
+
+  aside.sidebar .agora-group-head {
+    height: var(--sb-row);
+    padding: 0 4px 0 2px;
+    gap: 6px;
+  }
+
+  aside.sidebar .agora-group-caret {
+    width: 16px;
+    height: 16px;
+  }
+
+  aside.sidebar .agora-group-body {
+    padding-left: 12px;
+    gap: 2px;
+  }
+
+  /* Árvore de pastas (Espaços) na mesma altura e recuo. */
+  aside.sidebar .ws-tree-row {
+    min-height: var(--sb-row);
+    border-radius: var(--sb-radius);
+  }
+
+  aside.sidebar .ws-section-divider {
+    padding-left: calc(var(--sb-inset) + var(--sb-pad));
+    padding-right: calc(var(--sb-inset) + var(--sb-pad));
+    margin-top: 12px;
+  }
+
+  aside.sidebar .sidebar-utility-footer {
+    padding: 8px var(--sb-inset);
+  }
+}
