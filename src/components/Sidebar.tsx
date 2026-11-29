@@ -51,6 +51,7 @@ import {
   UnlockIcon,
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
+import { SidebarWebTabs, type SidebarWebTabCommand } from './SidebarWebTabs';
 
 interface SidebarProps {
   open: boolean;
@@ -75,6 +76,8 @@ interface SidebarProps {
   allTags: string[];
   createPromptTrigger?: { kind: 'folder' | 'category'; token: number } | null;
   onOpenWebHub?: () => void;
+  /** Abas do navegador listadas na barra lateral. */
+  onWebTabCommand?: (cmd: SidebarWebTabCommand) => void;
   onOpenMyDay: () => void;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
@@ -168,6 +171,7 @@ export function Sidebar({
   allTags,
   createPromptTrigger,
   onOpenWebHub,
+  onWebTabCommand,
   onOpenMyDay,
   onOpenTemplates,
   onOpenAppSettings,
@@ -1494,6 +1498,10 @@ export function Sidebar({
               </span>
               <span className="ws-tree-count">Ctrl+T</span>
             </button>
+          )}
+
+          {onWebTabCommand && (
+            <SidebarWebTabs open={open} webHubOpen={webHubOpen} onCommand={onWebTabCommand} />
           )}
 
           <button

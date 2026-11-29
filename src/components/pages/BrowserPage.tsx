@@ -96,12 +96,17 @@ export interface BrowserPendingCommand {
   token: number;
   action: string;
   index?: number;
+  tabId?: string;
+  x?: number;
+  y?: number;
 }
 
 interface BrowserPageProps {
   note: Note;
   compact?: boolean;
   isPrimaryHub?: boolean;
+  /** As abas já aparecem na barra lateral do app: esconde a faixa horizontal. */
+  tabsInSidebar?: boolean;
   pendingCommand?: BrowserPendingCommand | null;
   recentNotes?: Note[];
   onOpenNote?: (noteId: string) => void;
@@ -203,6 +208,7 @@ export function BrowserPage({
   note,
   compact = false,
   isPrimaryHub = false,
+  tabsInSidebar = false,
   pendingCommand = null,
   recentNotes = [],
   onOpenNote,
@@ -954,7 +960,9 @@ export function BrowserPage({
     }
   }, [activeTabId, currentUrl, effectiveViewMode, isNativeWv2, isSurfaceOwner, note.id]);
 
-  const shortcutHandlerRef = useRef<(action: string, index?: number) => void>(() => {});
+  const shortcutHandlerRef = useRef<
+    (action: string, index?: number, cmd?: BrowserPendingCommand) => void
+  >(() => {});
 
   useEffect(() => {
     if (!isNativeWv2) return;
@@ -1115,7 +1123,7 @@ export function BrowserPage({
   useEffect(() => {
     if (!pendingCommand || pendingCommand.token <= lastConsumedCommandToken) return;
     lastConsumedCommandToken = pendingCommand.token;
-    shortcutHandlerRef.current(pendingCommand.action, pendingCommand.index);
+    shortcutHandlerRef.current(pendingCommand.action, pendingCommand.index, pendingCommand);
   }, [pendingCommand]);
 
   useEffect(() => {
@@ -1597,7 +1605,25 @@ export function BrowserPage({
     [refreshExtensions],
   );
 
-  shortcutHandlerRef.current = (action: string, index?: number) => {
+  shortcutHandlerRef.current = (action: string, index?: number, cmd?: BrowserPendingCommand) => {
+    // Comandos vindos das abas na barra lateral do app.
+    if (action === 'select-tab' && cmd?.tabId) {
+      handleSelectTab(cmd.tabId);
+      return;
+    }
+    if (action === 'close-tab-id' && cmd?.tabId) {
+      handleCloseTab(cmd.tabId);
+      return;
+    }
+    if (action === 'open-tab-menu' && cmd?.tabId) {
+      setEngineMenuOpen(false);
+      setTabContextMenu({
+        tabId: cmd.tabId,
+        x: Math.min(cmd.x ?? 120, Math.max(20, window.innerWidth - 230)),
+        y: Math.min(cmd.y ?? 120, Math.max(20, window.innerHeight - 280)),
+      });
+      return;
+    }
     if (action === 'new-tab') {
       handleNewTab('');
       return;
@@ -1670,8 +1696,8 @@ export function BrowserPage({
 
   return (
     <div className={`pore-browser-page${compact ? ' pore-browser-page--compact' : ''}`}>
-      {/* Tab strip is always visible on the primary Web Hub, or when 2+ tabs are open */}
-      {(isPrimaryHub || tabs.length > 1) && (
+      {/* Faixa de abas: no Início & Web só quando as abas não estão na barra lateral */}
+      {(isPrimaryHub ? !tabsInSidebar : tabs.length > 1) && (
         <div className="pore-browser-tabs-strip" role="tablist" aria-label="Abas do navegador">
           {tabs.map((tab) => {
             const isActive = tab.id === activeTabId;

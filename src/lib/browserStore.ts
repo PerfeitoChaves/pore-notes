@@ -561,3 +561,28 @@ export function clearClosedBrowserTabs(): BrowserStoreState {
     closedTabs: [],
   });
 }
+
+/**
+ * Fecha uma aba do Início & Web direto no store, quando a página do navegador
+ * não está aberta (ex.: fechar pela barra lateral enquanto lê uma nota).
+ */
+export function closeHubTabInStore(tabId: string): BrowserStoreState {
+  const cur = getBrowserStore();
+  const idx = cur.hubTabs.findIndex((t) => t.id === tabId);
+  if (idx < 0) return cur;
+  const target = cur.hubTabs[idx];
+  pushClosedBrowserTab({
+    id: target.id,
+    title: target.title,
+    url: target.url,
+    faviconUrl: target.faviconUrl,
+    groupColor: target.groupColor,
+    index: idx,
+  });
+  const rest = cur.hubTabs.filter((t) => t.id !== tabId);
+  const nextActive =
+    cur.hubActiveTabId === tabId
+      ? (rest[Math.max(0, Math.min(idx, rest.length - 1))]?.id ?? '')
+      : cur.hubActiveTabId;
+  return updateHubTabsState(rest, nextActive);
+}

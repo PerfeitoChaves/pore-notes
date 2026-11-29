@@ -16200,3 +16200,117 @@ a:focus-visible {
   opacity: 0.7;
   cursor: default;
 }
+
+/* =========================================================
+   ABAS DO NAVEGADOR NA BARRA LATERAL
+   ========================================================= */
+.sidebar-webtabs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: -2px 10px 8px 18px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-hairline);
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.sidebar-webtab {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 26px;
+  padding: 0 4px 0 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--dur-instant, 110ms) ease,
+    color var(--dur-instant, 110ms) ease;
+}
+
+.sidebar-webtab:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.sidebar-webtab:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: -2px;
+}
+
+.sidebar-webtab.is-active {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+.sidebar-webtab.is-dragging {
+  opacity: 0.45;
+}
+
+.sidebar-webtab-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.sidebar-webtab-icon img {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+}
+
+.sidebar-webtab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sidebar-webtab-close {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  opacity: 0;
+}
+
+.sidebar-webtab:hover .sidebar-webtab-close,
+.sidebar-webtab.is-active .sidebar-webtab-close,
+.sidebar-webtab-close:focus-visible {
+  opacity: 1;
+}
+
+.sidebar-webtab-close:hover {
+  background-color: var(--bg-active, var(--bg-hover));
+  color: var(--ink-primary);
+}
+
+.sidebar-webtab-pin {
+  display: inline-flex;
+  justify-content: center;
+  width: 18px;
+  flex-shrink: 0;
+  text-align: center;
+  color: var(--ink-muted);
+}
+
+.sidebar-webtab--new {
+  color: var(--ink-muted);
+  font-weight: 400;
+}

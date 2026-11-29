@@ -40,6 +40,10 @@ import type { PageSettingsAnchor } from './components/PageSettingsPopover';
 import { PinLockView } from './components/PinLockView';
 import type { PinModalMode } from './components/PinModal';
 import { Sidebar } from './components/Sidebar';
+import type { SidebarWebTabCommand } from './components/SidebarWebTabs';
+import { closeHubTabInStore } from './lib/browserStore';
+import { sendNativeWebViewMessage } from './lib/nativeWebViewBridge';
+import type { BrowserPendingCommand } from './components/pages/BrowserPage';
 import { TopBar } from './components/TopBar';
 import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
@@ -317,11 +321,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       return true;
     }
   });
-  const [webCommand, setWebCommand] = useState<{
-    token: number;
-    action: string;
-    index?: number;
-  } | null>(null);
+  const [webCommand, setWebCommand] = useState<BrowserPendingCommand | null>(null);
   const [backupModal, setBackupModal] = useState<BackupModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
@@ -873,6 +873,32 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setSidebarOpen(false);
     }
   }, [setSidebarOpen]);
+
+  // Abas do navegador na barra lateral: sempre agem no Início & Web.
+  const handleSidebarWebTab = useCallback(
+    (cmd: SidebarWebTabCommand) => {
+      // Fechar uma aba não deve te tirar da nota que você está lendo.
+      if (cmd.action === 'close-tab-id' && cmd.tabId && !webHubOpen) {
+        closeHubTabInStore(cmd.tabId);
+        sendNativeWebViewMessage({ type: 'wv2-close-tab', tabId: cmd.tabId });
+        return;
+      }
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+      setWebHubOpen(true);
+      setWebCommand((prev) => ({
+        token: (prev?.token ?? 0) + 1,
+        action: cmd.action,
+        tabId: cmd.tabId,
+        x: cmd.x,
+        y: cmd.y,
+      }));
+      if (typeof window !== 'undefined' && window.innerWidth < 768 && cmd.action !== 'close-tab-id') {
+        setSidebarOpen(false);
+      }
+    },
+    [setSidebarOpen, webHubOpen],
+  );
 
   const handleOpenMyDay = useCallback(() => {
     setActiveFolderId(null);
@@ -2394,6 +2420,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         activeNoteId={activeNoteId}
         activeFolderId={activeFolderId}
         webHubOpen={webHubOpen}
+        onWebTabCommand={handleSidebarWebTab}
         myDayOpen={myDayOpen}
         myDayPendingCount={myDayPendingCount}
         showExcerpts={prefs.showSidebarExcerpts}
@@ -2726,6 +2753,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               <BrowserPage
                 note={WEB_HUB_NOTE}
                 isPrimaryHub
+                tabsInSidebar={effectiveSidebarOpen}
                 pendingCommand={webCommand}
                 recentNotes={activeNotes}
                 onOpenNote={handleSelectNote}
