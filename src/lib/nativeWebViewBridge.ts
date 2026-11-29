@@ -86,6 +86,15 @@ export interface NativeWebViewSnapshotEvent {
   dataUrl: string;
 }
 
+/** Resposta do mini player: estado do <video>/<audio> de uma aba (rawResult é JSON da página). */
+export interface NativeWebViewMediaInfoEvent {
+  type: 'wv2-media-info';
+  tabId?: string;
+  action: string;
+  isPlayingAudio: boolean;
+  rawResult: string;
+}
+
 export type NativeWebViewEvent =
   | NativeWebViewStateEvent
   | NativeWebViewReadyEvent
@@ -96,7 +105,8 @@ export type NativeWebViewEvent =
   | NativeWebViewDownloadEvent
   | NativeWebViewShortcutEvent
   | NativeWebViewContextActionEvent
-  | NativeWebViewSnapshotEvent;
+  | NativeWebViewSnapshotEvent
+  | NativeWebViewMediaInfoEvent;
 
 export interface NativeExtractedPage {
   url: string;

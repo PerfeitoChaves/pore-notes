@@ -1647,6 +1647,13 @@ namespace PoreDesktop
                 }
                 return;
             }
+            if (type == "wv2-media")
+            {
+                string mediaAction = msg.ContainsKey("action") ? Convert.ToString(msg["action"]) : "info";
+                await HandleMediaCommandAsync(targetTabId, mediaAction);
+                return;
+            }
+
             if (type == "wv2-apply-highlights")
             {
                 await ApplyHighlightsAsync(targetTabId, msg);
@@ -2215,6 +2222,71 @@ namespace PoreDesktop
             "var got=apply();" +
             "if(got<texts.length){setTimeout(function(){if(apply()<texts.length)setTimeout(apply,3000);},1500);}" +
             "})(__TEXTS__);";
+
+        // ───────────── Mini player: controla o <video>/<audio> da aba ─────────────
+
+        // Só aceita estas ações; o texto vai fixo no script (nada vindo da página).
+        private static readonly HashSet<string> MediaActions =
+            new HashSet<string>(new string[] { "info", "toggle", "next", "prev", "stop" });
+
+        private const string MediaScript =
+            "(function(action){" +
+            "var list=[].slice.call(document.querySelectorAll('video,audio'));var m=null,i;" +
+            "for(i=0;i<list.length;i++){if(!list[i].paused&&!list[i].ended){m=list[i];break;}}" +
+            "if(!m){for(i=0;i<list.length;i++){if(list[i].currentTime>0){m=list[i];break;}}}" +
+            "if(!m&&list.length)m=list[0];" +
+            "var host=location.hostname;" +
+            "try{" +
+            "if(action==='toggle'&&m){if(m.paused){var pr=m.play();if(pr&&pr.catch)pr.catch(function(){});}else m.pause();}" +
+            "else if(action==='next'){var nb=document.querySelector('.ytp-next-button');" +
+            "if(nb&&host.indexOf('youtube.')>=0&&location.pathname.indexOf('/shorts')!==0&&nb.offsetParent){nb.click();}" +
+            "else if(host.indexOf('tiktok.')>=0||location.pathname.indexOf('/shorts')===0){" +
+            "document.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',code:'ArrowDown',keyCode:40,bubbles:true}));}" +
+            "else if(m){m.currentTime=isFinite(m.duration)?Math.min(m.duration,m.currentTime+10):m.currentTime+10;}}" +
+            "else if(action==='prev'&&m){m.currentTime=Math.max(0,m.currentTime-10);}" +
+            "else if(action==='stop'){for(i=0;i<list.length;i++){try{list[i].pause();}catch(e){}}}" +
+            "}catch(e){}" +
+            "var md=navigator.mediaSession&&navigator.mediaSession.metadata;" +
+            "var art='';if(md&&md.artwork&&md.artwork.length){art=md.artwork[md.artwork.length-1].src||'';}" +
+            "var color='';" +
+            "try{if(m&&m.tagName==='VIDEO'&&m.videoWidth){var c=document.createElement('canvas');c.width=8;c.height=8;" +
+            "var x=c.getContext('2d');x.drawImage(m,0,0,8,8);var d=x.getImageData(0,0,8,8).data;var r=0,g=0,b=0,n=0;" +
+            "for(i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];b+=d[i+2];n++;}" +
+            "r=Math.round(r/n);g=Math.round(g/n);b=Math.round(b/n);if(r+g+b>36)color='rgb('+r+','+g+','+b+')';}}catch(e){}" +
+            "var tc=document.querySelector('meta[name=\"theme-color\"]');" +
+            "return{hasMedia:!!m,paused:m?(m.paused||m.ended):true,title:String((md&&md.title)||document.title||''),artist:String((md&&md.artist)||'')," +
+            "artwork:String(art),frameColor:color,themeColor:tc?String(tc.getAttribute('content')||''):''," +
+            "host:host,url:location.href,currentTime:m?m.currentTime:0,duration:(m&&isFinite(m.duration))?m.duration:0};" +
+            "})(__ACTION__);";
+
+        private async Task HandleMediaCommandAsync(string tabId, string action)
+        {
+            if (!MediaActions.Contains(action)) return;
+            string rawResult = "null";
+            WebView2 view;
+            if (tabViews.TryGetValue(tabId, out view) &&
+                view.CoreWebView2 != null &&
+                Program.IsSafeExternalHttpUrl(view.CoreWebView2.Source))
+            {
+                try
+                {
+                    rawResult = await view.CoreWebView2.ExecuteScriptAsync(
+                        MediaScript.Replace("__ACTION__", "'" + action + "'"));
+                }
+                catch
+                {
+                    rawResult = "null";
+                }
+            }
+
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "wv2-media-info";
+            payload["tabId"] = tabId;
+            payload["action"] = action;
+            payload["isPlayingAudio"] = view != null && view.CoreWebView2 != null && view.CoreWebView2.IsDocumentPlayingAudio;
+            payload["rawResult"] = rawResult.Length > 200000 ? "null" : rawResult;
+            PostToUi(payload);
+        }
 
         private async Task ApplyHighlightsAsync(string tabId, Dictionary<string, object> msg)
         {

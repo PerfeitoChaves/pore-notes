@@ -51,6 +51,7 @@ import {
   UnlockIcon,
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
+import { SidebarMediaPlayer } from './SidebarMediaPlayer';
 import { SidebarWebTabs, type SidebarWebTabCommand } from './SidebarWebTabs';
 
 interface SidebarProps {
@@ -1984,6 +1985,13 @@ export function Sidebar({
                 </div>
               </Collapsible>
             </div>
+          )}
+
+          {onWebTabCommand && (
+            <SidebarMediaPlayer
+              open={open}
+              onOpenTab={(tabId) => onWebTabCommand({ action: 'select-tab', tabId })}
+            />
           )}
 
           <div className="sidebar-utility-footer">
