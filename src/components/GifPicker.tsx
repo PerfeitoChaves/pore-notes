@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { CURATED_GIFS } from '../data/mediaCatalog';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { usePresence } from '../hooks/usePresence';
 import { isSafeMediaUrl } from '../lib/markdown';
+import { saveMediaFile } from '../lib/mediaStore';
 import { CloseIcon, SearchIcon, UploadIcon } from './Icons';
 
 interface GifPickerProps {
   open: boolean;
+  ownerNoteId?: string;
   onSelect: (url: string, alt: string) => void;
   onClose: () => void;
 }
 
-export function GifPicker({ open, onSelect, onClose }: GifPickerProps) {
+export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerProps) {
+  const { mounted, stage } = usePresence(open, 200);
   const [tab, setTab] = useState<'gallery' | 'url' | 'upload'>('gallery');
   const [query, setQuery] = useState('');
   const [urlInput, setUrlInput] = useState('');
@@ -17,6 +22,8 @@ export function GifPicker({ open, onSelect, onClose }: GifPickerProps) {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (open) {
@@ -52,7 +59,7 @@ export function GifPicker({ open, onSelect, onClose }: GifPickerProps) {
     );
   }, [query]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const handleSubmitUrl = (e: FormEvent) => {
     e.preventDefault();
@@ -65,35 +72,45 @@ export function GifPicker({ open, onSelect, onClose }: GifPickerProps) {
     onClose();
   };
 
-  const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
 
-    if (file.size > 1_500_000) {
-      setErrorMsg('Arquivo muito grande (máx. 1,5 MB para salvar localmente).');
+    const lower = file.name.toLowerCase();
+    const isAllowedImage =
+      file.type.startsWith('image/') || /\.(gif|webp|png|jpe?g)$/i.test(lower);
+    if (!isAllowedImage) {
+      setErrorMsg('Formato não suportado. Use GIF, WebP, PNG ou JPEG.');
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === 'string' ? reader.result : '';
-      if (!isSafeMediaUrl(result)) {
-        setErrorMsg('Formato não suportado. Use GIF, WebP, PNG ou JPEG.');
-        return;
-      }
+    if (file.size > 15 * 1024 * 1024) {
+      setErrorMsg('Arquivo muito grande (máx. 15 MB para salvar localmente).');
+      return;
+    }
+
+    try {
       const cleanName = file.name.replace(/\.[^.]+$/, '') || 'GIF local';
-      onSelect(result, cleanName);
+      const stored = await saveMediaFile(file, file.name, ownerNoteId);
+      onSelect(`media:${stored.id}`, cleanName);
       onClose();
-    };
-    reader.onerror = () => setErrorMsg('Não foi possível ler o arquivo.');
-    reader.readAsDataURL(file);
+    } catch {
+      setErrorMsg('Não foi possível salvar o arquivo localmente.');
+    }
   };
 
   return (
-    <div className="picker-backdrop" onClick={onClose} role="presentation">
+    <div
+      className="picker-backdrop"
+      data-motion={stage}
+      onClick={onClose}
+      role="presentation"
+    >
       <div
+        ref={dialogRef}
         className="picker-popover picker-popover--wide"
+        data-motion={stage}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -236,7 +253,7 @@ export function GifPicker({ open, onSelect, onClose }: GifPickerProps) {
             >
               <UploadIcon size={18} />
               <span>Escolher arquivo .gif, .webp ou imagem</span>
-              <small>Salvo localmente na nota (até 1,5 MB)</small>
+              <small>Salvo no cofre local da nota (até 15 MB)</small>
             </button>
             {errorMsg && <p className="picker-error">{errorMsg}</p>}
             <input

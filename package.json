@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:build": "npm run build && node desktop/build-desktop.mjs",
+    "desktop:start": "node desktop/launch.mjs",
+    "desktop:shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/create-shortcut.ps1"
   },
   "dependencies": {
     "fflate": "^0.8.3",

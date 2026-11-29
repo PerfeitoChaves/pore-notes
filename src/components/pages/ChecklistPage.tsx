@@ -6,9 +6,9 @@ import {
 } from '../../lib/pageTypes';
 import { extractWikiLinks, resolveWikiLinkNote } from '../../lib/storage';
 import type { Note } from '../../types/note';
+import { Collapsible } from '../Collapsible';
 import {
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   FilePlusIcon,
@@ -16,6 +16,7 @@ import {
   GripIcon,
   PlusIcon,
 } from '../Icons';
+import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
 interface ChecklistPageProps {
@@ -245,26 +246,16 @@ export function ChecklistPage({
           </div>
 
           <div className="checklist-toolbar">
-            <div className="segmented-control" role="tablist" aria-label="Filtrar itens">
-              {(
-                [
-                  { id: 'all', label: 'Todas' },
-                  { id: 'pending', label: 'Pendentes' },
-                  { id: 'done', label: 'Concluídas' },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={filter === tab.id}
-                  className={`segmented-btn${filter === tab.id ? ' segmented-btn--active' : ''}`}
-                  onClick={() => setFilter(tab.id)}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl<ChecklistFilter>
+              options={[
+                { value: 'all', label: 'Todas' },
+                { value: 'pending', label: 'Pendentes' },
+                { value: 'done', label: 'Concluídas' },
+              ]}
+              value={filter}
+              onChange={setFilter}
+              ariaLabel="Filtrar itens"
+            />
 
             <div className="checklist-toolbar-actions">
               <button type="button" className="spec-primary-btn" onClick={addSection}>
@@ -307,12 +298,11 @@ export function ChecklistPage({
                     className="icon-btn"
                     onClick={() => toggleSectionCollapsed(section.id)}
                     aria-label={section.collapsed ? 'Expandir seção' : 'Recolher seção'}
+                    aria-expanded={!section.collapsed}
                   >
-                    {section.collapsed ? (
+                    <span className={`pore-chevron${!section.collapsed ? ' pore-chevron--open' : ''}`}>
                       <ChevronRightIcon size={14} />
-                    ) : (
-                      <ChevronDownIcon size={14} />
-                    )}
+                    </span>
                   </button>
 
                   <input
@@ -339,7 +329,7 @@ export function ChecklistPage({
                   )}
                 </div>
 
-                {!section.collapsed && (
+                <Collapsible open={!section.collapsed}>
                   <div className="checklist-items-body">
                     {visibleItems.map((item) => (
                       <div
@@ -471,7 +461,7 @@ export function ChecklistPage({
                       />
                     </form>
                   </div>
-                )}
+                </Collapsible>
               </section>
             );
           })}

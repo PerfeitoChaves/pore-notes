@@ -1,0 +1,296 @@
+import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
+import { exportPageToMarkdown, getNotePageType } from './pageTypes';
+import { redactLockedNotesForExport } from './storage';
+
+const DESKTOP_DB_NAME = 'pore.desktop.v1';
+const HANDLE_STORE = 'handles';
+const MIRROR_KEY = 'mirrorDir';
+
+interface WritableStreamLike {
+  write: (data: string | Blob | ArrayBuffer) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface FileHandleLike {
+  kind: 'file';
+  name: string;
+  createWritable: () => Promise<WritableStreamLike>;
+}
+
+interface DirectoryHandleLike {
+  kind: 'directory';
+  name: string;
+  queryPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  requestPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
+  getFileHandle: (name: string, opts?: { create?: boolean }) => Promise<FileHandleLike>;
+  getDirectoryHandle: (name: string, opts?: { create?: boolean }) => Promise<DirectoryHandleLike>;
+  removeEntry?: (name: string, opts?: { recursive?: boolean }) => Promise<void>;
+  values?: () => AsyncIterable<FileHandleLike | DirectoryHandleLike>;
+}
+
+type WindowWithDirPicker = Window & {
+  showDirectoryPicker?: (options?: {
+    id?: string;
+    mode?: 'read' | 'readwrite';
+    startIn?: string;
+  }) => Promise<DirectoryHandleLike>;
+};
+
+export interface MirrorDirectoryInfo {
+  handle: DirectoryHandleLike | null;
+  name: string | null;
+  permission: 'granted' | 'prompt' | 'denied';
+}
+
+export function isFileSystemAccessSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as WindowWithDirPicker).showDirectoryPicker === 'function'
+  );
+}
+
+export function isDesktopAppRuntime(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location.search.includes('desktop=1')) return true;
+  if (typeof window.matchMedia === 'function') {
+    if (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: window-controls-overlay)').matches
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isManagedDesktopServerSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.search.includes('desktop=1') &&
+    (window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost')
+  );
+}
+
+function openDesktopDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB indisponível.'));
+      return;
+    }
+    const req = indexedDB.open(DESKTOP_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(HANDLE_STORE)) {
+        req.result.createObjectStore(HANDLE_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Erro ao abrir configurações desktop.'));
+  });
+}
+
+async function readSavedHandle(): Promise<DirectoryHandleLike | null> {
+  try {
+    const db = await openDesktopDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(HANDLE_STORE, 'readonly');
+      const req = tx.objectStore(HANDLE_STORE).get(MIRROR_KEY);
+      req.onsuccess = () => resolve((req.result as DirectoryHandleLike | undefined) ?? null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function writeSavedHandle(handle: DirectoryHandleLike | null): Promise<void> {
+  const db = await openDesktopDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(HANDLE_STORE, 'readwrite');
+    const store = tx.objectStore(HANDLE_STORE);
+    if (handle) store.put(handle, MIRROR_KEY);
+    else store.delete(MIRROR_KEY);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  });
+}
+
+export async function getSavedMirrorDirectory(): Promise<MirrorDirectoryInfo> {
+  const handle = await readSavedHandle();
+  if (!handle) {
+    return { handle: null, name: null, permission: 'prompt' };
+  }
+  let permission: 'granted' | 'prompt' | 'denied' = 'granted';
+  if (typeof handle.queryPermission === 'function') {
+    try {
+      permission = await handle.queryPermission({ mode: 'readwrite' });
+    } catch {
+      permission = 'prompt';
+    }
+  }
+  return { handle, name: handle.name, permission };
+}
+
+export async function pickMirrorDirectory(): Promise<{ name: string } | null> {
+  if (!isFileSystemAccessSupported()) return null;
+  const picker = (window as WindowWithDirPicker).showDirectoryPicker;
+  if (!picker) return null;
+  const handle = await picker({
+    id: 'pore-notes-mirror',
+    mode: 'readwrite',
+    startIn: 'documents',
+  });
+  await writeSavedHandle(handle);
+  return { name: handle.name };
+}
+
+export async function requestMirrorPermission(): Promise<boolean> {
+  const handle = await readSavedHandle();
+  if (!handle) return false;
+  if (typeof handle.requestPermission !== 'function') return true;
+  try {
+    const res = await handle.requestPermission({ mode: 'readwrite' });
+    return res === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+export async function disconnectMirrorDirectory(): Promise<void> {
+  try {
+    await writeSavedHandle(null);
+  } catch {
+    // Ignore cleanup errors
+  }
+}
+
+function sanitizeFileBaseName(raw: string): string {
+  const clean = raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (clean || 'sem-titulo').slice(0, 64);
+}
+
+async function writeTextFile(
+  dir: DirectoryHandleLike,
+  filename: string,
+  content: string,
+): Promise<void> {
+  const fh = await dir.getFileHandle(filename, { create: true });
+  const writable = await fh.createWritable();
+  await writable.write(content);
+  await writable.close();
+}
+
+/**
+ * Mirrors workspace JSON + plaintext active notes (redacting locked ones) to the chosen PC folder.
+ */
+export async function syncWorkspaceToDirectory(params: {
+  notes: Note[];
+  structure: WorkspaceStructure;
+  prefs: UserPrefs;
+}): Promise<{ ok: boolean; writtenCount: number; syncedAt: number; error?: string }> {
+  try {
+    const info = await getSavedMirrorDirectory();
+    if (!info.handle) {
+      return { ok: false, writtenCount: 0, syncedAt: 0, error: 'Nenhuma pasta conectada.' };
+    }
+    if (info.permission !== 'granted') {
+      return {
+        ok: false,
+        writtenCount: 0,
+        syncedAt: 0,
+        error: 'Permissão pendente para gravar na pasta.',
+      };
+    }
+
+    const safeNotes = redactLockedNotesForExport(params.notes);
+    const syncedAt = Date.now();
+    const workspaceJson = JSON.stringify(
+      {
+        app: 'pore.',
+        version: 1,
+        syncedAt,
+        notes: safeNotes,
+        structure: params.structure,
+        prefs: params.prefs,
+      },
+      null,
+      2,
+    );
+    await writeTextFile(info.handle, 'pore-workspace.json', workspaceJson);
+
+    const notesDir = await info.handle.getDirectoryHandle('notas', { create: true });
+    const expectedFiles = new Set<string>();
+    const usedNames = new Set<string>();
+    let writtenCount = 0;
+
+    for (const note of safeNotes) {
+      if (note.trashedAt) continue;
+      const baseTitle = note.lock?.hideTitle
+        ? `pagina-privada-${note.id.slice(0, 6)}`
+        : sanitizeFileBaseName(note.title);
+      let candidate = baseTitle;
+      let suffix = 2;
+      while (usedNames.has(candidate.toLowerCase())) {
+        candidate = `${baseTitle} (${suffix})`;
+        suffix += 1;
+      }
+      usedNames.add(candidate.toLowerCase());
+
+      if (note.lock) {
+        const filename = `${candidate}.porelock.json`;
+        expectedFiles.add(filename);
+        await writeTextFile(
+          notesDir,
+          filename,
+          JSON.stringify(
+            {
+              id: note.id,
+              title: note.lock.hideTitle ? '' : note.title,
+              pageType: getNotePageType(note),
+              updatedAt: note.updatedAt,
+              lock: note.lock,
+            },
+            null,
+            2,
+          ),
+        );
+        writtenCount += 1;
+      } else {
+        const filename = `${candidate}.md`;
+        expectedFiles.add(filename);
+        const body =
+          getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
+        const heading = note.title.trim() ? `# ${note.title.trim()}\n\n` : '';
+        await writeTextFile(notesDir, filename, `${heading}${body}`);
+        writtenCount += 1;
+      }
+    }
+
+    // Remove stale mirrored note files no longer present in active workspace
+    if (typeof notesDir.values === 'function' && typeof notesDir.removeEntry === 'function') {
+      const toRemove: string[] = [];
+      for await (const entry of notesDir.values()) {
+        if (entry.kind === 'file' && !expectedFiles.has(entry.name)) {
+          toRemove.push(entry.name);
+        }
+      }
+      for (const staleName of toRemove) {
+        await notesDir.removeEntry(staleName).catch(() => {});
+      }
+    }
+
+    return { ok: true, writtenCount, syncedAt };
+  } catch (err) {
+    return {
+      ok: false,
+      writtenCount: 0,
+      syncedAt: 0,
+      error: err instanceof Error ? err.message : 'Falha ao sincronizar pasta local.',
+    };
+  }
+}

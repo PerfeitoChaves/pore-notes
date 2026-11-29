@@ -4,6 +4,10 @@ node_modules/
 # Production build
 dist/
 dist-ssr/
+Pore.exe
+Pore.next.exe
+desktop/.Pore.*.exe
+desktop/pore.ico
 
 # Environment & local overrides
 .env

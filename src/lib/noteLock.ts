@@ -1,9 +1,56 @@
-import type { NoteLockPayload } from '../types/note';
+import type { LockSecretMode, NoteLockPayload } from '../types/note';
 
-const PBKDF2_ITERATIONS = 100_000;
+export const PBKDF2_ITERATIONS = 600_000;
+export const LEGACY_PBKDF2_ITERATIONS = 100_000;
+
+const PIN_ATTEMPTS_STORAGE_KEY = 'pore.pinAttempts.v1';
+
+interface PinAttemptEntry {
+  attempts: number;
+  lockedUntil: number;
+}
+
+export interface SessionNoteKey {
+  key: CryptoKey;
+  salt: string;
+  iter: number;
+  mode: LockSecretMode;
+  hideTitle: boolean;
+}
+
+const sessionKeys = new Map<string, SessionNoteKey>();
+const memoryAttemptStore = new Map<string, PinAttemptEntry>();
+
+export function isWebCryptoAvailable(): boolean {
+  return (
+    typeof crypto !== 'undefined' &&
+    Boolean(crypto.subtle) &&
+    typeof crypto.getRandomValues === 'function'
+  );
+}
+
+export function inferSecretMode(secret: string): LockSecretMode {
+  if (/^\d{4}$/.test(secret)) return 'pin4';
+  if (/^\d{6}$/.test(secret)) return 'pin6';
+  return 'passphrase';
+}
+
+export function isValidSecret(
+  secret: string,
+  mode?: LockSecretMode,
+  forDecrypt = false,
+): boolean {
+  if (mode === 'pin4') return /^\d{4}$/.test(secret);
+  if (mode === 'pin6') return /^\d{6}$/.test(secret);
+  if (mode === 'passphrase') {
+    const minLen = forDecrypt ? 4 : 6;
+    return secret.length >= minLen && secret.length <= 128;
+  }
+  return /^\d{4}$/.test(secret) || /^\d{6}$/.test(secret) || (secret.length >= 6 && secret.length <= 128);
+}
 
 export function isValidPin(pin: string): boolean {
-  return /^\d{4}$/.test(pin);
+  return /^\d{4}$/.test(pin) || /^\d{6}$/.test(pin);
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -26,14 +73,11 @@ function base64ToBytes(b64: string): Uint8Array {
 }
 
 function randomBytes(length: number): Uint8Array {
-  const arr = new Uint8Array(length);
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    crypto.getRandomValues(arr);
-  } else {
-    for (let i = 0; i < length; i += 1) {
-      arr[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function') {
+    throw new Error('Web Crypto indisponível neste ambiente.');
   }
+  const arr = new Uint8Array(length);
+  crypto.getRandomValues(arr);
   return arr;
 }
 
@@ -43,11 +87,18 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return copy.buffer;
 }
 
-async function deriveAesKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveAesKey(
+  secret: string,
+  salt: Uint8Array,
+  iterations = PBKDF2_ITERATIONS,
+): Promise<CryptoKey> {
+  if (!isWebCryptoAvailable()) {
+    throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
+  }
   const encoder = new TextEncoder();
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    encoder.encode(pin),
+    encoder.encode(secret),
     'PBKDF2',
     false,
     ['deriveKey'],
@@ -56,7 +107,7 @@ async function deriveAesKey(pin: string, salt: Uint8Array): Promise<CryptoKey> {
     {
       name: 'PBKDF2',
       salt: toArrayBuffer(salt),
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -85,93 +136,316 @@ function fnv1aKeystream(seed: string, length: number): Uint8Array {
   return out;
 }
 
-/**
- * Encrypts note content with a 4-digit PIN using Web Crypto PBKDF2 + AES-GCM (256-bit).
- */
-export async function encryptNoteContent(
-  content: string,
-  pin: string,
-): Promise<NoteLockPayload> {
-  if (!isValidPin(pin)) {
-    throw new Error('O PIN deve conter exatamente 4 dígitos numéricos.');
-  }
+/* ─────────────────────────── Session Key Registry ─────────────────────────── */
 
-  const salt = randomBytes(16);
-  const iv = randomBytes(12);
-  const encoder = new TextEncoder();
-  const payloadBytes = encoder.encode(JSON.stringify({ ok: 'pore', content }));
+export function hasActiveSessionKey(noteId: string): boolean {
+  return sessionKeys.has(noteId);
+}
 
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const key = await deriveAesKey(pin, salt);
-    const encrypted = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-      key,
-      toArrayBuffer(payloadBytes),
-    );
-    return {
-      v: 'aes-gcm',
-      salt: bytesToBase64(salt),
-      iv: bytesToBase64(iv),
-      ciphertext: bytesToBase64(new Uint8Array(encrypted)),
-    };
-  }
+export function getActiveSessionKey(noteId: string): SessionNoteKey | undefined {
+  return sessionKeys.get(noteId);
+}
 
-  // Fallback obfuscation when Web Crypto Subtle is unavailable (e.g. non-localhost HTTP)
-  const saltB64 = bytesToBase64(salt);
-  const ivB64 = bytesToBase64(iv);
-  const stream = fnv1aKeystream(`${pin}:${saltB64}:${ivB64}`, payloadBytes.length);
-  const xored = new Uint8Array(payloadBytes.length);
-  for (let i = 0; i < payloadBytes.length; i += 1) {
-    xored[i] = payloadBytes[i] ^ stream[i];
+export function setActiveSessionKey(noteId: string, sk: SessionNoteKey): void {
+  sessionKeys.set(noteId, sk);
+}
+
+export function clearSessionKey(noteId: string): void {
+  sessionKeys.delete(noteId);
+}
+
+export function clearAllSessionKeys(): void {
+  sessionKeys.clear();
+}
+
+export async function createSessionKeyForSecret(
+  secret: string,
+  mode: LockSecretMode = inferSecretMode(secret),
+  hideTitle = false,
+): Promise<SessionNoteKey> {
+  if (!isWebCryptoAvailable()) {
+    throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
   }
+  if (!isValidSecret(secret, mode)) {
+    throw new Error('Segredo inválido para o modo selecionado.');
+  }
+  const saltBytes = randomBytes(16);
+  const key = await deriveAesKey(secret, saltBytes, PBKDF2_ITERATIONS);
   return {
-    v: 'fallback',
-    salt: saltB64,
-    iv: ivB64,
-    ciphertext: bytesToBase64(xored),
+    key,
+    salt: bytesToBase64(saltBytes),
+    iter: PBKDF2_ITERATIONS,
+    mode,
+    hideTitle,
   };
 }
 
+export async function encryptWithSessionKey(
+  data: { content: string; title?: string; icon?: string },
+  sk: SessionNoteKey,
+): Promise<NoteLockPayload> {
+  if (!isWebCryptoAvailable()) {
+    throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
+  }
+  const iv = randomBytes(12);
+  const encoder = new TextEncoder();
+  const payloadObj: { ok: string; content: string; title?: string; icon?: string } = {
+    ok: 'pore',
+    content: data.content,
+  };
+  if (sk.hideTitle) {
+    payloadObj.title = data.title ?? '';
+    payloadObj.icon = data.icon ?? '';
+  }
+  const payloadBytes = encoder.encode(JSON.stringify(payloadObj));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    sk.key,
+    toArrayBuffer(payloadBytes),
+  );
+  return {
+    v: 'aes-gcm',
+    salt: sk.salt,
+    iv: bytesToBase64(iv),
+    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
+    iter: sk.iter,
+    mode: sk.mode,
+    ...(sk.hideTitle ? { hideTitle: true } : {}),
+  };
+}
+
+export async function createLockedNoteSession(
+  data: { content: string; title?: string; icon?: string },
+  secret: string,
+  options?: { mode?: LockSecretMode; hideTitle?: boolean },
+): Promise<{ payload: NoteLockPayload; sessionKey: SessionNoteKey }> {
+  const mode = options?.mode ?? inferSecretMode(secret);
+  const hideTitle = Boolean(options?.hideTitle);
+  const sessionKey = await createSessionKeyForSecret(secret, mode, hideTitle);
+  const payload = await encryptWithSessionKey(data, sessionKey);
+  return { payload, sessionKey };
+}
+
 /**
- * Decrypts locked note content using the 4-digit PIN. Returns null if PIN is incorrect.
+ * Encrypts note content using Web Crypto PBKDF2 (600k iterations) + AES-GCM (256-bit).
  */
-export async function decryptNoteContent(
+export async function encryptNoteContent(
+  content: string,
+  secret: string,
+  options?: { mode?: LockSecretMode; hideTitle?: boolean; title?: string; icon?: string },
+): Promise<NoteLockPayload> {
+  const { payload } = await createLockedNoteSession(
+    { content, title: options?.title, icon: options?.icon },
+    secret,
+    options,
+  );
+  return payload;
+}
+
+/**
+ * Decrypts locked note payload and returns decrypted data plus a non-extractable session key.
+ * Legacy 100k-iteration AES-GCM or `fallback` payloads are automatically flagged for upgrade.
+ */
+export async function decryptNotePayload(
   lock: NoteLockPayload,
-  pin: string,
-): Promise<string | null> {
-  if (!isValidPin(pin)) return null;
+  secret: string,
+): Promise<{
+  content: string;
+  title?: string;
+  icon?: string;
+  sessionKey: SessionNoteKey;
+  needsMigration: boolean;
+} | null> {
+  if (!isValidSecret(secret, lock.mode, true)) return null;
+  if (!isWebCryptoAvailable()) return null;
 
   try {
     const decoder = new TextDecoder();
+    const effectiveMode: LockSecretMode = lock.mode ?? inferSecretMode(secret);
+    const hideTitle = Boolean(lock.hideTitle);
 
     if (lock.v === 'aes-gcm') {
-      if (typeof crypto === 'undefined' || !crypto.subtle) return null;
       const salt = base64ToBytes(lock.salt);
       const iv = base64ToBytes(lock.iv);
       const cipherBytes = base64ToBytes(lock.ciphertext);
-      const key = await deriveAesKey(pin, salt);
+      const iterations =
+        typeof lock.iter === 'number' && lock.iter > 0 ? lock.iter : LEGACY_PBKDF2_ITERATIONS;
+      const key = await deriveAesKey(secret, salt, iterations);
       const decrypted = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: toArrayBuffer(iv) },
         key,
         toArrayBuffer(cipherBytes),
       );
-      const parsed = JSON.parse(decoder.decode(decrypted)) as { ok?: string; content?: string };
-      return parsed.ok === 'pore' && typeof parsed.content === 'string'
-        ? parsed.content
-        : null;
+      const parsed = JSON.parse(decoder.decode(decrypted)) as {
+        ok?: string;
+        content?: string;
+        title?: string;
+        icon?: string;
+      };
+      if (parsed.ok !== 'pore' || typeof parsed.content !== 'string') return null;
+
+      const needsMigration = iterations < PBKDF2_ITERATIONS;
+      const sessionKey = needsMigration
+        ? await createSessionKeyForSecret(secret, effectiveMode, hideTitle)
+        : {
+            key,
+            salt: lock.salt,
+            iter: iterations,
+            mode: effectiveMode,
+            hideTitle,
+          };
+
+      return {
+        content: parsed.content,
+        ...(hideTitle ? { title: parsed.title ?? '', icon: parsed.icon ?? '' } : {}),
+        sessionKey,
+        needsMigration,
+      };
     }
 
+    // Legacy fallback decryption (read-only migration path)
     const cipherBytes = base64ToBytes(lock.ciphertext);
-    const stream = fnv1aKeystream(`${pin}:${lock.salt}:${lock.iv}`, cipherBytes.length);
+    const stream = fnv1aKeystream(`${secret}:${lock.salt}:${lock.iv}`, cipherBytes.length);
     const plainBytes = new Uint8Array(cipherBytes.length);
     for (let i = 0; i < cipherBytes.length; i += 1) {
       plainBytes[i] = cipherBytes[i] ^ stream[i];
     }
-    const parsed = JSON.parse(decoder.decode(plainBytes)) as { ok?: string; content?: string };
-    return parsed.ok === 'pore' && typeof parsed.content === 'string'
-      ? parsed.content
-      : null;
+    const parsed = JSON.parse(decoder.decode(plainBytes)) as {
+      ok?: string;
+      content?: string;
+      title?: string;
+      icon?: string;
+    };
+    if (parsed.ok !== 'pore' || typeof parsed.content !== 'string') return null;
+
+    const sessionKey = await createSessionKeyForSecret(secret, effectiveMode, hideTitle);
+    return {
+      content: parsed.content,
+      ...(hideTitle ? { title: parsed.title ?? '', icon: parsed.icon ?? '' } : {}),
+      sessionKey,
+      needsMigration: true,
+    };
   } catch {
     return null;
   }
+}
+
+/**
+ * Decrypts locked note content using the secret. Returns null if secret is incorrect.
+ */
+export async function decryptNoteContent(
+  lock: NoteLockPayload,
+  secret: string,
+): Promise<string | null> {
+  const res = await decryptNotePayload(lock, secret);
+  return res ? res.content : null;
+}
+
+/* ─────────────────────────── Binary Media Crypto ─────────────────────────── */
+
+export async function encryptBytesWithSessionKey(
+  plain: ArrayBuffer,
+  sk: SessionNoteKey,
+): Promise<{ iv: string; ciphertext: ArrayBuffer }> {
+  if (!isWebCryptoAvailable()) {
+    throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
+  }
+  const iv = randomBytes(12);
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+    sk.key,
+    plain,
+  );
+  return {
+    iv: bytesToBase64(iv),
+    ciphertext,
+  };
+}
+
+export async function decryptBytesWithSessionKey(
+  ivB64: string,
+  ciphertext: ArrayBuffer,
+  sk: SessionNoteKey,
+): Promise<ArrayBuffer | null> {
+  if (!isWebCryptoAvailable()) return null;
+  try {
+    const iv = base64ToBytes(ivB64);
+    return await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: toArrayBuffer(iv) },
+      sk.key,
+      ciphertext,
+    );
+  } catch {
+    return null;
+  }
+}
+
+/* ─────────────────────────── Rate Limiting ─────────────────────────── */
+
+function readAttemptMap(): Record<string, PinAttemptEntry> {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(PIN_ATTEMPTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PinAttemptEntry>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+      return {};
+    }
+  } catch {
+    // Fall through to in-memory map
+  }
+  return Object.fromEntries(memoryAttemptStore.entries());
+}
+
+function writeAttemptMap(map: Record<string, PinAttemptEntry>): void {
+  memoryAttemptStore.clear();
+  for (const [k, v] of Object.entries(map)) {
+    memoryAttemptStore.set(k, v);
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PIN_ATTEMPTS_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function computeCooldownMs(attempts: number): number {
+  if (attempts <= 3) return 0;
+  if (attempts === 4) return 5_000;
+  if (attempts === 5) return 15_000;
+  if (attempts === 6) return 30_000;
+  return Math.min(300_000, 60_000 * Math.pow(2, attempts - 7));
+}
+
+export function getPinLockoutRemainingMs(noteId: string): number {
+  const map = readAttemptMap();
+  const entry = map[noteId];
+  if (!entry) return 0;
+  return Math.max(0, entry.lockedUntil - Date.now());
+}
+
+export function recordFailedPinAttempt(noteId: string): {
+  attempts: number;
+  cooldownMs: number;
+} {
+  const map = readAttemptMap();
+  const prev = map[noteId];
+  const attempts = (prev?.attempts ?? 0) + 1;
+  const cooldownMs = computeCooldownMs(attempts);
+  map[noteId] = {
+    attempts,
+    lockedUntil: cooldownMs > 0 ? Date.now() + cooldownMs : 0,
+  };
+  writeAttemptMap(map);
+  return { attempts, cooldownMs };
+}
+
+export function clearPinAttempts(noteId: string): void {
+  const map = readAttemptMap();
+  if (!(noteId in map)) return;
+  delete map[noteId];
+  writeAttemptMap(map);
 }

@@ -6,10 +6,13 @@ import {
   type DragEvent,
   type FormEvent,
 } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useLatestValue, usePresence } from '../hooks/usePresence';
 import { isSafeLinkUrl, isSafeMediaUrl } from '../lib/markdown';
 import { formatFileSize, saveMediaFile } from '../lib/mediaStore';
 import type { AttachmentKind } from '../types/note';
 import { CloseIcon, MicIcon, UploadIcon } from './Icons';
+import { SegmentedControl } from './SegmentedControl';
 
 export type MediaModalKind =
   | 'image'
@@ -31,6 +34,7 @@ export type MediaInsertResult =
 
 interface MediaInsertModalProps {
   kind: MediaModalKind | null;
+  ownerNoteId?: string;
   onInsert: (result: MediaInsertResult) => void;
   onClose: () => void;
 }
@@ -56,7 +60,14 @@ const FILE_ACCEPTS: Record<Exclude<MediaModalKind, 'link'>, string> = {
   md: '.md,.markdown,.txt,text/markdown,text/plain',
 };
 
-export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalProps) {
+const LINK_STYLE_OPTIONS = [
+  { value: 'card' as const, label: 'Cartão de link' },
+  { value: 'inline' as const, label: 'Link no texto' },
+];
+
+export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: MediaInsertModalProps) {
+  const { mounted, stage } = usePresence(Boolean(kind), 210);
+  const activeKind = useLatestValue(kind);
   const [tab, setTab] = useState<'upload' | 'url' | 'record'>('upload');
   const [urlInput, setUrlInput] = useState('');
   const [labelInput, setLabelInput] = useState('');
@@ -65,6 +76,9 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dragHover, setDragHover] = useState(false);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, Boolean(kind));
 
   // Audio recorder state
   const [recording, setRecording] = useState(false);
@@ -114,24 +128,24 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
     return () => window.removeEventListener('keydown', handleEsc);
   }, [kind, onClose]);
 
-  if (!kind) return null;
+  if (!mounted || !activeKind) return null;
 
   const handleSelectedFile = async (file: File) => {
     setSaving(true);
     setErrorMsg(null);
     try {
-      const meta = await saveMediaFile(file);
+      const meta = await saveMediaFile(file, undefined, ownerNoteId);
       const src = `media:${meta.id}`;
       const sizeLabel = formatFileSize(meta.size);
 
-      if (kind === 'image') {
+      if (activeKind === 'image') {
         onInsert({ kind: 'image', url: src, alt: labelInput.trim() || file.name.replace(/\.[^.]+$/, '') });
-      } else if (kind === 'audio') {
+      } else if (activeKind === 'audio') {
         onInsert({ kind: 'audio', src, title: labelInput.trim() || file.name, sizeLabel });
-      } else if (kind === 'video') {
+      } else if (activeKind === 'video') {
         onInsert({ kind: 'video', src, title: labelInput.trim() || file.name });
-      } else if (kind === 'pdf' || kind === 'docx' || kind === 'excel' || kind === 'md') {
-        onInsert({ kind: 'attachment', fileKind: kind, src, name: file.name, sizeLabel });
+      } else if (activeKind === 'pdf' || activeKind === 'docx' || activeKind === 'excel' || activeKind === 'md') {
+        onInsert({ kind: 'attachment', fileKind: activeKind, src, name: file.name, sizeLabel });
       }
       onClose();
     } catch {
@@ -162,11 +176,11 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
       setErrorMsg('Informe uma URL válida.');
       return;
     }
-    if (kind === 'link' && !/^https?:\/\//i.test(normalized) && !/^mailto:/i.test(normalized)) {
+    if (activeKind === 'link' && !/^https?:\/\//i.test(normalized) && !/^mailto:/i.test(normalized)) {
       normalized = `https://${normalized}`;
     }
 
-    if (kind === 'link') {
+    if (activeKind === 'link') {
       if (!isSafeLinkUrl(normalized)) {
         setErrorMsg('URL inválida. Use https://, http:// ou mailto:.');
         return;
@@ -190,13 +204,13 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
       return;
     }
 
-    if (kind === 'image') {
+    if (activeKind === 'image') {
       onInsert({ kind: 'image', url: normalized, alt: labelInput.trim() || 'Imagem' });
-    } else if (kind === 'audio') {
+    } else if (activeKind === 'audio') {
       onInsert({ kind: 'audio', src: normalized, title: labelInput.trim() || 'Áudio', sizeLabel: '' });
-    } else if (kind === 'video') {
+    } else if (activeKind === 'video') {
       onInsert({ kind: 'video', src: normalized, title: labelInput.trim() });
-    } else if (kind === 'pdf') {
+    } else if (activeKind === 'pdf') {
       onInsert({
         kind: 'attachment',
         fileKind: 'pdf',
@@ -230,7 +244,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
         stopRecorderCleanup();
         if (blob.size > 0) {
           const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
-          const meta = await saveMediaFile(blob, `gravacao-${Date.now()}.${ext}`);
+          const meta = await saveMediaFile(blob, `gravacao-${Date.now()}.${ext}`, ownerNoteId);
           onInsert({
             kind: 'audio',
             src: `media:${meta.id}`,
@@ -257,25 +271,33 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
     }
   };
 
-  const supportsUrlTab = kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf';
+  const supportsUrlTab =
+    activeKind === 'image' || activeKind === 'audio' || activeKind === 'video' || activeKind === 'pdf';
 
   return (
-    <div className="picker-backdrop" onClick={onClose} role="presentation">
+    <div
+      className="picker-backdrop"
+      data-motion={stage}
+      onClick={onClose}
+      role="presentation"
+    >
       <div
+        ref={dialogRef}
         className="picker-popover picker-popover--wide"
+        data-motion={stage}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={MODAL_TITLES[kind]}
+        aria-label={MODAL_TITLES[activeKind]}
       >
         <div className="picker-header">
-          <span className="modal-title-text">{MODAL_TITLES[kind]}</span>
+          <span className="modal-title-text">{MODAL_TITLES[activeKind]}</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <CloseIcon size={14} />
           </button>
         </div>
 
-        {kind !== 'link' && (
+        {activeKind !== 'link' && (
           <div className="modal-tabs-bar">
             <button
               type="button"
@@ -299,7 +321,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
                 URL / Link
               </button>
             )}
-            {kind === 'audio' && (
+            {activeKind === 'audio' && (
               <button
                 type="button"
                 className={`picker-tab${tab === 'record' ? ' picker-tab--active' : ''}`}
@@ -314,7 +336,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
           </div>
         )}
 
-        {kind === 'link' ? (
+        {activeKind === 'link' ? (
           <form className="picker-form" onSubmit={handleUrlSubmit}>
             <label className="picker-field">
               <span>Endereço (URL)</span>
@@ -342,22 +364,13 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
             </label>
             <div className="picker-field">
               <span>Formato</span>
-              <div className="segmented-control">
-                <button
-                  type="button"
-                  className={`segmented-btn${linkStyle === 'card' ? ' segmented-btn--active' : ''}`}
-                  onClick={() => setLinkStyle('card')}
-                >
-                  Cartão de link
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn${linkStyle === 'inline' ? ' segmented-btn--active' : ''}`}
-                  onClick={() => setLinkStyle('inline')}
-                >
-                  Link no texto
-                </button>
-              </div>
+              <SegmentedControl
+                options={LINK_STYLE_OPTIONS}
+                value={linkStyle}
+                onChange={setLinkStyle}
+                ariaLabel="Formato do link"
+                role="group"
+              />
             </div>
             {linkStyle === 'card' && (
               <label className="picker-field">
@@ -400,7 +413,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
             <input
               ref={fileInputRef}
               type="file"
-              accept={FILE_ACCEPTS[kind]}
+              accept={FILE_ACCEPTS[activeKind]}
               hidden
               onChange={handleFileChange}
             />
@@ -409,7 +422,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
           <form className="picker-form" onSubmit={handleUrlSubmit}>
             <label className="picker-field">
               <span>
-                {kind === 'video'
+                {activeKind === 'video'
                   ? 'URL do vídeo (YouTube, Vimeo ou .mp4/.webm)'
                   : 'URL do arquivo'}
               </span>
@@ -417,7 +430,7 @@ export function MediaInsertModal({ kind, onInsert, onClose }: MediaInsertModalPr
                 type="url"
                 className="picker-text-input"
                 placeholder={
-                  kind === 'video' ? 'https://www.youtube.com/watch?v=...' : 'https://...'
+                  activeKind === 'video' ? 'https://www.youtube.com/watch?v=...' : 'https://...'
                 }
                 value={urlInput}
                 onChange={(e) => {

@@ -1,16 +1,17 @@
 /**
- * One-tab guard. Every tab loads and saves the whole workspace, so two tabs editing at once
- * overwrite each other. Only the tab holding this Web Lock runs the app; others show a screen
- * offering to take over. A takeover asks the owner (over a BroadcastChannel) to save and let go;
- * a forced one steals the lock from an owner that does not answer.
+ * One-tab guard + live cross-tab sync. Every tab loads and saves the whole workspace, so two
+ * tabs editing at once overwrite each other. Only the tab holding this Web Lock writes; others
+ * can take over or open in read-only mode synchronized via BroadcastChannel.
  */
 
 const LOCK_NAME = 'pore.workspace';
 const CHANNEL_NAME = 'pore.tabs';
 const TAKEOVER_MESSAGE = 'takeover';
+const WORKSPACE_UPDATED_MESSAGE = 'workspace-updated';
 
 let releaseHeldLock: (() => void) | null = null;
 let channel: BroadcastChannel | null = null;
+let takeoverListener: ((event: MessageEvent) => void) | null = null;
 
 /** Without both APIs the guard cannot work; the app then runs unguarded, as before. */
 export function isTabLockSupported(): boolean {
@@ -71,11 +72,37 @@ export function releaseTabLock(): void {
 
 /** Called in the owning tab when another tab asks to take over. */
 export function onTakeoverRequest(handler: () => void): void {
-  getChannel().onmessage = (event: MessageEvent) => {
+  const ch = getChannel();
+  if (takeoverListener) {
+    ch.removeEventListener('message', takeoverListener);
+  }
+  takeoverListener = (event: MessageEvent) => {
     if (event.data === TAKEOVER_MESSAGE) handler();
   };
+  ch.addEventListener('message', takeoverListener);
 }
 
 export function requestTakeover(): void {
   getChannel().postMessage(TAKEOVER_MESSAGE);
+}
+
+/** Broadcasts that the owning tab committed new workspace data so read-only tabs can refresh. */
+export function notifyWorkspaceUpdated(): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    getChannel().postMessage(WORKSPACE_UPDATED_MESSAGE);
+  } catch {
+    // Ignore closed channel errors
+  }
+}
+
+/** Subscribes read-only tabs to workspace updates from the owning tab. */
+export function onWorkspaceUpdated(handler: () => void): () => void {
+  if (typeof BroadcastChannel === 'undefined') return () => {};
+  const ch = getChannel();
+  const listener = (event: MessageEvent) => {
+    if (event.data === WORKSPACE_UPDATED_MESSAGE) handler();
+  };
+  ch.addEventListener('message', listener);
+  return () => ch.removeEventListener('message', listener);
 }

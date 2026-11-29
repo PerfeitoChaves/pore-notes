@@ -1,4 +1,10 @@
 import type { AttachmentKind } from '../types/note';
+import {
+  decryptBytesWithSessionKey,
+  encryptBytesWithSessionKey,
+  getActiveSessionKey,
+  type SessionNoteKey,
+} from './noteLock';
 
 const DB_NAME = 'pore.media.v1';
 const STORE_NAME = 'files';
@@ -10,13 +16,23 @@ export interface StoredMediaMeta {
   mime: string;
   size: number;
   createdAt: number;
+  ownerNoteId?: string;
+}
+
+export interface StoredMediaEncryptedPayload {
+  noteId: string;
+  iv: string;
+  ciphertext: ArrayBuffer;
 }
 
 export interface StoredMediaRecord extends StoredMediaMeta {
-  blob: Blob;
+  blob?: Blob;
+  encrypted?: StoredMediaEncryptedPayload;
 }
 
 const blobUrlCache = new Map<string, string>();
+const blobMimeMap = new Map<string, string>();
+const blobOwnerMap = new Map<string, string>();
 const pendingUrlCache = new Map<string, Promise<string | null>>();
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -70,6 +86,86 @@ function inferMimeFromFilename(filename: string): string {
   return 'application/octet-stream';
 }
 
+const DANGEROUS_SVG_TAGS = new Set([
+  'script',
+  'foreignobject',
+  'iframe',
+  'object',
+  'embed',
+  'applet',
+  'meta',
+  'link',
+]);
+
+function isUnsafeSvgAttrValue(raw: string, isUseTag: boolean): boolean {
+  const cleaned = raw.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (
+    cleaned.startsWith('javascript:') ||
+    cleaned.startsWith('vbscript:') ||
+    cleaned.startsWith('data:text/html') ||
+    cleaned.startsWith('data:image/svg')
+  ) {
+    return true;
+  }
+  if (isUseTag && (cleaned.startsWith('http://') || cleaned.startsWith('https://') || cleaned.startsWith('//'))) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Strips scripts, foreignObject, event handlers, and unsafe URI attributes from an SVG file.
+ */
+export async function sanitizeSvgBlob(file: Blob): Promise<Blob> {
+  const svgText = await file.text();
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
+    throw new Error('Não foi possível validar o arquivo SVG.');
+  }
+  const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
+  if (doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) {
+    throw new Error('Arquivo SVG inválido ou malformado.');
+  }
+  if (doc.documentElement.localName.toLowerCase() !== 'svg') {
+    throw new Error('Arquivo SVG inválido.');
+  }
+
+  const toRemove: Element[] = [];
+  const walk = (el: Element) => {
+    const tag = el.localName.toLowerCase();
+    if (DANGEROUS_SVG_TAGS.has(tag)) {
+      toRemove.push(el);
+      return;
+    }
+
+    const attrNames = Array.from(el.attributes).map((a) => a.name);
+    for (const attrName of attrNames) {
+      const lowerAttr = attrName.toLowerCase();
+      if (lowerAttr.startsWith('on')) {
+        el.removeAttribute(attrName);
+        continue;
+      }
+      if (lowerAttr === 'href' || lowerAttr === 'xlink:href' || lowerAttr === 'src') {
+        const val = el.getAttribute(attrName) ?? '';
+        if (isUnsafeSvgAttrValue(val, tag === 'use')) {
+          el.removeAttribute(attrName);
+        }
+      }
+    }
+
+    for (let i = 0; i < el.children.length; i += 1) {
+      walk(el.children[i]);
+    }
+  };
+
+  walk(doc.documentElement);
+  for (const el of toRemove) {
+    el.parentNode?.removeChild(el);
+  }
+
+  const cleanSvg = new XMLSerializer().serializeToString(doc.documentElement);
+  return new Blob([cleanSvg], { type: 'image/svg+xml' });
+}
+
 export function isMediaRef(url: string): boolean {
   return /^media:[a-zA-Z0-9_-]+$/.test(url.trim());
 }
@@ -87,36 +183,110 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function evictMediaUrl(id: string): void {
+  const existing = blobUrlCache.get(id);
+  if (existing) {
+    try {
+      URL.revokeObjectURL(existing);
+    } catch {
+      // Ignore revoke errors
+    }
+    blobUrlCache.delete(id);
+  }
+  blobMimeMap.delete(id);
+  blobOwnerMap.delete(id);
+}
+
+/**
+ * Revokes all cached object URLs belonging to a note when it is locked.
+ */
+export function revokeNoteMediaBlobUrls(noteId: string): void {
+  for (const [mediaId, owner] of Array.from(blobOwnerMap.entries())) {
+    if (owner === noteId) {
+      evictMediaUrl(mediaId);
+    }
+  }
+}
+
+async function readRawMediaRecord(db: IDBDatabase, id: string): Promise<StoredMediaRecord | null> {
+  return new Promise<StoredMediaRecord | null>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(id);
+    req.onsuccess = () => resolve((req.result as StoredMediaRecord | undefined) ?? null);
+    req.onerror = () => reject(req.error ?? new Error('Erro ao ler mídia.'));
+  });
+}
+
+async function writeRawMediaRecord(db: IDBDatabase, record: StoredMediaRecord): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).put(record);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar mídia.'));
+  });
+}
+
 /**
  * Persists a binary File or Blob into IndexedDB and returns a stable media reference ID.
+ * SVGs are sanitized; files belonging to unlocked protected notes are encrypted with the note's session key.
  */
 export async function saveMediaFile(
   file: File | Blob,
   customName?: string,
+  ownerNoteId?: string,
 ): Promise<StoredMediaMeta> {
   const db = await openMediaDb();
   const id = `media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const name = customName ?? (file instanceof File && file.name ? file.name : 'arquivo');
-  const mime = file.type || inferMimeFromFilename(name);
-  const record: StoredMediaRecord = {
-    id,
-    name,
-    mime,
-    size: file.size,
-    createdAt: Date.now(),
-    blob: file,
-  };
+  let mime = file.type || inferMimeFromFilename(name);
+  let safeBlob: Blob = file;
 
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    const store = tx.objectStore(STORE_NAME);
-    store.put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar mídia.'));
-  });
+  if (mime === 'image/svg+xml' || name.toLowerCase().endsWith('.svg')) {
+    mime = 'image/svg+xml';
+    safeBlob = await sanitizeSvgBlob(file);
+  }
+
+  const createdAt = Date.now();
+  const sessionKey = ownerNoteId ? getActiveSessionKey(ownerNoteId) : undefined;
+  let record: StoredMediaRecord;
+
+  if (ownerNoteId && sessionKey) {
+    const plainBuf = await safeBlob.arrayBuffer();
+    const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, sessionKey);
+    record = {
+      id,
+      name,
+      mime,
+      size: safeBlob.size,
+      createdAt,
+      ownerNoteId,
+      encrypted: {
+        noteId: ownerNoteId,
+        iv,
+        ciphertext,
+      },
+    };
+  } else {
+    record = {
+      id,
+      name,
+      mime,
+      size: safeBlob.size,
+      createdAt,
+      ...(ownerNoteId ? { ownerNoteId } : {}),
+      blob: safeBlob,
+    };
+  }
+
+  await writeRawMediaRecord(db, record);
 
   // Warm cache immediately
-  blobUrlCache.set(id, URL.createObjectURL(file));
+  blobUrlCache.set(id, URL.createObjectURL(safeBlob));
+  blobMimeMap.set(id, mime);
+  if (ownerNoteId) {
+    blobOwnerMap.set(id, ownerNoteId);
+  }
 
   return {
     id: record.id,
@@ -124,22 +294,35 @@ export async function saveMediaFile(
     mime: record.mime,
     size: record.size,
     createdAt: record.createdAt,
+    ...(ownerNoteId ? { ownerNoteId } : {}),
   };
 }
 
 /**
- * Reads a complete media record (metadata + Blob) from IndexedDB.
+ * Reads a media record from IndexedDB and decrypts it in-memory when encrypted for an unlocked note.
  */
 export async function getMediaRecord(id: string): Promise<StoredMediaRecord | null> {
   try {
     const db = await openMediaDb();
-    return await new Promise<StoredMediaRecord | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.get(id);
-      req.onsuccess = () => resolve((req.result as StoredMediaRecord | undefined) ?? null);
-      req.onerror = () => reject(req.error ?? new Error('Erro ao ler mídia.'));
-    });
+    const record = await readRawMediaRecord(db, id);
+    if (!record) return null;
+
+    if (record.encrypted) {
+      const sk = getActiveSessionKey(record.encrypted.noteId);
+      if (!sk) return null;
+      const plainBuf = await decryptBytesWithSessionKey(
+        record.encrypted.iv,
+        record.encrypted.ciphertext,
+        sk,
+      );
+      if (!plainBuf) return null;
+      return {
+        ...record,
+        blob: new Blob([plainBuf], { type: record.mime || 'application/octet-stream' }),
+      };
+    }
+
+    return record;
   } catch {
     return null;
   }
@@ -148,18 +331,41 @@ export async function getMediaRecord(id: string): Promise<StoredMediaRecord | nu
 /**
  * Resolves a media ID into a cached object URL for rendering in img/audio/video/iframe.
  */
-export async function getMediaBlobUrl(id: string): Promise<string | null> {
+export async function getMediaBlobUrl(
+  id: string,
+  options?: { expectedMime?: string },
+): Promise<string | null> {
   const cached = blobUrlCache.get(id);
-  if (cached) return cached;
+  if (cached) {
+    if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+      return null;
+    }
+    return cached;
+  }
 
   const inflight = pendingUrlCache.get(id);
-  if (inflight) return inflight;
+  if (inflight) {
+    const resolved = await inflight;
+    if (!resolved) return null;
+    if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+      return null;
+    }
+    return resolved;
+  }
 
   const promise = getMediaRecord(id)
     .then((record) => {
       if (!record?.blob) return null;
-      const objUrl = URL.createObjectURL(record.blob);
+      const mime = record.mime || record.blob.type || 'application/octet-stream';
+      const typedBlob =
+        record.blob.type === mime ? record.blob : new Blob([record.blob], { type: mime });
+      const objUrl = URL.createObjectURL(typedBlob);
       blobUrlCache.set(id, objUrl);
+      blobMimeMap.set(id, mime);
+      const owner = record.ownerNoteId ?? record.encrypted?.noteId;
+      if (owner) {
+        blobOwnerMap.set(id, owner);
+      }
       return objUrl;
     })
     .finally(() => {
@@ -167,7 +373,225 @@ export async function getMediaBlobUrl(id: string): Promise<string | null> {
     });
 
   pendingUrlCache.set(id, promise);
-  return promise;
+  const resolved = await promise;
+  if (!resolved) return null;
+  if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+    return null;
+  }
+  return resolved;
+}
+
+/**
+ * Encrypts unencrypted media records referenced by a note when PIN protection is enabled.
+ */
+export async function encryptNoteMediaRecords(
+  noteId: string,
+  mediaIds: string[],
+  sk: SessionNoteKey,
+): Promise<void> {
+  try {
+    const idSet = new Set(mediaIds);
+    const all = await listAllRawMediaRecords();
+    if (all.length === 0) return;
+    const db = await openMediaDb();
+    for (const rec of all) {
+      if (!rec || rec.encrypted || !rec.blob) continue;
+      const shouldEncrypt =
+        rec.ownerNoteId === noteId || (!rec.ownerNoteId && idSet.has(rec.id));
+      if (!shouldEncrypt) continue;
+      const plainBuf = await rec.blob.arrayBuffer();
+      const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, sk);
+      await writeRawMediaRecord(db, {
+        id: rec.id,
+        name: rec.name,
+        mime: rec.mime,
+        size: rec.size,
+        createdAt: rec.createdAt,
+        ownerNoteId: noteId,
+        encrypted: { noteId, iv, ciphertext },
+      });
+      blobOwnerMap.set(rec.id, noteId);
+    }
+  } catch {
+    // Ignore IDB errors when unavailable
+  }
+}
+
+/**
+ * Re-encrypts all media records owned by a note under a rotated session key.
+ */
+export async function reencryptNoteMediaRecords(
+  noteId: string,
+  oldSk: SessionNoteKey,
+  newSk: SessionNoteKey,
+): Promise<void> {
+  try {
+    const all = await listAllRawMediaRecords();
+    const db = await openMediaDb();
+    for (const rec of all) {
+      if (rec.encrypted?.noteId !== noteId) continue;
+      const plainBuf = await decryptBytesWithSessionKey(
+        rec.encrypted.iv,
+        rec.encrypted.ciphertext,
+        oldSk,
+      );
+      if (!plainBuf) continue;
+      const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, newSk);
+      await writeRawMediaRecord(db, {
+        id: rec.id,
+        name: rec.name,
+        mime: rec.mime,
+        size: rec.size,
+        createdAt: rec.createdAt,
+        ownerNoteId: noteId,
+        encrypted: { noteId, iv, ciphertext },
+      });
+    }
+  } catch {
+    // Ignore IDB errors
+  }
+}
+
+/**
+ * Restores encrypted media records owned by a note back to plaintext blobs when PIN is removed.
+ */
+export async function decryptNoteMediaRecordsToPlain(
+  noteId: string,
+  sk: SessionNoteKey,
+): Promise<void> {
+  try {
+    const all = await listAllRawMediaRecords();
+    const db = await openMediaDb();
+    for (const rec of all) {
+      if (rec.encrypted?.noteId !== noteId) continue;
+      const plainBuf = await decryptBytesWithSessionKey(
+        rec.encrypted.iv,
+        rec.encrypted.ciphertext,
+        sk,
+      );
+      if (!plainBuf) continue;
+      const blob = new Blob([plainBuf], { type: rec.mime || 'application/octet-stream' });
+      await writeRawMediaRecord(db, {
+        id: rec.id,
+        name: rec.name,
+        mime: rec.mime,
+        size: rec.size,
+        createdAt: rec.createdAt,
+        ownerNoteId: noteId,
+        blob,
+      });
+    }
+  } catch {
+    // Ignore IDB errors
+  }
+}
+
+export async function listAllRawMediaRecords(): Promise<StoredMediaRecord[]> {
+  try {
+    const db = await openMediaDb();
+    return await new Promise<StoredMediaRecord[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as StoredMediaRecord[] | undefined) ?? []);
+      req.onerror = () => reject(req.error ?? new Error('Erro ao listar mídias.'));
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function putRawMediaRecords(records: StoredMediaRecord[]): Promise<void> {
+  if (records.length === 0) return;
+  try {
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const rec of records) {
+        evictMediaUrl(rec.id);
+        store.put(rec);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Erro ao gravar mídias.'));
+    });
+  } catch {
+    // Ignore IDB errors
+  }
+}
+
+/**
+ * Deletes media owned by permanently deleted notes (or explicitly removed media IDs not referenced
+ * elsewhere, only touching unowned media when no other locked notes could still reference them).
+ */
+export async function deleteOrphanMediaForNotes(
+  deletedNoteIds: Set<string>,
+  referencedInActiveUnlocked: Set<string>,
+  deletedMediaIds?: Set<string>,
+  hasOtherLockedNotes = false,
+): Promise<number> {
+  try {
+    const all = await listAllRawMediaRecords();
+    const toDelete: string[] = [];
+
+    for (const rec of all) {
+      const owner = rec.ownerNoteId ?? rec.encrypted?.noteId;
+      if (owner && deletedNoteIds.has(owner) && !referencedInActiveUnlocked.has(rec.id)) {
+        toDelete.push(rec.id);
+        continue;
+      }
+      if (
+        !owner &&
+        !hasOtherLockedNotes &&
+        deletedMediaIds?.has(rec.id) &&
+        !referencedInActiveUnlocked.has(rec.id)
+      ) {
+        toDelete.push(rec.id);
+      }
+    }
+
+    if (toDelete.length === 0) return 0;
+
+    return await deleteMediaRecordsByIds(toDelete);
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Deletes specific media records by ID from IndexedDB and evicts their object URLs.
+ */
+export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  try {
+    const unique = Array.from(new Set(ids));
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      for (const id of unique) {
+        evictMediaUrl(id);
+        store.delete(id);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
+    });
+    return unique.length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Extracts unique `media_<id>` tokens referenced anywhere in text/Markdown/JSON.
+ */
+export function extractAllMediaIdsFromText(text: string): string[] {
+  if (!text) return [];
+  const matches = text.matchAll(/media:(media_[a-zA-Z0-9_]+)/g);
+  const found = new Set<string>();
+  for (const m of matches) {
+    if (m[1]) found.add(m[1]);
+  }
+  return Array.from(found);
 }
 
 /**
@@ -199,7 +623,7 @@ export async function downloadMediaSrc(src: string, filename: string): Promise<v
 
   if (mediaId) {
     const record = await getMediaRecord(mediaId);
-    if (!record) return;
+    if (!record?.blob) return;
     href = URL.createObjectURL(record.blob);
     shouldRevoke = true;
   }

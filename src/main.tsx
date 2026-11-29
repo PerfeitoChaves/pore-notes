@@ -40,7 +40,25 @@ async function useHere(force: boolean): Promise<void> {
   if (owner) window.location.reload();
 }
 
-const openElsewhere = <OpenElsewhere onUseHere={(force) => void useHere(force)} />;
+/** Opens the workspace in synchronized read-only mode without stealing the lock. */
+async function openReadOnly(): Promise<void> {
+  suspendPersistence();
+  await initPersistence({ readOnly: true });
+  render(
+    getPersistenceStatus() === 'unavailable' ? (
+      <StorageUnavailable />
+    ) : (
+      <App readOnly onRequestWriteAccess={(force) => void useHere(force)} />
+    ),
+  );
+}
+
+const openElsewhere = (
+  <OpenElsewhere
+    onUseHere={(force) => void useHere(force)}
+    onOpenReadOnly={() => void openReadOnly()}
+  />
+);
 
 /** Another tab asked to take over: save everything, stop writing, then let go. */
 async function handOver(): Promise<void> {

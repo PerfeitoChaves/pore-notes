@@ -1,21 +1,44 @@
+import {
+  VALID_PAGE_COVERS,
+  VALID_PAGE_THEMES,
+  VALID_SHEET_STYLES,
+  VALID_SURFACE_TONES,
+} from '../data/appearanceCatalog';
 import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes';
 import type {
   EditorFont,
+  EditorLineHeight,
+  LockSecretMode,
+  MotionLevel,
   Note,
   NoteLockPayload,
+  PageCoverId,
+  PageTheme,
   PageType,
+  PageWidth,
+  SheetStyle,
+  SpellCheckLanguage,
+  StartupView,
+  SurfaceTone,
   ThemeMode,
+  ThemePreference,
+  TypingAnimationStyle,
+  UiDensity,
   UserPrefs,
   ViewMode,
   WorkspaceCategory,
   WorkspaceFolder,
   WorkspaceStructure,
 } from '../types/note';
+import { parsePromptHeader } from './markdown';
 import {
   VALID_PAGE_TYPES,
   createDefaultPageContent,
   exportPageToMarkdown,
   getNotePageType,
+  getNoteSearchableText,
+  parseChecklistData,
+  parseKanbanData,
 } from './pageTypes';
 import { hasRecord, readRecord, writeRecord } from './persistence';
 export { getPlainExcerpt } from './plainExcerpt';
@@ -24,12 +47,45 @@ export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
 
 const DEFAULT_PREFS: UserPrefs = {
   theme: 'light',
+  themePreference: 'light',
+  surfaceTone: 'pure',
+  uiFont: 'inter',
+  uiDensity: 'comfortable',
   font: 'inter',
   fontSize: 16,
+  lineHeight: 'relaxed',
+  defaultPageWidth: 'normal',
+  defaultSheetStyle: 'plain',
   viewMode: 'blocks',
   sidebarOpen: true,
+  sidebarWidth: 268,
+  showSidebarExcerpts: true,
+  showTabsBar: true,
+  wordGoal: 0,
+  spellCheck: true,
+  spellLang: 'pt-BR',
+  blockExtensionsOnLockedNotes: true,
+  dimChromeWhenTyping: true,
+  showFormatToolbar: true,
+  showFooterBar: true,
+  motionLevel: 'fluid',
+  typingAnimation: true,
+  typingAnimationStyle: 'comet',
+  startupView: 'last',
   autoLockMinutes: 15,
+  lockOnHide: false,
 };
+
+export function getDefaultPrefs(): UserPrefs {
+  return { ...DEFAULT_PREFS };
+}
+
+export function resolveSystemTheme(): ThemeMode {
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  return 'light';
+}
 
 const VALID_FONTS = new Set<EditorFont>([
   'inter',
@@ -44,6 +100,10 @@ const VALID_FONTS = new Set<EditorFont>([
 
 const VALID_VIEW_MODES = new Set<ViewMode>(['blocks', 'markdown', 'read', 'split']);
 
+const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
+
+const VALID_PAGE_WIDTHS = new Set<PageWidth>(['normal', 'wide', 'full']);
+
 function normalizeLock(raw: unknown): NoteLockPayload | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const candidate = raw as Record<string, unknown>;
@@ -53,11 +113,23 @@ function normalizeLock(raw: unknown): NoteLockPayload | undefined {
     typeof candidate.iv === 'string' &&
     typeof candidate.ciphertext === 'string'
   ) {
+    const mode =
+      typeof candidate.mode === 'string' && VALID_LOCK_MODES.has(candidate.mode as LockSecretMode)
+        ? (candidate.mode as LockSecretMode)
+        : undefined;
+    const iter =
+      typeof candidate.iter === 'number' && Number.isFinite(candidate.iter) && candidate.iter > 0
+        ? candidate.iter
+        : undefined;
+    const hideTitle = Boolean(candidate.hideTitle);
     return {
       v: candidate.v,
       salt: candidate.salt,
       iv: candidate.iv,
       ciphertext: candidate.ciphertext,
+      ...(iter !== undefined ? { iter } : {}),
+      ...(mode !== undefined ? { mode } : {}),
+      ...(hideTitle ? { hideTitle: true } : {}),
     };
   }
   return undefined;
@@ -83,18 +155,54 @@ function normalizeNote(item: unknown): Note | null {
     VALID_PAGE_TYPES.has(candidate.pageType as PageType)
       ? (candidate.pageType as PageType)
       : 'note';
+  const trashedAt =
+    typeof candidate.trashedAt === 'number' && Number.isFinite(candidate.trashedAt)
+      ? candidate.trashedAt
+      : undefined;
+  const pageWidth =
+    typeof candidate.pageWidth === 'string' && VALID_PAGE_WIDTHS.has(candidate.pageWidth as PageWidth)
+      ? (candidate.pageWidth as PageWidth)
+      : undefined;
+  const pageTheme =
+    typeof candidate.pageTheme === 'string' && VALID_PAGE_THEMES.has(candidate.pageTheme as PageTheme)
+      ? (candidate.pageTheme as PageTheme)
+      : undefined;
+  const pageSheet =
+    typeof candidate.pageSheet === 'string' && VALID_SHEET_STYLES.has(candidate.pageSheet as SheetStyle)
+      ? (candidate.pageSheet as SheetStyle)
+      : undefined;
+  const pageCover =
+    typeof candidate.pageCover === 'string' && VALID_PAGE_COVERS.has(candidate.pageCover as PageCoverId)
+      ? (candidate.pageCover as PageCoverId)
+      : undefined;
+  const pageFont =
+    typeof candidate.pageFont === 'string' && VALID_FONTS.has(candidate.pageFont as EditorFont)
+      ? (candidate.pageFont as EditorFont)
+      : undefined;
+  const lockedEdit = Boolean(candidate.lockedEdit);
 
   return {
     id: candidate.id,
-    title: candidate.title,
+    title: lock?.hideTitle ? '' : candidate.title,
     content: lock ? '' : candidate.content,
     pageType,
+    ...(pageWidth !== undefined ? { pageWidth } : {}),
+    ...(pageTheme !== undefined ? { pageTheme } : {}),
+    ...(pageSheet !== undefined ? { pageSheet } : {}),
+    ...(pageCover !== undefined ? { pageCover } : {}),
+    ...(pageFont !== undefined ? { pageFont } : {}),
+    ...(lockedEdit ? { lockedEdit: true } : {}),
     pinned: candidate.pinned,
     parentId: typeof candidate.parentId === 'string' ? candidate.parentId : null,
     folderId: typeof candidate.folderId === 'string' ? candidate.folderId : null,
     categoryId: typeof candidate.categoryId === 'string' ? candidate.categoryId : null,
-    icon: typeof candidate.icon === 'string' ? candidate.icon : undefined,
+    icon: lock?.hideTitle
+      ? undefined
+      : typeof candidate.icon === 'string'
+        ? candidate.icon
+        : undefined,
     archived: Boolean(candidate.archived),
+    ...(trashedAt !== undefined ? { trashedAt } : {}),
     lock,
     createdAt: candidate.createdAt,
     updatedAt: candidate.updatedAt,
@@ -333,12 +441,123 @@ export function clampFontSize(size: number): number {
 }
 
 const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
+const VALID_UI_DENSITIES = new Set<UiDensity>(['compact', 'comfortable', 'spacious']);
+const VALID_LINE_HEIGHTS = new Set<EditorLineHeight>(['compact', 'relaxed', 'airy']);
+const VALID_MOTION_LEVELS = new Set<MotionLevel>(['fluid', 'snappy', 'minimal']);
+const VALID_TYPING_STYLES = new Set<TypingAnimationStyle>(['comet', 'glide']);
+const VALID_STARTUP_VIEWS = new Set<StartupView>(['last', 'myday', 'new']);
+const VALID_SPELL_LANGS = new Set<SpellCheckLanguage>(['pt-BR', 'en-US', 'es-ES', 'auto']);
+
+export function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_PREFS.sidebarWidth;
+  return Math.max(220, Math.min(380, Math.round(width)));
+}
 
 export function normalizeAutoLockMinutes(val: unknown): number {
   if (typeof val === 'number' && Number.isFinite(val) && VALID_AUTO_LOCK_MINUTES.has(val)) {
     return val;
   }
   return DEFAULT_PREFS.autoLockMinutes;
+}
+
+function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
+  const themePref: ThemePreference =
+    raw.themePreference === 'system' || raw.themePreference === 'light' || raw.themePreference === 'dark'
+      ? raw.themePreference
+      : isThemeMode(raw.theme)
+        ? raw.theme
+        : DEFAULT_PREFS.themePreference;
+  const resolvedTheme: ThemeMode =
+    themePref === 'system'
+      ? resolveSystemTheme()
+      : themePref;
+
+  return {
+    theme: resolvedTheme,
+    themePreference: themePref,
+    surfaceTone:
+      typeof raw.surfaceTone === 'string' && VALID_SURFACE_TONES.has(raw.surfaceTone as SurfaceTone)
+        ? (raw.surfaceTone as SurfaceTone)
+        : DEFAULT_PREFS.surfaceTone,
+    uiFont: migrateFont(raw.uiFont ?? raw.font),
+    uiDensity:
+      typeof raw.uiDensity === 'string' && VALID_UI_DENSITIES.has(raw.uiDensity as UiDensity)
+        ? (raw.uiDensity as UiDensity)
+        : DEFAULT_PREFS.uiDensity,
+    font: migrateFont(raw.font),
+    fontSize:
+      typeof raw.fontSize === 'number' ? clampFontSize(raw.fontSize) : DEFAULT_PREFS.fontSize,
+    lineHeight:
+      typeof raw.lineHeight === 'string' && VALID_LINE_HEIGHTS.has(raw.lineHeight as EditorLineHeight)
+        ? (raw.lineHeight as EditorLineHeight)
+        : DEFAULT_PREFS.lineHeight,
+    defaultPageWidth:
+      typeof raw.defaultPageWidth === 'string' && VALID_PAGE_WIDTHS.has(raw.defaultPageWidth as PageWidth)
+        ? (raw.defaultPageWidth as PageWidth)
+        : DEFAULT_PREFS.defaultPageWidth,
+    defaultSheetStyle:
+      typeof raw.defaultSheetStyle === 'string' && VALID_SHEET_STYLES.has(raw.defaultSheetStyle as SheetStyle)
+        ? (raw.defaultSheetStyle as SheetStyle)
+        : DEFAULT_PREFS.defaultSheetStyle,
+    viewMode: migrateViewMode(raw.viewMode),
+    sidebarOpen:
+      typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : DEFAULT_PREFS.sidebarOpen,
+    sidebarWidth:
+      typeof raw.sidebarWidth === 'number'
+        ? clampSidebarWidth(raw.sidebarWidth)
+        : DEFAULT_PREFS.sidebarWidth,
+    showSidebarExcerpts:
+      typeof raw.showSidebarExcerpts === 'boolean'
+        ? raw.showSidebarExcerpts
+        : DEFAULT_PREFS.showSidebarExcerpts,
+    showTabsBar:
+      typeof raw.showTabsBar === 'boolean' ? raw.showTabsBar : DEFAULT_PREFS.showTabsBar,
+    wordGoal:
+      typeof raw.wordGoal === 'number' &&
+      Number.isFinite(raw.wordGoal) &&
+      raw.wordGoal >= 0 &&
+      raw.wordGoal <= 100000
+        ? Math.round(raw.wordGoal)
+        : DEFAULT_PREFS.wordGoal,
+    spellCheck: typeof raw.spellCheck === 'boolean' ? raw.spellCheck : DEFAULT_PREFS.spellCheck,
+    spellLang:
+      typeof raw.spellLang === 'string' && VALID_SPELL_LANGS.has(raw.spellLang as SpellCheckLanguage)
+        ? (raw.spellLang as SpellCheckLanguage)
+        : DEFAULT_PREFS.spellLang,
+    blockExtensionsOnLockedNotes:
+      typeof raw.blockExtensionsOnLockedNotes === 'boolean'
+        ? raw.blockExtensionsOnLockedNotes
+        : DEFAULT_PREFS.blockExtensionsOnLockedNotes,
+    dimChromeWhenTyping:
+      typeof raw.dimChromeWhenTyping === 'boolean'
+        ? raw.dimChromeWhenTyping
+        : DEFAULT_PREFS.dimChromeWhenTyping,
+    showFormatToolbar:
+      typeof raw.showFormatToolbar === 'boolean'
+        ? raw.showFormatToolbar
+        : DEFAULT_PREFS.showFormatToolbar,
+    showFooterBar:
+      typeof raw.showFooterBar === 'boolean' ? raw.showFooterBar : DEFAULT_PREFS.showFooterBar,
+    motionLevel:
+      typeof raw.motionLevel === 'string' && VALID_MOTION_LEVELS.has(raw.motionLevel as MotionLevel)
+        ? (raw.motionLevel as MotionLevel)
+        : DEFAULT_PREFS.motionLevel,
+    typingAnimation:
+      typeof raw.typingAnimation === 'boolean'
+        ? raw.typingAnimation
+        : DEFAULT_PREFS.typingAnimation,
+    typingAnimationStyle:
+      typeof raw.typingAnimationStyle === 'string' &&
+      VALID_TYPING_STYLES.has(raw.typingAnimationStyle as TypingAnimationStyle)
+        ? (raw.typingAnimationStyle as TypingAnimationStyle)
+        : DEFAULT_PREFS.typingAnimationStyle,
+    startupView:
+      typeof raw.startupView === 'string' && VALID_STARTUP_VIEWS.has(raw.startupView as StartupView)
+        ? (raw.startupView as StartupView)
+        : DEFAULT_PREFS.startupView,
+    autoLockMinutes: normalizeAutoLockMinutes(raw.autoLockMinutes),
+    lockOnHide: Boolean(raw.lockOnHide),
+  };
 }
 
 /**
@@ -349,18 +568,7 @@ export function loadPrefs(): UserPrefs {
     const raw = localStorage.getItem(PREFS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PREFS };
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return {
-      theme: isThemeMode(parsed.theme) ? parsed.theme : DEFAULT_PREFS.theme,
-      font: migrateFont(parsed.font),
-      fontSize:
-        typeof parsed.fontSize === 'number'
-          ? clampFontSize(parsed.fontSize)
-          : DEFAULT_PREFS.fontSize,
-      viewMode: migrateViewMode(parsed.viewMode),
-      sidebarOpen:
-        typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : DEFAULT_PREFS.sidebarOpen,
-      autoLockMinutes: normalizeAutoLockMinutes(parsed.autoLockMinutes),
-    };
+    return normalizeUserPrefs(parsed);
   } catch {
     return { ...DEFAULT_PREFS };
   }
@@ -387,6 +595,12 @@ export function createNote(
       | 'title'
       | 'content'
       | 'pageType'
+      | 'pageWidth'
+      | 'pageTheme'
+      | 'pageSheet'
+      | 'pageCover'
+      | 'pageFont'
+      | 'lockedEdit'
       | 'pinned'
       | 'parentId'
       | 'folderId'
@@ -411,12 +625,28 @@ export function createNote(
       : pageType !== 'note'
         ? createDefaultPageContent(pageType)
         : '';
+  const pageWidth =
+    partial?.pageWidth && VALID_PAGE_WIDTHS.has(partial.pageWidth) ? partial.pageWidth : undefined;
+  const pageTheme =
+    partial?.pageTheme && VALID_PAGE_THEMES.has(partial.pageTheme) ? partial.pageTheme : undefined;
+  const pageSheet =
+    partial?.pageSheet && VALID_SHEET_STYLES.has(partial.pageSheet) ? partial.pageSheet : undefined;
+  const pageCover =
+    partial?.pageCover && VALID_PAGE_COVERS.has(partial.pageCover) ? partial.pageCover : undefined;
+  const pageFont =
+    partial?.pageFont && VALID_FONTS.has(partial.pageFont) ? partial.pageFont : undefined;
 
   return {
     id,
     title: partial?.title ?? '',
     content: defaultContent,
     pageType,
+    ...(pageWidth !== undefined ? { pageWidth } : {}),
+    ...(pageTheme !== undefined ? { pageTheme } : {}),
+    ...(pageSheet !== undefined ? { pageSheet } : {}),
+    ...(pageCover !== undefined ? { pageCover } : {}),
+    ...(pageFont !== undefined ? { pageFont } : {}),
+    ...(partial?.lockedEdit ? { lockedEdit: true } : {}),
     pinned: partial?.pinned ?? false,
     parentId: partial?.parentId ?? null,
     folderId: partial?.folderId ?? null,
@@ -557,6 +787,7 @@ export function getNotesInFolder(
   const result: Note[] = [];
 
   for (const note of notes) {
+    if (note.trashedAt) continue;
     if (!includeArchived && note.archived) continue;
     if (note.parentId && noteIdSet.has(note.parentId)) continue;
     const effectiveFolderId =
@@ -582,6 +813,7 @@ export function getNotesInCategory(
   const noteIdSet = new Set(notes.map((n) => n.id));
   return notes.filter(
     (note) =>
+      !note.trashedAt &&
       (includeArchived || !note.archived) &&
       (!note.parentId || !noteIdSet.has(note.parentId)) &&
       note.categoryId === categoryId,
@@ -779,6 +1011,17 @@ function getLocalDateStamp(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function redactLockedNotesForExport(notes: Note[]): Note[] {
+  return notes.map((n) => {
+    if (!n.lock) return n;
+    return {
+      ...n,
+      content: '',
+      ...(n.lock.hideTitle ? { title: '', icon: undefined } : {}),
+    };
+  });
+}
+
 export function exportWorkspaceBackup(
   notes: Note[],
   structure: WorkspaceStructure,
@@ -788,7 +1031,7 @@ export function exportWorkspaceBackup(
     app: 'pore.',
     version: 1,
     exportedAt: Date.now(),
-    notes: notes.map((n) => (n.lock ? { ...n, content: '' } : n)),
+    notes: redactLockedNotesForExport(notes),
     structure,
     prefs,
   };
@@ -864,20 +1107,7 @@ export function parseWorkspaceBackup(
       parsed.prefs && typeof parsed.prefs === 'object'
         ? (parsed.prefs as Record<string, unknown>)
         : {};
-    const prefs: UserPrefs = {
-      theme: isThemeMode(rawPrefs.theme) ? rawPrefs.theme : DEFAULT_PREFS.theme,
-      font: migrateFont(rawPrefs.font),
-      fontSize:
-        typeof rawPrefs.fontSize === 'number'
-          ? clampFontSize(rawPrefs.fontSize)
-          : DEFAULT_PREFS.fontSize,
-      viewMode: migrateViewMode(rawPrefs.viewMode),
-      sidebarOpen:
-        typeof rawPrefs.sidebarOpen === 'boolean'
-          ? rawPrefs.sidebarOpen
-          : DEFAULT_PREFS.sidebarOpen,
-      autoLockMinutes: normalizeAutoLockMinutes(rawPrefs.autoLockMinutes),
-    };
+    const prefs: UserPrefs = normalizeUserPrefs(rawPrefs);
 
     return {
       notes: safeNotes,
@@ -905,6 +1135,7 @@ export function resolveWikiLinkNote(target: string, notes: Note[]): Note | null 
   if (!key) return null;
   let archivedMatch: Note | null = null;
   for (const n of notes) {
+    if (n.trashedAt) continue;
     if (normalizeWikiTarget(n.title) === key) {
       if (!n.archived) return n;
       if (!archivedMatch) archivedMatch = n;
@@ -936,7 +1167,7 @@ export function getNoteBacklinks(note: Note, allNotes: Note[]): Note[] {
   if (!targetKey) return [];
   const results: Note[] = [];
   for (const candidate of allNotes) {
-    if (candidate.id === note.id || candidate.archived) continue;
+    if (candidate.id === note.id || candidate.archived || candidate.trashedAt) continue;
     if (candidate.lock && !candidate.content) continue;
     const links = extractWikiLinks(candidate.content);
     if (links.some((link) => normalizeWikiTarget(link) === targetKey)) {
@@ -944,4 +1175,140 @@ export function getNoteBacklinks(note: Note, allNotes: Note[]): Note[] {
     }
   }
   return results;
+}
+
+export function extractMediaIdsFromContent(content: string): string[] {
+  if (!content) return [];
+  const seen = new Set<string>();
+  const regex = /media:([a-zA-Z0-9_-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(content)) !== null) {
+    seen.add(m[1]);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Extracts all #tags across standard notes (including :::prompt[tags=...]), kanban cards,
+ * and specialized pages. Locked notes without decrypted content return [].
+ */
+export function extractAllNoteTags(note: Note): string[] {
+  if (note.lock && !note.content) return [];
+  const pType = getNotePageType(note);
+  const seen = new Set<string>();
+
+  if (pType === 'note') {
+    for (const tag of extractTags(note.content)) {
+      seen.add(tag);
+    }
+    if (note.content.includes(':::prompt')) {
+      for (const line of note.content.split('\n')) {
+        if (!line.trimStart().startsWith(':::prompt')) continue;
+        const ph = parsePromptHeader(line);
+        if (!ph) continue;
+        for (const t of ph.tags) {
+          seen.add(t);
+        }
+      }
+    }
+    return Array.from(seen);
+  }
+
+  for (const tag of extractTags(getNoteSearchableText(note))) {
+    seen.add(tag);
+  }
+  if (pType === 'kanban') {
+    const kb = parseKanbanData(note.content);
+    for (const col of kb.columns) {
+      for (const card of col.cards) {
+        if (card.tag?.trim()) {
+          seen.add(card.tag.trim().toLowerCase());
+        }
+      }
+    }
+  }
+  return Array.from(seen);
+}
+
+function rewriteWikiLinksInText(
+  raw: string,
+  oldKey: string,
+  newTitle: string,
+  skipCode: boolean,
+): string {
+  if (!raw || !raw.includes('[[')) return raw;
+  const pattern = skipCode
+    ? /(```[\s\S]*?```|`[^`\n]+`|\[\[([^\]\n]{1,120})\]\])/g
+    : /(\[\[([^\]\n]{1,120})\]\])/g;
+
+  return raw.replace(pattern, (fullMatch, _g1, innerTarget?: string) => {
+    if (skipCode && fullMatch.startsWith('`')) return fullMatch;
+    if (typeof innerTarget !== 'string') return fullMatch;
+    const trimmed = innerTarget.trim();
+    if (!trimmed || /^subpage:/i.test(trimmed)) return fullMatch;
+    if (normalizeWikiTarget(trimmed) === oldKey) {
+      return `[[${newTitle}]]`;
+    }
+    return fullMatch;
+  });
+}
+
+/**
+ * Rewrites `[[oldTitle]]` wiki-links inside a note to `[[newTitle]]`, skipping code spans/blocks.
+ * Returns the updated note content string, or null if nothing changed.
+ */
+export function rewriteWikiLinksInNote(
+  note: Note,
+  oldTitle: string,
+  newTitle: string,
+): string | null {
+  if (note.lock && !note.content) return null;
+  const oldKey = normalizeWikiTarget(oldTitle);
+  const cleanNew = newTitle.trim();
+  if (!oldKey || !cleanNew || oldKey === normalizeWikiTarget(cleanNew)) return null;
+
+  const pType = getNotePageType(note);
+  if (pType === 'note') {
+    const next = rewriteWikiLinksInText(note.content, oldKey, cleanNew, true);
+    return next !== note.content ? next : null;
+  }
+
+  if (pType === 'checklist') {
+    const data = parseChecklistData(note.content);
+    let changed = false;
+    const nextSections = data.sections.map((sec) => ({
+      ...sec,
+      items: sec.items.map((it) => {
+        const nextText = rewriteWikiLinksInText(it.text, oldKey, cleanNew, false);
+        if (nextText !== it.text) {
+          changed = true;
+          return { ...it, text: nextText };
+        }
+        return it;
+      }),
+    }));
+    return changed ? JSON.stringify({ ...data, sections: nextSections }) : null;
+  }
+
+  if (pType === 'kanban') {
+    const data = parseKanbanData(note.content);
+    let changed = false;
+    const nextCols = data.columns.map((col) => ({
+      ...col,
+      cards: col.cards.map((card) => {
+        const nextTitle = rewriteWikiLinksInText(card.title, oldKey, cleanNew, false);
+        const nextDesc = card.description
+          ? rewriteWikiLinksInText(card.description, oldKey, cleanNew, false)
+          : card.description;
+        if (nextTitle !== card.title || nextDesc !== card.description) {
+          changed = true;
+          return { ...card, title: nextTitle, description: nextDesc };
+        }
+        return card;
+      }),
+    }));
+    return changed ? JSON.stringify({ ...data, columns: nextCols }) : null;
+  }
+
+  return null;
 }

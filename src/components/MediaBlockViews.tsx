@@ -12,18 +12,14 @@ import {
   parseMarkdown,
 } from '../lib/markdown';
 import { downloadMediaSrc, resolveSrcToBlob } from '../lib/mediaStore';
-import {
-  parseDocxBlob,
-  parseExcelBlob,
-  type DocxParsed,
-  type ExcelParsed,
-} from '../lib/officeParsers';
+import type { DocxParsed, ExcelParsed } from '../lib/officeParsers';
 import type { AttachmentKind, GifSize, MediaAlignment, TableAlignment } from '../types/note';
 import {
   AudioIcon,
   CheckIcon,
   CloseIcon,
   CopyIcon,
+  CropIcon,
   DownloadIcon,
   ExternalLinkIcon,
   FileDocIcon,
@@ -54,6 +50,8 @@ interface ImageBlockViewProps {
   width?: number;
   editable?: boolean;
   onChange?: (patch: { alt?: string; size?: GifSize; align?: MediaAlignment; width?: number }) => void;
+  onEditImage?: () => void;
+  onCopyImage?: () => void;
   onRemove?: () => void;
   onBlockDragStart?: (e: DragEvent<HTMLElement>) => void;
   onBlockDragEnd?: () => void;
@@ -67,6 +65,8 @@ export function ImageBlockView({
   width,
   editable = false,
   onChange,
+  onEditImage,
+  onCopyImage,
   onRemove,
   onBlockDragStart,
   onBlockDragEnd,
@@ -126,7 +126,16 @@ export function ImageBlockView({
           ) : error || !resolvedUrl ? (
             <div className="pore-media-placeholder">Imagem indisponível.</div>
           ) : (
-            <img src={resolvedUrl} alt={alt || 'Imagem'} loading="lazy" draggable={false} />
+            <img
+              src={resolvedUrl}
+              alt={alt || 'Imagem'}
+              loading="lazy"
+              draggable={false}
+              onDoubleClick={() => {
+                if (editable) onEditImage?.();
+              }}
+              title={editable && onEditImage ? 'Duplo clique para editar imagem' : undefined}
+            />
           )}
           {editable && (
             <div
@@ -177,6 +186,29 @@ export function ImageBlockView({
                   {al.label}
                 </button>
               ))}
+              <span className="pore-mini-sep" aria-hidden="true" />
+              {onEditImage && (
+                <button
+                  type="button"
+                  className="pore-gif-size-btn pore-img-edit-btn"
+                  onClick={onEditImage}
+                  title="Editar imagem: cortar, girar, distorcer e ajustar"
+                >
+                  <CropIcon size={11} />
+                  <span>Editar</span>
+                </button>
+              )}
+              {onCopyImage && (
+                <button
+                  type="button"
+                  className="pore-block-remove"
+                  onClick={onCopyImage}
+                  title="Copiar imagem / bloco (Ctrl+C)"
+                  aria-label="Copiar imagem"
+                >
+                  <CopyIcon size={12} />
+                </button>
+              )}
               <button
                 type="button"
                 className="pore-block-remove"
@@ -405,7 +437,7 @@ export function PdfBlockView({
   onRemove,
 }: PdfBlockViewProps) {
   const [expanded, setExpanded] = useState(false);
-  const { url, loading, error } = useMediaUrl(src);
+  const { url, loading, error } = useMediaUrl(src, { expectedMime: 'application/pdf' });
 
   return (
     <div className="pore-file-card">
@@ -526,9 +558,11 @@ export function OfficeFileBlockView({
         return;
       }
       if (kind === 'docx') {
+        const { parseDocxBlob } = await import('../lib/officeParsers');
         const parsed = await parseDocxBlob(blob);
         setDocxData(parsed);
       } else if (kind === 'excel') {
+        const { parseExcelBlob } = await import('../lib/officeParsers');
         const parsed = await parseExcelBlob(blob, name);
         setExcelData(parsed);
         setActiveSheetIdx(0);

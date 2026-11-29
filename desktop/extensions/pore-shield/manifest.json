@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "pore. Escudo Anti-Anúncios & Rastreadores",
+  "version": "1.0.0",
+  "description": "Bloqueia scripts de rastreamento e redes comuns de anúncios terceiros sem sair do pore.",
+  "permissions": ["declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "ruleset_1",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  }
+}

@@ -11,11 +11,14 @@ import { detectDroppedFileKind, formatFileSize, saveMediaFile } from './mediaSto
 /**
  * Persists a dropped or pasted File into IndexedDB and builds the corresponding EditorBlock.
  */
-export async function fileToEditorBlock(file: File): Promise<EditorBlock | null> {
+export async function fileToEditorBlock(
+  file: File,
+  ownerNoteId?: string,
+): Promise<EditorBlock | null> {
   const kind = detectDroppedFileKind(file);
   if (kind === 'other') return null;
 
-  const meta = await saveMediaFile(file);
+  const meta = await saveMediaFile(file, undefined, ownerNoteId);
   const src = `media:${meta.id}`;
   const sizeLabel = formatFileSize(meta.size);
   const cleanTitle = file.name.replace(/\.[^.]+$/, '') || file.name;

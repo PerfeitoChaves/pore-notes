@@ -1,8 +1,13 @@
+export type LockSecretMode = 'pin4' | 'pin6' | 'passphrase';
+
 export interface NoteLockPayload {
   v: 'aes-gcm' | 'fallback';
   salt: string;
   iv: string;
   ciphertext: string;
+  iter?: number;
+  mode?: LockSecretMode;
+  hideTitle?: boolean;
 }
 
 export type PageType =
@@ -13,7 +18,24 @@ export type PageType =
   | 'checklist'
   | 'stream'
   | 'canvas'
-  | 'routine';
+  | 'routine'
+  | 'browser';
+
+export type PageWidth = 'normal' | 'wide' | 'full';
+
+export type CalloutKind = 'destaque' | 'info' | 'dica' | 'aviso' | 'importante';
+
+export type PageCoverId =
+  | 'aurora'
+  | 'graphite'
+  | 'paper-waves'
+  | 'blueprint'
+  | 'sunset'
+  | 'botanical'
+  | 'midnight-grid'
+  | 'minimal-dots'
+  | 'warm-sand'
+  | 'noir';
 
 export interface WorkspaceFolder {
   id: string;
@@ -43,12 +65,19 @@ export interface Note {
   title: string;
   content: string;
   pageType?: PageType;
+  pageWidth?: PageWidth;
+  pageTheme?: PageTheme;
+  pageSheet?: SheetStyle;
+  pageCover?: PageCoverId;
+  pageFont?: EditorFont;
+  lockedEdit?: boolean;
   pinned: boolean;
   parentId: string | null;
   folderId?: string | null;
   categoryId?: string | null;
   icon?: string;
   archived?: boolean;
+  trashedAt?: number;
   lock?: NoteLockPayload;
   createdAt: number;
   updatedAt: number;
@@ -68,7 +97,74 @@ export type EditorFont =
 
 export type ThemeMode = 'light' | 'dark';
 
-export type HighlightColor = 'amarelo' | 'cinza' | 'verde' | 'rosa' | 'azul';
+export type ThemePreference = 'light' | 'dark' | 'system';
+
+export type SurfaceTone =
+  | 'pure'
+  | 'paper'
+  | 'oled'
+  | 'sepia'
+  | 'nord'
+  | 'sage'
+  | 'rose'
+  | 'midnight';
+
+export type PageTheme =
+  | 'light'
+  | 'dark'
+  | 'paper'
+  | 'sepia'
+  | 'oled'
+  | 'nord'
+  | 'sage'
+  | 'rose'
+  | 'midnight';
+
+export type SheetStyle =
+  | 'plain'
+  | 'lined'
+  | 'dotted'
+  | 'grid'
+  | 'legal'
+  | 'cornell'
+  | 'elevated'
+  | 'bordered';
+
+export type UiDensity = 'compact' | 'comfortable' | 'spacious';
+
+export type EditorLineHeight = 'compact' | 'relaxed' | 'airy';
+
+export type MotionLevel = 'fluid' | 'snappy' | 'minimal';
+
+export type TypingAnimationStyle = 'comet' | 'glide';
+
+export type StartupView = 'last' | 'myday' | 'new';
+
+export type HighlightColor =
+  | 'amarelo'
+  | 'laranja'
+  | 'vermelho'
+  | 'rosa'
+  | 'roxo'
+  | 'azul'
+  | 'verde'
+  | 'marrom'
+  | 'cinza';
+
+export type TextColor =
+  | 'cinza'
+  | 'marrom'
+  | 'vermelho'
+  | 'laranja'
+  | 'amarelo'
+  | 'verde'
+  | 'azul'
+  | 'roxo'
+  | 'rosa';
+
+export type UnderlineStyle = 'solido' | 'ondulado' | 'duplo' | 'tracejado' | 'grifo';
+
+export type InlineDecoration = 'sup' | 'sub' | 'kbd' | 'caps';
 
 export type PostitColor = 'amarelo' | 'cinza' | 'preto' | 'verde' | 'rosa' | 'azul';
 
@@ -84,13 +180,37 @@ export type AttachmentKind = 'pdf' | 'docx' | 'excel' | 'md';
 
 export type TableAlignment = 'left' | 'center' | 'right';
 
+export type SpellCheckLanguage = 'pt-BR' | 'en-US' | 'es-ES' | 'auto';
+
 export interface UserPrefs {
   theme: ThemeMode;
+  themePreference: ThemePreference;
+  surfaceTone: SurfaceTone;
+  uiFont: EditorFont;
+  uiDensity: UiDensity;
   font: EditorFont;
   fontSize: number;
+  lineHeight: EditorLineHeight;
+  defaultPageWidth: PageWidth;
+  defaultSheetStyle: SheetStyle;
   viewMode: ViewMode;
   sidebarOpen: boolean;
+  sidebarWidth: number;
+  showSidebarExcerpts: boolean;
+  showTabsBar: boolean;
+  wordGoal: number;
+  spellCheck: boolean;
+  spellLang: SpellCheckLanguage;
+  blockExtensionsOnLockedNotes: boolean;
+  dimChromeWhenTyping: boolean;
+  showFormatToolbar: boolean;
+  showFooterBar: boolean;
+  motionLevel: MotionLevel;
+  typingAnimation: boolean;
+  typingAnimationStyle: TypingAnimationStyle;
+  startupView: StartupView;
   autoLockMinutes: number;
+  lockOnHide: boolean;
 }
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';

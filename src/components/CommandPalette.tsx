@@ -1,24 +1,37 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
+  SHEET_STYLE_OPTIONS,
+  SURFACE_THEME_OPTIONS,
+} from '../data/appearanceCatalog';
+import {
   FONT_OPTIONS,
+  HIGHLIGHT_COLORS,
+  TEXT_COLORS,
+  UNDERLINE_STYLES,
 } from '../data/mediaCatalog';
+import { NOTE_TEMPLATES, type NoteTemplate } from '../data/noteTemplates';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { usePresence } from '../hooks/usePresence';
 import {
   PAGE_TYPE_LIST,
   getNotePageType,
   getNoteSearchableText,
 } from '../lib/pageTypes';
 import { parsePromptHeader } from '../lib/markdown';
+import { getSearchSnippet, matchesSearch } from '../lib/search';
 import { getFolderPath } from '../lib/storage';
 import type {
   EditorFont,
   Note,
   PageType,
+  SheetStyle,
+  SurfaceTone,
   UserPrefs,
   ViewMode,
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
-import type { InsertBlockAction } from './FormatToolbar';
+import type { InlineFormatAction, InsertBlockAction } from './FormatToolbar';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -35,31 +48,40 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GifIcon,
+  GlobeBrowserIcon,
   HashFeedIcon,
+  HistoryIcon,
   ImageIcon,
   KanbanIcon,
   LayersIcon,
   LinkIcon,
   ListChecksIcon,
+  ListTreeIcon,
   LockIcon,
+  MonitorIcon,
   MoonIcon,
   PdfIcon,
   PinIcon,
   PlusIcon,
   PromptIcon,
   QuadrantIcon,
+  RedoIcon,
+  ReplaceAllIcon,
   SearchIcon,
+  SettingsIcon,
   SheetIcon,
   SidebarIcon,
   SmartphoneIcon,
   SmileIcon,
   SparklesIcon,
+  SpellCheckIcon,
   StickyNoteIcon,
   SunHorizonIcon,
   SunIcon,
   TableIcon,
   TrashIcon,
   TypeIcon,
+  UndoIcon,
   UnlockIcon,
   UploadIcon,
   VideoIcon,
@@ -104,16 +126,38 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
+  onCreateFromTemplate?: (template: NoteTemplate) => void;
+  onOpenFind?: () => void;
+  onToggleOutline?: () => void;
+  onOpenHistory?: () => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onOpenWorkspaceSearch?: () => void;
+  onOpenReviewer?: () => void;
+  onOpenDesktopSync?: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  trashedCount?: number;
+  onEmptyTrash?: () => void;
+  onToggleLockOnHide?: () => void;
+  onToggleTypingAnimation?: () => void;
+  onOpenPageSettings?: () => void;
+  onOpenAppSettings?: () => void;
+  onOpenGraph?: () => void;
+  onOpenSideBySide?: (noteId: string) => void;
+  onChangeSurfaceTone?: (tone: SurfaceTone) => void;
+  onChangeActiveSheet?: (sheet: SheetStyle) => void;
+  onFormatInline?: (action: InlineFormatAction) => void;
+  readOnly?: boolean;
   pwaCanInstall: boolean;
   onInstallPwa: () => void;
 }
 
 interface PaletteEntry {
   id: string;
-  section: 'Ações' | 'Pastas' | 'Inserir' | 'Tipografia' | 'Notas';
+  section: 'Ações' | 'Templates' | 'Pastas' | 'Inserir' | 'Tipografia' | 'Notas';
   label: string;
+  snippet?: { before: string; match: string; after: string } | null;
   shortcut?: string;
   keywords: string;
   icon:
@@ -159,8 +203,19 @@ interface PaletteEntry {
     | 'routine'
     | 'stream'
     | 'canvas'
+    | 'browser'
     | 'myday'
-    | 'smartphone';
+    | 'smartphone'
+    | 'history'
+    | 'outline'
+    | 'search'
+    | 'settings'
+    | 'monitor'
+    | 'zap'
+    | 'undo'
+    | 'redo'
+    | 'replace'
+    | 'spellcheck';
   run: () => void;
 }
 
@@ -202,15 +257,39 @@ export function CommandPalette({
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
+  onCreateFromTemplate,
+  onOpenFind,
+  onToggleOutline,
+  onOpenHistory,
+  onUndo,
+  onRedo,
+  onOpenWorkspaceSearch,
+  onOpenReviewer,
+  onOpenDesktopSync,
   onExportBackup,
   onImportBackup,
+  trashedCount = 0,
+  onEmptyTrash,
+  onToggleLockOnHide,
+  onToggleTypingAnimation,
+  onOpenPageSettings,
+  onOpenAppSettings,
+  onOpenGraph,
+  onOpenSideBySide,
+  onChangeSurfaceTone,
+  onChangeActiveSheet,
+  onFormatInline,
+  readOnly = false,
   pwaCanInstall,
   onInstallPwa,
 }: CommandPaletteProps) {
+  const { mounted, stage } = usePresence(open, 190);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (open) {
@@ -283,42 +362,46 @@ export function CommandPalette({
         icon: 'myday',
         run: onOpenMyDay,
       },
-      {
-        id: 'action-new',
-        section: 'Ações',
-        label: 'Nova nota',
-        shortcut: 'Alt+N',
-        keywords: 'criar nova nota adicionar',
-        icon: 'plus',
-        run: onCreateNote,
-      },
-      {
-        id: 'action-new-folder',
-        section: 'Ações',
-        label: 'Nova pasta / projeto',
-        keywords: 'criar pasta projeto organizacao agrupar',
-        icon: 'folderPlus',
-        run: onCreateFolderPrompt,
-      },
-      {
-        id: 'action-new-category',
-        section: 'Ações',
-        label: 'Nova categoria',
-        keywords: 'criar categoria secao grupo barra lateral',
-        icon: 'categoryPlus',
-        run: onCreateCategoryPrompt,
-      },
-      ...pageTypeActions,
-      ...(activeNote
+      ...(!readOnly
         ? [
             {
-              id: 'action-subpage',
+              id: 'action-new',
               section: 'Ações' as const,
-              label: 'Criar subpágina nesta nota',
-              keywords: 'subpagina pagina filha aninhada hierarquia',
-              icon: 'subpage' as const,
-              run: onCreateSubpage,
+              label: 'Nova nota',
+              shortcut: 'Alt+N',
+              keywords: 'criar nova nota adicionar',
+              icon: 'plus' as const,
+              run: onCreateNote,
             },
+            {
+              id: 'action-new-folder',
+              section: 'Ações' as const,
+              label: 'Nova pasta / projeto',
+              keywords: 'criar pasta projeto organizacao agrupar',
+              icon: 'folderPlus' as const,
+              run: onCreateFolderPrompt,
+            },
+            {
+              id: 'action-new-category',
+              section: 'Ações' as const,
+              label: 'Nova categoria',
+              keywords: 'criar categoria secao grupo barra lateral',
+              icon: 'categoryPlus' as const,
+              run: onCreateCategoryPrompt,
+            },
+            ...pageTypeActions,
+            ...(activeNote
+              ? [
+                  {
+                    id: 'action-subpage',
+                    section: 'Ações' as const,
+                    label: 'Criar subpágina nesta nota',
+                    keywords: 'subpagina pagina filha aninhada hierarquia',
+                    icon: 'subpage' as const,
+                    run: onCreateSubpage,
+                  },
+                ]
+              : []),
           ]
         : []),
       {
@@ -339,6 +422,20 @@ export function CommandPalette({
         icon: 'focus',
         run: onToggleFocus,
       },
+      ...(onToggleTypingAnimation
+        ? [
+            {
+              id: 'action-toggle-typing-motion',
+              section: 'Ações' as const,
+              label: prefs.typingAnimation
+                ? 'Desativar animação rápida de digitação'
+                : 'Ativar animação rápida de digitação',
+              keywords: 'animacao digitacao cursor fluido rapido hyperos movimento escrita',
+              icon: 'zap' as const,
+              run: onToggleTypingAnimation,
+            },
+          ]
+        : []),
       {
         id: 'action-sidebar',
         section: 'Ações',
@@ -348,31 +445,117 @@ export function CommandPalette({
         icon: 'sidebar',
         run: onToggleSidebar,
       },
-      ...modeEntries,
-      {
-        id: 'action-import',
-        section: 'Ações',
-        label: 'Importar arquivo .md',
-        keywords: 'importar abrir markdown arquivo txt',
-        icon: 'upload',
-        run: onImportNote,
-      },
+      ...(onOpenAppSettings
+        ? [
+            {
+              id: 'action-app-settings',
+              section: 'Ações' as const,
+              label: 'Configurações globais do pore. (personalizar app)',
+              shortcut: 'Ctrl+,',
+              keywords:
+                'configuracoes preferencias app tema superficie densidade fonte editor sidebar privacidade atalhos',
+              icon: 'settings' as const,
+              run: onOpenAppSettings,
+            },
+          ]
+        : []),
+      ...(onOpenGraph
+        ? [
+            {
+              id: 'action-knowledge-graph',
+              section: 'Ações' as const,
+              label: 'Grafo de Conhecimento (mapa de conexões)',
+              shortcut: 'Ctrl+Shift+G',
+              keywords: 'grafo conexoes wikilinks mapa conhecimento rede',
+              icon: 'search' as const,
+              run: onOpenGraph,
+            },
+          ]
+        : []),
+      ...(onOpenSideBySide && activeNote
+        ? [
+            {
+              id: 'action-side-by-side',
+              section: 'Ações' as const,
+              label: 'Abrir esta página no painel lado a lado',
+              keywords: 'dividir lado a lado segunda janela split comparacao',
+              icon: 'note' as const,
+              run: () => onOpenSideBySide(activeNote.id),
+            },
+          ]
+        : []),
+      ...(!readOnly ? modeEntries : []),
+      ...(!readOnly
+        ? [
+            {
+              id: 'action-import',
+              section: 'Ações' as const,
+              label: 'Importar arquivo .md',
+              keywords: 'importar abrir markdown arquivo txt',
+              icon: 'upload' as const,
+              run: onImportNote,
+            },
+          ]
+        : []),
       {
         id: 'action-backup-export',
         section: 'Ações',
-        label: 'Exportar backup completo (.json)',
-        keywords: 'backup exportar json restaurar salvar espaço completo',
+        label: 'Exportar backup completo (.zip / .pore)',
+        keywords: 'backup exportar json zip pore criptografado restaurar salvar espaço completo',
         icon: 'download',
         run: onExportBackup,
       },
-      {
-        id: 'action-backup-import',
-        section: 'Ações',
-        label: 'Importar backup (.json)',
-        keywords: 'backup importar restaurar json espaço completo',
-        icon: 'upload',
-        run: onImportBackup,
-      },
+      ...(onOpenDesktopSync
+        ? [
+            {
+              id: 'action-desktop-sync',
+              section: 'Ações' as const,
+              label: 'App Desktop & Sincronizar Pasta Local',
+              shortcut: 'Ctrl+Shift+S',
+              keywords: 'desktop pc pasta local sincronizar markdown executavel exe',
+              icon: 'monitor' as const,
+              run: onOpenDesktopSync,
+            },
+          ]
+        : []),
+      ...(!readOnly
+        ? [
+            {
+              id: 'action-backup-import',
+              section: 'Ações' as const,
+              label: 'Importar backup (.json / .zip / .pore)',
+              keywords: 'backup importar restaurar json zip pore espaço completo',
+              icon: 'upload' as const,
+              run: onImportBackup,
+            },
+          ]
+        : []),
+      ...(onToggleLockOnHide
+        ? [
+            {
+              id: 'action-lock-on-hide',
+              section: 'Ações' as const,
+              label: prefs.lockOnHide
+                ? 'Desativar trava ao sair da aba'
+                : 'Ativar trava ao sair da aba',
+              keywords: 'trancar ocultar aba privacidade pin senha automatico',
+              icon: 'lock' as const,
+              run: onToggleLockOnHide,
+            },
+          ]
+        : []),
+      ...(!readOnly && trashedCount > 0 && onEmptyTrash
+        ? [
+            {
+              id: 'action-empty-trash',
+              section: 'Ações' as const,
+              label: `Esvaziar lixeira (${trashedCount})`,
+              keywords: 'lixeira esvaziar excluir permanente limpar',
+              icon: 'trash' as const,
+              run: onEmptyTrash,
+            },
+          ]
+        : []),
       ...(pwaCanInstall
         ? [
             {
@@ -387,13 +570,48 @@ export function CommandPalette({
         : []),
     ];
 
+    if (onOpenWorkspaceSearch) {
+      actions.push({
+        id: 'action-workspace-search',
+        section: 'Ações',
+        label: 'Buscar e substituir em todo o espaço',
+        shortcut: 'Ctrl+Alt+F',
+        keywords: 'buscar procurar substituir massa espaco global grep',
+        icon: 'replace',
+        run: onOpenWorkspaceSearch,
+      });
+    }
+
+    if (onOpenReviewer && activeNote && !isActiveLocked && getNotePageType(activeNote) === 'note') {
+      actions.push({
+        id: 'action-writing-reviewer',
+        section: 'Ações',
+        label: 'Revisar ortografia e gramática da nota',
+        shortcut: 'Ctrl+Shift+L',
+        keywords: 'ortografia gramatica corretor revisor quillbot texto acentos crase',
+        icon: 'spellcheck',
+        run: onOpenReviewer,
+      });
+    }
+
     if (activeNote) {
-      if (!isActiveLocked) {
+      if (onOpenPageSettings) {
+        actions.push({
+          id: 'action-page-settings',
+          section: 'Ações',
+          label: 'Configurações da página (largura, tema, senha, vínculos, compartilhar)',
+          shortcut: 'Ctrl+Shift+P',
+          keywords: 'configuracoes pagina largura tema senha pin compartilhar vinculos backlinks travar',
+          icon: 'settings',
+          run: onOpenPageSettings,
+        });
+      }
+      if (!readOnly && !isActiveLocked) {
         if (!isActiveProtected) {
           actions.push({
             id: 'action-pin-set',
             section: 'Ações',
-            label: 'Proteger página com PIN (4 dígitos)',
+            label: 'Proteger página com PIN ou senha',
             keywords: 'pin senha cadeado proteger bloquear privacidade',
             icon: 'lock',
             run: () => onOpenPinModal('set'),
@@ -411,7 +629,7 @@ export function CommandPalette({
             {
               id: 'action-pin-change',
               section: 'Ações',
-              label: 'Alterar PIN da página',
+              label: 'Alterar PIN ou senha da página',
               keywords: 'alterar trocar mudar pin senha',
               icon: 'unlock',
               run: () => onOpenPinModal('change'),
@@ -419,7 +637,7 @@ export function CommandPalette({
             {
               id: 'action-pin-remove',
               section: 'Ações',
-              label: 'Remover PIN da página',
+              label: 'Remover proteção da página',
               keywords: 'remover tirar desativar pin senha',
               icon: 'unlock',
               run: () => onOpenPinModal('remove'),
@@ -439,27 +657,84 @@ export function CommandPalette({
         });
       }
 
-      actions.push(
-        {
+      if (!readOnly) {
+        actions.push({
           id: 'action-pin',
           section: 'Ações',
           label: activeNote.pinned ? 'Desafixar nota atual' : 'Fixar nota atual',
           keywords: 'fixar desafixar pin topo',
           icon: 'pin',
           run: () => onTogglePin(activeNote.id),
-        },
-      );
+        });
+      }
 
       if (!isActiveLocked) {
-        actions.push(
-          {
+        if (isStandardNote && onOpenFind) {
+          actions.push({
+            id: 'action-find-in-note',
+            section: 'Ações',
+            label: 'Localizar e substituir na nota atual',
+            shortcut: 'Ctrl+F',
+            keywords: 'localizar buscar substituir encontrar texto nota',
+            icon: 'search',
+            run: onOpenFind,
+          });
+        }
+        if (isStandardNote && onToggleOutline) {
+          actions.push({
+            id: 'action-outline',
+            section: 'Ações',
+            label: 'Abrir / fechar sumário da nota (Outline)',
+            shortcut: 'Ctrl+Shift+O',
+            keywords: 'sumario indice outline topicos titulos navegar',
+            icon: 'outline',
+            run: onToggleOutline,
+          });
+        }
+        if (onUndo && !readOnly) {
+          actions.push({
+            id: 'action-undo',
+            section: 'Ações',
+            label: 'Desfazer última alteração',
+            shortcut: 'Ctrl+Z',
+            keywords: 'desfazer undo voltar editar anterior',
+            icon: 'undo',
+            run: onUndo,
+          });
+        }
+        if (onRedo && !readOnly) {
+          actions.push({
+            id: 'action-redo',
+            section: 'Ações',
+            label: 'Refazer alteração desfeita (voltar)',
+            shortcut: 'Ctrl+Shift+C',
+            keywords: 'refazer redo avancar restaurar desfeito',
+            icon: 'redo',
+            run: onRedo,
+          });
+        }
+        if (onOpenHistory) {
+          actions.push({
+            id: 'action-version-history',
+            section: 'Ações',
+            label: 'Abrir Log e História',
+            shortcut: 'Ctrl+Shift+H',
+            keywords: 'log historia versoes auditoria snapshot restaurar diff',
+            icon: 'history',
+            run: onOpenHistory,
+          });
+        }
+        if (!readOnly) {
+          actions.push({
             id: 'action-duplicate',
             section: 'Ações',
             label: 'Duplicar nota atual',
             keywords: 'duplicar copiar nota',
             icon: 'copy',
             run: () => onDuplicateNote(activeNote.id),
-          },
+          });
+        }
+        actions.push(
           {
             id: 'action-export',
             section: 'Ações',
@@ -479,37 +754,39 @@ export function CommandPalette({
         );
       }
 
-      actions.push(
-        isActiveArchived
-          ? {
-              id: 'action-unarchive',
-              section: 'Ações',
-              label: 'Restaurar página arquivada',
-              keywords: 'desarquivar restaurar arquivo recuperar',
-              icon: 'unarchive',
-              run: () => onUnarchiveNote(activeNote.id),
-            }
-          : {
-              id: 'action-archive',
-              section: 'Ações',
-              label: 'Arquivar página atual',
-              keywords: 'arquivar ocultar guardar',
-              icon: 'archive',
-              run: () => onArchiveNote(activeNote.id),
-            },
-        {
-          id: 'action-delete',
-          section: 'Ações',
-          label: 'Excluir nota atual',
-          keywords: 'excluir apagar remover lixeira',
-          icon: 'trash',
-          run: () => onDeleteNote(activeNote.id),
-        },
-      );
+      if (!readOnly) {
+        actions.push(
+          isActiveArchived
+            ? {
+                id: 'action-unarchive',
+                section: 'Ações',
+                label: 'Restaurar página arquivada',
+                keywords: 'desarquivar restaurar arquivo recuperar',
+                icon: 'unarchive',
+                run: () => onUnarchiveNote(activeNote.id),
+              }
+            : {
+                id: 'action-archive',
+                section: 'Ações',
+                label: 'Arquivar página atual',
+                keywords: 'arquivar ocultar guardar',
+                icon: 'archive',
+                run: () => onArchiveNote(activeNote.id),
+              },
+          {
+            id: 'action-delete',
+            section: 'Ações',
+            label: 'Mover nota atual para lixeira',
+            keywords: 'excluir apagar remover lixeira',
+            icon: 'trash',
+            run: () => onDeleteNote(activeNote.id),
+          },
+        );
+      }
     }
 
     const insertEntries: PaletteEntry[] =
-      activeNote && !isActiveLocked && isStandardNote
+      !readOnly && activeNote && !isActiveLocked && isStandardNote
         ? [
             {
               id: 'ins-prompt',
@@ -669,6 +946,78 @@ export function CommandPalette({
             icon: 'font' as const,
             run: () => onChangeFont(f.id),
           })),
+          ...(onChangeSurfaceTone
+            ? SURFACE_THEME_OPTIONS.map((opt) => ({
+                id: `theme-palette-${opt.id}`,
+                section: 'Ações' as const,
+                label: `Paleta de tema: ${opt.label}${prefs.surfaceTone === opt.id ? ' (atual)' : ''}`,
+                keywords: `tema paleta cor superficie ${opt.label} ${opt.desc}`,
+                icon: 'theme' as const,
+                run: () => onChangeSurfaceTone(opt.id),
+              }))
+            : []),
+          ...(onChangeActiveSheet && isStandardNote
+            ? SHEET_STYLE_OPTIONS.map((opt) => ({
+                id: `sheet-style-${opt.id}`,
+                section: 'Ações' as const,
+                label: `Estilo de folha: ${opt.label}`,
+                keywords: `folha papel pauta estilo ${opt.label} ${opt.desc}`,
+                icon: 'note' as const,
+                run: () => onChangeActiveSheet(opt.id),
+              }))
+            : []),
+          ...(onFormatInline && activeNote && !isActiveLocked && isStandardNote
+            ? [
+                ...TEXT_COLORS.map((c) => ({
+                  id: `fmt-color-${c.id}`,
+                  section: 'Tipografia' as const,
+                  label: `Cor do texto: ${c.label}`,
+                  keywords: `cor texto colorir tinta ${c.label}`,
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'textColor', color: c.id }),
+                })),
+                {
+                  id: 'fmt-color-clear',
+                  section: 'Tipografia' as const,
+                  label: 'Cor do texto: padrão (remover)',
+                  keywords: 'cor texto remover limpar padrao',
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'textColor', color: null }),
+                },
+                ...HIGHLIGHT_COLORS.map((h) => ({
+                  id: `fmt-hl-${h.id}`,
+                  section: 'Tipografia' as const,
+                  label: `Grifar texto: ${h.label}`,
+                  keywords: `grifar marca-texto destaque cor ${h.label}`,
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'highlight', color: h.id }),
+                })),
+                ...UNDERLINE_STYLES.map((u) => ({
+                  id: `fmt-u-${u.id}`,
+                  section: 'Tipografia' as const,
+                  label: `Sublinhado: ${u.label}`,
+                  keywords: `sublinhar sublinhado linha ${u.label} ${u.desc}`,
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'underline', style: u.id }),
+                })),
+                {
+                  id: 'fmt-spoiler',
+                  section: 'Tipografia' as const,
+                  label: 'Formatar: Spoiler / Texto oculto (||texto||)',
+                  keywords: 'spoiler oculto revelar esconder texto',
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'wrap', prefix: '||' }),
+                },
+                {
+                  id: 'fmt-clear-all',
+                  section: 'Tipografia' as const,
+                  label: 'Limpar formatação do trecho selecionado',
+                  keywords: 'limpar remover formatacao texto puro',
+                  icon: 'font' as const,
+                  run: () => onFormatInline({ kind: 'clear' }),
+                },
+              ]
+            : []),
         ]
       : [];
 
@@ -689,14 +1038,16 @@ export function CommandPalette({
       };
     });
 
+    const q = query.trim();
     const noteEntries: PaletteEntry[] = notes.map((note) => {
       const locked = Boolean(note.lock) && !unlockedIds.has(note.id);
+      const hideTitle = locked && Boolean(note.lock?.hideTitle);
       const pType = getNotePageType(note);
       const cat = note.categoryId ? catMap.get(note.categoryId) ?? null : null;
       const folderId = cat ? cat.folderId : note.folderId ?? null;
       const folder = folderId ? folderMap.get(folderId) ?? null : null;
       const loc = [folder?.name, cat?.name].filter(Boolean).join(' / ');
-      const title = note.title.trim() || 'Sem título';
+      const title = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
       let promptExtras = '';
       if (!locked && pType === 'note' && note.content.includes(':::prompt')) {
         const extraParts: string[] = [];
@@ -710,21 +1061,38 @@ export function CommandPalette({
         }
         promptExtras = extraParts.join(' ');
       }
+      const searchable = locked ? '' : getNoteSearchableText(note);
+      const snippet = q && !locked ? getSearchSnippet(searchable, q, 40) : null;
       return {
         id: `note-${note.id}`,
         section: 'Notas',
         label: loc ? `${loc} / ${title}` : title,
+        snippet,
         keywords: locked
-          ? `${note.title} ${loc}`
-          : `${note.title} ${loc} ${promptExtras} ${getNoteSearchableText(note).slice(0, 140)}`,
+          ? hideTitle
+            ? loc
+            : `${note.title} ${loc}`
+          : `${note.title} ${loc} ${promptExtras} ${searchable}`,
         icon: note.lock ? (locked ? 'lock' : 'unlock') : pType,
         run: () => onSelectNote(note.id),
       };
     });
 
-    const q = query.trim().toLowerCase();
+    const templateEntries: PaletteEntry[] =
+      !readOnly && onCreateFromTemplate
+        ? NOTE_TEMPLATES.map((tpl) => ({
+            id: `tpl-${tpl.id}`,
+            section: 'Templates',
+            label: `Template: ${tpl.label}`,
+            keywords: `template modelo ${tpl.label} ${tpl.description}`,
+            icon: 'animated',
+            run: () => onCreateFromTemplate(tpl),
+          }))
+        : [];
+
     const combined = [
       ...actions,
+      ...templateEntries,
       ...folderEntries,
       ...insertEntries,
       ...typographyEntries,
@@ -732,10 +1100,14 @@ export function CommandPalette({
     ];
     if (!q) return combined;
 
-    return combined.filter(
-      (entry) =>
-        entry.label.toLowerCase().includes(q) || entry.keywords.toLowerCase().includes(q),
+    const matched = combined.filter(
+      (entry) => matchesSearch(entry.label, q) || matchesSearch(entry.keywords, q),
     );
+    return matched.sort((a, b) => {
+      const aLabel = matchesSearch(a.label, q) ? 0 : 1;
+      const bLabel = matchesSearch(b.label, q) ? 0 : 1;
+      return aLabel - bLabel;
+    });
   }, [
     notes,
     folders,
@@ -746,10 +1118,22 @@ export function CommandPalette({
     isActiveLocked,
     isActiveArchived,
     prefs.theme,
+    prefs.surfaceTone,
     prefs.sidebarOpen,
     prefs.viewMode,
+    prefs.lockOnHide,
     focusMode,
     query,
+    readOnly,
+    trashedCount,
+    onEmptyTrash,
+    onToggleLockOnHide,
+    onOpenAppSettings,
+    onOpenGraph,
+    onOpenSideBySide,
+    onChangeSurfaceTone,
+    onChangeActiveSheet,
+    onFormatInline,
     onCreateNote,
     onCreateFolderPrompt,
     onCreateCategoryPrompt,
@@ -773,6 +1157,14 @@ export function CommandPalette({
     onExportNote,
     onDeleteNote,
     onOpenMyDay,
+    onCreateFromTemplate,
+    onOpenFind,
+    onToggleOutline,
+    onOpenHistory,
+    onUndo,
+    onRedo,
+    onOpenWorkspaceSearch,
+    onOpenDesktopSync,
     onExportBackup,
     onImportBackup,
     pwaCanInstall,
@@ -795,7 +1187,7 @@ export function CommandPalette({
     itemRefs.current[selectedIndex]?.scrollIntoView({ block: 'nearest' });
   }, [selectedIndex]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const executeEntry = (entry: PaletteEntry) => {
     onClose();
@@ -915,10 +1307,32 @@ export function CommandPalette({
         return <HashFeedIcon size={14} />;
       case 'canvas':
         return <CanvasBoardIcon size={14} />;
+      case 'browser':
+        return <GlobeBrowserIcon size={14} />;
       case 'myday':
         return <SunHorizonIcon size={14} />;
       case 'smartphone':
         return <SmartphoneIcon size={14} />;
+      case 'history':
+        return <HistoryIcon size={14} />;
+      case 'outline':
+        return <ListTreeIcon size={14} />;
+      case 'search':
+        return <SearchIcon size={14} />;
+      case 'settings':
+        return <SettingsIcon size={14} />;
+      case 'monitor':
+        return <MonitorIcon size={14} />;
+      case 'zap':
+        return <ZapIcon size={14} />;
+      case 'undo':
+        return <UndoIcon size={14} />;
+      case 'redo':
+        return <RedoIcon size={14} />;
+      case 'replace':
+        return <ReplaceAllIcon size={14} />;
+      case 'spellcheck':
+        return <SpellCheckIcon size={14} />;
       case 'note':
         return <span aria-hidden="true">·</span>;
     }
@@ -929,13 +1343,19 @@ export function CommandPalette({
   return (
     <div
       className="palette-overlay"
+      data-motion={stage}
       onClick={onClose}
       onKeyDown={handleKeyDown}
       role="dialog"
       aria-modal="true"
       aria-label="Paleta de comandos"
     >
-      <div className="palette-dialog" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="palette-dialog"
+        data-motion={stage}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="palette-input-row">
           <span className="sidebar-search-icon">
             <SearchIcon size={15} />
@@ -979,7 +1399,16 @@ export function CommandPalette({
                   >
                     <span className="palette-item-main">
                       {renderIcon(entry.icon)}
-                      <span className="palette-item-label">{entry.label}</span>
+                      <span className="palette-item-text-col">
+                        <span className="palette-item-label">{entry.label}</span>
+                        {entry.snippet && (
+                          <span className="palette-item-snippet">
+                            {entry.snippet.before}
+                            <mark className="search-hit">{entry.snippet.match}</mark>
+                            {entry.snippet.after}
+                          </span>
+                        )}
+                      </span>
                     </span>
                     {entry.shortcut && <span className="kbd-hint">{entry.shortcut}</span>}
                   </button>

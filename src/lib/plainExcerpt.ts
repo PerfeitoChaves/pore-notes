@@ -9,14 +9,19 @@ export function getPlainExcerpt(content: string, maxLen = 90): string {
     .replace(/:::prompt(?:\[collapsed=(?:true|false)\])?\s*([^\n]*)\n([\s\S]*?):::/gi, (_, t) =>
       t.trim() ? `Prompt: ${t.trim()}` : ' [prompt] ',
     )
-    .replace(/:::destaque\s*\n([\s\S]*?):::/gi, '$1')
+    .replace(/:::(?:destaque|callout(?:\[[a-z]+\])?)(?:[^\n]*)\n([\s\S]*?):::/gi, '$1')
+    .replace(/:::toggle(?:\[open=(?:true|false)\])?\s*([^\n]*)\n([\s\S]*?):::/gi, '$1 $2')
+    .replace(/:::colunas(?:\[(?:2|3)\])?\s*\n([\s\S]*?):::/gi, (_, body: string) =>
+      body.replace(/---col---/gi, ' '),
+    )
     .replace(/:::audio\[([^\]]*)\]\([^)]*\)/gi, ' [áudio] ')
     .replace(/:::video\[([^\]]*)\]\([^)]*\)/gi, ' [vídeo] ')
     .replace(/:::file\[([^\]]*)\]\([^)]*\)/gi, ' [arquivo] ')
     .replace(/:::link\[([^\]]*)\]\([^)]*\)/gi, ' [link] ')
     .replace(/\[\[subpage:[^\]]+\]\]/g, '')
     .replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1')
-    .replace(/\{(size|font):[^}]+\}([\s\S]*?)\{\/\1\}/g, '$2')
+    .replace(/\{(?:cor|color|size|font):[^}]+\}([\s\S]*?)\{\/(?:cor|color|size|font)\}/gi, '$1')
+    .replace(/\{(sup|sub|kbd|caps)\}([\s\S]*?)\{\/\1\}/gi, '$2')
     .replace(/`([^`\n]+)`/g, '$1')
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, ' [imagem] ')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
@@ -25,8 +30,8 @@ export function getPlainExcerpt(content: string, maxLen = 90): string {
     .replace(/^\s*[-*]\s+\[[ xX]\]\s+/gm, '')
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')
     .replace(/^\s*(?:-{3,}|\*{3,})\s*$/gm, ' ')
-    .replace(/==\[[a-z]+\]/gi, '')
-    .replace(/(\*\*|__|~~|==|\+\+|!!|::|\*|_)/g, '')
+    .replace(/==\[[a-z]+\]|\+\+\[[a-z]+\]/gi, '')
+    .replace(/(\*\*|__|~~|==|\+\+|!!|::|\|\||\*|_)/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 

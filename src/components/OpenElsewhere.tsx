@@ -6,13 +6,15 @@ const FORCE_AFTER_MS = 4000;
 interface OpenElsewhereProps {
   /** Takes over the workspace; `force` steals it from a tab that is not answering. */
   onUseHere: (force: boolean) => void;
+  /** Opens a synchronized read-only view without taking write ownership. */
+  onOpenReadOnly?: () => void;
 }
 
 /**
  * Shown instead of the app when another tab owns the workspace. Two tabs saving the whole
  * workspace would overwrite each other's edits, so only one runs at a time.
  */
-export function OpenElsewhere({ onUseHere }: OpenElsewhereProps) {
+export function OpenElsewhere({ onUseHere, onOpenReadOnly }: OpenElsewhereProps) {
   const [waiting, setWaiting] = useState(false);
   const [canForce, setCanForce] = useState(false);
 
@@ -49,6 +51,11 @@ export function OpenElsewhere({ onUseHere }: OpenElsewhereProps) {
         {!waiting && (
           <button type="button" className="notice-screen-primary" onClick={useHere}>
             Usar nesta janela
+          </button>
+        )}
+        {!waiting && onOpenReadOnly && (
+          <button type="button" className="notice-screen-secondary" onClick={onOpenReadOnly}>
+            Abrir em modo leitura
           </button>
         )}
         {canForce && (

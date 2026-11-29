@@ -13,7 +13,9 @@ import {
   PAGE_TYPE_LIST,
   getNoteExcerpt,
   getNotePageType,
+  getNoteSearchableText,
 } from '../lib/pageTypes';
+import { getSearchSnippet, splitHighlightParts } from '../lib/search';
 import { formatRelativeTime, getFolderDescendantIds } from '../lib/storage';
 import type {
   Note,
@@ -21,20 +23,21 @@ import type {
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
+import { Collapsible } from './Collapsible';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   CheckIcon,
   CheckSquareIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   DownloadIcon,
   EditIcon,
-  FilePlusIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GlobeBrowserIcon,
+  HashFeedIcon,
   LayersIcon,
   LockIcon,
   MoreHorizontalIcon,
@@ -42,42 +45,40 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
-  ShieldIcon,
-  SmartphoneIcon,
+  SparklesIcon,
   SunHorizonIcon,
   TrashIcon,
   UnlockIcon,
-  UploadIcon,
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
-import type { PinModalMode } from './PinModal';
 
 interface SidebarProps {
   open: boolean;
+  readOnly?: boolean;
   notes: Note[];
   allNotes: Note[];
   archivedNotes: Note[];
+  trashedNotes: Note[];
   folders: WorkspaceFolder[];
   archivedFolders: WorkspaceFolder[];
   categories: WorkspaceCategory[];
   activeNoteId: string | null;
   activeFolderId: string | null;
+  webHubOpen?: boolean;
   myDayOpen: boolean;
   myDayPendingCount: number;
-  autoLockMinutes: number;
   unlockedProtectedCount: number;
-  pwaCanInstall: boolean;
-  pwaInstalled: boolean;
+  showExcerpts?: boolean;
   unlockedIds: Set<string>;
   searchQuery: string;
   selectedTag: string | null;
+  allTags: string[];
   createPromptTrigger?: { kind: 'folder' | 'category'; token: number } | null;
+  onOpenWebHub?: () => void;
   onOpenMyDay: () => void;
-  onExportBackup: () => void;
-  onImportBackup: () => void;
-  onChangeAutoLockMinutes: (minutes: number) => void;
+  onOpenTemplates?: () => void;
+  onOpenAppSettings: () => void;
   onLockAll: () => void;
-  onInstallPwa: () => void;
   onSearchChange: (value: string) => void;
   onSelectTag: (tag: string | null) => void;
   onSelectNote: (id: string) => void;
@@ -85,13 +86,13 @@ interface SidebarProps {
   onCreateNote: (type?: PageType) => void;
   onOpenCreatePageInFolder: (folderId: string) => void;
   onOpenCreatePageInCategory: (categoryId: string, folderId: string | null) => void;
-  onCreateSubpage: (parentId: string) => void;
-  onTogglePin: (id: string) => void;
   onDeleteNote: (id: string) => void;
-  onArchiveNote: (id: string) => void;
+  onRestoreFromTrash: (id: string) => void;
+  onPermanentlyDeleteNote: (id: string) => void;
+  onEmptyTrash: () => void;
   onUnarchiveNote: (id: string) => void;
-  onLockNote: (id: string) => void;
-  onOpenPinModalForNote: (id: string, mode: PinModalMode) => void;
+  pageSettingsNoteId?: string | null;
+  onOpenPageSettings: (noteId: string, rect: DOMRect) => void;
   onBatchPin: (ids: string[]) => void;
   onBatchExport: (ids: string[]) => void;
   onBatchDelete: (ids: string[]) => void;
@@ -129,61 +130,48 @@ type DragPayload =
   | { type: 'category'; id: string }
   | { type: 'note'; id: string };
 
-type RowMenuState =
-  | {
-      kind: 'folder-add' | 'folder-more' | 'cat-more';
-      id: string;
-      name: string;
-      folderId: string | null;
-      collapsed: boolean;
-      top: number;
-      left: number;
-    }
-  | {
-      kind: 'note-more';
-      id: string;
-      name: string;
-      pinned: boolean;
-      isProtected: boolean;
-      isLocked: boolean;
-      top: number;
-      left: number;
-    }
-  | null;
+type RowMenuState = {
+  kind: 'folder-add' | 'folder-more' | 'cat-more';
+  id: string;
+  name: string;
+  folderId: string | null;
+  collapsed: boolean;
+  top: number;
+  left: number;
+} | null;
 
-type RowMenuInput =
-  | Omit<Extract<NonNullable<RowMenuState>, { kind: 'folder-add' | 'folder-more' | 'cat-more' }>, 'top' | 'left'>
-  | Omit<Extract<NonNullable<RowMenuState>, { kind: 'note-more' }>, 'top' | 'left'>;
+type RowMenuInput = Omit<NonNullable<RowMenuState>, 'top' | 'left'>;
 
 const WS_DND_MIME = 'application/x-pore-ws';
 const LOOSE_COLLAPSED_STORAGE_KEY = 'pore.sidebar.looseCollapsed.v1';
 
 export function Sidebar({
   open,
+  readOnly = false,
   notes,
   allNotes,
   archivedNotes,
+  trashedNotes,
   folders,
   archivedFolders,
   categories,
   activeNoteId,
   activeFolderId,
+  webHubOpen = false,
   myDayOpen,
   myDayPendingCount,
-  autoLockMinutes,
   unlockedProtectedCount,
-  pwaCanInstall,
-  pwaInstalled,
+  showExcerpts = true,
   unlockedIds,
   searchQuery,
   selectedTag,
+  allTags,
   createPromptTrigger,
+  onOpenWebHub,
   onOpenMyDay,
-  onExportBackup,
-  onImportBackup,
-  onChangeAutoLockMinutes,
+  onOpenTemplates,
+  onOpenAppSettings,
   onLockAll,
-  onInstallPwa,
   onSearchChange,
   onSelectTag,
   onSelectNote,
@@ -191,13 +179,13 @@ export function Sidebar({
   onCreateNote,
   onOpenCreatePageInFolder,
   onOpenCreatePageInCategory,
-  onCreateSubpage,
-  onTogglePin,
   onDeleteNote,
-  onArchiveNote,
+  onRestoreFromTrash,
+  onPermanentlyDeleteNote,
+  onEmptyTrash,
   onUnarchiveNote,
-  onLockNote,
-  onOpenPinModalForNote,
+  pageSettingsNoteId = null,
+  onOpenPageSettings,
   onBatchPin,
   onBatchExport,
   onBatchDelete,
@@ -227,11 +215,12 @@ export function Sidebar({
     }
   });
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [tagsDrawerOpen, setTagsDrawerOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<RowMenuState>(null);
   const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
   const [createName, setCreateName] = useState('');
@@ -243,7 +232,6 @@ export function Sidebar({
   const lastSelectionAnchorRef = useRef<string | null>(null);
   const newMenuRef = useRef<HTMLDivElement>(null);
   const moveMenuRef = useRef<HTMLDivElement>(null);
-  const settingsMenuRef = useRef<HTMLDivElement>(null);
   const rowMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -298,24 +286,6 @@ export function Sidebar({
   }, [moveMenuOpen]);
 
   useEffect(() => {
-    if (!settingsOpen) return;
-    const handleClickOutside = (e: globalThis.MouseEvent) => {
-      if (settingsMenuRef.current && !settingsMenuRef.current.contains(e.target as Node)) {
-        setSettingsOpen(false);
-      }
-    };
-    const handleEsc = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setSettingsOpen(false);
-    };
-    window.addEventListener('mousedown', handleClickOutside);
-    window.addEventListener('keydown', handleEsc);
-    return () => {
-      window.removeEventListener('mousedown', handleClickOutside);
-      window.removeEventListener('keydown', handleEsc);
-    };
-  }, [settingsOpen]);
-
-  useEffect(() => {
     if (!rowMenu) return;
     const handleClickOutside = (e: globalThis.MouseEvent) => {
       if (rowMenuRef.current && !rowMenuRef.current.contains(e.target as Node)) {
@@ -348,7 +318,7 @@ export function Sidebar({
       setRowMenu(null);
       return;
     }
-    const maxOffset = menu.kind === 'note-more' ? 210 : 160;
+    const maxOffset = 160;
     const maxTop =
       typeof window !== 'undefined'
         ? Math.max(12, window.innerHeight - maxOffset)
@@ -603,7 +573,7 @@ export function Sidebar({
   };
 
   const handleItemClick = (e: MouseEvent, id: string) => {
-    if (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey) {
+    if (!readOnly && (selectionMode || e.ctrlKey || e.metaKey || e.shiftKey)) {
       e.preventDefault();
       if (!selectionMode) setSelectionMode(true);
       toggleNoteSelection(id, e.shiftKey);
@@ -835,15 +805,26 @@ export function Sidebar({
 
     const children = !isFiltered ? treeModel.childrenByNoteId.get(note.id) ?? [] : [];
     const hasChildren = children.length > 0;
-    const isActive = note.id === activeNoteId && !activeFolderId;
+    const isActive = note.id === activeNoteId && !activeFolderId && !myDayOpen;
     const isChecked = selectedNoteIds.includes(note.id);
     const isCollapsed = collapsedNoteIds.has(note.id);
     const hasTitle = note.title.trim().length > 0;
     const isProtected = Boolean(note.lock);
     const isLocked = isProtected && !unlockedIds.has(note.id);
+    const hideTitle = isLocked && Boolean(note.lock?.hideTitle);
     const pageType = getNotePageType(note);
-    const excerpt = isLocked ? 'Conteúdo protegido por PIN' : getNoteExcerpt(note);
+    const excerpt = isLocked ? 'Conteúdo protegido por senha/PIN' : getNoteExcerpt(note);
     const locLabel = options.showLocationHint ? getNoteLocationLabel(note) : null;
+    const rawTitle = hideTitle ? 'Página privada' : hasTitle ? note.title : 'Sem título';
+    const trimmedSearch = searchQuery.trim();
+    const titleParts =
+      isFiltered && trimmedSearch && !hideTitle
+        ? splitHighlightParts(rawTitle, trimmedSearch)
+        : null;
+    const searchSnippet =
+      isFiltered && trimmedSearch && !isLocked
+        ? getSearchSnippet(getNoteSearchableText(note), trimmedSearch, 36)
+        : null;
 
     const padLeft = options.treeDensity
       ? 8 + Math.min(depth, 3) * 10
@@ -854,12 +835,12 @@ export function Sidebar({
         <div
           role="button"
           tabIndex={open ? 0 : -1}
-          draggable={!selectionMode}
+          draggable={!selectionMode && !readOnly}
           aria-selected={isActive}
           className={`note-item${options.treeDensity ? ' note-item--tree' : ''}${
             isActive ? ' note-item--active' : ''
           }${isChecked ? ' note-item--checked' : ''}${depth > 0 ? ' note-item--child' : ''}${
-            rowMenu?.kind === 'note-more' && rowMenu.id === note.id ? ' is-menu-open' : ''
+            pageSettingsNoteId === note.id ? ' is-menu-open' : ''
           }`}
           style={{ paddingLeft: `${padLeft}px` }}
           onClick={(e) => handleItemClick(e, note.id)}
@@ -884,9 +865,12 @@ export function Sidebar({
                   className="note-tree-toggle"
                   onClick={(e) => toggleNoteCollapse(e, note.id)}
                   aria-label={isCollapsed ? 'Expandir subpáginas' : 'Recolher subpáginas'}
+                  aria-expanded={!isCollapsed}
                   tabIndex={open ? 0 : -1}
                 >
-                  {isCollapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+                  <span className={`pore-chevron${!isCollapsed ? ' pore-chevron--open' : ''}`}>
+                    <ChevronRightIcon size={11} />
+                  </span>
                 </button>
               )}
 
@@ -905,7 +889,7 @@ export function Sidebar({
                 </span>
               )}
 
-              {note.icon ? (
+              {!hideTitle && note.icon ? (
                 <span className="note-item-emoji" aria-hidden="true">
                   {note.icon}
                 </span>
@@ -919,8 +903,20 @@ export function Sidebar({
                 </span>
               ) : null}
 
-              <span className={`note-item-title${hasTitle ? '' : ' note-item-title--untitled'}`}>
-                {hasTitle ? note.title : 'Sem título'}
+              <span
+                className={`note-item-title${hasTitle || hideTitle ? '' : ' note-item-title--untitled'}`}
+              >
+                {titleParts
+                  ? titleParts.map((part, pIdx) =>
+                      part.highlight ? (
+                        <mark key={pIdx} className="search-hit">
+                          {part.text}
+                        </mark>
+                      ) : (
+                        <span key={pIdx}>{part.text}</span>
+                      ),
+                    )
+                  : rawTitle}
               </span>
             </div>
 
@@ -928,45 +924,53 @@ export function Sidebar({
               {!options.treeDensity && (
                 <span className="note-item-date">{formatRelativeTime(note.updatedAt)}</span>
               )}
-              <div className="note-item-actions">
-                <button
-                  type="button"
-                  className="note-item-action"
-                  title="Opções da página"
-                  aria-label={`Opções da página ${hasTitle ? note.title : 'Sem título'}`}
-                  aria-expanded={rowMenu?.kind === 'note-more' && rowMenu.id === note.id}
-                  tabIndex={open ? 0 : -1}
-                  onClick={(e) =>
-                    openRowMenu(e, {
-                      kind: 'note-more',
-                      id: note.id,
-                      name: hasTitle ? note.title : 'Sem título',
-                      pinned: note.pinned,
-                      isProtected,
-                      isLocked,
-                    })
-                  }
-                >
-                  <MoreHorizontalIcon size={13} />
-                </button>
-              </div>
+              {!readOnly && (
+                <div className="note-item-actions">
+                  <button
+                    type="button"
+                    className="note-item-action"
+                    data-page-dots-trigger={note.id}
+                    title="Opções da página"
+                    aria-label={`Opções da página ${rawTitle}`}
+                    aria-expanded={pageSettingsNoteId === note.id}
+                    tabIndex={open ? 0 : -1}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRowMenu(null);
+                      onOpenPageSettings(note.id, e.currentTarget.getBoundingClientRect());
+                    }}
+                  >
+                    <MoreHorizontalIcon size={13} />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {!options.treeDensity && (
+          {!options.treeDensity && (showExcerpts || isFiltered) && (
             <div className="note-item-excerpt">
               {locLabel ? (
                 <span className="note-item-loc-path">{locLabel} · </span>
               ) : null}
-              {excerpt || 'Nota vazia'}
+              {searchSnippet ? (
+                <>
+                  {searchSnippet.before}
+                  <mark className="search-hit">{searchSnippet.match}</mark>
+                  {searchSnippet.after}
+                </>
+              ) : (
+                excerpt || 'Nota vazia'
+              )}
             </div>
           )}
         </div>
 
-        {hasChildren && !isFiltered && !isCollapsed && (
-          <div className="ws-subpages">
-            {children.map((child) => renderNoteRow(child, depth + 1, options, seen))}
-          </div>
+        {hasChildren && !isFiltered && (
+          <Collapsible open={!isCollapsed}>
+            <div className="ws-subpages">
+              {children.map((child) => renderNoteRow(child, depth + 1, options, seen))}
+            </div>
+          </Collapsible>
         )}
       </div>
     );
@@ -1012,9 +1016,12 @@ export function Sidebar({
             className="ws-tree-chevron"
             onClick={() => onToggleCategoryCollapse(cat.id)}
             aria-label={collapsed ? `Expandir categoria ${cat.name}` : `Recolher categoria ${cat.name}`}
+            aria-expanded={!collapsed}
             tabIndex={open ? 0 : -1}
           >
-            {collapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+            <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
+              <ChevronRightIcon size={11} />
+            </span>
           </button>
 
           {isRenaming ? (
@@ -1090,7 +1097,7 @@ export function Sidebar({
           )}
         </div>
 
-        {!collapsed && (
+        <Collapsible open={!collapsed}>
           <div className="ws-tree-children">
             {catNotes.length === 0 ? (
               <button
@@ -1108,7 +1115,7 @@ export function Sidebar({
               )
             )}
           </div>
-        )}
+        </Collapsible>
       </div>
     );
   };
@@ -1175,9 +1182,12 @@ export function Sidebar({
             className="ws-tree-chevron"
             onClick={() => onToggleFolderCollapse(folder.id)}
             aria-label={collapsed ? `Expandir pasta ${folder.name}` : `Recolher pasta ${folder.name}`}
+            aria-expanded={!collapsed}
             tabIndex={open ? 0 : -1}
           >
-            {collapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+            <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
+              <ChevronRightIcon size={11} />
+            </span>
           </button>
 
           {isRenaming ? (
@@ -1262,7 +1272,7 @@ export function Sidebar({
           )}
         </div>
 
-        {!collapsed && (
+        <Collapsible open={!collapsed}>
           <div className="ws-tree-children">
             {showDraftHere && renderInlineCreateForm(depth + 1)}
             {childFolders.map((sub) =>
@@ -1284,7 +1294,7 @@ export function Sidebar({
               </button>
             )}
           </div>
-        )}
+        </Collapsible>
       </div>
     );
   };
@@ -1313,84 +1323,100 @@ export function Sidebar({
         <div className="sidebar-inner">
           <div className="sidebar-header">
             <span className="wordmark">pore.</span>
-            <div className="sidebar-header-actions">
-              <button
-                type="button"
-                className={`icon-btn${selectionMode ? ' icon-btn--active' : ''}`}
-                onClick={() => {
-                  if (selectionMode) exitSelectionMode();
-                  else setSelectionMode(true);
-                }}
-                title="Selecionar notas em grupo"
-                aria-label="Selecionar notas em grupo"
-                tabIndex={open ? 0 : -1}
-              >
-                <CheckSquareIcon size={15} />
-              </button>
-              <div className="sidebar-new-wrap" ref={newMenuRef}>
+            {!readOnly && (
+              <div className="sidebar-header-actions">
                 <button
                   type="button"
-                  className={`icon-btn${newMenuOpen ? ' icon-btn--active' : ''}`}
-                  onClick={() => setNewMenuOpen((prev) => !prev)}
-                  title="Nova página (Alt+N para nota livre)"
-                  aria-label="Nova página"
-                  aria-expanded={newMenuOpen}
+                  className={`icon-btn${selectionMode ? ' icon-btn--active' : ''}`}
+                  onClick={() => {
+                    if (selectionMode) exitSelectionMode();
+                    else setSelectionMode(true);
+                  }}
+                  title="Selecionar notas em grupo"
+                  aria-label="Selecionar notas em grupo"
                   tabIndex={open ? 0 : -1}
                 >
-                  <PlusIcon size={16} />
+                  <CheckSquareIcon size={15} />
                 </button>
+                <div className="sidebar-new-wrap" ref={newMenuRef}>
+                  <button
+                    type="button"
+                    className={`icon-btn${newMenuOpen ? ' icon-btn--active' : ''}`}
+                    onClick={() => setNewMenuOpen((prev) => !prev)}
+                    title="Nova página (Alt+N para nota livre)"
+                    aria-label="Nova página"
+                    aria-expanded={newMenuOpen}
+                    tabIndex={open ? 0 : -1}
+                  >
+                    <PlusIcon size={16} />
+                  </button>
 
-                {newMenuOpen && (
-                  <div className="sidebar-new-popover" role="menu" aria-label="Criar no espaço">
-                    <div className="cascade-section-label">Organizar</div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="cascade-item"
-                      onClick={() => {
-                        setNewMenuOpen(false);
-                        startCreate('folder', null);
-                      }}
-                    >
-                      <FolderPlusIcon size={13} />
-                      <span>Nova pasta / projeto</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="cascade-item"
-                      onClick={() => {
-                        setNewMenuOpen(false);
-                        startCreate('category', null);
-                      }}
-                    >
-                      <LayersIcon size={13} />
-                      <span>Nova categoria</span>
-                    </button>
-
-                    <div className="cascade-sep" role="separator" />
-                    <div className="cascade-section-label">Nova página</div>
-                    {PAGE_TYPE_LIST.map((meta) => (
+                  {newMenuOpen && (
+                    <div className="sidebar-new-popover" role="menu" aria-label="Criar no espaço">
+                      <div className="cascade-section-label">Organizar</div>
                       <button
-                        key={meta.type}
                         type="button"
                         role="menuitem"
                         className="cascade-item"
-                        title={meta.description}
                         onClick={() => {
                           setNewMenuOpen(false);
-                          onCreateNote(meta.type);
+                          startCreate('folder', null);
                         }}
                       >
-                        <PageTypeIcon type={meta.type} size={13} />
-                        <span>{meta.label}</span>
-                        {meta.type === 'note' && <span className="kbd-hint">Alt+N</span>}
+                        <FolderPlusIcon size={13} />
+                        <span>Nova pasta / projeto</span>
                       </button>
-                    ))}
-                  </div>
-                )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setNewMenuOpen(false);
+                          startCreate('category', null);
+                        }}
+                      >
+                        <LayersIcon size={13} />
+                        <span>Nova categoria</span>
+                      </button>
+
+                      <div className="cascade-sep" role="separator" />
+                      {onOpenTemplates && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cascade-item"
+                          onClick={() => {
+                            setNewMenuOpen(false);
+                            onOpenTemplates();
+                          }}
+                        >
+                          <SparklesIcon size={13} />
+                          <span>A partir de template…</span>
+                        </button>
+                      )}
+                      <div className="cascade-section-label">Nova página</div>
+                      {PAGE_TYPE_LIST.map((meta) => (
+                        <button
+                          key={meta.type}
+                          type="button"
+                          role="menuitem"
+                          className="cascade-item"
+                          title={meta.description}
+                          onClick={() => {
+                            setNewMenuOpen(false);
+                            onCreateNote(meta.type);
+                          }}
+                        >
+                          <PageTypeIcon type={meta.type} size={13} />
+                          <span>{meta.label}</span>
+                          {meta.type === 'note' && <span className="kbd-hint">Alt+N</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </div>
 
           <div className="sidebar-search-wrap">
@@ -1418,8 +1444,57 @@ export function Sidebar({
                   <CloseIcon size={12} />
                 </button>
               )}
+              {allTags.length > 0 && (
+                <button
+                  type="button"
+                  className={`sidebar-clear-btn sidebar-search-tag-btn${
+                    tagsDrawerOpen || selectedTag ? ' is-active' : ''
+                  }`}
+                  onClick={() => setTagsDrawerOpen((prev) => !prev)}
+                  title="Filtrar por #tags"
+                  aria-label="Filtrar por tags"
+                  aria-expanded={tagsDrawerOpen}
+                  tabIndex={open ? 0 : -1}
+                >
+                  <HashFeedIcon size={12} />
+                </button>
+              )}
             </div>
           </div>
+
+          {allTags.length > 0 && (
+            <Collapsible open={tagsDrawerOpen}>
+              <div className="sidebar-tags-bar" aria-label="Tags do espaço">
+                {allTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    className={`sidebar-tag-chip${selectedTag === tag ? ' is-active' : ''}`}
+                    onClick={() => onSelectTag(selectedTag === tag ? null : tag)}
+                    tabIndex={open && tagsDrawerOpen ? 0 : -1}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+            </Collapsible>
+          )}
+
+          {onOpenWebHub && (
+            <button
+              type="button"
+              className={`sidebar-myday-btn${webHubOpen ? ' is-active' : ''}`}
+              onClick={onOpenWebHub}
+              title="Início Web e Buscador (Ctrl+T)"
+              tabIndex={open ? 0 : -1}
+            >
+              <span className="sidebar-myday-left">
+                <GlobeBrowserIcon size={14} />
+                <span>Início &amp; Web</span>
+              </span>
+              <span className="ws-tree-count">Ctrl+T</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1641,23 +1716,24 @@ export function Sidebar({
                         <span>Páginas avulsas</span>
                         <span className="ws-section-divider-right">
                           <span className="ws-tree-count">{rootNotes.length}</span>
-                          {looseCollapsed ? (
+                          <span className={`pore-chevron${!looseCollapsed ? ' pore-chevron--open' : ''}`}>
                             <ChevronRightIcon size={12} />
-                          ) : (
-                            <ChevronDownIcon size={12} />
-                          )}
+                          </span>
                         </span>
                       </div>
                     )}
-                    {!looseCollapsed &&
-                      rootNotes.map((note) =>
-                        renderNoteRow(
-                          note,
-                          0,
-                          { treeDensity: false, showLocationHint: false },
-                          seenTreeNotes,
-                        ),
-                      )}
+                    <Collapsible open={!looseCollapsed}>
+                      <div className="ws-tree-children">
+                        {rootNotes.map((note) =>
+                          renderNoteRow(
+                            note,
+                            0,
+                            { treeDensity: false, showLocationHint: false },
+                            seenTreeNotes,
+                          ),
+                        )}
+                      </div>
+                    </Collapsible>
                   </>
                 )}
               </>
@@ -1680,14 +1756,12 @@ export function Sidebar({
                     {archivedFolders.length + archivedNotes.length}
                   </span>
                 </span>
-                {archiveOpen ? (
-                  <ChevronDownIcon size={12} />
-                ) : (
+                <span className={`pore-chevron${archiveOpen ? ' pore-chevron--open' : ''}`}>
                   <ChevronRightIcon size={12} />
-                )}
+                </span>
               </button>
 
-              {archiveOpen && (
+              <Collapsible open={archiveOpen}>
                 <div className="sidebar-archive-list" role="list" aria-label="Itens arquivados">
                   {archivedFolders.map((folder) => (
                     <div key={folder.id} className="sidebar-archive-item" role="listitem">
@@ -1695,34 +1769,37 @@ export function Sidebar({
                         <FolderIcon size={12} />
                         <span className="sidebar-archive-item-name">{folder.name}</span>
                       </span>
-                      <span className="sidebar-archive-item-actions">
-                        <button
-                          type="button"
-                          className="ws-tree-act-btn"
-                          title={`Restaurar pasta ${folder.name}`}
-                          aria-label={`Restaurar pasta ${folder.name}`}
-                          tabIndex={open ? 0 : -1}
-                          onClick={() => onUnarchiveFolder(folder.id)}
-                        >
-                          <ArchiveRestoreIcon size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="ws-tree-act-btn"
-                          title={`Remover pasta ${folder.name}`}
-                          aria-label={`Remover pasta ${folder.name}`}
-                          tabIndex={open ? 0 : -1}
-                          onClick={() => onDeleteFolder(folder.id)}
-                        >
-                          <TrashIcon size={11} />
-                        </button>
-                      </span>
+                      {!readOnly && (
+                        <span className="sidebar-archive-item-actions">
+                          <button
+                            type="button"
+                            className="ws-tree-act-btn"
+                            title={`Restaurar pasta ${folder.name}`}
+                            aria-label={`Restaurar pasta ${folder.name}`}
+                            tabIndex={open ? 0 : -1}
+                            onClick={() => onUnarchiveFolder(folder.id)}
+                          >
+                            <ArchiveRestoreIcon size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ws-tree-act-btn"
+                            title={`Remover pasta ${folder.name}`}
+                            aria-label={`Remover pasta ${folder.name}`}
+                            tabIndex={open ? 0 : -1}
+                            onClick={() => onDeleteFolder(folder.id)}
+                          >
+                            <TrashIcon size={11} />
+                          </button>
+                        </span>
+                      )}
                     </div>
                   ))}
                   {archivedNotes.map((note) => {
                     const pType = getNotePageType(note);
                     const isActiveArchived = note.id === activeNoteId && !activeFolderId;
-                    const titleText = note.title.trim() || 'Sem título';
+                    const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
+                    const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
                     return (
                       <div
                         key={note.id}
@@ -1740,7 +1817,7 @@ export function Sidebar({
                         }}
                       >
                         <span className="sidebar-archive-item-main">
-                          {note.icon ? (
+                          {!hideTitle && note.icon ? (
                             <span className="note-item-emoji" aria-hidden="true">
                               {note.icon}
                             </span>
@@ -1749,146 +1826,186 @@ export function Sidebar({
                           )}
                           <span className="sidebar-archive-item-name">{titleText}</span>
                         </span>
-                        <span className="sidebar-archive-item-actions">
-                          <button
-                            type="button"
-                            className="ws-tree-act-btn"
-                            title={`Restaurar ${titleText}`}
-                            aria-label={`Restaurar ${titleText}`}
-                            tabIndex={open ? 0 : -1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUnarchiveNote(note.id);
-                            }}
-                          >
-                            <ArchiveRestoreIcon size={11} />
-                          </button>
-                          <button
-                            type="button"
-                            className="ws-tree-act-btn"
-                            title={`Excluir permanentemente ${titleText}`}
-                            aria-label={`Excluir permanentemente ${titleText}`}
-                            tabIndex={open ? 0 : -1}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteNote(note.id);
-                            }}
-                          >
-                            <TrashIcon size={11} />
-                          </button>
-                        </span>
+                        {!readOnly && (
+                          <span className="sidebar-archive-item-actions">
+                            <button
+                              type="button"
+                              className="ws-tree-act-btn"
+                              title={`Restaurar ${titleText}`}
+                              aria-label={`Restaurar ${titleText}`}
+                              tabIndex={open ? 0 : -1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUnarchiveNote(note.id);
+                              }}
+                            >
+                              <ArchiveRestoreIcon size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-tree-act-btn"
+                              title={`Mover ${titleText} para a lixeira`}
+                              aria-label={`Mover ${titleText} para a lixeira`}
+                              tabIndex={open ? 0 : -1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteNote(note.id);
+                              }}
+                            >
+                              <TrashIcon size={11} />
+                            </button>
+                          </span>
+                        )}
                       </div>
                     );
                   })}
                 </div>
-              )}
+              </Collapsible>
             </div>
           )}
 
-          <div className="sidebar-utility-footer" ref={settingsMenuRef}>
-            {settingsOpen && (
-              <div
-                className="cascade-menu sidebar-settings-popover"
-                role="menu"
-                aria-label="Opções do espaço"
+          {trashedNotes.length > 0 && (
+            <div className="sidebar-archive-footer">
+              <button
+                type="button"
+                className="sidebar-archive-toggle"
+                aria-expanded={trashOpen}
+                onClick={() => setTrashOpen((prev) => !prev)}
+                tabIndex={open ? 0 : -1}
               >
-                <div className="cascade-section-label">Backup do espaço</div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cascade-item"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    onExportBackup();
-                  }}
-                >
-                  <DownloadIcon size={13} />
-                  <span>Exportar backup (.json)</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cascade-item"
-                  onClick={() => {
-                    setSettingsOpen(false);
-                    onImportBackup();
-                  }}
-                >
-                  <UploadIcon size={13} />
-                  <span>Importar backup (.json)</span>
-                </button>
+                <span className="sidebar-archive-toggle-left">
+                  <TrashIcon size={13} />
+                  <span>Lixeira</span>
+                  <span className="ws-tree-count">{trashedNotes.length}</span>
+                </span>
+                <span className={`pore-chevron${trashOpen ? ' pore-chevron--open' : ''}`}>
+                  <ChevronRightIcon size={12} />
+                </span>
+              </button>
 
-                <div className="cascade-sep" role="separator" />
-                <div className="cascade-section-label">Trava automática (PIN)</div>
-                <div className="sidebar-autolock-pills" role="group" aria-label="Tempo para trava automática">
-                  {[
-                    { value: 0, label: 'Off' },
-                    { value: 5, label: '5m' },
-                    { value: 15, label: '15m' },
-                    { value: 30, label: '30m' },
-                  ].map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className={`sidebar-autolock-btn${
-                        autoLockMinutes === opt.value ? ' is-active' : ''
-                      }`}
-                      onClick={() => onChangeAutoLockMinutes(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
+              <Collapsible open={trashOpen}>
+                <div className="sidebar-archive-list" role="list" aria-label="Notas na lixeira">
+                  {!readOnly && (
+                    <div className="sidebar-trash-head">
+                      <span>Retenção de 30 dias</span>
+                      <button
+                        type="button"
+                        className="sidebar-trash-empty-btn"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Esvaziar a lixeira? ${trashedNotes.length} ${
+                                trashedNotes.length === 1 ? 'página será excluída' : 'páginas serão excluídas'
+                              } permanentemente.`,
+                            )
+                          ) {
+                            onEmptyTrash();
+                          }
+                        }}
+                      >
+                        Esvaziar
+                      </button>
+                    </div>
+                  )}
+                  {trashedNotes.map((note) => {
+                    const pType = getNotePageType(note);
+                    const isActiveTrashed = note.id === activeNoteId && !activeFolderId;
+                    const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
+                    const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
+                    return (
+                      <div
+                        key={note.id}
+                        role="button"
+                        tabIndex={open ? 0 : -1}
+                        className={`sidebar-archive-item sidebar-archive-item--note${
+                          isActiveTrashed ? ' is-active' : ''
+                        }`}
+                        onClick={() => onSelectNote(note.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectNote(note.id);
+                          }
+                        }}
+                      >
+                        <span className="sidebar-archive-item-main">
+                          {!hideTitle && note.icon ? (
+                            <span className="note-item-emoji" aria-hidden="true">
+                              {note.icon}
+                            </span>
+                          ) : (
+                            <PageTypeIcon type={pType} size={12} />
+                          )}
+                          <span className="sidebar-archive-item-name">{titleText}</span>
+                        </span>
+                        {!readOnly && (
+                          <span className="sidebar-archive-item-actions">
+                            <button
+                              type="button"
+                              className="ws-tree-act-btn"
+                              title={`Restaurar ${titleText}`}
+                              aria-label={`Restaurar ${titleText}`}
+                              tabIndex={open ? 0 : -1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRestoreFromTrash(note.id);
+                              }}
+                            >
+                              <ArchiveRestoreIcon size={11} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ws-tree-act-btn"
+                              title={`Excluir permanentemente ${titleText}`}
+                              aria-label={`Excluir permanentemente ${titleText}`}
+                              tabIndex={open ? 0 : -1}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (window.confirm(`Excluir "${titleText}" permanentemente?`)) {
+                                  onPermanentlyDeleteNote(note.id);
+                                }
+                              }}
+                            >
+                              <TrashIcon size={11} />
+                            </button>
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
+              </Collapsible>
+            </div>
+          )}
 
-                {unlockedProtectedCount > 0 && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="cascade-item"
-                    onClick={() => {
-                      setSettingsOpen(false);
-                      onLockAll();
-                    }}
-                  >
-                    <ShieldIcon size={13} />
-                    <span>Trancar tudo ({unlockedProtectedCount})</span>
-                  </button>
-                )}
-
-                <div className="cascade-sep" role="separator" />
-                {pwaCanInstall ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="cascade-item"
-                    onClick={() => {
-                      setSettingsOpen(false);
-                      onInstallPwa();
-                    }}
-                  >
-                    <SmartphoneIcon size={13} />
-                    <span>Instalar pore. como app</span>
-                  </button>
-                ) : (
-                  <div className="sidebar-pwa-status">
-                    <SmartphoneIcon size={12} />
-                    <span>{pwaInstalled ? 'App instalado' : 'PWA pronto para offline'}</span>
-                  </div>
-                )}
-              </div>
-            )}
-
+          <div className="sidebar-utility-footer">
             <button
               type="button"
-              className={`sidebar-utility-btn${settingsOpen ? ' is-active' : ''}`}
-              aria-expanded={settingsOpen}
-              aria-haspopup="menu"
-              onClick={() => setSettingsOpen((prev) => !prev)}
+              className="sidebar-utility-btn"
+              onClick={onOpenAppSettings}
+              title="Configurações globais do pore. (Ctrl+,)"
               tabIndex={open ? 0 : -1}
             >
               <SettingsIcon size={13} />
-              <span>Espaço &amp; backup</span>
+              <span>Configurações</span>
+              <span className="kbd-hint sidebar-utility-kbd">Ctrl+,</span>
             </button>
+            {unlockedProtectedCount > 0 && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={onLockAll}
+                title={`Trancar tudo (${unlockedProtectedCount})`}
+                aria-label={
+                  unlockedProtectedCount === 1
+                    ? 'Trancar 1 página protegida'
+                    : `Trancar todas as ${unlockedProtectedCount} páginas protegidas`
+                }
+                tabIndex={open ? 0 : -1}
+              >
+                <LockIcon size={13} />
+              </button>
+            )}
           </div>
         </div>
       </aside>
@@ -1989,80 +2106,6 @@ export function Sidebar({
               >
                 <TrashIcon size={12} />
                 <span>Remover pasta</span>
-              </button>
-            </>
-          )}
-
-          {rowMenu.kind === 'note-more' && (
-            <>
-              <button
-                type="button"
-                role="menuitem"
-                className="cascade-item"
-                onClick={() => {
-                  const id = rowMenu.id;
-                  setRowMenu(null);
-                  onCreateSubpage(id);
-                }}
-              >
-                <FilePlusIcon size={12} />
-                <span>Criar subpágina</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="cascade-item"
-                onClick={() => {
-                  const id = rowMenu.id;
-                  setRowMenu(null);
-                  onTogglePin(id);
-                }}
-              >
-                <PinIcon size={12} filled={rowMenu.pinned} />
-                <span>{rowMenu.pinned ? 'Desafixar' : 'Fixar'}</span>
-              </button>
-              {(!rowMenu.isProtected || !rowMenu.isLocked) && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="cascade-item"
-                  onClick={() => {
-                    const { id, isProtected } = rowMenu;
-                    setRowMenu(null);
-                    if (isProtected) onLockNote(id);
-                    else onOpenPinModalForNote(id, 'set');
-                  }}
-                >
-                  <LockIcon size={12} />
-                  <span>{rowMenu.isProtected ? 'Bloquear agora' : 'Proteger com PIN'}</span>
-                </button>
-              )}
-              <div className="cascade-sep" role="separator" />
-              <button
-                type="button"
-                role="menuitem"
-                className="cascade-item"
-                onClick={() => {
-                  const id = rowMenu.id;
-                  setRowMenu(null);
-                  onArchiveNote(id);
-                }}
-              >
-                <ArchiveIcon size={12} />
-                <span>Arquivar</span>
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                className="cascade-item cascade-item--danger"
-                onClick={() => {
-                  const id = rowMenu.id;
-                  setRowMenu(null);
-                  onDeleteNote(id);
-                }}
-              >
-                <TrashIcon size={12} />
-                <span>Excluir</span>
               </button>
             </>
           )}

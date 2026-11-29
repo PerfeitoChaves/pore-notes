@@ -9,24 +9,33 @@ import type {
   WorkspaceFolder,
 } from '../types/note';
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   CommandIcon,
   FocusIcon,
   FolderIcon,
+  GraphNetworkIcon,
+  HistoryIcon,
   LockIcon,
   MoonIcon,
+  MoreHorizontalIcon,
   PinIcon,
+  SettingsIcon,
   SidebarIcon,
   SunIcon,
   UnlockIcon,
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
 import type { PinModalMode } from './PinModal';
+import { PomodoroPill } from './PomodoroPill';
+import { SegmentedControl } from './SegmentedControl';
 
 interface TopBarProps {
   sidebarOpen: boolean;
   saveState: SaveState;
   /** Days since the last backup export, when a reminder is due; null hides it. */
   backupDueDays?: number | null;
+  readOnly?: boolean;
   viewMode: ViewMode;
   theme: ThemeMode;
   focusMode: boolean;
@@ -36,6 +45,7 @@ interface TopBarProps {
   folderPath: WorkspaceFolder[];
   category: WorkspaceCategory | null;
   activeFolder: WorkspaceFolder | null;
+  webHubOpen?: boolean;
   myDayOpen?: boolean;
   unlockedProtectedCount?: number;
   isPinned: boolean;
@@ -47,12 +57,22 @@ interface TopBarProps {
   onChangeViewMode: (mode: ViewMode) => void;
   onTogglePin: () => void;
   onToggleFocus: () => void;
-  onToggleTheme: () => void;
+  onToggleTheme: (origin?: { x: number; y: number }) => void;
   onLockNow: () => void;
   onLockAll?: () => void;
   onOpenPinModal: (mode: PinModalMode) => void;
   onOpenPalette: () => void;
   onExportBackup: () => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onGoBack?: () => void;
+  onGoForward?: () => void;
+  onOpenGraph?: () => void;
+  onOpenHistory?: () => void;
+  onNotify?: (msg: string) => void;
+  isPageSettingsOpen?: boolean;
+  onOpenPageSettings?: (rect: DOMRect) => void;
+  onOpenAppSettings?: () => void;
 }
 
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
@@ -66,6 +86,7 @@ export function TopBar({
   sidebarOpen,
   saveState,
   backupDueDays = null,
+  readOnly = false,
   viewMode,
   theme,
   focusMode,
@@ -75,6 +96,7 @@ export function TopBar({
   folderPath,
   category,
   activeFolder,
+  webHubOpen = false,
   myDayOpen = false,
   unlockedProtectedCount = 0,
   isPinned,
@@ -92,6 +114,16 @@ export function TopBar({
   onOpenPinModal,
   onOpenPalette,
   onExportBackup,
+  canGoBack = false,
+  canGoForward = false,
+  onGoBack,
+  onGoForward,
+  onOpenGraph,
+  onOpenHistory,
+  onNotify,
+  isPageSettingsOpen = false,
+  onOpenPageSettings,
+  onOpenAppSettings,
 }: TopBarProps) {
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
@@ -116,13 +148,19 @@ export function TopBar({
   const cmdHint = isMac ? '⌘K' : 'Ctrl K';
   const activePageType = getNotePageType(activeNote);
   const activeTypeMeta = getPageTypeMeta(activePageType);
-  const showFolderCrumbs = !myDayOpen && Boolean(activeFolder);
+  const showFolderCrumbs = !webHubOpen && !myDayOpen && Boolean(activeFolder);
   const showNoteCrumbs =
+    !webHubOpen &&
     !myDayOpen &&
     !activeFolder &&
     Boolean(activeNote) &&
     (folderPath.length > 0 || Boolean(category) || ancestors.length > 0);
-  const showNoteControls = !myDayOpen && !activeFolder && hasActiveNote && !isLocked;
+  const showNoteControls =
+    !readOnly && !webHubOpen && !myDayOpen && !activeFolder && hasActiveNote && !isLocked;
+  const activeTitleDisplay =
+    isLocked && activeNote?.lock?.hideTitle
+      ? 'Página privada'
+      : activeNote?.title.trim() || 'Sem título';
 
   return (
     <header className="topbar chrome-fade">
@@ -137,7 +175,36 @@ export function TopBar({
           <SidebarIcon size={16} />
         </button>
 
-        {myDayOpen ? (
+        {(onGoBack || onGoForward) && (
+          <div className="topbar-history" aria-label="Navegação entre páginas">
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={!canGoBack}
+              onClick={onGoBack}
+              title="Página anterior (Alt+←)"
+              aria-label="Página anterior"
+            >
+              <ArrowLeftIcon size={14} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={!canGoForward}
+              onClick={onGoForward}
+              title="Próxima página (Alt+→)"
+              aria-label="Próxima página"
+            >
+              <ArrowRightIcon size={14} />
+            </button>
+          </div>
+        )}
+
+        {webHubOpen ? (
+          <nav className="breadcrumbs" aria-label="Visão atual">
+            <span className="breadcrumb-current">Início &amp; Web</span>
+          </nav>
+        ) : myDayOpen ? (
           <nav className="breadcrumbs" aria-label="Visão atual">
             <span className="breadcrumb-current">Meu Dia</span>
           </nav>
@@ -164,61 +231,75 @@ export function TopBar({
             </span>
           </nav>
         ) : showNoteCrumbs && activeNote ? (
-          <nav className="breadcrumbs" aria-label="Caminho da página">
-            {folderPath.map((folder, idx) => (
-              <span key={folder.id} className="breadcrumb-item">
-                <button
-                  type="button"
-                  className="breadcrumb-link breadcrumb-link--folder"
-                  onClick={() => onSelectFolder(folder.id)}
-                >
-                  {idx === 0 && <FolderIcon size={12} className="breadcrumb-folder-icon" />}
-                  <span>{folder.name}</span>
-                </button>
-                <span className="breadcrumb-sep" aria-hidden="true">/</span>
-              </span>
-            ))}
-            {category && (
-              <span className="breadcrumb-item">
-                {category.folderId ? (
+          <>
+            <nav className="breadcrumbs" aria-label="Caminho da página">
+              {folderPath.map((folder, idx) => (
+                <span key={folder.id} className="breadcrumb-item">
                   <button
                     type="button"
-                    className="breadcrumb-link breadcrumb-link--cat"
-                    onClick={() => onSelectFolder(category.folderId!)}
+                    className="breadcrumb-link breadcrumb-link--folder"
+                    onClick={() => onSelectFolder(folder.id)}
                   >
-                    {category.name}
+                    {idx === 0 && <FolderIcon size={12} className="breadcrumb-folder-icon" />}
+                    <span>{folder.name}</span>
                   </button>
-                ) : (
-                  <span className="breadcrumb-cat">{category.name}</span>
-                )}
-                <span className="breadcrumb-sep" aria-hidden="true">/</span>
+                  <span className="breadcrumb-sep" aria-hidden="true">/</span>
+                </span>
+              ))}
+              {category && (
+                <span className="breadcrumb-item">
+                  {category.folderId ? (
+                    <button
+                      type="button"
+                      className="breadcrumb-link breadcrumb-link--cat"
+                      onClick={() => onSelectFolder(category.folderId!)}
+                    >
+                      {category.name}
+                    </button>
+                  ) : (
+                    <span className="breadcrumb-cat">{category.name}</span>
+                  )}
+                  <span className="breadcrumb-sep" aria-hidden="true">/</span>
+                </span>
+              )}
+              {ancestors.map((ancestor) => (
+                <span key={ancestor.id} className="breadcrumb-item">
+                  <button
+                    type="button"
+                    className="breadcrumb-link"
+                    onClick={() => onSelectNote(ancestor.id)}
+                  >
+                    {ancestor.title.trim() || 'Sem título'}
+                  </button>
+                  <span className="breadcrumb-sep" aria-hidden="true">/</span>
+                </span>
+              ))}
+              <span className="breadcrumb-current">{activeTitleDisplay}</span>
+            </nav>
+            {!readOnly && saveState !== 'error' && (
+              <span className="save-indicator save-indicator--inline" aria-live="polite">
+                {isLocked ? 'Protegida' : saveState === 'saving' ? 'Salvando…' : 'Salvo'}
               </span>
             )}
-            {ancestors.map((ancestor) => (
-              <span key={ancestor.id} className="breadcrumb-item">
-                <button
-                  type="button"
-                  className="breadcrumb-link"
-                  onClick={() => onSelectNote(ancestor.id)}
-                >
-                  {ancestor.title.trim() || 'Sem título'}
-                </button>
-                <span className="breadcrumb-sep" aria-hidden="true">/</span>
-              </span>
-            ))}
-            <span className="breadcrumb-current">
-              {activeNote.title.trim() || 'Sem título'}
-            </span>
-          </nav>
+          </>
         ) : (
-          hasActiveNote && saveState !== 'error' && (
+          !readOnly &&
+          !webHubOpen &&
+          hasActiveNote &&
+          saveState !== 'error' && (
             <span className="save-indicator" aria-live="polite">
               {isLocked ? 'Protegida' : saveState === 'saving' ? 'Salvando…' : 'Salvo'}
             </span>
           )
         )}
 
-        {saveState === 'error' && (
+        {readOnly && (
+          <span className="readonly-pill" title="Aberta em modo leitura sincronizado">
+            Somente leitura
+          </span>
+        )}
+
+        {!readOnly && saveState === 'error' && (
           <button
             type="button"
             className="save-error-pill"
@@ -230,7 +311,7 @@ export function TopBar({
           </button>
         )}
 
-        {saveState !== 'error' && backupDueDays !== null && (
+        {!readOnly && saveState !== 'error' && backupDueDays !== null && (
           <button
             type="button"
             className="backup-reminder-pill"
@@ -246,22 +327,12 @@ export function TopBar({
         {showNoteControls && (
           <>
             {activePageType === 'note' ? (
-              <div className="segmented-control" role="tablist" aria-label="Modo de visualização">
-                {VIEW_MODES.map((mode) => (
-                  <button
-                    key={mode.value}
-                    type="button"
-                    role="tab"
-                    aria-selected={viewMode === mode.value}
-                    className={`segmented-btn${viewMode === mode.value ? ' segmented-btn--active' : ''}${
-                      mode.hideBelowLg ? ' hide-below-lg' : ''
-                    }`}
-                    onClick={() => onChangeViewMode(mode.value)}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                options={VIEW_MODES}
+                value={viewMode}
+                onChange={onChangeViewMode}
+                ariaLabel="Modo de visualização"
+              />
             ) : (
               <span className="page-type-pill" title={activeTypeMeta.description}>
                 <PageTypeIcon type={activePageType} size={13} />
@@ -369,10 +440,56 @@ export function TopBar({
           </>
         )}
 
+        {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings && (
+          <button
+            type="button"
+            className={`icon-btn${isPageSettingsOpen ? ' icon-btn--active' : ''}`}
+            data-page-dots-trigger={activeNote.id}
+            onClick={(e) => onOpenPageSettings(e.currentTarget.getBoundingClientRect())}
+            title="Opções e configurações da página (Ctrl+Shift+P)"
+            aria-label="Opções da página"
+            aria-expanded={isPageSettingsOpen}
+          >
+            <MoreHorizontalIcon size={16} />
+          </button>
+        )}
+
+        {!readOnly && activePageType !== 'matrix' && <PomodoroPill onNotify={onNotify} />}
+
+        {onOpenHistory && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenHistory}
+            title="Log e História (Ctrl+Shift+H)"
+            aria-label="Abrir log e histórico de versões"
+          >
+            <HistoryIcon size={15} />
+          </button>
+        )}
+
+        {onOpenGraph && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenGraph}
+            title="Grafo de Conhecimento (Ctrl+Shift+G)"
+            aria-label="Abrir grafo de conhecimento"
+          >
+            <GraphNetworkIcon size={15} />
+          </button>
+        )}
+
         <button
           type="button"
           className="icon-btn"
-          onClick={onToggleTheme}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            onToggleTheme({
+              x: Math.round(rect.left + rect.width / 2),
+              y: Math.round(rect.top + rect.height / 2),
+            });
+          }}
           title={
             theme === 'light'
               ? 'Modo escuro (Ctrl+Shift+D)'
@@ -387,12 +504,24 @@ export function TopBar({
           type="button"
           className="cmd-trigger"
           onClick={onOpenPalette}
-          title="Paleta de comandos (Ctrl+K)"
+          title={`Paleta de comandos (${cmdHint})`}
           aria-label="Abrir paleta de comandos"
         >
           <CommandIcon size={13} />
           <span className="kbd-hint">{cmdHint}</span>
         </button>
+
+        {onOpenAppSettings && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenAppSettings}
+            title="Configurações globais do pore. (Ctrl+,)"
+            aria-label="Configurações globais do aplicativo"
+          >
+            <SettingsIcon size={15} />
+          </button>
+        )}
       </div>
     </header>
   );

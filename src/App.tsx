@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -6,73 +8,187 @@ import {
   useState,
   type ChangeEvent,
 } from 'react';
+import type { BackupModalState } from './components/BackupModal';
 import { BlockEditor, type EditorCommandHandle } from './components/BlockEditor';
-import { CommandPalette } from './components/CommandPalette';
 import { EditorPane } from './components/EditorPane';
-import { EmojiPicker } from './components/EmojiPicker';
-import { FolderOverview } from './components/FolderOverview';
 import { FooterBar } from './components/FooterBar';
 import {
   FormatToolbar,
   type InlineFormatAction,
   type InsertBlockAction,
 } from './components/FormatToolbar';
-import { GifPicker } from './components/GifPicker';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  CloseIcon,
   ExitFocusIcon,
+  LockIcon,
   PlusIcon,
   TrashIcon,
+  UnlockIcon,
 } from './components/Icons';
 import { MarkdownPreview } from './components/MarkdownPreview';
-import { MediaInsertModal, type MediaInsertResult, type MediaModalKind } from './components/MediaInsertModal';
-import { MyDayView, countMyDayPendingItems } from './components/MyDayView';
+import type { ImageStudioTarget } from './components/ImageStudioModal';
+import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
+import { NoteFindBar, type FindMatchSpan } from './components/NoteFindBar';
+import { NoteOutline } from './components/NoteOutline';
+import {
+  PageQuickMenu,
+  type PageQuickMenuState,
+} from './components/PageQuickMenu';
+import type { PageSettingsAnchor } from './components/PageSettingsPopover';
 import { PinLockView } from './components/PinLockView';
-import { PinModal, type PinModalMode } from './components/PinModal';
-import { PageTypeModal } from './components/PageTypeModal';
-import { AgendaPage } from './components/pages/AgendaPage';
-import { CanvasPage } from './components/pages/CanvasPage';
-import { ChecklistPage } from './components/pages/ChecklistPage';
-import { KanbanPage } from './components/pages/KanbanPage';
-import { MatrixPage } from './components/pages/MatrixPage';
-import { RoutinePage } from './components/pages/RoutinePage';
-import { StreamPage } from './components/pages/StreamPage';
+import type { PinModalMode } from './components/PinModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
+import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
+import type { NoteTemplate } from './data/noteTemplates';
+import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
 import { usePrefs } from './hooks/usePrefs';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import {
+  createBackupBlob,
+  inspectBackupFile,
+  type RestorableBackup,
+} from './lib/backupArchive';
 import {
   createAttachmentBlock,
   createAudioBlock,
   createImageBlock,
   createLinkCardBlock,
   createVideoBlock,
+  parseContentToBlocks,
+  serializeBlocksToContent,
 } from './lib/blocks';
-import { toggleChecklistLine } from './lib/markdown';
+import { getSafeActivityNoteLabel, recordActivity } from './lib/activityLog';
 import {
+  getSavedMirrorDirectory,
+  isManagedDesktopServerSession,
+  syncWorkspaceToDirectory,
+} from './lib/desktopSync';
+import { toggleChecklistLine } from './lib/markdown';
+import { putRawMediaRecords, saveMediaFile } from './lib/mediaStore';
+import {
+  countMyDayPendingItems,
   createDefaultPageContent,
   exportPageToMarkdown,
   getNotePageType,
   getPageTypeMeta,
 } from './lib/pageTypes';
+import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
   exportNoteAsMarkdown,
-  exportWorkspaceBackup,
   getDaysSinceBackup,
   getDescendantIds,
   getFolderPath,
   getNoteAncestors,
   markBackupExported,
-  parseWorkspaceBackup,
 } from './lib/storage';
+import { onWorkspaceUpdated } from './lib/tabLock';
+import {
+  saveNoteVersionSnapshot,
+  type DecodedVersionSnapshot,
+} from './lib/versionHistory';
+import type { BatchReplacePatch } from './lib/workspaceReplace';
+import { runThemeTransition } from './lib/viewTransition';
+import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
+import type { Note, PageType, SheetStyle, SurfaceTone } from './types/note';
+
+const AgendaPage = lazy(() =>
+  import('./components/pages/AgendaPage').then((m) => ({ default: m.AgendaPage })),
+);
+const KanbanPage = lazy(() =>
+  import('./components/pages/KanbanPage').then((m) => ({ default: m.KanbanPage })),
+);
+const MatrixPage = lazy(() =>
+  import('./components/pages/MatrixPage').then((m) => ({ default: m.MatrixPage })),
+);
+const ChecklistPage = lazy(() =>
+  import('./components/pages/ChecklistPage').then((m) => ({ default: m.ChecklistPage })),
+);
+const RoutinePage = lazy(() =>
+  import('./components/pages/RoutinePage').then((m) => ({ default: m.RoutinePage })),
+);
+const StreamPage = lazy(() =>
+  import('./components/pages/StreamPage').then((m) => ({ default: m.StreamPage })),
+);
+const CanvasPage = lazy(() =>
+  import('./components/pages/CanvasPage').then((m) => ({ default: m.CanvasPage })),
+);
+const BrowserPage = lazy(() =>
+  import('./components/pages/BrowserPage').then((m) => ({ default: m.BrowserPage })),
+);
+const MyDayView = lazy(() =>
+  import('./components/MyDayView').then((m) => ({ default: m.MyDayView })),
+);
+const FolderOverview = lazy(() =>
+  import('./components/FolderOverview').then((m) => ({ default: m.FolderOverview })),
+);
+const EmojiPicker = lazy(() =>
+  import('./components/EmojiPicker').then((m) => ({ default: m.EmojiPicker })),
+);
+const GifPicker = lazy(() =>
+  import('./components/GifPicker').then((m) => ({ default: m.GifPicker })),
+);
+const MediaInsertModal = lazy(() =>
+  import('./components/MediaInsertModal').then((m) => ({ default: m.MediaInsertModal })),
+);
+const BackupModal = lazy(() =>
+  import('./components/BackupModal').then((m) => ({ default: m.BackupModal })),
+);
+const VersionHistoryModal = lazy(() =>
+  import('./components/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
+);
+const DesktopSyncModal = lazy(() =>
+  import('./components/DesktopSyncModal').then((m) => ({ default: m.DesktopSyncModal })),
+);
+const AppSettingsModal = lazy(() =>
+  import('./components/AppSettingsModal').then((m) => ({ default: m.AppSettingsModal })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
+const PageSettingsPopover = lazy(() =>
+  import('./components/PageSettingsPopover').then((m) => ({ default: m.PageSettingsPopover })),
+);
+const KnowledgeGraphModal = lazy(() =>
+  import('./components/KnowledgeGraphModal').then((m) => ({ default: m.KnowledgeGraphModal })),
+);
+const ImageStudioModal = lazy(() =>
+  import('./components/ImageStudioModal').then((m) => ({ default: m.ImageStudioModal })),
+);
+const WorkspaceSearchModal = lazy(() =>
+  import('./components/WorkspaceSearchModal').then((m) => ({ default: m.WorkspaceSearchModal })),
+);
+const WritingAssistantModal = lazy(() =>
+  import('./components/WritingAssistantModal').then((m) => ({ default: m.WritingAssistantModal })),
+);
+const ProactiveWritingOverlay = lazy(() =>
+  import('./components/ProactiveWritingOverlay').then((m) => ({
+    default: m.ProactiveWritingOverlay,
+  })),
+);
+const SecondaryNotePane = lazy(() =>
+  import('./components/SecondaryNotePane').then((m) => ({ default: m.SecondaryNotePane })),
+);
+const PageTypeModal = lazy(() =>
+  import('./components/PageTypeModal').then((m) => ({ default: m.PageTypeModal })),
+);
+const PinModal = lazy(() =>
+  import('./components/PinModal').then((m) => ({ default: m.PinModal })),
+);
 
 /** Show the backup reminder once the last export is at least this old. */
 const BACKUP_REMINDER_DAYS = 7;
 const HOUR_MS = 60 * 60 * 1000;
-import type { Note, PageType, UserPrefs, WorkspaceStructure } from './types/note';
+
+interface AppProps {
+  readOnly?: boolean;
+  onRequestWriteAccess?: (force: boolean) => void;
+}
 
 type PageCreateTarget =
   | { kind: 'root' }
@@ -80,11 +196,23 @@ type PageCreateTarget =
   | { kind: 'folder'; folderId: string }
   | { kind: 'category'; categoryId: string; folderId: string | null };
 
-export function App() {
+const WEB_HUB_NOTE: Note = {
+  id: '__web_hub__',
+  title: 'Início & Web',
+  content: '',
+  pageType: 'browser',
+  pinned: false,
+  parentId: null,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const {
     notes,
     activeNotes,
     archivedNotes,
+    trashedNotes,
     folders,
     activeFolders,
     archivedFolders,
@@ -97,10 +225,12 @@ export function App() {
     isNoteProtected,
     isNoteLocked,
     isNoteArchived,
+    isNoteTrashed,
     searchQuery,
     setSearchQuery,
     selectedTag,
     setSelectedTag,
+    allTags,
     saveState,
     lastDeleted,
     createNewNote,
@@ -114,6 +244,9 @@ export function App() {
     removePinForNote,
     deleteNote,
     deleteNotesBatch,
+    restoreNoteFromTrash,
+    permanentlyDeleteNote,
+    emptyTrash,
     archiveNote,
     archiveNotesBatch,
     unarchiveNote,
@@ -140,13 +273,16 @@ export function App() {
     moveNotesBatchToContainer,
     getBackupSnapshot,
     restoreWorkspaceBackup,
-  } = useNotes();
+    reloadFromStorage,
+  } = useNotes({ readOnly });
 
   const {
     prefs,
     focusMode,
     setFocusMode,
     toggleFocusMode,
+    updatePrefs,
+    resetPrefs,
     toggleTheme,
     setFont,
     stepFontSize,
@@ -154,7 +290,8 @@ export function App() {
     toggleReadWrite,
     setSidebarOpen,
     toggleSidebar,
-    setAutoLockMinutes,
+    toggleLockOnHide,
+    toggleTypingAnimation,
     applyPrefs,
   } = usePrefs();
 
@@ -166,21 +303,89 @@ export function App() {
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [myDayOpen, setMyDayOpen] = useState(false);
-  const [backupConfirmPending, setBackupConfirmPending] = useState<{
-    notes: Note[];
-    structure: WorkspaceStructure;
-    prefs: UserPrefs;
+  const [webHubOpen, setWebHubOpen] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('pore_start_in_web') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [webCommand, setWebCommand] = useState<{
+    token: number;
+    action: string;
+    index?: number;
   } | null>(null);
+  const [backupModal, setBackupModal] = useState<BackupModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
     open: boolean;
     mode: 'insert' | 'icon';
     initialTab: 'static' | 'animated';
+    targetNoteId?: string;
   }>({ open: false, mode: 'insert', initialTab: 'static' });
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [mediaModalKind, setMediaModalKind] = useState<MediaModalKind | null>(null);
   const [pinModal, setPinModal] = useState<{ noteId: string; mode: PinModalMode } | null>(null);
+  const [pageQuickMenu, setPageQuickMenu] = useState<PageQuickMenuState | null>(null);
+  const [pageSettingsAnchor, setPageSettingsAnchor] = useState<PageSettingsAnchor | null>(null);
   const [pageCreateTarget, setPageCreateTarget] = useState<PageCreateTarget | null>(null);
+  const [pageCreateTab, setPageCreateTab] = useState<'types' | 'templates'>('types');
+  const [findBar, setFindBar] = useState<{ open: boolean; replace: boolean }>({
+    open: false,
+    replace: false,
+  });
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyTargetId, setHistoryTargetId] = useState<string | null>(null);
+  const [desktopSyncOpen, setDesktopSyncOpen] = useState(false);
+  const [appSettingsOpen, setAppSettingsOpen] = useState(false);
+  const [graphOpen, setGraphOpen] = useState(false);
+  const [workspaceSearchOpen, setWorkspaceSearchOpen] = useState(false);
+  const [reviewerOpen, setReviewerOpen] = useState(false);
+  const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
+  const [secondaryNoteId, setSecondaryNoteId] = useState<string | null>(null);
+  const [secondaryPaneMode, setSecondaryPaneMode] = useState<'read' | 'edit'>('read');
+  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
+  const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1,
+  });
+  const isNavJumpRef = useRef(false);
+  const drainingCapturesRef = useRef(false);
+  const prevActiveTabIdRef = useRef<string | null>(null);
+  const noteFallbackHistoryRef = useRef<{
+    noteId: string | null;
+    past: { title: string; content: string }[];
+    future: { title: string; content: string }[];
+  }>({ noteId: null, past: [], future: [] });
+  const [mirrorConnected, setMirrorConnected] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [lastSyncCount, setLastSyncCount] = useState<number | null>(null);
+  const [proactiveMounted, setProactiveMounted] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setProactiveMounted(true), 120);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const [lazyLoaded, setLazyLoaded] = useState({
+    emoji: false,
+    gif: false,
+    media: false,
+    backup: false,
+    history: false,
+    desktop: false,
+    settings: false,
+    palette: false,
+    pageSettings: false,
+    graph: false,
+    imageStudio: false,
+    workspaceSearch: false,
+    reviewer: false,
+    pageType: false,
+    pin: false,
+  });
+
   const [sidebarCreatePrompt, setSidebarCreatePrompt] = useState<{
     kind: 'folder' | 'category';
     token: number;
@@ -205,6 +410,178 @@ export function App() {
   const backupInputRef = useRef<HTMLInputElement>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const editorHandleRef = useRef<EditorCommandHandle>(null);
+  const stageWrapRef = useRef<HTMLDivElement>(null);
+  const didInitStartupRef = useRef(false);
+
+  const handleThemeToggle = useCallback(
+    (origin?: { x: number; y: number }) => {
+      runThemeTransition(toggleTheme, origin);
+    },
+    [toggleTheme],
+  );
+
+  const handleChangeThemePreference = useCallback(
+    (
+      nextPref: typeof prefs.themePreference,
+      origin?: { x: number; y: number },
+    ) => {
+      runThemeTransition(() => {
+        updatePrefs({ themePreference: nextPref });
+      }, origin);
+    },
+    [prefs, updatePrefs],
+  );
+
+  const handleChangeSurfaceTone = useCallback(
+    (nextTone: SurfaceTone, origin?: { x: number; y: number }) => {
+      runThemeTransition(() => {
+        updatePrefs({ surfaceTone: nextTone });
+      }, origin);
+    },
+    [updatePrefs],
+  );
+
+  useEffect(() => {
+    if (didInitStartupRef.current) return;
+    didInitStartupRef.current = true;
+    try {
+      if (window.localStorage.getItem('pore_start_in_web') !== '0') return;
+    } catch {
+      return;
+    }
+    if (prefs.startupView === 'myday') {
+      setMyDayOpen(true);
+    } else if (prefs.startupView === 'new' && !readOnly) {
+      const existingEmpty = activeNotes.find(
+        (n) => !n.title.trim() && !n.content.trim() && getNotePageType(n) === 'note',
+      );
+      if (existingEmpty) {
+        setActiveNoteId(existingEmpty.id);
+      } else {
+        createNewNote({ pageType: 'note', title: '', content: '' });
+      }
+    }
+  }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId]);
+
+  useEdgeSwipe({
+    enabled: !focusMode && isNarrowScreen,
+    sidebarOpen: prefs.sidebarOpen,
+    onOpenSidebar: () => setSidebarOpen(true),
+    onCloseSidebar: () => setSidebarOpen(false),
+  });
+
+  useEffect(() => {
+    if (emojiPicker.open) setLazyLoaded((p) => (p.emoji ? p : { ...p, emoji: true }));
+  }, [emojiPicker.open]);
+  useEffect(() => {
+    if (gifPickerOpen) setLazyLoaded((p) => (p.gif ? p : { ...p, gif: true }));
+  }, [gifPickerOpen]);
+  useEffect(() => {
+    if (mediaModalKind) setLazyLoaded((p) => (p.media ? p : { ...p, media: true }));
+  }, [mediaModalKind]);
+  useEffect(() => {
+    if (backupModal) setLazyLoaded((p) => (p.backup ? p : { ...p, backup: true }));
+  }, [backupModal]);
+  useEffect(() => {
+    if (historyOpen) setLazyLoaded((p) => (p.history ? p : { ...p, history: true }));
+  }, [historyOpen]);
+  useEffect(() => {
+    if (desktopSyncOpen) setLazyLoaded((p) => (p.desktop ? p : { ...p, desktop: true }));
+  }, [desktopSyncOpen]);
+  useEffect(() => {
+    if (appSettingsOpen) setLazyLoaded((p) => (p.settings ? p : { ...p, settings: true }));
+  }, [appSettingsOpen]);
+  useEffect(() => {
+    if (paletteOpen) setLazyLoaded((p) => (p.palette ? p : { ...p, palette: true }));
+  }, [paletteOpen]);
+  useEffect(() => {
+    if (pageSettingsAnchor) setLazyLoaded((p) => (p.pageSettings ? p : { ...p, pageSettings: true }));
+  }, [pageSettingsAnchor]);
+  useEffect(() => {
+    if (graphOpen) setLazyLoaded((p) => (p.graph ? p : { ...p, graph: true }));
+  }, [graphOpen]);
+  useEffect(() => {
+    if (imageStudioTarget) {
+      setLazyLoaded((p) => (p.imageStudio ? p : { ...p, imageStudio: true }));
+    }
+  }, [imageStudioTarget]);
+  useEffect(() => {
+    if (workspaceSearchOpen) {
+      setLazyLoaded((p) => (p.workspaceSearch ? p : { ...p, workspaceSearch: true }));
+    }
+  }, [workspaceSearchOpen]);
+  useEffect(() => {
+    if (reviewerOpen) {
+      setLazyLoaded((p) => (p.reviewer ? p : { ...p, reviewer: true }));
+    }
+  }, [reviewerOpen]);
+  useEffect(() => {
+    if (pageCreateTarget !== null) {
+      setLazyLoaded((p) => (p.pageType ? p : { ...p, pageType: true }));
+    }
+  }, [pageCreateTarget]);
+  useEffect(() => {
+    if (pinModal !== null) {
+      setLazyLoaded((p) => (p.pin ? p : { ...p, pin: true }));
+    }
+  }, [pinModal]);
+
+  const refreshMirrorConnection = useCallback(async () => {
+    const info = await getSavedMirrorDirectory();
+    setMirrorConnected(Boolean(info.handle && info.permission === 'granted'));
+  }, []);
+
+  useEffect(() => {
+    void refreshMirrorConnection();
+  }, [refreshMirrorConnection]);
+
+  const handleSyncDirectoryNow = useCallback(async () => {
+    const snap = await getBackupSnapshot();
+    const res = await syncWorkspaceToDirectory({
+      notes: snap.notes,
+      structure: snap.structure,
+      prefs,
+    });
+    if (res.ok) {
+      setLastSyncedAt(res.syncedAt);
+      setLastSyncCount(res.writtenCount);
+    }
+    return res;
+  }, [getBackupSnapshot, prefs]);
+
+  useEffect(() => {
+    if (readOnly || !mirrorConnected) return;
+    const timer = window.setTimeout(() => {
+      void handleSyncDirectoryNow();
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
+
+  // Keep managed Windows desktop server aware of active window lifecycle
+  useEffect(() => {
+    if (!isManagedDesktopServerSession()) return;
+    const ping = () => {
+      void fetch('/__pore_heartbeat', {
+        method: 'POST',
+        headers: { 'X-Pore-Client': '1' },
+        keepalive: true,
+      }).catch(() => {});
+    };
+    ping();
+    const timer = window.setInterval(ping, 10_000);
+    const handleBye = () => {
+      try {
+        navigator.sendBeacon?.('/__pore_bye');
+      } catch {
+        // Ignore beacon errors
+      }
+    };
+    window.addEventListener('pagehide', handleBye);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', handleBye);
+    };
+  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -213,6 +590,19 @@ export function App() {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
+
+  const resolvedSpellLang =
+    prefs.spellLang === 'auto'
+      ? typeof navigator !== 'undefined' && navigator.language
+        ? navigator.language
+        : 'pt-BR'
+      : prefs.spellLang;
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = resolvedSpellLang;
+    }
+  }, [resolvedSpellLang]);
 
   useEffect(() => {
     return () => {
@@ -243,6 +633,70 @@ export function App() {
     }, 2600);
   }, [dismissArchived]);
 
+  // Drain pending quick captures created from Windows system tray / --capture hotkey
+  useEffect(() => {
+    if (readOnly) return;
+    let disposed = false;
+
+    const pullCaptures = async () => {
+      if (drainingCapturesRef.current || disposed) return;
+      drainingCapturesRef.current = true;
+      try {
+        const items = await drainQuickCaptures();
+        if (disposed || items.length === 0) return;
+        let importedCount = 0;
+        for (const item of items) {
+          const rawTitle = (item.title ?? '').trim();
+          const rawContent = (item.content ?? '').trim();
+          if (!rawTitle && !rawContent) continue;
+          const title =
+            rawTitle ||
+            `Captura rápida · ${new Date(item.createdAt || Date.now()).toLocaleTimeString('pt-BR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`;
+          createNewNote({
+            pageType: 'note',
+            title,
+            icon: '⚡',
+            content: rawContent,
+          });
+          importedCount += 1;
+        }
+        if (importedCount > 0) {
+          recordActivity({
+            category: 'workspace',
+            action: `${importedCount} captura(s) rápida(s) importada(s)`,
+          });
+          showFeedback(
+            importedCount === 1
+              ? '1 captura rápida importada'
+              : `${importedCount} capturas rápidas importadas`,
+          );
+        }
+      } finally {
+        drainingCapturesRef.current = false;
+      }
+    };
+
+    void pullCaptures();
+    const handleFocus = () => {
+      void pullCaptures();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void pullCaptures();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [createNewNote, readOnly, showFeedback]);
+
   const queueArchiveToast = useCallback(
     (payload: { kind: 'note'; ids: string[]; message: string } | { kind: 'folder'; id: string; message: string }) => {
       if (feedbackTimerRef.current !== null) {
@@ -270,6 +724,12 @@ export function App() {
       const ids = archiveNote(id);
       if (ids.length === 0) return;
       const title = target?.title.trim() || 'Sem título';
+      recordActivity({
+        category: 'note',
+        action: 'Página arquivada',
+        noteId: id,
+        noteTitle: target ? getSafeActivityNoteLabel(target, unlockedIds) : 'Sem título',
+      });
       queueArchiveToast({
         kind: 'note',
         ids: [id],
@@ -369,6 +829,16 @@ export function App() {
     }, 2200);
   }, []);
 
+  const handleToggleTypingAnimation = useCallback(() => {
+    const nextEnabled = !prefs.typingAnimation;
+    toggleTypingAnimation();
+    showFeedback(
+      nextEnabled
+        ? 'Animação rápida de digitação ativada'
+        : 'Animação de digitação desativada',
+    );
+  }, [prefs.typingAnimation, showFeedback, toggleTypingAnimation]);
+
   const handleMouseMoveWorkspace = useCallback(() => {
     if (!isTyping) return;
     setIsTyping(false);
@@ -388,8 +858,18 @@ export function App() {
     [activeNotes, unlockedIds],
   );
 
+  const handleOpenWebHub = useCallback(() => {
+    setActiveFolderId(null);
+    setMyDayOpen(false);
+    setWebHubOpen(true);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
+  }, [setSidebarOpen]);
+
   const handleOpenMyDay = useCallback(() => {
     setActiveFolderId(null);
+    setWebHubOpen(false);
     setMyDayOpen(true);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -410,17 +890,46 @@ export function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const handleExportBackup = useCallback(async () => {
-    const snap = await getBackupSnapshot();
-    exportWorkspaceBackup(snap.notes, snap.structure, prefs);
-    markBackupExported();
-    setDaysSinceBackup(0);
-    showFeedback('Backup completo (.json) exportado');
-  }, [getBackupSnapshot, prefs, showFeedback]);
+  const handleExportBackup = useCallback(() => {
+    setBackupModal({ kind: 'export' });
+  }, []);
+
+  const handleRunExportBackup = useCallback(
+    async (options: { includeMedia: boolean; password?: string }) => {
+      const snap = await getBackupSnapshot();
+      const { blob, filename, mediaCount } = await createBackupBlob({
+        notes: snap.notes,
+        structure: snap.structure,
+        prefs,
+        includeMedia: options.includeMedia,
+        password: options.password,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+      markBackupExported();
+      setDaysSinceBackup(0);
+      if (options.password) {
+        showFeedback(`Backup criptografado exportado (${mediaCount} mídias)`);
+      } else if (options.includeMedia) {
+        showFeedback(`Backup completo (.zip) exportado (${mediaCount} mídias)`);
+      } else {
+        showFeedback('Backup (.json) exportado');
+      }
+    },
+    [getBackupSnapshot, prefs, showFeedback],
+  );
 
   const handleTriggerImportBackup = useCallback(() => {
+    if (readOnly) return;
     backupInputRef.current?.click();
-  }, []);
+  }, [readOnly]);
 
   const handleBackupFileChange = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
@@ -428,13 +937,16 @@ export function App() {
       e.target.value = '';
       if (!file) return;
       try {
-        const raw = await file.text();
-        const parsed = parseWorkspaceBackup(raw);
-        if (!parsed) {
+        const res = await inspectBackupFile(file);
+        if (res.kind === 'invalid') {
           showFeedback('Arquivo de backup inválido');
           return;
         }
-        setBackupConfirmPending(parsed);
+        if (res.kind === 'encrypted') {
+          setBackupModal({ kind: 'decrypt', buffer: res.buffer, filename: file.name });
+          return;
+        }
+        setBackupModal({ kind: 'confirm', parsed: res.parsed });
       } catch {
         showFeedback('Falha ao ler arquivo de backup');
       }
@@ -442,18 +954,47 @@ export function App() {
     [showFeedback],
   );
 
-  const confirmRestoreBackup = useCallback(() => {
-    if (!backupConfirmPending) return;
-    restoreWorkspaceBackup({
-      notes: backupConfirmPending.notes,
-      structure: backupConfirmPending.structure,
+  const confirmRestoreBackup = useCallback(
+    async (parsed: RestorableBackup) => {
+      if (readOnly) return;
+      if (parsed.mediaRecords.length > 0) {
+        await putRawMediaRecords(parsed.mediaRecords);
+      }
+      restoreWorkspaceBackup({
+        notes: parsed.notes,
+        structure: parsed.structure,
+      });
+      applyPrefs(parsed.prefs);
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+      setWebHubOpen(false);
+      setBackupModal(null);
+      showFeedback('Backup restaurado com sucesso');
+    },
+    [applyPrefs, readOnly, restoreWorkspaceBackup, showFeedback],
+  );
+
+  // Live sync in read-only second tab
+  useEffect(() => {
+    if (!readOnly) return;
+    return onWorkspaceUpdated(() => {
+      void reloadReadOnlyRecords().then((ok) => {
+        if (ok) reloadFromStorage();
+      });
     });
-    applyPrefs(backupConfirmPending.prefs);
-    setActiveFolderId(null);
-    setMyDayOpen(false);
-    setBackupConfirmPending(null);
-    showFeedback('Backup restaurado com sucesso');
-  }, [applyPrefs, backupConfirmPending, restoreWorkspaceBackup, showFeedback]);
+  }, [readOnly, reloadFromStorage]);
+
+  // Lock protected notes immediately when tab is hidden if user enabled `lockOnHide`
+  useEffect(() => {
+    if (!prefs.lockOnHide || unlockedProtectedCount === 0) return;
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void lockAllNotes();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, [lockAllNotes, prefs.lockOnHide, unlockedProtectedCount]);
 
   const handleInstallPwa = useCallback(() => {
     void promptInstall().then((accepted) => {
@@ -510,6 +1051,7 @@ export function App() {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
+      setWebHubOpen(false);
       if (pageType === 'note' && prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -535,9 +1077,15 @@ export function App() {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
+      setWebHubOpen(false);
       if (prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
+      recordActivity({
+        category: 'note',
+        action: 'Página vinculada criada',
+        noteTitle: clean,
+      });
       showFeedback(`Página "${clean}" criada`);
     },
     [createNewNote, prefs.viewMode, setViewMode, showFeedback],
@@ -553,6 +1101,7 @@ export function App() {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
+      setWebHubOpen(false);
       if (pageType === 'note' && prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -564,6 +1113,46 @@ export function App() {
     [createSubpage, prefs.viewMode, setSidebarOpen, setViewMode],
   );
 
+  const handleCreateFromTemplate = useCallback(
+    (
+      template: NoteTemplate,
+      folderId: string | null = null,
+      categoryId: string | null = null,
+      parentId: string | null = null,
+    ) => {
+      if (parentId) {
+        const sub = createSubpage(parentId, {
+          linkInParent: true,
+          pageType: 'note',
+          title: template.defaultTitle,
+        });
+        if (sub) {
+          updateNote(sub.id, { content: template.content, icon: template.icon });
+        }
+      } else {
+        createNewNote({
+          pageType: 'note',
+          title: template.defaultTitle,
+          content: template.content,
+          icon: template.icon,
+          folderId,
+          categoryId,
+        });
+      }
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+      setWebHubOpen(false);
+      if (prefs.viewMode === 'read') {
+        setViewMode('blocks');
+      }
+      showFeedback(`Template "${template.label}" criado`);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+    },
+    [createNewNote, createSubpage, prefs.viewMode, setSidebarOpen, setViewMode, showFeedback, updateNote],
+  );
+
   const handleCreateSubpage = useCallback(
     (parentId?: string) => {
       const targetParentId = parentId ?? activeNote?.id;
@@ -571,6 +1160,7 @@ export function App() {
         handleCreateNote();
         return;
       }
+      setPageCreateTab('types');
       setPageCreateTarget({ kind: 'subpage', parentId: targetParentId });
     },
     [activeNote?.id, handleCreateNote],
@@ -579,8 +1169,10 @@ export function App() {
   const handleSelectNote = useCallback(
     (id: string) => {
       setMyDayOpen(false);
+      setWebHubOpen(false);
       setActiveFolderId(null);
       setActiveNoteId(id);
+      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-11), id]));
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
       }
@@ -588,9 +1180,169 @@ export function App() {
     [setActiveNoteId, setSidebarOpen],
   );
 
+  // Sync open tabs and navigation history whenever activeNoteId changes
+  useEffect(() => {
+    const activeIds = new Set(activeNotes.map((n) => n.id));
+    setOpenTabIds((prev) => {
+      const filtered = prev.filter((id) => activeIds.has(id));
+      const changed = filtered.length !== prev.length;
+      if (
+        activeNoteId &&
+        activeIds.has(activeNoteId) &&
+        prevActiveTabIdRef.current !== activeNoteId
+      ) {
+        prevActiveTabIdRef.current = activeNoteId;
+        if (!filtered.includes(activeNoteId)) {
+          return [...filtered.slice(-11), activeNoteId];
+        }
+      } else if (activeNoteId !== prevActiveTabIdRef.current) {
+        prevActiveTabIdRef.current = activeNoteId;
+      }
+      return changed ? filtered : prev;
+    });
+
+    if (secondaryNoteId && !activeIds.has(secondaryNoteId)) {
+      setSecondaryNoteId(null);
+    }
+  }, [activeNoteId, activeNotes, secondaryNoteId]);
+
+  useEffect(() => {
+    if (!activeNoteId) return;
+    if (isNavJumpRef.current) {
+      isNavJumpRef.current = false;
+      return;
+    }
+    setNavHistory((prev) => {
+      const headId = prev.stack[prev.index];
+      if (headId === activeNoteId) return prev;
+      const nextStack = [...prev.stack.slice(0, prev.index + 1), activeNoteId].slice(-40);
+      return { stack: nextStack, index: nextStack.length - 1 };
+    });
+  }, [activeNoteId]);
+
+  const activeNoteIdSet = useMemo(() => new Set(activeNotes.map((n) => n.id)), [activeNotes]);
+
+  const validBackIndex = useMemo(() => {
+    for (let i = navHistory.index - 1; i >= 0; i -= 1) {
+      const candidate = navHistory.stack[i];
+      if (candidate && candidate !== activeNoteId && activeNoteIdSet.has(candidate)) {
+        return i;
+      }
+    }
+    return -1;
+  }, [activeNoteId, activeNoteIdSet, navHistory]);
+
+  const validForwardIndex = useMemo(() => {
+    for (let i = navHistory.index + 1; i < navHistory.stack.length; i += 1) {
+      const candidate = navHistory.stack[i];
+      if (candidate && candidate !== activeNoteId && activeNoteIdSet.has(candidate)) {
+        return i;
+      }
+    }
+    return -1;
+  }, [activeNoteId, activeNoteIdSet, navHistory]);
+
+  const handleNavBack = useCallback(() => {
+    if (validBackIndex < 0) return;
+    const targetId = navHistory.stack[validBackIndex];
+    if (!targetId) return;
+    isNavJumpRef.current = true;
+    setNavHistory((prev) => ({ ...prev, index: validBackIndex }));
+    setMyDayOpen(false);
+    setWebHubOpen(false);
+    setActiveFolderId(null);
+    setActiveNoteId(targetId);
+  }, [navHistory.stack, setActiveNoteId, validBackIndex]);
+
+  const handleNavForward = useCallback(() => {
+    if (validForwardIndex < 0) return;
+    const targetId = navHistory.stack[validForwardIndex];
+    if (!targetId) return;
+    isNavJumpRef.current = true;
+    setNavHistory((prev) => ({ ...prev, index: validForwardIndex }));
+    setMyDayOpen(false);
+    setWebHubOpen(false);
+    setActiveFolderId(null);
+    setActiveNoteId(targetId);
+  }, [navHistory.stack, setActiveNoteId, validForwardIndex]);
+
+  const openTabs = useMemo(() => {
+    const byId = new Map(activeNotes.map((n) => [n.id, n]));
+    return openTabIds
+      .map((id) => byId.get(id))
+      .filter((n): n is NonNullable<typeof n> => Boolean(n));
+  }, [activeNotes, openTabIds]);
+
+  const secondaryNote = useMemo(
+    () =>
+      secondaryNoteId ? activeNotes.find((n) => n.id === secondaryNoteId) ?? null : null,
+    [activeNotes, secondaryNoteId],
+  );
+
+  const handleCloseTab = useCallback(
+    (id: string) => {
+      if (secondaryNoteId === id) {
+        setSecondaryNoteId(null);
+      }
+      const nextIds = openTabIds.filter((tabId) => tabId !== id);
+      setOpenTabIds(nextIds);
+      if (activeNoteId === id && nextIds.length > 0) {
+        const closedIdx = openTabIds.indexOf(id);
+        const fallbackId = nextIds[Math.max(0, Math.min(closedIdx, nextIds.length - 1))];
+        if (fallbackId) {
+          handleSelectNote(fallbackId);
+        }
+      }
+    },
+    [activeNoteId, handleSelectNote, openTabIds, secondaryNoteId],
+  );
+
+  const handleToggleSideBySide = useCallback(
+    (targetId: string) => {
+      if (secondaryNoteId === targetId) {
+        setSecondaryNoteId(null);
+        showFeedback('Painel lateral fechado');
+        return;
+      }
+      if (activeNote && targetId === activeNote.id) {
+        const fallback =
+          openTabs.find((t) => t.id !== activeNote.id) ??
+          activeNotes.find((n) => n.id !== activeNote.id);
+        if (!fallback) {
+          showFeedback('Crie ou selecione outra página para abrir ao lado');
+          return;
+        }
+        setSecondaryNoteId(fallback.id);
+        setOpenTabIds((prev) =>
+          prev.includes(fallback.id) ? prev : [...prev.slice(-11), fallback.id],
+        );
+        showFeedback(`Aberto ao lado: ${fallback.title.trim() || 'Sem título'}`);
+        return;
+      }
+      setSecondaryNoteId(targetId);
+      setOpenTabIds((prev) =>
+        prev.includes(targetId) ? prev : [...prev.slice(-11), targetId],
+      );
+      const target = activeNotes.find((n) => n.id === targetId);
+      if (target) {
+        showFeedback(`Aberto ao lado: ${target.title.trim() || 'Sem título'}`);
+      }
+    },
+    [activeNote, activeNotes, openTabs, secondaryNoteId, showFeedback],
+  );
+
+  const handleSwapPanes = useCallback(() => {
+    if (!activeNote || !secondaryNote) return;
+    const prevPrimaryId = activeNote.id;
+    const prevSecondaryId = secondaryNote.id;
+    setSecondaryNoteId(prevPrimaryId);
+    handleSelectNote(prevSecondaryId);
+  }, [activeNote, handleSelectNote, secondaryNote]);
+
   const handleSelectFolder = useCallback(
     (id: string) => {
       setMyDayOpen(false);
+      setWebHubOpen(false);
       setActiveFolderId(id);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
@@ -678,6 +1430,7 @@ export function App() {
         importNote(file.name, raw);
         setActiveFolderId(null);
         setMyDayOpen(false);
+        setWebHubOpen(false);
         if (prefs.viewMode === 'read') {
           setViewMode('blocks');
         }
@@ -802,17 +1555,143 @@ export function App() {
       createNewNote({ title: newTitle, content: newContent });
       setActiveFolderId(null);
       setMyDayOpen(false);
+      setWebHubOpen(false);
       setViewMode('blocks');
       showFeedback(`Nota "${newTitle || 'Sem título'}" criada`);
     },
     [createNewNote, setViewMode, showFeedback],
   );
 
+  const pushFallbackHistorySnap = useCallback(
+    (target: { id: string; title: string; content: string }) => {
+      const store = noteFallbackHistoryRef.current;
+      if (store.noteId !== target.id) {
+        store.noteId = target.id;
+        store.past = [];
+        store.future = [];
+      }
+      store.past.push({ title: target.title, content: target.content });
+      if (store.past.length > 40) store.past.shift();
+      store.future = [];
+    },
+    [],
+  );
+
+  const handleGlobalUndo = useCallback(() => {
+    if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) return;
+    if (editorHandleRef.current?.undo()) {
+      showFeedback('Desfeito');
+      recordActivity({
+        category: 'edit',
+        action: 'Alteração desfeita (Ctrl+Z)',
+        noteId: activeNote.id,
+        noteTitle: getSafeActivityNoteLabel(activeNote, unlockedIds),
+      });
+      return;
+    }
+    const store = noteFallbackHistoryRef.current;
+    if (store.noteId === activeNote.id && store.past.length > 0) {
+      const prev = store.past.pop()!;
+      store.future.push({ title: activeNote.title, content: activeNote.content });
+      updateNote(activeNote.id, { title: prev.title, content: prev.content });
+      showFeedback('Desfeito');
+      recordActivity({
+        category: 'edit',
+        action: 'Alteração desfeita (Ctrl+Z)',
+        noteId: activeNote.id,
+        noteTitle: getSafeActivityNoteLabel(activeNote, unlockedIds),
+      });
+      return;
+    }
+    showFeedback('Nada para desfazer');
+  }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
+
+  const handleGlobalRedo = useCallback(() => {
+    if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) return;
+    if (editorHandleRef.current?.redo()) {
+      showFeedback('Refeito (Ctrl+Shift+C)');
+      recordActivity({
+        category: 'edit',
+        action: 'Alteração refeita (Ctrl+Shift+C)',
+        noteId: activeNote.id,
+        noteTitle: getSafeActivityNoteLabel(activeNote, unlockedIds),
+      });
+      return;
+    }
+    const store = noteFallbackHistoryRef.current;
+    if (store.noteId === activeNote.id && store.future.length > 0) {
+      const next = store.future.pop()!;
+      store.past.push({ title: activeNote.title, content: activeNote.content });
+      updateNote(activeNote.id, { title: next.title, content: next.content });
+      showFeedback('Refeito (Ctrl+Shift+C)');
+      recordActivity({
+        category: 'edit',
+        action: 'Alteração refeita (Ctrl+Shift+C)',
+        noteId: activeNote.id,
+        noteTitle: getSafeActivityNoteLabel(activeNote, unlockedIds),
+      });
+      return;
+    }
+    showFeedback('Nada desfeito para voltar');
+  }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
+
   // Global keyboard shortcuts
+  const triggerWebShortcut = useCallback(
+    (action: string, index?: number) => {
+      const inStandaloneBrowser =
+        !webHubOpen &&
+        !myDayOpen &&
+        !activeFolderId &&
+        getNotePageType(activeNote) === 'browser';
+      if (!inStandaloneBrowser) {
+        setWebHubOpen(true);
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+      }
+      setWebCommand((prev) => ({
+        token: (prev?.token ?? 0) + 1,
+        action,
+        index,
+      }));
+    },
+    [activeFolderId, activeNote, myDayOpen, webHubOpen],
+  );
+
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      if (mod && !e.altKey && !e.shiftKey && key === 't') {
+        e.preventDefault();
+        triggerWebShortcut('new-tab');
+        return;
+      }
+
+      if (mod && !e.altKey && e.shiftKey && key === 't') {
+        e.preventDefault();
+        triggerWebShortcut('reopen-closed-tab');
+        return;
+      }
+
+      if (mod && !e.altKey && e.shiftKey && key === 'a') {
+        e.preventDefault();
+        triggerWebShortcut('toggle-tab-manager');
+        return;
+      }
+
+      if (
+        mod &&
+        !e.altKey &&
+        !e.shiftKey &&
+        key === 'w' &&
+        (webHubOpen ||
+          (!myDayOpen && !activeFolderId && getNotePageType(activeNote) === 'browser'))
+      ) {
+        e.preventDefault();
+        triggerWebShortcut('close-tab');
+        return;
+      }
 
       if (mod && !e.altKey && !e.shiftKey && key === 'k') {
         e.preventDefault();
@@ -820,7 +1699,14 @@ export function App() {
         return;
       }
 
+      if (mod && !e.altKey && !e.shiftKey && key === ',') {
+        e.preventDefault();
+        setAppSettingsOpen((prev) => !prev);
+        return;
+      }
+
       if (e.altKey && !mod && !e.shiftKey && key === 'n') {
+        if (readOnly) return;
         e.preventDefault();
         handleCreateNote();
         return;
@@ -830,7 +1716,10 @@ export function App() {
         e.preventDefault();
         setMyDayOpen((prev) => {
           const next = !prev;
-          if (next) setActiveFolderId(null);
+          if (next) {
+            setActiveFolderId(null);
+            setWebHubOpen(false);
+          }
           return next;
         });
         return;
@@ -843,6 +1732,7 @@ export function App() {
       }
 
       if (mod && !e.altKey && !e.shiftKey && key === 'e') {
+        if (readOnly) return;
         e.preventDefault();
         toggleReadWrite();
         return;
@@ -856,20 +1746,161 @@ export function App() {
 
       if (mod && e.shiftKey && !e.altKey && key === 'd') {
         e.preventDefault();
-        toggleTheme();
+        handleThemeToggle();
         return;
       }
 
+      if (mod && e.altKey && !e.shiftKey && key === 'f') {
+        e.preventDefault();
+        setWorkspaceSearchOpen((prev) => !prev);
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === 'f') {
+        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
+          e.preventDefault();
+          setFindBar({ open: true, replace: false });
+          return;
+        }
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && key === 'h') {
+        if (!readOnly && activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
+          e.preventDefault();
+          setFindBar({ open: true, replace: true });
+          return;
+        }
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'o') {
+        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
+          e.preventDefault();
+          setOutlineOpen((prev) => !prev);
+          return;
+        }
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'h') {
+        e.preventDefault();
+        setHistoryTargetId(null);
+        setHistoryOpen((prev) => !prev);
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'c' && !imageStudioTarget) {
+        e.preventDefault();
+        handleGlobalRedo();
+        return;
+      }
+
+      if (mod && !e.altKey && !imageStudioTarget) {
+        const activeEl = document.activeElement;
+        const isNativeField =
+          activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+        if (!isNativeField) {
+          if (key === 'z' && !e.shiftKey) {
+            e.preventDefault();
+            handleGlobalUndo();
+            return;
+          }
+          if ((key === 'z' && e.shiftKey) || key === 'y') {
+            e.preventDefault();
+            handleGlobalRedo();
+            return;
+          }
+        }
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'p') {
+        if (activeNote && !myDayOpen && !activeFolderId) {
+          e.preventDefault();
+          setPageQuickMenu(null);
+          setPageSettingsAnchor((prev) =>
+            prev?.noteId === activeNote.id ? null : { noteId: activeNote.id },
+          );
+          return;
+        }
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 's') {
+        e.preventDefault();
+        setDesktopSyncOpen((prev) => !prev);
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'g') {
+        e.preventDefault();
+        setGraphOpen((prev) => !prev);
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 'l' && activeNote && !isNoteLocked(activeNote)) {
+        e.preventDefault();
+        setReviewerOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        handleNavBack();
+        return;
+      }
+
+      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        handleNavForward();
+        return;
+      }
+
+      if (e.altKey && !mod && !e.shiftKey && key === 'w') {
+        if (activeNote) {
+          e.preventDefault();
+          handleCloseTab(activeNote.id);
+          return;
+        }
+      }
+
       if (mod && e.shiftKey && !e.altKey && key === 'k' && activeNote && !isNoteLocked(activeNote)) {
+        if (readOnly) return;
         e.preventDefault();
         setMediaModalKind('link');
         return;
       }
 
       if (e.key === 'Escape') {
-        if (backupConfirmPending) {
+        if (reviewerOpen) {
           e.preventDefault();
-          setBackupConfirmPending(null);
+          setReviewerOpen(false);
+        } else if (imageStudioTarget) {
+          e.preventDefault();
+          setImageStudioTarget(null);
+        } else if (workspaceSearchOpen) {
+          e.preventDefault();
+          setWorkspaceSearchOpen(false);
+        } else if (graphOpen) {
+          e.preventDefault();
+          setGraphOpen(false);
+        } else if (appSettingsOpen) {
+          e.preventDefault();
+          setAppSettingsOpen(false);
+        } else if (pageQuickMenu) {
+          e.preventDefault();
+          setPageQuickMenu(null);
+        } else if (pageSettingsAnchor) {
+          e.preventDefault();
+          setPageSettingsAnchor(null);
+        } else if (desktopSyncOpen) {
+          e.preventDefault();
+          setDesktopSyncOpen(false);
+        } else if (historyOpen) {
+          e.preventDefault();
+          setHistoryOpen(false);
+        } else if (findBar.open) {
+          e.preventDefault();
+          setFindBar((prev) => ({ ...prev, open: false }));
+        } else if (backupModal) {
+          e.preventDefault();
+          setBackupModal(null);
         } else if (paletteOpen) {
           e.preventDefault();
           setPaletteOpen(false);
@@ -898,9 +1929,21 @@ export function App() {
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
   }, [
+    activeFolderId,
     activeNote,
+    appSettingsOpen,
+    graphOpen,
+    reviewerOpen,
+    workspaceSearchOpen,
+    imageStudioTarget,
     isNoteLocked,
-    backupConfirmPending,
+    myDayOpen,
+    pageQuickMenu,
+    pageSettingsAnchor,
+    desktopSyncOpen,
+    historyOpen,
+    findBar.open,
+    backupModal,
     paletteOpen,
     pageCreateTarget,
     pinModal,
@@ -908,12 +1951,20 @@ export function App() {
     gifPickerOpen,
     mediaModalKind,
     focusMode,
+    readOnly,
+    handleCloseTab,
     handleCreateNote,
+    handleGlobalRedo,
+    handleGlobalUndo,
+    handleNavBack,
+    handleNavForward,
     handleToggleSidebar,
     toggleReadWrite,
     toggleFocusMode,
-    toggleTheme,
+    handleThemeToggle,
     setFocusMode,
+    triggerWebShortcut,
+    webHubOpen,
   ]);
 
   const activeFolder = useMemo(
@@ -948,14 +1999,283 @@ export function App() {
   const activeProtected = isNoteProtected(activeNote);
   const activeLocked = isNoteLocked(activeNote);
   const activeArchived = isNoteArchived(activeNote);
+  const activeTrashed = isNoteTrashed(activeNote);
   const activePageType = getNotePageType(activeNote);
+  const isEditLocked = Boolean(activeNote?.lockedEdit) && !activeLocked;
+
+  const effectiveNoteFont = activeNote?.pageFont ?? prefs.font;
+  const effectivePageThemeOverride =
+    !webHubOpen && !myDayOpen && !activeFolder && activeNote ? activeNote.pageTheme : undefined;
+  const effectiveCanvasTheme = resolveEffectiveThemePolarity(
+    effectivePageThemeOverride,
+    prefs.theme,
+  );
+  const effectivePageWidth =
+    !webHubOpen && !myDayOpen && !activeFolder && activeNote && !activeLocked
+      ? activeNote.pageWidth ?? prefs.defaultPageWidth
+      : undefined;
+  const effectivePageSheet =
+    !webHubOpen &&
+    !myDayOpen &&
+    !activeFolder &&
+    activeNote &&
+    !activeLocked &&
+    activePageType === 'note'
+      ? activeNote.pageSheet ?? prefs.defaultSheetStyle
+      : undefined;
+
+  const pageQuickMenuNote = useMemo(
+    () =>
+      pageQuickMenu
+        ? notes.find((n) => n.id === pageQuickMenu.noteId && !n.trashedAt) ?? null
+        : null,
+    [notes, pageQuickMenu],
+  );
+
+  const pageSettingsNote = useMemo(
+    () =>
+      pageSettingsAnchor
+        ? notes.find((n) => n.id === pageSettingsAnchor.noteId && !n.trashedAt) ?? null
+        : null,
+    [notes, pageSettingsAnchor],
+  );
+
+  useEffect(() => {
+    if (pageQuickMenu && !pageQuickMenuNote) {
+      setPageQuickMenu(null);
+    }
+    if (pageSettingsAnchor && !pageSettingsNote) {
+      setPageSettingsAnchor(null);
+    }
+  }, [pageQuickMenu, pageQuickMenuNote, pageSettingsAnchor, pageSettingsNote]);
+
+  const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode;
+  const showSecondaryPane = Boolean(
+    !focusMode &&
+      !myDayOpen &&
+      !activeFolder &&
+      secondaryNote &&
+      (webHubOpen || (activeNote && secondaryNote.id !== activeNote.id)),
+  );
+  const effectiveViewMode = readOnly
+    ? 'read'
+    : isEditLocked && activePageType === 'note'
+      ? 'read'
+      : isNarrowScreen && prefs.viewMode === 'split'
+        ? 'blocks'
+        : prefs.viewMode;
+
+  useEffect(() => {
+    setFindBar((prev) => (prev.open ? { open: false, replace: false } : prev));
+  }, [activeNoteId, activeFolderId, myDayOpen]);
+
+  const handleJumpToOutlineItem = useCallback(
+    (lineIndex: number, ordinalIndex: number) => {
+      const stageRoot = stageWrapRef.current;
+      const previewEl = stageRoot?.querySelector<HTMLElement>(
+        `.markdown-preview [data-outline-ord="${ordinalIndex}"]`,
+      );
+      if (effectiveViewMode === 'read' && previewEl) {
+        previewEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        previewEl.classList.remove('pore-outline-flash');
+        void previewEl.offsetWidth;
+        previewEl.classList.add('pore-outline-flash');
+        window.setTimeout(() => previewEl.classList.remove('pore-outline-flash'), 1100);
+        return;
+      }
+      editorHandleRef.current?.scrollToLine?.(lineIndex);
+      if (effectiveViewMode === 'split' && previewEl) {
+        previewEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    },
+    [effectiveViewMode],
+  );
+
+  const handleRevealFindMatch = useCallback(
+    (span: FindMatchSpan) => {
+      editorHandleRef.current?.revealMatch?.(span.start, span.end);
+    },
+    [],
+  );
+
+  const handleRestoreVersionSnapshot = useCallback(
+    async (snap: DecodedVersionSnapshot) => {
+      const targetNote =
+        (historyTargetId ? notes.find((n) => n.id === historyTargetId) : null) ?? activeNote;
+      if (!targetNote || readOnly || targetNote.lockedEdit) return;
+      await saveNoteVersionSnapshot(targetNote, 'pre-restore');
+      pushFallbackHistorySnap(targetNote);
+      updateNote(targetNote.id, {
+        title: snap.title,
+        content: snap.content,
+      });
+      recordActivity({
+        category: 'note',
+        action: 'Versão anterior restaurada',
+        detail: `${snap.wordCount} palavras`,
+        noteId: targetNote.id,
+        noteTitle: getSafeActivityNoteLabel(targetNote, unlockedIds),
+      });
+      showFeedback('Versão anterior restaurada');
+    },
+    [
+      activeNote,
+      historyTargetId,
+      notes,
+      pushFallbackHistorySnap,
+      readOnly,
+      showFeedback,
+      unlockedIds,
+      updateNote,
+    ],
+  );
+
+  const handleApplyImageStudio = useCallback(
+    async (result: { blob: Blob; summary: string; asCopy: boolean }) => {
+      if (!imageStudioTarget || readOnly) return;
+      const targetNote = notes.find((n) => n.id === imageStudioTarget.noteId);
+      if (!targetNote || targetNote.lockedEdit || isNoteLocked(targetNote)) return;
+
+      await saveNoteVersionSnapshot(targetNote, 'pre-image-edit');
+      pushFallbackHistorySnap(targetNote);
+
+      const meta = await saveMediaFile(result.blob, 'imagem-editada.png', targetNote.id);
+      const nextUrl = `media:${meta.id}`;
+      const parsed = parseContentToBlocks(targetNote.content);
+
+      let gifCursor = 0;
+      let matchIdx = parsed.findIndex((blk) => {
+        if (blk.type !== 'gif') return false;
+        const hit = gifCursor === imageStudioTarget.gifIndex;
+        gifCursor += 1;
+        return hit;
+      });
+      if (matchIdx === -1) {
+        matchIdx = parsed.findIndex(
+          (blk) => blk.type === 'gif' && blk.url === imageStudioTarget.url,
+        );
+      }
+
+      let nextBlocks = parsed;
+      if (matchIdx !== -1) {
+        const current = parsed[matchIdx];
+        if (current.type === 'gif') {
+          if (result.asCopy) {
+            const copyAlt = current.alt ? `${current.alt} (editada)` : 'editada';
+            const copyBlk = createImageBlock(nextUrl, copyAlt, current.size, current.align);
+            nextBlocks = [
+              ...parsed.slice(0, matchIdx + 1),
+              copyBlk,
+              ...parsed.slice(matchIdx + 1),
+            ];
+          } else {
+            nextBlocks = parsed.map((blk, i) =>
+              i === matchIdx && blk.type === 'gif' ? { ...blk, url: nextUrl } : blk,
+            );
+          }
+        }
+      } else {
+        nextBlocks = [
+          ...parsed,
+          createImageBlock(nextUrl, imageStudioTarget.alt || 'editada', 'md', 'left'),
+        ];
+      }
+
+      updateNote(targetNote.id, { content: serializeBlocksToContent(nextBlocks) });
+      recordActivity({
+        category: 'media',
+        action: result.asCopy
+          ? 'Cópia de imagem editada inserida'
+          : 'Imagem editada aplicada',
+        detail: result.summary,
+        noteId: targetNote.id,
+        noteTitle: getSafeActivityNoteLabel(targetNote, unlockedIds),
+      });
+      showFeedback(
+        result.asCopy
+          ? `Cópia inserida (${result.summary})`
+          : `Imagem atualizada (${result.summary})`,
+      );
+    },
+    [
+      imageStudioTarget,
+      isNoteLocked,
+      notes,
+      pushFallbackHistorySnap,
+      readOnly,
+      showFeedback,
+      unlockedIds,
+      updateNote,
+    ],
+  );
+
+  const handleBatchReplace = useCallback(
+    async (patches: BatchReplacePatch[], query: string, replacement: string) => {
+      if (readOnly || patches.length === 0) return;
+      let totalCount = 0;
+      for (const patch of patches) {
+        const target = notes.find((n) => n.id === patch.noteId);
+        if (!target || target.lockedEdit || isNoteLocked(target)) continue;
+        await saveNoteVersionSnapshot(target, 'pre-restore');
+        pushFallbackHistorySnap(target);
+        updateNote(target.id, { title: patch.title, content: patch.content });
+        totalCount += patch.replacements;
+      }
+      if (totalCount > 0) {
+        recordActivity({
+          category: 'edit',
+          action: `Substituição em massa (${totalCount}×)`,
+          detail: `"${query}" → "${replacement}" em ${patches.length} página(s)`,
+        });
+        showFeedback(
+          `${totalCount} substituição(ões) em ${patches.length} página(s)`,
+        );
+      }
+    },
+    [isNoteLocked, notes, pushFallbackHistorySnap, readOnly, showFeedback, updateNote],
+  );
+
+  const handleTogglePageQuickMenu = useCallback((noteId: string, rect: DOMRect) => {
+    setPageQuickMenu((prev) =>
+      prev?.noteId === noteId
+        ? null
+        : {
+            noteId,
+            rect: {
+              top: rect.top,
+              left: rect.left,
+              right: rect.right,
+              bottom: rect.bottom,
+            },
+          },
+    );
+  }, []);
+
+  const handleOpenPageSettings = useCallback(
+    (noteId: string, initialTab: 'general' | 'links' | 'share' = 'general') => {
+      setPageQuickMenu(null);
+      setPageSettingsAnchor({ noteId, initialTab });
+    },
+    [],
+  );
+
+  const handleChangeActiveFont = useCallback(
+    (font: typeof prefs.font) => {
+      if (activeNote && activeNote.pageFont) {
+        updateNote(activeNote.id, { pageFont: font });
+      } else {
+        setFont(font);
+      }
+    },
+    [activeNote, prefs, setFont, updateNote],
+  );
   const childSubpages = useMemo(() => {
     if (!activeNote) return [];
     return activeNotes.filter((n) => n.parentId === activeNote.id);
   }, [activeNotes, activeNote]);
   const pageCreateHeading = useMemo(() => {
     if (!pageCreateTarget) return undefined;
-    if (pageCreateTarget.kind === 'root') return 'Nova página';
+    if (pageCreateTarget.kind === 'root') return undefined;
     if (pageCreateTarget.kind === 'subpage') {
       const parent = notes.find((n) => n.id === pageCreateTarget.parentId);
       return `Nova subpágina em "${parent?.title.trim() || 'Sem título'}"`;
@@ -976,72 +2296,109 @@ export function App() {
     ? getDescendantIds(notes, pinModal.noteId).length
     : 0;
 
-  const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode;
-  const effectiveViewMode =
-    isNarrowScreen && prefs.viewMode === 'split' ? 'blocks' : prefs.viewMode;
+  const stageMotionKey = webHubOpen
+    ? 'stage:webhub'
+    : myDayOpen
+      ? 'stage:myday'
+      : activeFolder
+        ? `stage:folder:${activeFolder.id}`
+        : !activeNote
+          ? 'stage:empty'
+          : activeLocked
+            ? `stage:locked:${activeNote.id}`
+            : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
+
+  const stageFallback = (
+    <div className="stage-loading" aria-busy="true">
+      <span className="stage-loading-dot" />
+    </div>
+  );
 
   const workspaceClass = [
     'workspace',
-    isTyping && !focusMode ? 'workspace--typing' : '',
+    isTyping && !focusMode && prefs.dimChromeWhenTyping ? 'workspace--typing' : '',
     focusMode ? 'workspace--focus' : '',
+    isEditLocked ? 'workspace--edit-locked' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
   const toastMessage = lastDeleted
     ? lastDeleted.notes.length === 1
-      ? `Nota "${lastDeleted.notes[0].title.trim() || 'Sem título'}" excluída`
-      : `${lastDeleted.notes.length} notas excluídas`
+      ? `Nota "${lastDeleted.notes[0].title.trim() || 'Sem título'}" movida para a lixeira`
+      : `${lastDeleted.notes.length} notas movidas para a lixeira`
     : lastArchived
       ? lastArchived.message
       : feedbackToast;
 
+  const activeNoteDisableExtensions =
+    Boolean(activeNote?.lock) && prefs.blockExtensionsOnLockedNotes;
+  const effectiveActiveSpellCheck = prefs.spellCheck && !activeNoteDisableExtensions;
+  const secondaryNoteDisableExtensions =
+    Boolean(secondaryNote?.lock) && prefs.blockExtensionsOnLockedNotes;
+  const effectiveSecondarySpellCheck = prefs.spellCheck && !secondaryNoteDisableExtensions;
+
   return (
-    <div className="app-shell">
+    <div className="app-shell" lang={resolvedSpellLang} spellCheck={prefs.spellCheck}>
       <Sidebar
         open={effectiveSidebarOpen}
+        readOnly={readOnly}
         notes={filteredNotes}
         allNotes={activeNotes}
         archivedNotes={archivedNotes}
+        trashedNotes={trashedNotes}
         folders={activeFolders}
         archivedFolders={archivedFolders}
         categories={categories}
         activeNoteId={activeNoteId}
         activeFolderId={activeFolderId}
+        webHubOpen={webHubOpen}
         myDayOpen={myDayOpen}
         myDayPendingCount={myDayPendingCount}
-        autoLockMinutes={prefs.autoLockMinutes}
+        showExcerpts={prefs.showSidebarExcerpts}
         unlockedProtectedCount={unlockedProtectedCount}
-        pwaCanInstall={pwaCanInstall}
-        pwaInstalled={pwaInstalled}
         unlockedIds={unlockedIds}
         searchQuery={searchQuery}
         selectedTag={selectedTag}
+        allTags={allTags}
         createPromptTrigger={sidebarCreatePrompt}
+        onOpenWebHub={handleOpenWebHub}
         onOpenMyDay={handleOpenMyDay}
-        onExportBackup={() => void handleExportBackup()}
-        onImportBackup={handleTriggerImportBackup}
-        onChangeAutoLockMinutes={setAutoLockMinutes}
+        onOpenTemplates={() => {
+          setPageCreateTab('templates');
+          setPageCreateTarget({ kind: 'root' });
+        }}
+        onOpenAppSettings={() => setAppSettingsOpen(true)}
         onLockAll={handleLockAllWithFeedback}
-        onInstallPwa={handleInstallPwa}
         onSearchChange={setSearchQuery}
         onSelectTag={setSelectedTag}
         onSelectNote={handleSelectNote}
         onSelectFolder={handleSelectFolder}
         onCreateNote={handleCreatePageOfType}
-        onOpenCreatePageInFolder={(folderId) =>
-          setPageCreateTarget({ kind: 'folder', folderId })
-        }
-        onOpenCreatePageInCategory={(categoryId, folderId) =>
-          setPageCreateTarget({ kind: 'category', categoryId, folderId })
-        }
-        onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}
-        onTogglePin={togglePin}
+        onOpenCreatePageInFolder={(folderId) => {
+          setPageCreateTab('types');
+          setPageCreateTarget({ kind: 'folder', folderId });
+        }}
+        onOpenCreatePageInCategory={(categoryId, folderId) => {
+          setPageCreateTab('types');
+          setPageCreateTarget({ kind: 'category', categoryId, folderId });
+        }}
         onDeleteNote={deleteNote}
-        onArchiveNote={handleArchiveNoteWithUndo}
+        onRestoreFromTrash={(id) => {
+          restoreNoteFromTrash(id);
+          showFeedback('Página restaurada da lixeira');
+        }}
+        onPermanentlyDeleteNote={(id) => {
+          permanentlyDeleteNote(id);
+          showFeedback('Página excluída permanentemente');
+        }}
+        onEmptyTrash={() => {
+          emptyTrash();
+          showFeedback('Lixeira esvaziada');
+        }}
         onUnarchiveNote={handleUnarchiveNote}
-        onLockNote={handleLockNoteWithFeedback}
-        onOpenPinModalForNote={(id, mode) => setPinModal({ noteId: id, mode })}
+        pageSettingsNoteId={pageQuickMenu?.noteId ?? pageSettingsAnchor?.noteId ?? null}
+        onOpenPageSettings={(noteId, rect) => handleTogglePageQuickMenu(noteId, rect)}
         onBatchPin={togglePinBatch}
         onBatchExport={(ids) => {
           exportNotesBatch(ids);
@@ -1071,7 +2428,13 @@ export function App() {
         onCloseMobile={() => setSidebarOpen(false)}
       />
 
-      <main className={workspaceClass} onMouseMove={handleMouseMoveWorkspace}>
+      <main
+        className={workspaceClass}
+        data-page-width={effectivePageWidth}
+        data-page-theme={effectivePageThemeOverride}
+        data-page-sheet={effectivePageSheet}
+        onMouseMove={handleMouseMoveWorkspace}
+      >
         {focusMode && (
           <button
             type="button"
@@ -1088,8 +2451,11 @@ export function App() {
           sidebarOpen={effectiveSidebarOpen}
           saveState={saveState}
           backupDueDays={
-            notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS ? daysSinceBackup : null
+            !readOnly && notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS
+              ? daysSinceBackup
+              : null
           }
+          readOnly={readOnly}
           viewMode={effectiveViewMode}
           theme={prefs.theme}
           focusMode={focusMode}
@@ -1099,6 +2465,7 @@ export function App() {
           folderPath={folderPath}
           category={activeCategory}
           activeFolder={activeFolder}
+          webHubOpen={webHubOpen}
           myDayOpen={myDayOpen}
           unlockedProtectedCount={unlockedProtectedCount}
           isPinned={Boolean(activeNote?.pinned)}
@@ -1110,17 +2477,109 @@ export function App() {
           onChangeViewMode={setViewMode}
           onTogglePin={() => activeNote && togglePin(activeNote.id)}
           onToggleFocus={toggleFocusMode}
-          onToggleTheme={toggleTheme}
+          onToggleTheme={handleThemeToggle}
           onLockNow={() => activeNote && handleLockNoteWithFeedback(activeNote.id)}
           onLockAll={handleLockAllWithFeedback}
           onOpenPinModal={(mode) => {
             if (activeNote) setPinModal({ noteId: activeNote.id, mode });
           }}
           onOpenPalette={() => setPaletteOpen(true)}
-          onExportBackup={() => void handleExportBackup()}
+          onExportBackup={handleExportBackup}
+          canGoBack={validBackIndex >= 0}
+          canGoForward={validForwardIndex >= 0}
+          onGoBack={handleNavBack}
+          onGoForward={handleNavForward}
+          onOpenGraph={() => setGraphOpen(true)}
+          onOpenHistory={() => {
+            setHistoryTargetId(null);
+            setHistoryOpen(true);
+          }}
+          onNotify={showFeedback}
+          isPageSettingsOpen={Boolean(
+            activeNote &&
+              (pageQuickMenu?.noteId === activeNote.id ||
+                pageSettingsAnchor?.noteId === activeNote.id),
+          )}
+          onOpenPageSettings={(rect) =>
+            activeNote && handleTogglePageQuickMenu(activeNote.id, rect)
+          }
+          onOpenAppSettings={() => setAppSettingsOpen(true)}
         />
 
-        {!myDayOpen && !activeFolder && activeNote && activeArchived && (
+        {prefs.showTabsBar &&
+          !focusMode &&
+          !webHubOpen &&
+          !myDayOpen &&
+          !activeFolder &&
+          openTabs.length > 0 && (
+            <WorkspaceTabsBar
+              tabs={openTabs}
+              activeNoteId={activeNoteId}
+              secondaryNoteId={showSecondaryPane ? secondaryNote?.id ?? null : null}
+              unlockedIds={unlockedIds}
+              onSelectNote={handleSelectNote}
+              onCloseTab={handleCloseTab}
+              onOpenSideBySide={handleToggleSideBySide}
+              onCreateNote={readOnly ? undefined : handleCreateNote}
+            />
+          )}
+
+        {readOnly && (
+          <div className="archived-banner readonly-banner" role="status">
+            <span className="archived-banner-text">
+              <span>Modo leitura sincronizado — outra janela está editando este espaço.</span>
+            </span>
+            {onRequestWriteAccess && (
+              <div className="archived-banner-actions">
+                <button
+                  type="button"
+                  className="spec-chip"
+                  onClick={() => onRequestWriteAccess(false)}
+                >
+                  <span>Assumir edição nesta janela</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!readOnly && !webHubOpen && !myDayOpen && !activeFolder && activeNote && activeTrashed && (
+          <div className="archived-banner trashed-banner" role="status">
+            <span className="archived-banner-text">
+              <TrashIcon size={14} />
+              <span>Esta página está na lixeira (exclusão automática após 30 dias).</span>
+            </span>
+            <div className="archived-banner-actions">
+              <button
+                type="button"
+                className="spec-chip"
+                onClick={() => {
+                  restoreNoteFromTrash(activeNote.id);
+                  showFeedback('Página restaurada da lixeira');
+                }}
+              >
+                <ArchiveRestoreIcon size={12} />
+                <span>Restaurar</span>
+              </button>
+              <button
+                type="button"
+                className="spec-chip"
+                onClick={() => {
+                  const label = activeNote.title.trim() || 'Sem título';
+                  if (window.confirm(`Excluir "${label}" permanentemente?`)) {
+                    permanentlyDeleteNote(activeNote.id);
+                    showFeedback('Página excluída permanentemente');
+                  }
+                }}
+              >
+                <TrashIcon size={12} />
+                <span>Excluir permanentemente</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!readOnly && !webHubOpen && !myDayOpen && !activeFolder && activeNote && activeArchived && !activeTrashed && (
           <div className="archived-banner" role="status">
             <span className="archived-banner-text">
               <ArchiveIcon size={14} />
@@ -1141,256 +2600,464 @@ export function App() {
                 onClick={() => deleteNote(activeNote.id)}
               >
                 <TrashIcon size={12} />
-                <span>Excluir</span>
+                <span>Mover para lixeira</span>
               </button>
             </div>
           </div>
         )}
 
-        {!myDayOpen &&
+        {!readOnly &&
+          !webHubOpen &&
+          !myDayOpen &&
           !activeFolder &&
           activeNote &&
           !activeLocked &&
+          isEditLocked && (
+            <div className="archived-banner" role="status">
+              <span className="archived-banner-text">
+                <LockIcon size={14} />
+                <span>Edição travada nesta página para evitar alterações acidentais.</span>
+              </span>
+              <div className="archived-banner-actions">
+                <button
+                  type="button"
+                  className="spec-chip"
+                  onClick={() => {
+                    updateNote(activeNote.id, { lockedEdit: false });
+                    showFeedback('Edição destravada');
+                  }}
+                >
+                  <UnlockIcon size={12} />
+                  <span>Destravar edição</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+        {!readOnly &&
+          !webHubOpen &&
+          !myDayOpen &&
+          !activeFolder &&
+          activeNote &&
+          !activeLocked &&
+          !isEditLocked &&
           activePageType === 'note' &&
+          prefs.showFormatToolbar &&
           effectiveViewMode !== 'read' && (
             <FormatToolbar
-              font={prefs.font}
+              font={effectiveNoteFont}
               fontSize={prefs.fontSize}
-              onChangeFont={setFont}
+              onChangeFont={handleChangeActiveFont}
               onStepFontSize={stepFontSize}
               onFormatInline={handleFormatInline}
               onInsertBlock={handleInsertBlock}
+              onUndo={handleGlobalUndo}
+              onRedo={handleGlobalRedo}
+              onOpenReviewer={() => setReviewerOpen(true)}
             />
           )}
 
-        {myDayOpen ? (
-          <MyDayView
-            notes={activeNotes}
-            unlockedIds={unlockedIds}
-            onSelectNote={handleSelectNote}
-            onUpdateNoteContent={(id, content) => updateNote(id, { content })}
-            onCreateQuickNote={handleCreateNote}
-            onOpenPalette={() => setPaletteOpen(true)}
-            onNotify={showFeedback}
-          />
-        ) : activeFolder ? (
-          <FolderOverview
-            folder={activeFolder}
-            allFolders={activeFolders}
-            allCategories={categories}
-            allNotes={activeNotes}
-            unlockedIds={unlockedIds}
-            onRenameFolder={renameWorkspaceFolder}
-            onSelectFolder={handleSelectFolder}
-            onSelectNote={handleSelectNote}
-            onCreatePageInFolder={(pageType, folderId, categoryId) =>
-              handleCreatePageOfType(pageType, folderId, categoryId)
-            }
-            onOpenCreatePageInCategory={(categoryId, folderId) =>
-              setPageCreateTarget({ kind: 'category', categoryId, folderId })
-            }
-            onCreateSubfolder={(name, parentId) => createWorkspaceFolder(name, parentId)}
-            onCreateCategory={(name, folderId) => createWorkspaceCategory(name, folderId)}
-            onToggleCategoryCollapse={toggleWorkspaceCategoryCollapse}
-            onToggleNotePin={togglePin}
-            onArchiveNote={handleArchiveNoteWithUndo}
-            onDeleteNote={deleteNote}
-            onArchiveFolder={handleArchiveFolderWithUndo}
-            onDeleteFolder={handleDeleteWorkspaceFolder}
-          />
-        ) : !activeNote ? (
-          <section className="empty-state">
-            <p className="empty-state-title">
-              {activeNotes.length === 0
-                ? 'Sua página em branco espera por você.'
-                : 'Nenhuma nota selecionada.'}
-            </p>
-            <button
-              type="button"
-              className="primary-mono-btn"
-              onClick={handleCreateNote}
-            >
-              <PlusIcon size={15} />
-              <span>Nova nota</span>
-            </button>
-            <span className="kbd-hint">Alt+N</span>
-          </section>
-        ) : activeLocked ? (
-          <PinLockView
-            noteId={activeNote.id}
-            noteTitle={activeNote.title}
-            noteIcon={activeNote.icon}
-            onUnlock={(pin) => unlockNote(activeNote.id, pin)}
-          />
-        ) : activePageType === 'agenda' ? (
-          <AgendaPage
-            note={activeNote}
-            childSubpages={childSubpages}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-            onSelectNote={handleSelectNote}
-          />
-        ) : activePageType === 'kanban' ? (
-          <KanbanPage
-            note={activeNote}
-            allNotes={notes}
-            childSubpages={childSubpages}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-            onSelectNote={handleSelectNote}
-            onCreateLinkedNote={handleCreateLinkedNote}
-          />
-        ) : activePageType === 'matrix' ? (
-          <MatrixPage
-            note={activeNote}
-            childSubpages={childSubpages}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-            onSelectNote={handleSelectNote}
-          />
-        ) : activePageType === 'checklist' ? (
-          <ChecklistPage
-            note={activeNote}
-            allNotes={notes}
-            childSubpages={childSubpages}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-            onSelectNote={handleSelectNote}
-            onCreateLinkedNote={handleCreateLinkedNote}
-          />
-        ) : activePageType === 'routine' ? (
-          <RoutinePage
-            note={activeNote}
-            childSubpages={childSubpages}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-            onSelectNote={handleSelectNote}
-          />
-        ) : activePageType === 'stream' ? (
-          <StreamPage
-            note={activeNote}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-          />
-        ) : activePageType === 'canvas' ? (
-          <CanvasPage
-            note={activeNote}
-            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-            onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-          />
-        ) : (
-          <>
-            {effectiveViewMode === 'split' ? (
-              <div className="editor-stage editor-stage--split">
-                <div className="split-grid">
-                  <div className="split-pane split-pane--left">
-                    <EditorPane
-                      ref={editorHandleRef}
-                      note={activeNote}
-                      font={prefs.font}
-                      fontSize={prefs.fontSize}
-                      focusTitleToken={focusTitleToken}
-                      onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-                      onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-                      onTypingActivity={handleTypingActivity}
-                      onNotify={showFeedback}
-                    />
-                  </div>
-                  <div className="split-pane">
-                    <MarkdownPreview
-                      note={activeNote}
-                      allNotes={notes}
-                      font={prefs.font}
-                      fontSize={prefs.fontSize}
-                      onToggleTask={handleToggleTask}
-                      onSelectTag={handleSelectTagFromPreview}
-                      onSelectNote={handleSelectNote}
-                      onCreateLinkedNote={handleCreateLinkedNote}
-                      onOpenNewNote={handleOpenAsNewNote}
-                    />
-                  </div>
+        {!webHubOpen &&
+          !myDayOpen &&
+          !activeFolder &&
+          activeNote &&
+          !activeLocked &&
+          activePageType === 'note' && (
+            <NoteFindBar
+              open={findBar.open}
+              replaceExpanded={findBar.replace}
+              readOnly={readOnly}
+              content={activeNote.content}
+              onToggleReplace={() =>
+                setFindBar((prev) => ({ ...prev, replace: !prev.replace }))
+              }
+              onClose={() => setFindBar((prev) => ({ ...prev, open: false }))}
+              onRevealMatch={handleRevealFindMatch}
+              onUpdateContent={(content) => updateNote(activeNote.id, { content })}
+              onNotify={showFeedback}
+            />
+          )}
+
+        <div className={`workspace-stage-split${showSecondaryPane ? ' has-secondary' : ''}`}>
+          <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
+          <Suspense fallback={stageFallback}>
+            {webHubOpen ? (
+              <BrowserPage
+                note={WEB_HUB_NOTE}
+                isPrimaryHub
+                pendingCommand={webCommand}
+                recentNotes={activeNotes}
+                onOpenNote={handleSelectNote}
+                onOpenSideBySide={handleToggleSideBySide}
+                onUpdateTitle={() => {}}
+                onUpdateContent={() => {}}
+                onOpenAsNewNote={handleOpenAsNewNote}
+                onNotify={showFeedback}
+              />
+            ) : myDayOpen ? (
+              <MyDayView
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                onSelectNote={handleSelectNote}
+                onUpdateNoteContent={(id, content) => updateNote(id, { content })}
+                onCreateQuickNote={handleCreateNote}
+                onOpenPalette={() => setPaletteOpen(true)}
+                onNotify={showFeedback}
+              />
+            ) : activeFolder ? (
+              <FolderOverview
+                folder={activeFolder}
+                allFolders={activeFolders}
+                allCategories={categories}
+                allNotes={activeNotes}
+                unlockedIds={unlockedIds}
+                onRenameFolder={renameWorkspaceFolder}
+                onSelectFolder={handleSelectFolder}
+                onSelectNote={handleSelectNote}
+                onCreatePageInFolder={(pageType, folderId, categoryId) =>
+                  handleCreatePageOfType(pageType, folderId, categoryId)
+                }
+                onOpenCreatePageInCategory={(categoryId, folderId) => {
+                  setPageCreateTab('types');
+                  setPageCreateTarget({ kind: 'category', categoryId, folderId });
+                }}
+                onCreateSubfolder={(name, parentId) => createWorkspaceFolder(name, parentId)}
+                onCreateCategory={(name, folderId) => createWorkspaceCategory(name, folderId)}
+                onToggleCategoryCollapse={toggleWorkspaceCategoryCollapse}
+                onToggleNotePin={togglePin}
+                onArchiveNote={handleArchiveNoteWithUndo}
+                onDeleteNote={deleteNote}
+                onArchiveFolder={handleArchiveFolderWithUndo}
+                onDeleteFolder={handleDeleteWorkspaceFolder}
+                onOpenPageSettings={handleTogglePageQuickMenu}
+              />
+            ) : !activeNote ? (
+              <section className="empty-state">
+                <p className="empty-state-title">
+                  {activeNotes.length === 0
+                    ? 'Sua página em branco espera por você.'
+                    : 'Nenhuma nota selecionada.'}
+                </p>
+                <button
+                  type="button"
+                  className="primary-mono-btn"
+                  onClick={handleCreateNote}
+                >
+                  <PlusIcon size={15} />
+                  <span>Nova nota</span>
+                </button>
+                <span className="kbd-hint">Alt+N</span>
+              </section>
+            ) : activeLocked ? (
+              <PinLockView
+                noteId={activeNote.id}
+                noteTitle={activeNote.title}
+                noteIcon={activeNote.icon}
+                lockMode={activeNote.lock?.mode}
+                hideTitle={Boolean(activeNote.lock?.hideTitle)}
+                onUnlock={(pin) => unlockNote(activeNote.id, pin)}
+              />
+            ) : activePageType === 'agenda' ? (
+              <AgendaPage
+                note={activeNote}
+                childSubpages={childSubpages}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+              />
+            ) : activePageType === 'kanban' ? (
+              <KanbanPage
+                note={activeNote}
+                allNotes={notes}
+                childSubpages={childSubpages}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+                onCreateLinkedNote={handleCreateLinkedNote}
+              />
+            ) : activePageType === 'matrix' ? (
+              <MatrixPage
+                note={activeNote}
+                childSubpages={childSubpages}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+              />
+            ) : activePageType === 'checklist' ? (
+              <ChecklistPage
+                note={activeNote}
+                allNotes={notes}
+                childSubpages={childSubpages}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+                onCreateLinkedNote={handleCreateLinkedNote}
+              />
+            ) : activePageType === 'routine' ? (
+              <RoutinePage
+                note={activeNote}
+                childSubpages={childSubpages}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+              />
+            ) : activePageType === 'stream' ? (
+              <StreamPage
+                note={activeNote}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+              />
+            ) : activePageType === 'canvas' ? (
+              <CanvasPage
+                note={activeNote}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+              />
+            ) : activePageType === 'browser' ? (
+              <BrowserPage
+                note={activeNote}
+                pendingCommand={webCommand}
+                recentNotes={activeNotes}
+                onOpenNote={handleSelectNote}
+                onOpenSideBySide={handleToggleSideBySide}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onOpenAsNewNote={handleOpenAsNewNote}
+                onNotify={showFeedback}
+              />
+            ) : (
+              <>
+                <div className="editor-stage-shell">
+                  {effectiveViewMode === 'split' ? (
+                    <div className="editor-stage editor-stage--split">
+                      <div className="split-grid">
+                        <div className="split-pane split-pane--left">
+                          <EditorPane
+                            ref={editorHandleRef}
+                            note={activeNote}
+                            font={effectiveNoteFont}
+                            fontSize={prefs.fontSize}
+                            spellCheck={effectiveActiveSpellCheck}
+                            spellLang={resolvedSpellLang}
+                            disableExtensions={activeNoteDisableExtensions}
+                            focusTitleToken={focusTitleToken}
+                            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
+                            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
+                            onTypingActivity={handleTypingActivity}
+                            onNotify={showFeedback}
+                          />
+                        </div>
+                        <div className="split-pane">
+                          <MarkdownPreview
+                            note={activeNote}
+                            allNotes={notes}
+                            unlockedIds={unlockedIds}
+                            font={effectiveNoteFont}
+                            fontSize={prefs.fontSize}
+                            onToggleTask={handleToggleTask}
+                            onSelectTag={handleSelectTagFromPreview}
+                            onSelectNote={handleSelectNote}
+                            onCreateLinkedNote={handleCreateLinkedNote}
+                            onOpenNewNote={handleOpenAsNewNote}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : effectiveViewMode === 'read' ? (
+                    <div className="editor-stage">
+                      <MarkdownPreview
+                        note={activeNote}
+                        allNotes={notes}
+                        unlockedIds={unlockedIds}
+                        font={effectiveNoteFont}
+                        fontSize={prefs.fontSize}
+                        onToggleTask={handleToggleTask}
+                        onSelectTag={handleSelectTagFromPreview}
+                        onSelectNote={handleSelectNote}
+                        onCreateLinkedNote={handleCreateLinkedNote}
+                        onOpenNewNote={handleOpenAsNewNote}
+                      />
+                    </div>
+                  ) : effectiveViewMode === 'markdown' ? (
+                    <div className="editor-stage">
+                      <EditorPane
+                        ref={editorHandleRef}
+                        note={activeNote}
+                        font={effectiveNoteFont}
+                        fontSize={prefs.fontSize}
+                        spellCheck={effectiveActiveSpellCheck}
+                        spellLang={resolvedSpellLang}
+                        disableExtensions={activeNoteDisableExtensions}
+                        focusTitleToken={focusTitleToken}
+                        onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
+                        onUpdateContent={(content) => updateNote(activeNote.id, { content })}
+                        onTypingActivity={handleTypingActivity}
+                        onNotify={showFeedback}
+                      />
+                    </div>
+                  ) : (
+                    <div className="editor-stage">
+                      <BlockEditor
+                        ref={editorHandleRef}
+                        note={activeNote}
+                        allNotes={notes}
+                        unlockedIds={unlockedIds}
+                        font={effectiveNoteFont}
+                        fontSize={prefs.fontSize}
+                        spellCheck={effectiveActiveSpellCheck}
+                        spellLang={resolvedSpellLang}
+                        disableExtensions={activeNoteDisableExtensions}
+                        focusTitleToken={focusTitleToken}
+                        onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
+                        onUpdateContent={(content) => updateNote(activeNote.id, { content })}
+                        onUpdatePageCover={(pageCover) =>
+                          updateNote(activeNote.id, { pageCover })
+                        }
+                        onOpenImageStudio={(gifIndex, url, alt) =>
+                          setImageStudioTarget({
+                            noteId: activeNote.id,
+                            gifIndex,
+                            url,
+                            alt,
+                          })
+                        }
+                        onOpenIconPicker={() =>
+                          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'static' })
+                        }
+                        onOpenEmojiPicker={(tab) =>
+                          setEmojiPicker({ open: true, mode: 'insert', initialTab: tab })
+                        }
+                        onOpenGifPicker={() => setGifPickerOpen(true)}
+                        onOpenMediaModal={(kind) => setMediaModalKind(kind)}
+                        onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
+                        onCreateLinkedNote={handleCreateLinkedNote}
+                        onOpenNewNote={handleOpenAsNewNote}
+                        onSelectNote={handleSelectNote}
+                        onSelectTag={handleSelectTagFromPreview}
+                        onTypingActivity={handleTypingActivity}
+                        onNotify={showFeedback}
+                      />
+                    </div>
+                  )}
+
+                  <NoteOutline
+                    content={activeNote.content}
+                    open={outlineOpen}
+                    onToggleOpen={() => setOutlineOpen((prev) => !prev)}
+                    onJumpToItem={handleJumpToOutlineItem}
+                  />
+                </div>
+
+                {prefs.showFooterBar && (
+                  <FooterBar
+                    note={activeNote}
+                    font={effectiveNoteFont}
+                    fontSize={prefs.fontSize}
+                    wordGoal={prefs.wordGoal}
+                    outlineOpen={outlineOpen}
+                    onChangeFont={handleChangeActiveFont}
+                    onStepFontSize={stepFontSize}
+                    onChangeWordGoal={(wordGoal) => updatePrefs({ wordGoal })}
+                    onToggleFind={() => setFindBar((prev) => ({ open: !prev.open, replace: false }))}
+                    onToggleOutline={() => setOutlineOpen((prev) => !prev)}
+                    onOpenHistory={() => {
+                      setHistoryTargetId(null);
+                      setHistoryOpen(true);
+                    }}
+                    onCopyMarkdown={handleCopyMarkdown}
+                    onExportMarkdown={handleExportNote}
+                  />
+                )}
+              </>
+            )}
+          </Suspense>
+        </div>
+
+        {showSecondaryPane &&
+          secondaryNote &&
+          (isNoteLocked(secondaryNote) ? (
+            <aside className="secondary-note-pane" aria-label="Painel secundário bloqueado">
+              <div className="secondary-note-head">
+                <span className="secondary-note-title">
+                  {secondaryNote.lock?.hideTitle
+                    ? 'Página privada'
+                    : secondaryNote.title.trim() || 'Sem título'}
+                </span>
+                <div className="secondary-note-actions">
+                  <button
+                    type="button"
+                    className="secondary-note-action"
+                    onClick={() => setSecondaryNoteId(null)}
+                    aria-label="Fechar painel ao lado"
+                  >
+                    <CloseIcon size={13} />
+                  </button>
                 </div>
               </div>
-            ) : effectiveViewMode === 'read' ? (
-              <div className="editor-stage">
-                <MarkdownPreview
-                  note={activeNote}
-                  allNotes={notes}
-                  font={prefs.font}
-                  fontSize={prefs.fontSize}
-                  onToggleTask={handleToggleTask}
-                  onSelectTag={handleSelectTagFromPreview}
-                  onSelectNote={handleSelectNote}
-                  onCreateLinkedNote={handleCreateLinkedNote}
-                  onOpenNewNote={handleOpenAsNewNote}
-                />
-              </div>
-            ) : effectiveViewMode === 'markdown' ? (
-              <div className="editor-stage">
-                <EditorPane
-                  ref={editorHandleRef}
-                  note={activeNote}
-                  font={prefs.font}
-                  fontSize={prefs.fontSize}
-                  focusTitleToken={focusTitleToken}
-                  onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-                  onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-                  onTypingActivity={handleTypingActivity}
-                  onNotify={showFeedback}
-                />
-              </div>
-            ) : (
-              <div className="editor-stage">
-                <BlockEditor
-                  ref={editorHandleRef}
-                  note={activeNote}
-                  allNotes={notes}
-                  font={prefs.font}
-                  fontSize={prefs.fontSize}
-                  focusTitleToken={focusTitleToken}
-                  onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-                  onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-                  onOpenIconPicker={() =>
-                    setEmojiPicker({ open: true, mode: 'icon', initialTab: 'static' })
-                  }
-                  onOpenEmojiPicker={(tab) =>
-                    setEmojiPicker({ open: true, mode: 'insert', initialTab: tab })
-                  }
-                  onOpenGifPicker={() => setGifPickerOpen(true)}
-                  onOpenMediaModal={(kind) => setMediaModalKind(kind)}
-                  onCreateSubpage={() => handleCreateSubpage(activeNote.id)}
-                  onCreateLinkedNote={handleCreateLinkedNote}
-                  onOpenNewNote={handleOpenAsNewNote}
-                  onSelectNote={handleSelectNote}
-                  onSelectTag={handleSelectTagFromPreview}
-                  onTypingActivity={handleTypingActivity}
-                  onNotify={showFeedback}
-                />
-              </div>
-            )}
-
-            <FooterBar
-              note={activeNote}
-              font={prefs.font}
-              fontSize={prefs.fontSize}
-              onChangeFont={setFont}
-              onStepFontSize={stepFontSize}
-              onCopyMarkdown={handleCopyMarkdown}
-              onExportMarkdown={handleExportNote}
-            />
-          </>
-        )}
+              <PinLockView
+                noteId={secondaryNote.id}
+                noteTitle={secondaryNote.title}
+                noteIcon={secondaryNote.icon}
+                lockMode={secondaryNote.lock?.mode}
+                hideTitle={Boolean(secondaryNote.lock?.hideTitle)}
+                onUnlock={(pin) => unlockNote(secondaryNote.id, pin)}
+              />
+            </aside>
+          ) : (
+            <Suspense fallback={null}>
+              <SecondaryNotePane
+                note={secondaryNote}
+                allNotes={notes}
+                unlockedIds={unlockedIds}
+                font={secondaryNote.pageFont ?? prefs.font}
+                fontSize={prefs.fontSize}
+                spellCheck={effectiveSecondarySpellCheck}
+                spellLang={resolvedSpellLang}
+                disableExtensions={secondaryNoteDisableExtensions}
+                readOnly={readOnly || Boolean(secondaryNote.lockedEdit)}
+                mode={secondaryPaneMode}
+                onChangeMode={setSecondaryPaneMode}
+                onSwapWithPrimary={handleSwapPanes}
+                onPromoteToPrimary={() => {
+                  const targetId = secondaryNote.id;
+                  setSecondaryNoteId(null);
+                  handleSelectNote(targetId);
+                }}
+                onClose={() => setSecondaryNoteId(null)}
+                onUpdateTitle={(id, title) => updateNote(id, { title })}
+                onUpdateContent={(id, content) => updateNote(id, { content })}
+                onSelectTag={handleSelectTagFromPreview}
+                onSelectNote={handleSelectNote}
+                onCreateLinkedNote={handleCreateLinkedNote}
+                onOpenNewNote={handleOpenAsNewNote}
+                onAppendToPrimary={
+                  activeNote && !activeLocked && !isEditLocked && activePageType === 'note'
+                    ? (snippet) =>
+                        updateNote(activeNote.id, {
+                          content: activeNote.content.trimEnd()
+                            ? `${activeNote.content.trimEnd()}\n${snippet}`
+                            : snippet.trimStart(),
+                        })
+                    : undefined
+                }
+                onNotify={showFeedback}
+              />
+            </Suspense>
+          ))}
+        </div>
       </main>
 
-      <CommandPalette
-        open={paletteOpen}
+      {lazyLoaded.palette && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={paletteOpen}
         notes={activeNotes}
         folders={activeFolders}
         categories={categories}
@@ -1411,7 +3078,7 @@ export function App() {
         onCreateSubpage={() => activeNote && handleCreateSubpage(activeNote.id)}
         onToggleSidebar={handleToggleSidebar}
         onToggleFocus={toggleFocusMode}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={() => handleThemeToggle()}
         onChangeViewMode={setViewMode}
         onChangeFont={setFont}
         onStepFontSize={stepFontSize}
@@ -1427,96 +3094,203 @@ export function App() {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
+          setWebHubOpen(false);
           duplicateNote(id);
         }}
         onExportNote={handleExportNote}
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
-        onExportBackup={() => void handleExportBackup()}
+        onCreateFromTemplate={(tpl) => handleCreateFromTemplate(tpl)}
+        onOpenFind={() => setFindBar({ open: true, replace: false })}
+        onToggleOutline={() => setOutlineOpen((prev) => !prev)}
+        onOpenHistory={() => {
+          setHistoryTargetId(null);
+          setHistoryOpen(true);
+        }}
+        onUndo={handleGlobalUndo}
+        onRedo={handleGlobalRedo}
+        onOpenWorkspaceSearch={() => setWorkspaceSearchOpen(true)}
+        onOpenReviewer={() => setReviewerOpen(true)}
+        onOpenDesktopSync={() => setDesktopSyncOpen(true)}
+        onExportBackup={handleExportBackup}
         onImportBackup={handleTriggerImportBackup}
+        trashedCount={trashedNotes.length}
+        onEmptyTrash={() => {
+          if (
+            window.confirm(
+              `Esvaziar a lixeira? ${trashedNotes.length} ${
+                trashedNotes.length === 1 ? 'página será excluída' : 'páginas serão excluídas'
+              } permanentemente.`,
+            )
+          ) {
+            emptyTrash();
+            showFeedback('Lixeira esvaziada');
+          }
+        }}
+        onToggleLockOnHide={toggleLockOnHide}
+        onToggleTypingAnimation={handleToggleTypingAnimation}
+        onOpenPageSettings={() =>
+          activeNote && handleOpenPageSettings(activeNote.id, 'general')
+        }
+        onOpenAppSettings={() => setAppSettingsOpen(true)}
+        onOpenGraph={() => setGraphOpen(true)}
+        onOpenSideBySide={handleToggleSideBySide}
+        onChangeSurfaceTone={(tone) => handleChangeSurfaceTone(tone)}
+        onChangeActiveSheet={(sheet: SheetStyle) => {
+          if (
+            !myDayOpen &&
+            !activeFolder &&
+            activeNote &&
+            !activeLocked &&
+            !isEditLocked &&
+            activePageType === 'note'
+          ) {
+            updateNote(activeNote.id, { pageSheet: sheet });
+            showFeedback('Estilo da folha atualizado');
+          } else {
+            updatePrefs({ defaultSheetStyle: sheet });
+            showFeedback('Estilo padrão de folha atualizado');
+          }
+        }}
+        onFormatInline={handleFormatInline}
+        readOnly={readOnly}
         pwaCanInstall={pwaCanInstall}
         onInstallPwa={handleInstallPwa}
-      />
+          />
+        </Suspense>
+      )}
 
-      <PageTypeModal
-        open={pageCreateTarget !== null}
-        heading={pageCreateHeading}
-        onSelect={(type) => {
-          if (!pageCreateTarget) return;
-          if (pageCreateTarget.kind === 'subpage') {
-            handleCreateSubpageOfType(pageCreateTarget.parentId, type);
-          } else if (pageCreateTarget.kind === 'folder') {
-            handleCreatePageOfType(type, pageCreateTarget.folderId, null);
-          } else if (pageCreateTarget.kind === 'category') {
-            handleCreatePageOfType(
-              type,
-              pageCreateTarget.folderId,
-              pageCreateTarget.categoryId,
-            );
-          } else {
-            handleCreatePageOfType(type, null, null);
-          }
-        }}
-        onClose={() => setPageCreateTarget(null)}
-      />
+      {lazyLoaded.pageType && (
+        <Suspense fallback={null}>
+          <PageTypeModal
+            open={pageCreateTarget !== null}
+            initialTab={pageCreateTab}
+            heading={pageCreateHeading}
+            onSelect={(type) => {
+              if (!pageCreateTarget) return;
+              if (pageCreateTarget.kind === 'subpage') {
+                handleCreateSubpageOfType(pageCreateTarget.parentId, type);
+              } else if (pageCreateTarget.kind === 'folder') {
+                handleCreatePageOfType(type, pageCreateTarget.folderId, null);
+              } else if (pageCreateTarget.kind === 'category') {
+                handleCreatePageOfType(
+                  type,
+                  pageCreateTarget.folderId,
+                  pageCreateTarget.categoryId,
+                );
+              } else {
+                handleCreatePageOfType(type, null, null);
+              }
+            }}
+            onSelectTemplate={(tpl) => {
+              if (!pageCreateTarget) {
+                handleCreateFromTemplate(tpl);
+                return;
+              }
+              if (pageCreateTarget.kind === 'subpage') {
+                handleCreateFromTemplate(tpl, null, null, pageCreateTarget.parentId);
+              } else if (pageCreateTarget.kind === 'folder') {
+                handleCreateFromTemplate(tpl, pageCreateTarget.folderId, null);
+              } else if (pageCreateTarget.kind === 'category') {
+                handleCreateFromTemplate(
+                  tpl,
+                  pageCreateTarget.folderId,
+                  pageCreateTarget.categoryId,
+                );
+              } else {
+                handleCreateFromTemplate(tpl, null, null);
+              }
+            }}
+            onClose={() => setPageCreateTarget(null)}
+          />
+        </Suspense>
+      )}
 
-      <PinModal
-        mode={pinModal?.mode ?? null}
-        noteTitle={pinModalNote?.title ?? ''}
-        subpageCount={pinModalSubpageCount}
-        onSetPin={async (pin, includeSubpages) => {
-          if (!pinModal) return;
-          const targetId = pinModal.noteId;
-          await setPinForNote(targetId, pin, includeSubpages);
-          showFeedback('PIN de 4 dígitos configurado');
-          setPinToastNoteId(targetId);
-        }}
-        onChangePin={async (curPin, nextPin) => {
-          if (!pinModal) return false;
-          const ok = await changePinForNote(pinModal.noteId, curPin, nextPin);
-          if (ok) showFeedback('PIN alterado');
-          return ok;
-        }}
-        onRemovePin={async (curPin) => {
-          if (!pinModal) return false;
-          const ok = await removePinForNote(pinModal.noteId, curPin);
-          if (ok) showFeedback('Proteção por PIN removida');
-          return ok;
-        }}
-        onClose={() => setPinModal(null)}
-      />
+      {lazyLoaded.pin && (
+        <Suspense fallback={null}>
+          <PinModal
+            mode={pinModal?.mode ?? null}
+            noteId={pinModal?.noteId ?? ''}
+            noteTitle={pinModalNote?.title ?? ''}
+            existingLockMode={pinModalNote?.lock?.mode}
+            existingHideTitle={Boolean(pinModalNote?.lock?.hideTitle)}
+            subpageCount={pinModalSubpageCount}
+            onSetPin={async (secret, options) => {
+              if (!pinModal) return;
+              const targetId = pinModal.noteId;
+              await setPinForNote(targetId, secret, options);
+              showFeedback('Proteção configurada');
+              setPinToastNoteId(targetId);
+            }}
+            onChangePin={async (curSecret, nextSecret, options) => {
+              if (!pinModal) return false;
+              const ok = await changePinForNote(pinModal.noteId, curSecret, nextSecret, options);
+              if (ok) showFeedback('Proteção atualizada');
+              return ok;
+            }}
+            onRemovePin={async (curSecret) => {
+              if (!pinModal) return false;
+              const ok = await removePinForNote(pinModal.noteId, curSecret);
+              if (ok) showFeedback('Proteção removida');
+              return ok;
+            }}
+            onClose={() => setPinModal(null)}
+          />
+        </Suspense>
+      )}
 
-      <EmojiPicker
-        open={emojiPicker.open}
-        initialTab={emojiPicker.initialTab}
-        allowClear={emojiPicker.mode === 'icon' && Boolean(activeNote?.icon)}
-        onSelect={(val) => {
-          if (emojiPicker.mode === 'icon' && activeNote) {
-            updateNote(activeNote.id, { icon: val });
-          } else {
-            editorHandleRef.current?.insertText(val);
-          }
-        }}
-        onClear={() => {
-          if (activeNote) {
-            updateNote(activeNote.id, { icon: '' });
-          }
-        }}
-        onClose={() => setEmojiPicker((prev) => ({ ...prev, open: false }))}
-      />
+      {lazyLoaded.emoji && (
+        <Suspense fallback={null}>
+          <EmojiPicker
+            open={emojiPicker.open}
+            initialTab={emojiPicker.initialTab}
+            allowClear={
+              emojiPicker.mode === 'icon' &&
+              Boolean(
+                notes.find((n) => n.id === (emojiPicker.targetNoteId ?? activeNote?.id))?.icon,
+              )
+            }
+            onSelect={(val) => {
+              const targetId = emojiPicker.targetNoteId ?? activeNote?.id;
+              if (emojiPicker.mode === 'icon' && targetId) {
+                updateNote(targetId, { icon: val });
+              } else {
+                editorHandleRef.current?.insertText(val);
+              }
+            }}
+            onClear={() => {
+              const targetId = emojiPicker.targetNoteId ?? activeNote?.id;
+              if (targetId) {
+                updateNote(targetId, { icon: '' });
+              }
+            }}
+            onClose={() => setEmojiPicker((prev) => ({ ...prev, open: false, targetNoteId: undefined }))}
+          />
+        </Suspense>
+      )}
 
-      <GifPicker
-        open={gifPickerOpen}
-        onSelect={(url, alt) => editorHandleRef.current?.insertGif(url, alt)}
-        onClose={() => setGifPickerOpen(false)}
-      />
+      {lazyLoaded.gif && (
+        <Suspense fallback={null}>
+          <GifPicker
+            open={gifPickerOpen}
+            ownerNoteId={activeNote?.id}
+            onSelect={(url, alt) => editorHandleRef.current?.insertGif(url, alt)}
+            onClose={() => setGifPickerOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <MediaInsertModal
-        kind={mediaModalKind}
-        onInsert={handleMediaInsert}
-        onClose={() => setMediaModalKind(null)}
-      />
+      {lazyLoaded.media && (
+        <Suspense fallback={null}>
+          <MediaInsertModal
+            kind={mediaModalKind}
+            ownerNoteId={activeNote?.id}
+            onInsert={handleMediaInsert}
+            onClose={() => setMediaModalKind(null)}
+          />
+        </Suspense>
+      )}
 
       <UndoToast
         message={toastMessage}
@@ -1564,47 +3338,297 @@ export function App() {
       <input
         ref={backupInputRef}
         type="file"
-        accept=".json,application/json"
+        accept=".json,.zip,.pore,application/json,application/zip,application/octet-stream"
         hidden
         onChange={(e) => void handleBackupFileChange(e)}
       />
 
-      {backupConfirmPending && (
-        <div
-          className="palette-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Restaurar backup"
-          onClick={() => setBackupConfirmPending(null)}
-        >
-          <div className="backup-confirm-modal" onClick={(e) => e.stopPropagation()}>
-            <h2 className="backup-confirm-title">Restaurar backup do espaço?</h2>
-            <p className="backup-confirm-desc">
-              Isso substituirá o espaço atual por{' '}
-              <strong>{backupConfirmPending.notes.length}</strong>{' '}
-              {backupConfirmPending.notes.length === 1 ? 'página' : 'páginas'} e{' '}
-              <strong>{backupConfirmPending.structure.folders.length}</strong>{' '}
-              {backupConfirmPending.structure.folders.length === 1 ? 'pasta' : 'pastas'}.
-              Faça um backup antes se desejar preservar o estado atual.
-            </p>
-            <div className="backup-confirm-actions">
-              <button
-                type="button"
-                className="spec-chip"
-                onClick={() => setBackupConfirmPending(null)}
-              >
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="primary-mono-btn"
-                onClick={confirmRestoreBackup}
-              >
-                Restaurar backup
-              </button>
-            </div>
-          </div>
-        </div>
+      {lazyLoaded.backup && (
+        <Suspense fallback={null}>
+          <BackupModal
+            state={backupModal}
+            noteCount={notes.length}
+            folderCount={folders.length}
+            onExport={handleRunExportBackup}
+            onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
+            onConfirmRestore={confirmRestoreBackup}
+            onClose={() => setBackupModal(null)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.history && (
+        <Suspense fallback={null}>
+          <VersionHistoryModal
+            open={historyOpen}
+            note={(() => {
+              const target =
+                (historyTargetId ? notes.find((n) => n.id === historyTargetId) : null) ??
+                activeNote;
+              return target && !isNoteLocked(target) ? target : null;
+            })()}
+            allNotes={notes}
+            unlockedIds={unlockedIds}
+            readOnly={readOnly}
+            onUndo={handleGlobalUndo}
+            onRedo={handleGlobalRedo}
+            onSelectNote={handleSelectNote}
+            onRestoreVersion={handleRestoreVersionSnapshot}
+            onClose={() => {
+              setHistoryOpen(false);
+              setHistoryTargetId(null);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.imageStudio && (
+        <Suspense fallback={null}>
+          <ImageStudioModal
+            target={imageStudioTarget}
+            readOnly={readOnly}
+            onApply={handleApplyImageStudio}
+            onNotify={showFeedback}
+            onClose={() => setImageStudioTarget(null)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.desktop && (
+        <Suspense fallback={null}>
+          <DesktopSyncModal
+            open={desktopSyncOpen}
+            lastSyncedAt={lastSyncedAt}
+            lastSyncCount={lastSyncCount}
+            onSyncNow={handleSyncDirectoryNow}
+            onFolderChanged={() => void refreshMirrorConnection()}
+            onClose={() => setDesktopSyncOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      <PageQuickMenu
+        menu={pageQuickMenu}
+        note={pageQuickMenuNote}
+        isLocked={Boolean(pageQuickMenuNote && isNoteLocked(pageQuickMenuNote))}
+        readOnly={readOnly}
+        onClose={() => setPageQuickMenu(null)}
+        onOpenSettings={(noteId, tab) => handleOpenPageSettings(noteId, tab ?? 'general')}
+        onOpenSideBySide={handleToggleSideBySide}
+        isSideBySide={Boolean(pageQuickMenuNote && secondaryNoteId === pageQuickMenuNote.id)}
+        onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}
+        onTogglePin={togglePin}
+        onDuplicateNote={(id) => {
+          setActiveFolderId(null);
+          setMyDayOpen(false);
+          setWebHubOpen(false);
+          duplicateNote(id);
+        }}
+        onLockNote={handleLockNoteWithFeedback}
+        onOpenPinModal={(noteId, mode) => setPinModal({ noteId, mode })}
+        onSelectNote={handleSelectNote}
+        onArchiveNote={handleArchiveNoteWithUndo}
+        onUnarchiveNote={handleUnarchiveNote}
+        onDeleteNote={deleteNote}
+      />
+
+      {lazyLoaded.pageSettings && (
+        <Suspense fallback={null}>
+          <PageSettingsPopover
+            anchor={pageSettingsAnchor}
+        note={pageSettingsNote}
+        allNotes={notes}
+        folders={activeFolders}
+        categories={categories}
+        unlockedIds={unlockedIds}
+        globalTheme={prefs.theme}
+        globalSurface={prefs.surfaceTone}
+        globalSheet={prefs.defaultSheetStyle}
+        globalPageWidth={prefs.defaultPageWidth}
+        globalFont={prefs.font}
+        readOnly={readOnly}
+        onClose={() => setPageSettingsAnchor(null)}
+        onUpdateNote={(id, patch) => updateNote(id, patch)}
+        onSelectNote={handleSelectNote}
+        onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}
+        onCreateLinkedNote={handleCreateLinkedNote}
+        onDuplicateNote={(id) => {
+          setActiveFolderId(null);
+          setMyDayOpen(false);
+          setWebHubOpen(false);
+          duplicateNote(id);
+        }}
+        onPickIcon={(targetNoteId) => {
+          setEmojiPicker({
+            open: true,
+            mode: 'icon',
+            initialTab: 'static',
+            targetNoteId,
+          });
+        }}
+        onOpenPinModal={(noteId, mode) => setPinModal({ noteId, mode })}
+        onLockNote={handleLockNoteWithFeedback}
+        onOpenHistory={(targetNoteId) => {
+          setHistoryTargetId(targetNoteId);
+          setHistoryOpen(true);
+        }}
+        onArchiveNote={handleArchiveNoteWithUndo}
+        onUnarchiveNote={handleUnarchiveNote}
+        onDeleteNote={deleteNote}
+        onExportMarkdown={(targetNote) => {
+          exportNoteAsMarkdown(targetNote);
+          showFeedback('Arquivo .md exportado');
+        }}
+        onPrintNote={(targetNoteId) => {
+          if (activeNoteId !== targetNoteId) {
+            handleSelectNote(targetNoteId);
+            window.setTimeout(() => window.print(), 140);
+          } else {
+            window.print();
+          }
+        }}
+            onOpenGraph={() => setGraphOpen(true)}
+            onNotify={showFeedback}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.graph && (
+        <Suspense fallback={null}>
+          <KnowledgeGraphModal
+            open={graphOpen}
+            notes={activeNotes}
+            unlockedIds={unlockedIds}
+            activeNoteId={activeNoteId}
+            theme={effectiveCanvasTheme}
+            onSelectNote={handleSelectNote}
+            onOpenSideBySide={handleToggleSideBySide}
+            onClose={() => setGraphOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.workspaceSearch && (
+        <Suspense fallback={null}>
+          <WorkspaceSearchModal
+            open={workspaceSearchOpen}
+            notes={notes}
+            folders={activeFolders}
+            allTags={allTags}
+            unlockedIds={unlockedIds}
+            readOnly={readOnly}
+            onSelectNote={handleSelectNote}
+            onApplyBatchReplace={handleBatchReplace}
+            onClose={() => setWorkspaceSearchOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.reviewer && activeNote && !activeLocked && (
+        <Suspense fallback={null}>
+          <WritingAssistantModal
+            open={reviewerOpen}
+            noteTitle={activeNote.title}
+            content={activeNote.content}
+            spellLang={resolvedSpellLang}
+            isProtected={activeProtected}
+            readOnly={readOnly || isEditLocked}
+            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
+            onNotify={showFeedback}
+            onClose={() => setReviewerOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.settings && (
+        <Suspense fallback={null}>
+          <AppSettingsModal
+            open={appSettingsOpen}
+            prefs={prefs}
+            readOnly={readOnly}
+            stats={{
+              activeCount: activeNotes.length,
+              archivedCount: archivedNotes.length,
+              folderCount: activeFolders.length,
+              trashedCount: trashedNotes.length,
+              unlockedProtectedCount,
+            }}
+            allNotes={notes}
+            unlockedIds={unlockedIds}
+            pwaCanInstall={pwaCanInstall}
+            pwaInstalled={pwaInstalled}
+            onClose={() => setAppSettingsOpen(false)}
+            onSelectNote={handleSelectNote}
+            onEditMediaInNote={(targetNoteId, mediaUrl, alt) => {
+              const targetNote = notes.find((n) => n.id === targetNoteId);
+              if (!targetNote || targetNote.lockedEdit || isNoteLocked(targetNote)) return;
+              const parsed = parseContentToBlocks(targetNote.content);
+              const gifIdx = Math.max(
+                0,
+                parsed
+                  .filter((b) => b.type === 'gif')
+                  .findIndex((b) => b.type === 'gif' && b.url === mediaUrl),
+              );
+              setImageStudioTarget({
+                noteId: targetNoteId,
+                gifIndex: gifIdx,
+                url: mediaUrl,
+                alt,
+              });
+            }}
+            onUpdatePrefs={updatePrefs}
+            onResetPrefs={resetPrefs}
+            onChangeThemePreference={handleChangeThemePreference}
+            onChangeSurfaceTone={handleChangeSurfaceTone}
+            onLockAll={handleLockAllWithFeedback}
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleTriggerImportBackup}
+            onOpenDesktopSync={() => setDesktopSyncOpen(true)}
+            onInstallPwa={handleInstallPwa}
+            onEmptyTrash={() => {
+              if (
+                window.confirm(
+                  `Esvaziar a lixeira? ${trashedNotes.length} ${
+                    trashedNotes.length === 1 ? 'página será excluída' : 'páginas serão excluídas'
+                  } permanentemente.`,
+                )
+              ) {
+                emptyTrash();
+                showFeedback('Lixeira esvaziada');
+              }
+            }}
+            onNotify={showFeedback}
+          />
+        </Suspense>
+      )}
+
+      <TypingMotionOverlay
+        enabled={prefs.typingAnimation}
+        theme={effectiveCanvasTheme}
+        styleMode={prefs.typingAnimationStyle}
+      />
+
+      {proactiveMounted && (
+        <Suspense fallback={null}>
+          <ProactiveWritingOverlay
+            enabled={
+              effectiveActiveSpellCheck &&
+              !activeNoteDisableExtensions &&
+              !activeLocked &&
+              !readOnly &&
+              !isEditLocked
+            }
+            spellLang={resolvedSpellLang}
+            isProtectedNote={activeProtected}
+            activeNoteContent={activePageType === 'note' ? activeNote?.content : undefined}
+            onApplyNoteContent={
+              activeNote && activePageType === 'note' && !activeLocked && !isEditLocked
+                ? (nextContent) => updateNote(activeNote.id, { content: nextContent })
+                : undefined
+            }
+            onNotify={showFeedback}
+          />
+        </Suspense>
       )}
     </div>
   );

@@ -1,52 +1,96 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { isValidPin } from '../lib/noteLock';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useLatestValue, usePresence } from '../hooks/usePresence';
+import { getPinLockoutRemainingMs, isValidSecret } from '../lib/noteLock';
+import type { LockSecretMode } from '../types/note';
 import { CloseIcon } from './Icons';
-import { PinDigitsInput } from './PinLockView';
+import { PassphraseInput, PinDigitsInput } from './PinLockView';
+import { SegmentedControl } from './SegmentedControl';
 
 export type PinModalMode = 'set' | 'change' | 'remove';
 
 interface PinModalProps {
   mode: PinModalMode | null;
+  noteId: string;
   noteTitle: string;
+  existingLockMode?: LockSecretMode;
+  existingHideTitle?: boolean;
   subpageCount: number;
-  onSetPin: (pin: string, includeSubpages: boolean) => Promise<void>;
-  onChangePin: (currentPin: string, newPin: string) => Promise<boolean>;
-  onRemovePin: (currentPin: string) => Promise<boolean>;
+  onSetPin: (
+    secret: string,
+    options: { mode: LockSecretMode; includeSubpages: boolean; hideTitle: boolean },
+  ) => Promise<void>;
+  onChangePin: (
+    currentSecret: string,
+    newSecret: string,
+    options: { mode: LockSecretMode; hideTitle: boolean },
+  ) => Promise<boolean>;
+  onRemovePin: (currentSecret: string) => Promise<boolean>;
   onClose: () => void;
 }
 
 const TITLES: Record<PinModalMode, string> = {
-  set: 'Proteger página com PIN',
-  change: 'Alterar PIN de 4 dígitos',
-  remove: 'Remover PIN da página',
+  set: 'Proteger página com bloqueio',
+  change: 'Alterar PIN ou senha',
+  remove: 'Remover proteção da página',
 };
+
+const MODE_LABELS: { value: LockSecretMode; label: string }[] = [
+  { value: 'pin6', label: '6 dígitos' },
+  { value: 'pin4', label: '4 dígitos' },
+  { value: 'passphrase', label: 'Senha' },
+];
 
 export function PinModal({
   mode,
+  noteId,
   noteTitle,
+  existingLockMode = 'pin4',
+  existingHideTitle = false,
   subpageCount,
   onSetPin,
   onChangePin,
   onRemovePin,
   onClose,
 }: PinModalProps) {
-  const [currentPin, setCurrentPin] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [confirmPin, setConfirmPin] = useState('');
+  const { mounted, stage } = usePresence(Boolean(mode), 210);
+  const activeMode = useLatestValue(mode);
+  const [secretMode, setSecretMode] = useState<LockSecretMode>('pin6');
+  const [currentSecret, setCurrentSecret] = useState('');
+  const [newSecret, setNewSecret] = useState('');
+  const [confirmSecret, setConfirmSecret] = useState('');
   const [includeSubpages, setIncludeSubpages] = useState(true);
+  const [hideTitle, setHideTitle] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [lockoutMs, setLockoutMs] = useState(0);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, Boolean(mode));
 
   useEffect(() => {
     if (mode) {
-      setCurrentPin('');
-      setNewPin('');
-      setConfirmPin('');
+      setSecretMode(mode === 'change' ? existingLockMode : 'pin6');
+      setCurrentSecret('');
+      setNewSecret('');
+      setConfirmSecret('');
       setIncludeSubpages(subpageCount > 0);
+      setHideTitle(mode === 'change' ? existingHideTitle : false);
       setError(null);
       setSubmitting(false);
+      setLockoutMs(noteId ? getPinLockoutRemainingMs(noteId) : 0);
     }
-  }, [mode, subpageCount]);
+  }, [mode, noteId, existingLockMode, existingHideTitle, subpageCount]);
+
+  useEffect(() => {
+    if (!mode || lockoutMs <= 0) return;
+    const timer = window.setInterval(() => {
+      const rem = getPinLockoutRemainingMs(noteId);
+      setLockoutMs(rem);
+      if (rem <= 0) setError(null);
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [lockoutMs, mode, noteId]);
 
   useEffect(() => {
     if (!mode) return;
@@ -60,63 +104,95 @@ export function PinModal({
     return () => window.removeEventListener('keydown', handleEsc);
   }, [mode, onClose]);
 
-  if (!mode) return null;
+  if (!mounted || !activeMode) return null;
+
+  const isLockedOut = lockoutMs > 0;
+  const currentIsPassphrase = existingLockMode === 'passphrase';
+  const currentPinLength = existingLockMode === 'pin6' ? 6 : 4;
+  const newIsPassphrase = secretMode === 'passphrase';
+  const newPinLength = secretMode === 'pin6' ? 6 : 4;
+
+  const invalidNewMessage =
+    secretMode === 'passphrase'
+      ? 'Informe uma senha com pelo menos 6 caracteres.'
+      : `Informe um PIN numérico de ${newPinLength} dígitos.`;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    if (mode === 'set') {
-      if (!isValidPin(newPin)) {
-        setError('Informe um PIN numérico de 4 dígitos.');
+    if ((activeMode === 'change' || activeMode === 'remove') && isLockedOut) {
+      setError(`Muitas tentativas. Aguarde ${Math.ceil(lockoutMs / 1000)}s.`);
+      return;
+    }
+
+    if (activeMode === 'set') {
+      if (!isValidSecret(newSecret, secretMode)) {
+        setError(invalidNewMessage);
         return;
       }
-      if (newPin !== confirmPin) {
-        setError('Os dois PINs não conferem.');
+      if (newSecret !== confirmSecret) {
+        setError('Os dois valores não conferem.');
         return;
       }
       setSubmitting(true);
       try {
-        await onSetPin(newPin, includeSubpages);
+        await onSetPin(newSecret, { mode: secretMode, includeSubpages, hideTitle });
         onClose();
-      } catch {
-        setError('Não foi possível definir o PIN.');
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Não foi possível definir a proteção.');
       } finally {
         setSubmitting(false);
       }
       return;
     }
 
-    if (mode === 'change') {
-      if (!isValidPin(currentPin) || !isValidPin(newPin)) {
-        setError('Preencha o PIN atual e o novo PIN com 4 dígitos.');
+    if (activeMode === 'change') {
+      if (!isValidSecret(currentSecret, existingLockMode, true)) {
+        setError('Informe o PIN ou senha atual corretamente.');
         return;
       }
-      if (newPin !== confirmPin) {
-        setError('A confirmação do novo PIN não confere.');
+      if (!isValidSecret(newSecret, secretMode)) {
+        setError(invalidNewMessage);
+        return;
+      }
+      if (newSecret !== confirmSecret) {
+        setError('A confirmação do novo segredo não confere.');
         return;
       }
       setSubmitting(true);
-      const ok = await onChangePin(currentPin, newPin);
+      const ok = await onChangePin(currentSecret, newSecret, { mode: secretMode, hideTitle });
       setSubmitting(false);
       if (!ok) {
-        setError('PIN atual incorreto.');
+        const rem = getPinLockoutRemainingMs(noteId);
+        setLockoutMs(rem);
+        setError(
+          rem > 0
+            ? `Muitas tentativas. Aguarde ${Math.ceil(rem / 1000)}s.`
+            : 'PIN ou senha atual incorreto.',
+        );
         return;
       }
       onClose();
       return;
     }
 
-    if (mode === 'remove') {
-      if (!isValidPin(currentPin)) {
-        setError('Informe o PIN atual de 4 dígitos.');
+    if (activeMode === 'remove') {
+      if (!isValidSecret(currentSecret, existingLockMode, true)) {
+        setError('Informe o PIN ou senha atual.');
         return;
       }
       setSubmitting(true);
-      const ok = await onRemovePin(currentPin);
+      const ok = await onRemovePin(currentSecret);
       setSubmitting(false);
       if (!ok) {
-        setError('PIN incorreto.');
+        const rem = getPinLockoutRemainingMs(noteId);
+        setLockoutMs(rem);
+        setError(
+          rem > 0
+            ? `Muitas tentativas. Aguarde ${Math.ceil(rem / 1000)}s.`
+            : 'PIN ou senha incorreto.',
+        );
         return;
       }
       onClose();
@@ -124,16 +200,23 @@ export function PinModal({
   };
 
   return (
-    <div className="picker-backdrop" onClick={onClose} role="presentation">
+    <div
+      className="picker-backdrop"
+      data-motion={stage}
+      onClick={onClose}
+      role="presentation"
+    >
       <div
+        ref={dialogRef}
         className="picker-popover"
+        data-motion={stage}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label={TITLES[mode]}
+        aria-label={TITLES[activeMode]}
       >
         <div className="picker-header">
-          <span className="modal-title-text">{TITLES[mode]}</span>
+          <span className="modal-title-text">{TITLES[activeMode]}</span>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <CloseIcon size={14} />
           </button>
@@ -144,53 +227,135 @@ export function PinModal({
             Página: <strong>{noteTitle.trim() || 'Sem título'}</strong>
           </p>
 
-          {(mode === 'change' || mode === 'remove') && (
+          {(activeMode === 'change' || activeMode === 'remove') && (
             <div className="pin-field-group">
-              <label className="pin-field-label">PIN atual (4 dígitos)</label>
-              <PinDigitsInput
-                value={currentPin}
-                onChange={(val) => {
-                  setCurrentPin(val);
-                  setError(null);
-                }}
-                autoFocus
-                ariaLabelPrefix="PIN atual dígito"
-              />
+              <label className="pin-field-label">
+                {currentIsPassphrase
+                  ? 'Senha atual'
+                  : `PIN atual (${currentPinLength} dígitos)`}
+              </label>
+              {currentIsPassphrase ? (
+                <PassphraseInput
+                  value={currentSecret}
+                  onChange={(val) => {
+                    setCurrentSecret(val);
+                    setError(null);
+                  }}
+                  autoFocus
+                  disabled={submitting || isLockedOut}
+                  ariaLabel="Senha atual"
+                />
+              ) : (
+                <PinDigitsInput
+                  value={currentSecret}
+                  length={currentPinLength}
+                  onChange={(val) => {
+                    setCurrentSecret(val);
+                    setError(null);
+                  }}
+                  autoFocus
+                  disabled={submitting || isLockedOut}
+                  ariaLabelPrefix="PIN atual dígito"
+                />
+              )}
             </div>
           )}
 
-          {(mode === 'set' || mode === 'change') && (
+          {(activeMode === 'set' || activeMode === 'change') && (
             <>
               <div className="pin-field-group">
-                <label className="pin-field-label">
-                  {mode === 'set' ? 'Novo PIN (4 dígitos)' : 'Novo PIN'}
-                </label>
-                <PinDigitsInput
-                  value={newPin}
-                  onChange={(val) => {
-                    setNewPin(val);
+                <label className="pin-field-label">Tipo de bloqueio</label>
+                <SegmentedControl
+                  options={MODE_LABELS}
+                  value={secretMode}
+                  onChange={(nextMode) => {
+                    setSecretMode(nextMode);
+                    setNewSecret('');
+                    setConfirmSecret('');
                     setError(null);
                   }}
-                  autoFocus={mode === 'set'}
-                  ariaLabelPrefix="Novo PIN dígito"
+                  className="pin-mode-tabs"
+                  ariaLabel="Tipo de bloqueio"
                 />
+                {secretMode === 'pin4' && (
+                  <p className="pin-modal-entropy-hint">
+                    PIN de 4 dígitos é prático na sessão; para resistência forte em arquivos de
+                    backup/cofre, prefira 6 dígitos ou Senha.
+                  </p>
+                )}
               </div>
 
               <div className="pin-field-group">
-                <label className="pin-field-label">Confirmar PIN</label>
-                <PinDigitsInput
-                  value={confirmPin}
-                  onChange={(val) => {
-                    setConfirmPin(val);
-                    setError(null);
-                  }}
-                  ariaLabelPrefix="Confirmar PIN dígito"
-                />
+                <label className="pin-field-label">
+                  {newIsPassphrase
+                    ? 'Nova senha (mín. 6 caracteres)'
+                    : `Novo PIN (${newPinLength} dígitos)`}
+                </label>
+                {newIsPassphrase ? (
+                  <PassphraseInput
+                    value={newSecret}
+                    onChange={(val) => {
+                      setNewSecret(val);
+                      setError(null);
+                    }}
+                    placeholder="Mínimo de 6 caracteres…"
+                    autoFocus={activeMode === 'set'}
+                    ariaLabel="Nova senha"
+                  />
+                ) : (
+                  <PinDigitsInput
+                    value={newSecret}
+                    length={newPinLength}
+                    onChange={(val) => {
+                      setNewSecret(val);
+                      setError(null);
+                    }}
+                    autoFocus={activeMode === 'set'}
+                    ariaLabelPrefix="Novo PIN dígito"
+                  />
+                )}
               </div>
+
+              <div className="pin-field-group">
+                <label className="pin-field-label">
+                  {newIsPassphrase ? 'Confirmar senha' : 'Confirmar PIN'}
+                </label>
+                {newIsPassphrase ? (
+                  <PassphraseInput
+                    value={confirmSecret}
+                    onChange={(val) => {
+                      setConfirmSecret(val);
+                      setError(null);
+                    }}
+                    placeholder="Repita a senha…"
+                    ariaLabel="Confirmar senha"
+                  />
+                ) : (
+                  <PinDigitsInput
+                    value={confirmSecret}
+                    length={newPinLength}
+                    onChange={(val) => {
+                      setConfirmSecret(val);
+                      setError(null);
+                    }}
+                    ariaLabelPrefix="Confirmar PIN dígito"
+                  />
+                )}
+              </div>
+
+              <label className="pin-checkbox-row">
+                <input
+                  type="checkbox"
+                  className="task-checkbox"
+                  checked={hideTitle}
+                  onChange={(e) => setHideTitle(e.target.checked)}
+                />
+                <span>Ocultar também título e ícone enquanto bloqueada</span>
+              </label>
             </>
           )}
 
-          {mode === 'set' && subpageCount > 0 && (
+          {activeMode === 'set' && subpageCount > 0 && (
             <label className="pin-checkbox-row">
               <input
                 type="checkbox"
@@ -199,7 +364,8 @@ export function PinModal({
                 onChange={(e) => setIncludeSubpages(e.target.checked)}
               />
               <span>
-                Aplicar PIN também {subpageCount === 1 ? 'à 1 subpágina' : `às ${subpageCount} subpáginas`}
+                Aplicar proteção também{' '}
+                {subpageCount === 1 ? 'à 1 subpágina' : `às ${subpageCount} subpáginas`}
               </span>
             </label>
           )}
@@ -214,15 +380,15 @@ export function PinModal({
             <button
               type="submit"
               className="primary-mono-btn"
-              disabled={submitting}
+              disabled={submitting || ((activeMode === 'change' || activeMode === 'remove') && isLockedOut)}
             >
               {submitting
                 ? 'Processando…'
-                : mode === 'set'
-                  ? 'Salvar PIN'
-                  : mode === 'change'
-                    ? 'Alterar PIN'
-                    : 'Remover PIN'}
+                : activeMode === 'set'
+                  ? 'Salvar proteção'
+                  : activeMode === 'change'
+                    ? 'Atualizar proteção'
+                    : 'Remover proteção'}
             </button>
           </div>
         </form>

@@ -1,8 +1,33 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { InlineNode } from '../lib/markdown';
 import { resolveWikiLinkNote } from '../lib/storage';
 import type { Note } from '../types/note';
 import { AnimatedEmoji } from './AnimatedEmoji';
+
+function InlineSpoiler({ children }: { children: ReactNode }) {
+  const [revealed, setRevealed] = useState(false);
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      className={`md-spoiler${revealed ? ' is-revealed' : ''}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        setRevealed((prev) => !prev);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          setRevealed((prev) => !prev);
+        }
+      }}
+      title={revealed ? 'Ocultar texto' : 'Clique para revelar'}
+    >
+      {children}
+    </span>
+  );
+}
 
 interface MarkdownInlineProps {
   nodes: InlineNode[];
@@ -46,7 +71,7 @@ function renderInlineList(
         );
       case 'underline':
         return (
-          <u key={key} className="md-underline">
+          <u key={key} className={`md-underline md-underline--${node.style}`}>
             {renderInlineList(node.children, allNotes, onSelectTag, onSelectNote, onCreateLinkedNote, key)}
           </u>
         );
@@ -55,6 +80,12 @@ function renderInlineList(
           <mark key={key} className={`md-highlight md-highlight--${node.color}`}>
             {renderInlineList(node.children, allNotes, onSelectTag, onSelectNote, onCreateLinkedNote, key)}
           </mark>
+        );
+      case 'textColor':
+        return (
+          <span key={key} className={`md-color md-color--${node.color}`}>
+            {renderInlineList(node.children, allNotes, onSelectTag, onSelectNote, onCreateLinkedNote, key)}
+          </span>
         );
       case 'mark':
         return (
@@ -68,6 +99,26 @@ function renderInlineList(
             {renderInlineList(node.children, allNotes, onSelectTag, onSelectNote, onCreateLinkedNote, key)}
           </span>
         );
+      case 'spoiler':
+        return (
+          <InlineSpoiler key={key}>
+            {renderInlineList(node.children, allNotes, onSelectTag, onSelectNote, onCreateLinkedNote, key)}
+          </InlineSpoiler>
+        );
+      case 'decoration': {
+        const inner = renderInlineList(
+          node.children,
+          allNotes,
+          onSelectTag,
+          onSelectNote,
+          onCreateLinkedNote,
+          key,
+        );
+        if (node.kind === 'sup') return <sup key={key} className="md-sup">{inner}</sup>;
+        if (node.kind === 'sub') return <sub key={key} className="md-sub">{inner}</sub>;
+        if (node.kind === 'kbd') return <kbd key={key} className="md-kbd">{inner}</kbd>;
+        return <span key={key} className="md-caps">{inner}</span>;
+      }
       case 'fontSize':
         return (
           <span key={key} className={`md-size--${node.size}`}>

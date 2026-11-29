@@ -13,6 +13,7 @@ import {
   getNoteSearchableText,
   getPageTypeMeta,
 } from '../lib/pageTypes';
+import { matchesSearch } from '../lib/search';
 import { formatRelativeTime, getNotesInFolder } from '../lib/storage';
 import type {
   Note,
@@ -64,6 +65,7 @@ interface FolderOverviewProps {
   onDeleteNote: (id: string) => void;
   onArchiveFolder: (id: string) => void;
   onDeleteFolder: (id: string) => void;
+  onOpenPageSettings?: (noteId: string, rect: DOMRect) => void;
 }
 
 export function FolderOverview({
@@ -85,6 +87,7 @@ export function FolderOverview({
   onDeleteNote,
   onArchiveFolder,
   onDeleteFolder,
+  onOpenPageSettings,
 }: FolderOverviewProps) {
   const [titleDraft, setTitleDraft] = useState(folder.name);
   const [typeFilter, setTypeFilter] = useState<'all' | PageType>('all');
@@ -229,14 +232,15 @@ export function FolderOverview({
   const hasActiveFilter = typeFilter !== 'all' || query.trim().length > 0;
 
   const filteredRecursiveNotes = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     return recursiveNotes.filter((note) => {
       if (typeFilter !== 'all' && getNotePageType(note) !== typeFilter) return false;
       if (!q) return true;
       const locked = Boolean(note.lock) && !unlockedIds.has(note.id);
-      if (note.title.toLowerCase().includes(q)) return true;
+      const titleHidden = locked && Boolean(note.lock?.hideTitle);
+      if (!titleHidden && matchesSearch(note.title, q)) return true;
       if (locked) return false;
-      return getNoteSearchableText(note).toLowerCase().includes(q);
+      return matchesSearch(getNoteSearchableText(note), q);
     });
   }, [recursiveNotes, typeFilter, query, unlockedIds]);
 
@@ -267,8 +271,9 @@ export function FolderOverview({
     const typeMeta = getPageTypeMeta(pageType);
     const isProtected = Boolean(note.lock);
     const isLocked = isProtected && !unlockedIds.has(note.id);
-    const excerpt = isLocked ? 'Conteúdo protegido por PIN' : getNoteExcerpt(note, 110);
-    const subCount = allNotes.filter((child) => child.parentId === note.id).length;
+    const hideTitle = isLocked && Boolean(note.lock?.hideTitle);
+    const excerpt = isLocked ? 'Conteúdo protegido por senha/PIN' : getNoteExcerpt(note, 110);
+    const subCount = allNotes.filter((child) => child.parentId === note.id && !child.trashedAt).length;
 
     const noteCat = note.categoryId
       ? allCategories.find((c) => c.id === note.categoryId) ?? null
@@ -294,7 +299,7 @@ export function FolderOverview({
       >
         <div className="folder-page-card-top">
           <span className="folder-page-card-type">
-            {note.icon ? (
+            {!hideTitle && note.icon ? (
               <span className="folder-page-card-emoji" aria-hidden="true">
                 {note.icon}
               </span>
@@ -349,11 +354,26 @@ export function FolderOverview({
             >
               <TrashIcon size={12} />
             </button>
+            {onOpenPageSettings && (
+              <button
+                type="button"
+                className="folder-card-act-btn"
+                data-page-dots-trigger={note.id}
+                title="Opções da página"
+                aria-label="Opções da página"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenPageSettings(note.id, e.currentTarget.getBoundingClientRect());
+                }}
+              >
+                <MoreHorizontalIcon size={12} />
+              </button>
+            )}
           </div>
         </div>
 
         <div className="folder-page-card-title">
-          {note.title.trim() || 'Sem título'}
+          {hideTitle ? 'Página privada' : note.title.trim() || 'Sem título'}
         </div>
 
         <div className="folder-page-card-excerpt">

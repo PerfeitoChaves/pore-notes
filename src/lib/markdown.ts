@@ -1,12 +1,17 @@
+import { VALID_CALLOUT_KINDS } from '../data/appearanceCatalog';
 import type {
   AttachmentKind,
+  CalloutKind,
   GifSize,
   HighlightColor,
+  InlineDecoration,
   InlineFont,
   InlineSize,
   MediaAlignment,
   PostitColor,
   TableAlignment,
+  TextColor,
+  UnderlineStyle,
 } from '../types/note';
 
 export type InlineNode =
@@ -14,10 +19,13 @@ export type InlineNode =
   | { type: 'bold'; children: InlineNode[] }
   | { type: 'italic'; children: InlineNode[] }
   | { type: 'strike'; children: InlineNode[] }
-  | { type: 'underline'; children: InlineNode[] }
+  | { type: 'underline'; style: UnderlineStyle; children: InlineNode[] }
   | { type: 'highlight'; color: HighlightColor; children: InlineNode[] }
+  | { type: 'textColor'; color: TextColor; children: InlineNode[] }
   | { type: 'mark'; children: InlineNode[] }
   | { type: 'emphasize'; children: InlineNode[] }
+  | { type: 'spoiler'; children: InlineNode[] }
+  | { type: 'decoration'; kind: InlineDecoration; children: InlineNode[] }
   | { type: 'fontSize'; size: InlineSize; children: InlineNode[] }
   | { type: 'fontFamily'; font: InlineFont; children: InlineNode[] }
   | { type: 'animatedEmoji'; code: string; fallback: string }
@@ -56,7 +64,9 @@ export type MarkdownBlock =
       model?: string;
       tags?: string[];
     }
-  | { type: 'callout'; lines: InlineNode[][] }
+  | { type: 'callout'; kind: CalloutKind; title: string; lines: InlineNode[][] }
+  | { type: 'toggle'; open: boolean; rawTitle: string; title: InlineNode[]; lines: InlineNode[][] }
+  | { type: 'columns'; columns: string[] }
   | { type: 'gif'; url: string; alt: string; size: GifSize; align: MediaAlignment; width?: number }
   | { type: 'audio'; src: string; title: string; sizeLabel: string }
   | { type: 'video'; src: string; title: string; size: GifSize }
@@ -66,14 +76,37 @@ export type MarkdownBlock =
 
 const SAFE_URL_REGEX = /^(https?:\/\/|mailto:)/i;
 const SAFE_MEDIA_URL_REGEX =
-  /^(https?:\/\/|data:(image\/(gif|webp|png|jpeg|svg\+xml)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/pdf);base64,|media:[a-zA-Z0-9_-]+$)/i;
+  /^(https?:\/\/|data:(image\/(gif|webp|png|jpeg)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/pdf);base64,|media:[a-zA-Z0-9_-]+$)/i;
 const VALID_HIGHLIGHT_COLORS = new Set<HighlightColor>([
   'amarelo',
-  'cinza',
-  'verde',
+  'laranja',
+  'vermelho',
   'rosa',
+  'roxo',
   'azul',
+  'verde',
+  'marrom',
+  'cinza',
 ]);
+const VALID_TEXT_COLORS = new Set<TextColor>([
+  'cinza',
+  'marrom',
+  'vermelho',
+  'laranja',
+  'amarelo',
+  'verde',
+  'azul',
+  'roxo',
+  'rosa',
+]);
+const VALID_UNDERLINE_STYLES = new Set<UnderlineStyle>([
+  'solido',
+  'ondulado',
+  'duplo',
+  'tracejado',
+  'grifo',
+]);
+const VALID_INLINE_DECORATIONS = new Set<InlineDecoration>(['sup', 'sub', 'kbd', 'caps']);
 const VALID_POSTIT_COLORS = new Set<PostitColor>([
   'amarelo',
   'cinza',
@@ -95,7 +128,8 @@ const BLOCKQUOTE_REGEX = /^\s*>\s?(.*)$/;
 const FENCE_REGEX = /^\s*```([a-zA-Z0-9_-]*)\s*$/;
 const POSTIT_OPEN_REGEX = /^\s*:::postit(?:\[([a-z]+)\])?(?:\s+(.*))?$/i;
 const PROMPT_OPEN_REGEX = /^\s*:::prompt(?:\[([^\]]*)\])?(?:\s+(.*))?$/i;
-const CALLOUT_OPEN_REGEX = /^\s*:::destaque\s*$/i;
+const CALLOUT_OPEN_REGEX = /^\s*:::(?:destaque|callout(?:\[[a-z]+\])?)(?:\s+.*)?$/i;
+const TOGGLE_OPEN_REGEX = /^\s*:::toggle(?:\[open=(?:true|false)\])?(?:\s+.*)?$/i;
 const FENCE_CLOSE_COLON_REGEX = /^\s*:::\s*$/;
 const GIF_LINE_REGEX = /^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/;
 const AUDIO_LINE_REGEX = /^\s*:::audio\[([^\]]*)\]\(([^)]+)\)\s*$/i;
@@ -157,6 +191,38 @@ export function normalizeHighlightColor(raw?: string): HighlightColor {
 export function normalizePostitColor(raw?: string): PostitColor {
   const lower = raw?.trim().toLowerCase() as PostitColor;
   return VALID_POSTIT_COLORS.has(lower) ? lower : 'amarelo';
+}
+
+export function normalizeCalloutKind(raw?: string): CalloutKind {
+  const lower = raw?.trim().toLowerCase() as CalloutKind;
+  return VALID_CALLOUT_KINDS.has(lower) ? lower : 'destaque';
+}
+
+export function parseCalloutHeader(line: string): { kind: CalloutKind; title: string } | null {
+  const destaque = line.match(/^\s*:::destaque(?:\s+(.*))?$/i);
+  if (destaque) {
+    return { kind: 'destaque', title: (destaque[1] ?? '').trim() };
+  }
+  const typed = line.match(/^\s*:::callout(?:\[([a-z]+)\])?(?:\s+(.*))?$/i);
+  if (typed) {
+    return { kind: normalizeCalloutKind(typed[1]), title: (typed[2] ?? '').trim() };
+  }
+  return null;
+}
+
+export function parseToggleHeader(line: string): { open: boolean; title: string } | null {
+  const m = line.match(/^\s*:::toggle(?:\[open=(true|false)\])?(?:\s+(.*))?$/i);
+  if (!m) return null;
+  return {
+    open: m[1]?.toLowerCase() === 'true',
+    title: (m[2] ?? '').trim(),
+  };
+}
+
+export function parseColumnsHeader(line: string): { count: 2 | 3 } | null {
+  const m = line.match(/^\s*:::colunas(?:\[(2|3)\])?\s*$/i);
+  if (!m) return null;
+  return { count: m[1] === '3' ? 3 : 2 };
 }
 
 export function parsePromptHeader(line: string): {
@@ -387,7 +453,7 @@ export function parseInline(text: string): InlineNode[] {
     const ch = text[i];
 
     // Escaped punctuation
-    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~:=]/.test(text[i + 1])) {
+    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~:=|]/.test(text[i + 1])) {
       plainBuffer += text[i + 1];
       i += 2;
       continue;
@@ -462,6 +528,49 @@ export function parseInline(text: string): InlineNode[] {
       }
     }
 
+    // Inline text color {cor:azul}...{/cor} or {color:azul}...{/color}
+    if (text.startsWith('{cor:', i) || text.startsWith('{color:', i)) {
+      const tagKey = text.startsWith('{cor:', i) ? 'cor' : 'color';
+      const openEnd = text.indexOf('}', i + tagKey.length + 2);
+      if (openEnd !== -1) {
+        const colorVal = text.slice(i + tagKey.length + 2, openEnd).trim().toLowerCase() as TextColor;
+        const closeTag = `{/${tagKey}}`;
+        const closeIdx = text.indexOf(closeTag, openEnd + 1);
+        if (VALID_TEXT_COLORS.has(colorVal) && closeIdx !== -1) {
+          flushPlain();
+          nodes.push({
+            type: 'textColor',
+            color: colorVal,
+            children: parseInline(text.slice(openEnd + 1, closeIdx)),
+          });
+          i = closeIdx + closeTag.length;
+          continue;
+        }
+      }
+    }
+
+    // Inline decorations {sup}...{/sup}, {sub}...{/sub}, {kbd}...{/kbd}, {caps}...{/caps}
+    if (ch === '{') {
+      const closeBrace = text.indexOf('}', i + 1);
+      if (closeBrace !== -1 && closeBrace - i <= 8) {
+        const tag = text.slice(i + 1, closeBrace).trim().toLowerCase() as InlineDecoration;
+        if (VALID_INLINE_DECORATIONS.has(tag)) {
+          const closeTag = `{/${tag}}`;
+          const closeIdx = text.indexOf(closeTag, closeBrace + 1);
+          if (closeIdx !== -1) {
+            flushPlain();
+            nodes.push({
+              type: 'decoration',
+              kind: tag,
+              children: parseInline(text.slice(closeBrace + 1, closeIdx)),
+            });
+            i = closeIdx + closeTag.length;
+            continue;
+          }
+        }
+      }
+    }
+
     // Wiki-link [[Nome da página]]
     if (ch === '[' && text[i + 1] === '[') {
       const closeIdx = text.indexOf(']]', i + 2);
@@ -525,12 +634,32 @@ export function parseInline(text: string): InlineNode[] {
       }
     }
 
-    // Underline ++text++
+    // Underline ++[style]text++ or ++text++
     if (ch === '+' && text[i + 1] === '+') {
       const closeIdx = text.indexOf('++', i + 2);
       if (closeIdx !== -1 && closeIdx > i + 2) {
+        let inner = text.slice(i + 2, closeIdx);
+        let style: UnderlineStyle = 'solido';
+        const styleMatch = inner.match(/^\[([a-z]+)\]([\s\S]*)$/i);
+        if (styleMatch && VALID_UNDERLINE_STYLES.has(styleMatch[1].toLowerCase() as UnderlineStyle)) {
+          style = styleMatch[1].toLowerCase() as UnderlineStyle;
+          inner = styleMatch[2];
+        }
+        if (inner.length > 0) {
+          flushPlain();
+          nodes.push({ type: 'underline', style, children: parseInline(inner) });
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+    }
+
+    // Spoiler / Hidden text ||text||
+    if (ch === '|' && text[i + 1] === '|') {
+      const closeIdx = text.indexOf('||', i + 2);
+      if (closeIdx !== -1 && closeIdx > i + 2) {
         flushPlain();
-        nodes.push({ type: 'underline', children: parseInline(text.slice(i + 2, closeIdx)) });
+        nodes.push({ type: 'spoiler', children: parseInline(text.slice(i + 2, closeIdx)) });
         i = closeIdx + 2;
         continue;
       }
@@ -694,8 +823,9 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
       continue;
     }
 
-    // Callout / Destaque block :::destaque ... :::
-    if (CALLOUT_OPEN_REGEX.test(line)) {
+    // Callout / Destaque block :::destaque or :::callout[kind]
+    const calloutParsed = parseCalloutHeader(line);
+    if (calloutParsed) {
       const calloutLines: InlineNode[][] = [];
       i += 1;
       while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
@@ -705,7 +835,56 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
         i += 1;
       }
       if (i < lines.length) i += 1;
-      blocks.push({ type: 'callout', lines: calloutLines });
+      blocks.push({
+        type: 'callout',
+        kind: calloutParsed.kind,
+        title: calloutParsed.title,
+        lines: calloutLines,
+      });
+      continue;
+    }
+
+    // Collapsible toggle block :::toggle[open=true] Title ... :::
+    const toggleParsed = parseToggleHeader(line);
+    if (toggleParsed) {
+      const toggleLines: InlineNode[][] = [];
+      i += 1;
+      while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
+        if (lines[i].trim() !== '') {
+          toggleLines.push(parseInline(lines[i]));
+        }
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push({
+        type: 'toggle',
+        open: toggleParsed.open,
+        rawTitle: toggleParsed.title,
+        title: parseInline(toggleParsed.title || 'Seção recolhível'),
+        lines: toggleLines,
+      });
+      continue;
+    }
+
+    // Multi-column block :::colunas[2|3] ... ---col--- ... :::
+    const columnsParsed = parseColumnsHeader(line);
+    if (columnsParsed) {
+      const colBuffers: string[][] = [[]];
+      i += 1;
+      while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
+        if (/^\s*---col---\s*$/i.test(lines[i])) {
+          colBuffers.push([]);
+        } else {
+          colBuffers[colBuffers.length - 1].push(lines[i]);
+        }
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      const cols = colBuffers.map((buf) => buf.join('\n').trim());
+      while (cols.length < columnsParsed.count) {
+        cols.push('');
+      }
+      blocks.push({ type: 'columns', columns: cols.slice(0, 3) });
       continue;
     }
 
@@ -870,6 +1049,7 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
         POSTIT_OPEN_REGEX.test(current) ||
         PROMPT_OPEN_REGEX.test(current) ||
         CALLOUT_OPEN_REGEX.test(current) ||
+        TOGGLE_OPEN_REGEX.test(current) ||
         GIF_LINE_REGEX.test(current) ||
         AUDIO_LINE_REGEX.test(current) ||
         VIDEO_LINE_REGEX.test(current) ||

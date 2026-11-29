@@ -4,6 +4,7 @@ import {
   CanvasBoardIcon,
   DumbbellIcon,
   FileDocIcon,
+  GlobeBrowserIcon,
   HashFeedIcon,
   KanbanIcon,
   ListChecksIcon,
@@ -31,6 +32,8 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
       return <CanvasBoardIcon size={size} />;
     case 'routine':
       return <DumbbellIcon size={size} />;
+    case 'browser':
+      return <GlobeBrowserIcon size={size} />;
     case 'note':
     default:
       return <FileDocIcon size={size} />;

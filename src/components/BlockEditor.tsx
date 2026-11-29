@@ -12,15 +12,27 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { POSTIT_COLORS } from '../data/mediaCatalog';
+import {
+  CALLOUT_KIND_OPTIONS,
+  PAGE_COVER_OPTIONS,
+} from '../data/appearanceCatalog';
+import {
+  HIGHLIGHT_COLORS,
+  POSTIT_COLORS,
+  TEXT_COLORS,
+  UNDERLINE_STYLES,
+} from '../data/mediaCatalog';
+import { NOTE_TEMPLATES } from '../data/noteTemplates';
 import {
   applyFormatToLineContent,
   createBlockId,
   createDefaultCalloutBlock,
   createDefaultCodeBlock,
+  createDefaultColumnsBlock,
   createDefaultPostitBlock,
   createDefaultPromptBlock,
   createDefaultTableBlock,
+  createDefaultToggleBlock,
   createEmptyLineBlock,
   createGifBlock,
   createSubpageBlock,
@@ -29,12 +41,20 @@ import {
   serializeBlocksToContent,
   type EditorBlock,
 } from '../lib/blocks';
-import { getNextListPrefix, wrapSelection, wrapWithTag } from '../lib/editorShortcuts';
+import {
+  clearInlineFormatting,
+  getNextListPrefix,
+  wrapBracketedStyle,
+  wrapSelection,
+  wrapWithTag,
+} from '../lib/editorShortcuts';
 import { fileToEditorBlock } from '../lib/fileBlocks';
+import { getSafeActivityNoteLabel, recordActivity } from '../lib/activityLog';
 import { isSafeLinkUrl, parseInline } from '../lib/markdown';
+import { resolveSrcToBlob } from '../lib/mediaStore';
 import { getNotePageType } from '../lib/pageTypes';
 import { getNoteBacklinks } from '../lib/storage';
-import type { EditorFont, Note, PostitColor } from '../types/note';
+import type { CalloutKind, EditorFont, Note, PageCoverId, PostitColor } from '../types/note';
 import { CodeBlockView } from './CodeBlockView';
 import type { InlineFormatAction } from './FormatToolbar';
 import {
@@ -47,7 +67,10 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CodeIcon,
+  ColumnsLayoutIcon,
   CopyIcon,
+  CoverBannerIcon,
+  EraserIcon,
   FileDocIcon,
   FilePlusIcon,
   GifIcon,
@@ -56,15 +79,19 @@ import {
   ImageIcon,
   ItalicIcon,
   LinkIcon,
+  LockIcon,
   PdfIcon,
   PlusIcon,
   PromptIcon,
+  ScissorsCutIcon,
   SheetIcon,
   SmileIcon,
   SparklesIcon,
   StickyNoteIcon,
+  StrikethroughIcon,
   TableIcon,
   TagMarkIcon,
+  TextColorIcon,
   TrashIcon,
   UnderlineIcon,
   UploadIcon,
@@ -72,6 +99,7 @@ import {
   ZapIcon,
 } from './Icons';
 import { MarkdownInline } from './MarkdownInline';
+import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import {
   AudioBlockView,
@@ -87,22 +115,34 @@ import { TableBlockEditor } from './TableBlockEditor';
 
 export interface EditorCommandHandle {
   applyInlineFormat: (action: InlineFormatAction) => void;
-  insertBlockKind: (kind: 'table' | 'code' | 'postit' | 'prompt' | 'callout') => void;
+  insertBlockKind: (
+    kind: 'table' | 'code' | 'postit' | 'prompt' | 'callout' | 'toggle' | 'columns',
+  ) => void;
   insertBlock: (block: EditorBlock) => void;
   insertText: (text: string) => void;
   insertInlineLink: (label: string, url: string) => void;
   insertGif: (url: string, alt: string) => void;
   insertSubpageCard: (noteId: string) => void;
+  undo: () => boolean;
+  redo: () => boolean;
+  scrollToLine?: (lineIndex: number) => void;
+  revealMatch?: (start: number, end: number) => void;
 }
 
 interface BlockEditorProps {
   note: Note;
   allNotes: Note[];
+  unlockedIds?: Set<string>;
   font: EditorFont;
   fontSize: number;
+  spellCheck?: boolean;
+  spellLang?: string;
+  disableExtensions?: boolean;
   focusTitleToken: number;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
+  onUpdatePageCover?: (cover: PageCoverId | undefined) => void;
+  onOpenImageStudio?: (gifIndex: number, url: string, alt: string) => void;
   onOpenIconPicker: () => void;
   onOpenEmojiPicker: (tab: 'static' | 'animated') => void;
   onOpenGifPicker: () => void;
@@ -137,16 +177,40 @@ interface MarqueeRect {
   height: number;
 }
 
+interface HistorySnap {
+  blocks: EditorBlock[];
+  focusedBlockId: string | null;
+  selStart: number;
+  selEnd: number;
+}
+
+interface EditorHistoryState {
+  noteId: string;
+  past: HistorySnap[];
+  future: HistorySnap[];
+  lastCoalesceKey: string | null;
+  lastCommitAt: number;
+}
+
+const MAX_HISTORY_SNAPSHOTS = 100;
+let lastCopiedBlocksMarkdown = '';
+
 export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
   function BlockEditor(
     {
       note,
       allNotes,
+      unlockedIds,
       font,
       fontSize,
+      spellCheck = true,
+      spellLang,
+      disableExtensions = false,
       focusTitleToken,
       onUpdateTitle,
       onUpdateContent,
+      onUpdatePageCover,
+      onOpenImageStudio,
       onOpenIconPicker,
       onOpenEmojiPicker,
       onOpenGifPicker,
@@ -167,6 +231,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
     const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
     const [selectionOverlay, setSelectionOverlay] = useState<SelectionOverlayState | null>(null);
+    const [selectionMenu, setSelectionMenu] = useState<
+      'color' | 'highlight' | 'underline' | 'more' | null
+    >(null);
     const [draggingIds, setDraggingIds] = useState<string[]>([]);
     const [dropTarget, setDropTarget] = useState<{
       index: number;
@@ -184,9 +251,34 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
     const [fileDropActive, setFileDropActive] = useState(false);
     const [autoFocusPromptId, setAutoFocusPromptId] = useState<string | null>(null);
+    const [focusedRichBoxId, setFocusedRichBoxId] = useState<string | null>(null);
 
     const fileDragDepthRef = useRef(0);
+    const lastPointerInsideRootRef = useRef(true);
     const draggingIdsRef = useRef<string[]>([]);
+
+    useEffect(() => {
+      const trackPointerOrigin = (e: PointerEvent) => {
+        const root = document.getElementById('root');
+        const target = e.target as Node | null;
+        lastPointerInsideRootRef.current = Boolean(root && target && root.contains(target));
+      };
+      window.addEventListener('pointerdown', trackPointerOrigin, true);
+      return () => window.removeEventListener('pointerdown', trackPointerOrigin, true);
+    }, []);
+
+    const extAttrs = disableExtensions
+      ? {
+          'data-gramm': 'false',
+          'data-gramm_editor': 'false',
+          'data-enable-grammarly': 'false',
+          'data-lt-active': 'false',
+        }
+      : {
+          'data-gramm': spellCheck ? 'true' : 'false',
+          'data-enable-grammarly': spellCheck ? 'true' : 'false',
+          'data-lt-active': spellCheck ? 'true' : 'false',
+        };
 
     const titleRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
@@ -197,6 +289,20 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const lastActiveBlockIdRef = useRef<string | null>(null);
     const lastGutterAnchorRef = useRef<string | null>(null);
     const pendingFocusRef = useRef<{ blockId: string; start: number; end: number } | null>(null);
+    const freshBlockIdsRef = useRef<Set<string>>(new Set());
+    const markFreshBlock = useCallback((blockId: string) => {
+      freshBlockIdsRef.current.add(blockId);
+      window.setTimeout(() => {
+        freshBlockIdsRef.current.delete(blockId);
+      }, 220);
+    }, []);
+    const historyRef = useRef<EditorHistoryState>({
+      noteId: note.id,
+      past: [],
+      future: [],
+      lastCoalesceKey: null,
+      lastCommitAt: 0,
+    });
 
     const notesById = useMemo(
       () => new Map(allNotes.map((n) => [n.id, n])),
@@ -204,7 +310,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     );
 
     const childSubpages = useMemo(
-      () => allNotes.filter((n) => n.parentId === note.id),
+      () => allNotes.filter((n) => n.parentId === note.id && !n.trashedAt),
       [allNotes, note.id],
     );
 
@@ -215,7 +321,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       const q = wikiState.query.trim().toLowerCase();
       return allNotes
         .filter((candidate) => {
-          if (candidate.id === note.id || candidate.archived) return false;
+          if (candidate.id === note.id || candidate.archived || candidate.trashedAt) return false;
           const title = candidate.title.trim();
           if (!title) return false;
           return !q || title.toLowerCase().includes(q);
@@ -228,6 +334,14 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       if (lastNoteIdRef.current !== note.id) {
         lastNoteIdRef.current = note.id;
         lastEmittedContentRef.current = note.content;
+        freshBlockIdsRef.current.clear();
+        historyRef.current = {
+          noteId: note.id,
+          past: [],
+          future: [],
+          lastCoalesceKey: null,
+          lastCommitAt: 0,
+        };
         setBlocks(parseContentToBlocks(note.content));
         setFocusedBlockId(null);
         setSelectedBlockIds([]);
@@ -249,8 +363,49 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       }
     }, [focusTitleToken]);
 
+    const focusBlockAt = useCallback((blockId: string, start = 0, end = start) => {
+      pendingFocusRef.current = { blockId, start, end };
+      setFocusedBlockId(blockId);
+      lastActiveBlockIdRef.current = blockId;
+    }, []);
+
+    const captureCurrentSnap = useCallback((): HistorySnap => {
+      const targetId = focusedBlockId ?? lastActiveBlockIdRef.current;
+      const el = targetId ? lineRefs.current[targetId] : null;
+      return {
+        blocks,
+        focusedBlockId,
+        selStart: el ? el.selectionStart : 0,
+        selEnd: el ? el.selectionEnd : 0,
+      };
+    }, [blocks, focusedBlockId]);
+
     const commitBlocks = useCallback(
-      (nextBlocks: EditorBlock[]) => {
+      (nextBlocks: EditorBlock[], coalesceKey?: string) => {
+        const now = Date.now();
+        const hist = historyRef.current;
+        if (hist.noteId !== note.id) {
+          hist.noteId = note.id;
+          hist.past = [];
+          hist.future = [];
+          hist.lastCoalesceKey = null;
+          hist.lastCommitAt = 0;
+        }
+        const shouldCoalesce =
+          Boolean(coalesceKey) &&
+          coalesceKey === hist.lastCoalesceKey &&
+          now - hist.lastCommitAt < 700;
+
+        if (!shouldCoalesce) {
+          hist.past.push(captureCurrentSnap());
+          if (hist.past.length > MAX_HISTORY_SNAPSHOTS) {
+            hist.past.shift();
+          }
+        }
+        hist.future = [];
+        hist.lastCoalesceKey = coalesceKey ?? null;
+        hist.lastCommitAt = now;
+
         const ensured = nextBlocks.length === 0 ? [createEmptyLineBlock('')] : nextBlocks;
         setBlocks(ensured);
         const serialized = serializeBlocksToContent(ensured);
@@ -258,14 +413,173 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         onUpdateContent(serialized);
         onTypingActivity();
       },
-      [onUpdateContent, onTypingActivity],
+      [captureCurrentSnap, note.id, onUpdateContent, onTypingActivity],
     );
 
-    const focusBlockAt = useCallback((blockId: string, start = 0, end = start) => {
-      pendingFocusRef.current = { blockId, start, end };
-      setFocusedBlockId(blockId);
-      lastActiveBlockIdRef.current = blockId;
-    }, []);
+    const applyHistorySnapshot = useCallback(
+      (snap: HistorySnap) => {
+        const ensured = snap.blocks.length === 0 ? [createEmptyLineBlock('')] : snap.blocks;
+        setBlocks(ensured);
+        const serialized = serializeBlocksToContent(ensured);
+        lastEmittedContentRef.current = serialized;
+        onUpdateContent(serialized);
+        onTypingActivity();
+        setSlashState(null);
+        setWikiState(null);
+        setSelectedBlockIds([]);
+        if (snap.focusedBlockId) {
+          const target = ensured.find((b) => b.id === snap.focusedBlockId && b.type === 'line');
+          if (target) {
+            focusBlockAt(target.id, snap.selStart, snap.selEnd);
+            return;
+          }
+        }
+        setFocusedBlockId(null);
+      },
+      [focusBlockAt, onTypingActivity, onUpdateContent],
+    );
+
+    const handleUndo = useCallback((): boolean => {
+      const hist = historyRef.current;
+      const prevSnap = hist.past.pop();
+      if (!prevSnap) return false;
+      hist.future.push(captureCurrentSnap());
+      hist.lastCoalesceKey = null;
+      applyHistorySnapshot(prevSnap);
+      return true;
+    }, [applyHistorySnapshot, captureCurrentSnap]);
+
+    const handleRedo = useCallback((): boolean => {
+      const hist = historyRef.current;
+      const nextSnap = hist.future.pop();
+      if (!nextSnap) return false;
+      hist.past.push(captureCurrentSnap());
+      hist.lastCoalesceKey = null;
+      applyHistorySnapshot(nextSnap);
+      return true;
+    }, [applyHistorySnapshot, captureCurrentSnap]);
+
+    const handleCopyBlocks = useCallback(
+      async (ids: string[], cut = false) => {
+        if (ids.length === 0) return;
+        const selectedSet = new Set(ids);
+        const targetBlocks = blocks.filter((b) => selectedSet.has(b.id));
+        if (targetBlocks.length === 0) return;
+        const markdown = serializeBlocksToContent(targetBlocks);
+        lastCopiedBlocksMarkdown = markdown;
+
+        let copiedBinary = false;
+        try {
+          if (
+            targetBlocks.length === 1 &&
+            targetBlocks[0].type === 'gif' &&
+            typeof ClipboardItem !== 'undefined' &&
+            navigator.clipboard?.write
+          ) {
+            const rawBlob = await resolveSrcToBlob(targetBlocks[0].url);
+            if (rawBlob && rawBlob.type.startsWith('image/')) {
+              const pngOrOrig =
+                rawBlob.type === 'image/png' ? rawBlob : rawBlob;
+              if (ClipboardItem.supports?.(pngOrOrig.type) ?? pngOrOrig.type === 'image/png') {
+                await navigator.clipboard.write([
+                  new ClipboardItem({
+                    [pngOrOrig.type]: pngOrOrig,
+                    'text/plain': new Blob([markdown], { type: 'text/plain' }),
+                  }),
+                ]);
+                copiedBinary = true;
+              }
+            }
+          }
+        } catch {
+          copiedBinary = false;
+        }
+
+        if (!copiedBinary && navigator.clipboard?.writeText) {
+          try {
+            await navigator.clipboard.writeText(markdown);
+          } catch {
+            // Keep internal lastCopiedBlocksMarkdown fallback
+          }
+        }
+
+        if (cut) {
+          commitBlocks(blocks.filter((b) => !selectedSet.has(b.id)));
+          setSelectedBlockIds([]);
+          onNotify(
+            targetBlocks.length === 1
+              ? 'Bloco recortado (Ctrl+X)'
+              : `${targetBlocks.length} blocos recortados (Ctrl+X)`,
+          );
+          recordActivity({
+            category: 'edit',
+            action: `${targetBlocks.length} bloco(s) recortado(s)`,
+            noteId: note.id,
+            noteTitle: getSafeActivityNoteLabel(note),
+          });
+        } else {
+          onNotify(
+            targetBlocks.length === 1
+              ? 'Bloco copiado (Ctrl+C)'
+              : `${targetBlocks.length} blocos copiados (Ctrl+C)`,
+          );
+        }
+      },
+      [blocks, commitBlocks, note, onNotify],
+    );
+
+    const handleContainerKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
+      if (document.activeElement === titleRef.current) return;
+      const activeEl = document.activeElement;
+      const isEditingField =
+        activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
+        if (!isEditingField && selectedBlockIds.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          const selectedSet = new Set(selectedBlockIds);
+          commitBlocks(blocks.filter((b) => !selectedSet.has(b.id)));
+          setSelectedBlockIds([]);
+          return;
+        }
+      }
+
+      if (!mod || e.altKey) return;
+
+      if (key === 'z' && !e.shiftKey) {
+        if (handleUndo()) {
+          e.preventDefault();
+          e.stopPropagation();
+          onNotify('Desfeito');
+        }
+        return;
+      }
+
+      if ((key === 'c' && e.shiftKey) || (key === 'z' && e.shiftKey) || key === 'y') {
+        if (handleRedo()) {
+          e.preventDefault();
+          e.stopPropagation();
+          onNotify('Refeito (Ctrl+Shift+C)');
+        }
+        return;
+      }
+
+      if (key === 'c' && !e.shiftKey && selectedBlockIds.length > 0 && !isEditingField) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleCopyBlocks(selectedBlockIds, false);
+        return;
+      }
+
+      if (key === 'x' && !e.shiftKey && selectedBlockIds.length > 0 && !isEditingField) {
+        e.preventDefault();
+        e.stopPropagation();
+        void handleCopyBlocks(selectedBlockIds, true);
+      }
+    };
 
     useLayoutEffect(() => {
       const pending = pendingFocusRef.current;
@@ -309,6 +623,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           const idx = getInsertionIndex();
           nextBlocks = [...blocks.slice(0, idx), newBlock, ...blocks.slice(idx)];
         }
+        markFreshBlock(newBlock.id);
         commitBlocks(nextBlocks);
         setSlashState(null);
         if (newBlock.type === 'line') {
@@ -317,36 +632,100 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           setFocusedBlockId(null);
         }
       },
-      [blocks, commitBlocks, focusBlockAt, getInsertionIndex],
+      [blocks, commitBlocks, focusBlockAt, getInsertionIndex, markFreshBlock],
     );
 
     const applyInlineActionToFocused = useCallback(
       (action: InlineFormatAction) => {
+        const applyActionToRange = (text: string, start: number, end: number) => {
+          if (action.kind === 'wrap') {
+            return wrapSelection(text, start, end, action.prefix, action.suffix);
+          }
+          if (action.kind === 'textColor') {
+            return wrapWithTag(
+              text,
+              start,
+              end,
+              action.color ? `{cor:${action.color}}` : '',
+              action.color ? '{/cor}' : '',
+              'cor',
+            );
+          }
+          if (action.kind === 'highlight') {
+            return wrapBracketedStyle(text, start, end, '==', action.color, 'amarelo');
+          }
+          if (action.kind === 'underline') {
+            return wrapBracketedStyle(text, start, end, '++', action.style, 'solido');
+          }
+          if (action.kind === 'decoration') {
+            return wrapWithTag(
+              text,
+              start,
+              end,
+              `{${action.decoration}}`,
+              `{/${action.decoration}}`,
+            );
+          }
+          if (action.kind === 'size') {
+            return wrapWithTag(text, start, end, `{size:${action.size}}`, '{/size}', 'size');
+          }
+          if (action.kind === 'font') {
+            return wrapWithTag(text, start, end, `{font:${action.font}}`, '{/font}', 'font');
+          }
+          return clearInlineFormatting(text, start, end);
+        };
+
         const targetId = focusedBlockId ?? lastActiveBlockIdRef.current;
 
         // If group selection is active and no line is focused, format group
         if (!targetId && selectedBlockIds.length > 0) {
-          let prefix = '==';
-          let suffix = '==';
-          if (action.kind === 'wrap') {
-            prefix = action.prefix;
-            suffix = action.suffix ?? action.prefix;
-          } else if (action.kind === 'highlight') {
-            prefix = action.color === 'amarelo' ? '==' : `==[${action.color}]`;
-            suffix = '==';
-          } else if (action.kind === 'size') {
-            prefix = `{size:${action.size}}`;
-            suffix = '{/size}';
-          } else if (action.kind === 'font') {
-            prefix = `{font:${action.font}}`;
-            suffix = '{/font}';
-          }
           const selectedSet = new Set(selectedBlockIds);
-          const next = blocks.map((b) =>
-            b.type === 'line' && selectedSet.has(b.id)
-              ? { ...b, text: applyFormatToLineContent(b.text, prefix, suffix) }
-              : b,
-          );
+          const next = blocks.map((b) => {
+            if (b.type !== 'line' || !selectedSet.has(b.id)) return b;
+            if (action.kind === 'clear') {
+              return { ...b, text: clearInlineFormatting(b.text, 0, b.text.length).value };
+            }
+            if (action.kind === 'textColor' && action.color === null) {
+              return { ...b, text: wrapWithTag(b.text, 0, b.text.length, '', '', 'cor').value };
+            }
+            if (action.kind === 'highlight' && action.color === null) {
+              return {
+                ...b,
+                text: wrapBracketedStyle(b.text, 0, b.text.length, '==', null, 'amarelo').value,
+              };
+            }
+            if (action.kind === 'underline' && action.style === null) {
+              return {
+                ...b,
+                text: wrapBracketedStyle(b.text, 0, b.text.length, '++', null, 'solido').value,
+              };
+            }
+            let prefix = '==';
+            let suffix = '==';
+            if (action.kind === 'wrap') {
+              prefix = action.prefix;
+              suffix = action.suffix ?? action.prefix;
+            } else if (action.kind === 'textColor' && action.color) {
+              prefix = `{cor:${action.color}}`;
+              suffix = '{/cor}';
+            } else if (action.kind === 'highlight' && action.color) {
+              prefix = action.color === 'amarelo' ? '==' : `==[${action.color}]`;
+              suffix = '==';
+            } else if (action.kind === 'underline' && action.style) {
+              prefix = action.style === 'solido' ? '++' : `++[${action.style}]`;
+              suffix = '++';
+            } else if (action.kind === 'decoration') {
+              prefix = `{${action.decoration}}`;
+              suffix = `{/${action.decoration}}`;
+            } else if (action.kind === 'size') {
+              prefix = `{size:${action.size}}`;
+              suffix = '{/size}';
+            } else if (action.kind === 'font') {
+              prefix = `{font:${action.font}}`;
+              suffix = '{/font}';
+            }
+            return { ...b, text: applyFormatToLineContent(b.text, prefix, suffix) };
+          });
           commitBlocks(next);
           return;
         }
@@ -357,23 +736,13 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const el = lineRefs.current[block.id];
         const start = el ? el.selectionStart : 0;
         const end = el ? el.selectionEnd : block.text.length;
-
-        let res;
-        if (action.kind === 'wrap') {
-          res = wrapSelection(block.text, start, end, action.prefix, action.suffix);
-        } else if (action.kind === 'highlight') {
-          const open = action.color === 'amarelo' ? '==' : `==[${action.color}]`;
-          res = wrapSelection(block.text, start, end, open, '==');
-        } else if (action.kind === 'size') {
-          res = wrapWithTag(block.text, start, end, `{size:${action.size}}`, '{/size}');
-        } else {
-          res = wrapWithTag(block.text, start, end, `{font:${action.font}}`, '{/font}');
-        }
+        const res = applyActionToRange(block.text, start, end);
 
         const nextBlocks = blocks.map((b) =>
           b.id === block.id ? { ...b, text: res.value } : b,
         );
         commitBlocks(nextBlocks);
+        setSelectionMenu(null);
         focusBlockAt(block.id, res.selectionStart, res.selectionEnd);
       },
       [blocks, commitBlocks, focusBlockAt, focusedBlockId, selectedBlockIds],
@@ -419,6 +788,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             setAutoFocusPromptId(p.id);
             insertBlockAtTarget(p);
           } else if (kind === 'callout') insertBlockAtTarget(createDefaultCalloutBlock());
+          else if (kind === 'toggle') insertBlockAtTarget(createDefaultToggleBlock());
+          else if (kind === 'columns') insertBlockAtTarget(createDefaultColumnsBlock(2));
         },
         insertBlock: (block) => {
           insertBlockAtTarget(block);
@@ -448,6 +819,64 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         insertSubpageCard: (noteId) => {
           insertBlockAtTarget(createSubpageBlock(noteId));
         },
+        undo: () => handleUndo(),
+        redo: () => handleRedo(),
+        scrollToLine: (lineIndex) => {
+          let lineCursor = 0;
+          let targetBlock = blocks[0];
+          for (const blk of blocks) {
+            const blkLines = serializeBlocksToContent([blk]).split('\n').length;
+            if (lineIndex < lineCursor + blkLines) {
+              targetBlock = blk;
+              break;
+            }
+            lineCursor += blkLines;
+          }
+          if (!targetBlock) return;
+          const rowEl = blockRowRefs.current[targetBlock.id];
+          if (rowEl) {
+            rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            rowEl.classList.remove('pore-outline-flash');
+            void rowEl.offsetWidth;
+            rowEl.classList.add('pore-outline-flash');
+            window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
+          }
+        },
+        revealMatch: (start, end) => {
+          let charCursor = 0;
+          let matchedBlock: EditorBlock | null = null;
+          let blockStart = 0;
+          for (const blk of blocks) {
+            const len = serializeBlocksToContent([blk]).length;
+            if (start <= charCursor + len) {
+              matchedBlock = blk;
+              blockStart = charCursor;
+              break;
+            }
+            charCursor += len + 1;
+          }
+          if (!matchedBlock) return;
+          if (matchedBlock.type === 'prompt' && matchedBlock.collapsed) {
+            commitBlocks(
+              blocks.map((b) =>
+                b.id === matchedBlock!.id ? { ...b, collapsed: false } : b,
+              ),
+            );
+          }
+          const rowEl = blockRowRefs.current[matchedBlock.id];
+          if (rowEl) {
+            rowEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            rowEl.classList.remove('pore-outline-flash');
+            void rowEl.offsetWidth;
+            rowEl.classList.add('pore-outline-flash');
+            window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
+          }
+          if (matchedBlock.type === 'line') {
+            const localStart = Math.max(0, start - blockStart);
+            const localEnd = Math.max(localStart, Math.min(matchedBlock.text.length, end - blockStart));
+            focusBlockAt(matchedBlock.id, localStart, localEnd);
+          }
+        },
       }),
       [
         applyInlineActionToFocused,
@@ -455,6 +884,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         commitBlocks,
         focusBlockAt,
         focusedBlockId,
+        handleRedo,
+        handleUndo,
         insertBlockAtTarget,
         insertTextIntoFocused,
       ],
@@ -497,9 +928,30 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         {
           id: 'slash-callout',
           label: 'Bloco de destaque',
-          hint: 'Caixa de atenção',
-          keywords: 'destaque callout caixa aviso',
+          hint: 'Caixa tipada (Destaque, Info, Dica, Aviso)',
+          keywords: 'destaque callout caixa aviso info dica importante',
           run: (blockId) => insertBlockAtTarget(createDefaultCalloutBlock(''), blockId),
+        },
+        {
+          id: 'slash-toggle',
+          label: 'Bloco recolhível',
+          hint: 'Seção expansível com título e detalhes',
+          keywords: 'toggle recolhivel expandir ocultar accordion topico',
+          run: (blockId) => insertBlockAtTarget(createDefaultToggleBlock(), blockId),
+        },
+        {
+          id: 'slash-columns2',
+          label: '2 Colunas lado a lado',
+          hint: 'Dividir conteúdo em 2 colunas',
+          keywords: 'colunas lado a lado grid layout pros contras',
+          run: (blockId) => insertBlockAtTarget(createDefaultColumnsBlock(2), blockId),
+        },
+        {
+          id: 'slash-columns3',
+          label: '3 Colunas lado a lado',
+          hint: 'Dividir conteúdo em 3 colunas',
+          keywords: 'colunas tres 3 grid layout',
+          run: (blockId) => insertBlockAtTarget(createDefaultColumnsBlock(3), blockId),
         },
         {
           id: 'slash-gif',
@@ -699,6 +1151,25 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             focusBlockAt(nextEmpty.id, 0, 0);
           },
         },
+        ...NOTE_TEMPLATES.map((tpl) => ({
+          id: `slash-tpl-${tpl.id}`,
+          label: `Template: ${tpl.label}`,
+          hint: tpl.description,
+          keywords: `template modelo ${tpl.label} ${tpl.description}`,
+          run: (blockId: string) => {
+            const parsed = parseContentToBlocks(tpl.content);
+            const idx = blocks.findIndex((b) => b.id === blockId);
+            const safeIdx = idx === -1 ? blocks.length : idx;
+            const updated = [
+              ...blocks.slice(0, safeIdx),
+              ...parsed,
+              ...blocks.slice(safeIdx + 1),
+            ];
+            commitBlocks(updated);
+            setSlashState(null);
+            onNotify(`Template "${tpl.label}" inserido`);
+          },
+        })),
       ],
       [
         blocks,
@@ -706,6 +1177,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         focusBlockAt,
         insertBlockAtTarget,
         onCreateSubpage,
+        onNotify,
         onOpenEmojiPicker,
         onOpenGifPicker,
         onOpenMediaModal,
@@ -774,7 +1246,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       }
 
       const next = blocks.map((b) => (b.id === blockId ? { ...b, text: value } : b));
-      commitBlocks(next);
+      commitBlocks(next, `line:${blockId}`);
 
       const caret = lineRefs.current[blockId]?.selectionStart ?? value.length;
       const beforeCaret = value.slice(0, caret);
@@ -896,6 +1368,11 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           applyInlineActionToFocused({ kind: 'wrap', prefix: '~~' });
           return;
         }
+        if (key === 'm' && e.shiftKey) {
+          e.preventDefault();
+          applyInlineActionToFocused({ kind: 'highlight', color: 'amarelo' });
+          return;
+        }
         if (e.key === '`') {
           e.preventDefault();
           applyInlineActionToFocused({ kind: 'wrap', prefix: '`' });
@@ -918,6 +1395,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const after = value.slice(selectionEnd);
         const nextPrefix = listInfo ? listInfo.prefix : '';
         const newBlock = createEmptyLineBlock(`${nextPrefix}${after}`);
+        markFreshBlock(newBlock.id);
 
         const nextBlocks = [
           ...blocks.slice(0, index),
@@ -1000,6 +1478,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       setSelectedBlockIds((prev) =>
         prev.includes(blockId) ? prev.filter((id) => id !== blockId) : [...prev, blockId],
       );
+      containerRef.current?.focus({ preventScroll: true });
     };
 
     // Group actions
@@ -1035,6 +1514,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       const copies = blocks
         .filter((b) => selectedSet.has(b.id))
         .map((b) => ({ ...b, id: createBlockId() }));
+      copies.forEach((c) => markFreshBlock(c.id));
       const lastIdx = blocks.reduce((acc, b, idx) => (selectedSet.has(b.id) ? idx : acc), -1);
       const next = [
         ...blocks.slice(0, lastIdx + 1),
@@ -1123,7 +1603,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       let unsupportedCount = 0;
 
       for (const file of list) {
-        const blk = await fileToEditorBlock(file);
+        const blk = await fileToEditorBlock(file, note.id);
         if (blk) created.push(blk);
         else unsupportedCount += 1;
       }
@@ -1160,19 +1640,50 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
     const handleContainerPaste = (e: ClipboardEvent<HTMLDivElement>) => {
       const items = Array.from(e.clipboardData?.items ?? []);
-      const imageFiles = items
-        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      const pastedFiles = items
+        .filter((item) => item.kind === 'file')
         .map((item) => item.getAsFile())
         .filter((f): f is File => f !== null);
 
-      if (imageFiles.length > 0) {
+      if (pastedFiles.length > 0) {
         e.preventDefault();
-        void handleFilesDroppedOrPasted(imageFiles);
+        void handleFilesDroppedOrPasted(pastedFiles);
+        recordActivity({
+          category: 'media',
+          action: `${pastedFiles.length} arquivo(s) colado(s) (Ctrl+V)`,
+          noteId: note.id,
+          noteTitle: getSafeActivityNoteLabel(note),
+        });
         return;
       }
 
-      // Auto-link when pasting a URL over selected text in a focused line
       const active = document.activeElement;
+      const isEditingField =
+        active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+
+      if (!isEditingField && selectedBlockIds.length > 0) {
+        const rawClip = e.clipboardData?.getData('text/plain') || lastCopiedBlocksMarkdown;
+        if (rawClip.trim()) {
+          e.preventDefault();
+          const parsed = parseContentToBlocks(rawClip);
+          if (parsed.length > 0) {
+            const selectedSet = new Set(selectedBlockIds);
+            const lastIdx = blocks.reduce(
+              (acc, b, idx) => (selectedSet.has(b.id) ? idx : acc),
+              blocks.length - 1,
+            );
+            const at = Math.min(blocks.length, lastIdx + 1);
+            const fresh = parsed.map((b) => ({ ...b, id: createBlockId() }));
+            fresh.forEach((b) => markFreshBlock(b.id));
+            commitBlocks([...blocks.slice(0, at), ...fresh, ...blocks.slice(at)]);
+            setSelectedBlockIds(fresh.map((b) => b.id));
+            onNotify(`${fresh.length} bloco(s) colado(s) (Ctrl+V)`);
+            return;
+          }
+        }
+      }
+
+      // Auto-link when pasting a URL over selected text in a focused line
       if (active instanceof HTMLTextAreaElement && active.selectionEnd > active.selectionStart) {
         const pasted = e.clipboardData?.getData('text/plain')?.trim() ?? '';
         if (isSafeLinkUrl(pasted) && focusedBlockId) {
@@ -1186,6 +1697,39 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             const nextText = `${blk.text.slice(0, start)}${md}${blk.text.slice(end)}`;
             commitBlocks(blocks.map((b) => (b.id === blk.id ? { ...b, text: nextText } : b)));
             focusBlockAt(blk.id, start + md.length, start + md.length);
+            return;
+          }
+        }
+      }
+
+      // Multi-line or structured block paste inside a focused line block
+      if (active instanceof HTMLTextAreaElement && focusedBlockId) {
+        const rawText = e.clipboardData?.getData('text/plain') ?? '';
+        const isMultiLineOrBlock =
+          rawText.includes('\n') ||
+          /^\s*(```|:::|!\[|\[\[subpage:|\|.+\|)/m.test(rawText);
+        if (isMultiLineOrBlock) {
+          const blkIdx = blocks.findIndex((b) => b.id === focusedBlockId && b.type === 'line');
+          const blk = blkIdx >= 0 ? blocks[blkIdx] : null;
+          if (blk && blk.type === 'line') {
+            const start = active.selectionStart;
+            const end = active.selectionEnd;
+            const merged = `${blk.text.slice(0, start)}${rawText}${blk.text.slice(end)}`;
+            const parsed = parseContentToBlocks(merged);
+            if (parsed.length > 0) {
+              e.preventDefault();
+              parsed.forEach((b) => markFreshBlock(b.id));
+              commitBlocks([
+                ...blocks.slice(0, blkIdx),
+                ...parsed,
+                ...blocks.slice(blkIdx + 1),
+              ]);
+              const lastLine = [...parsed].reverse().find((b) => b.type === 'line');
+              if (lastLine && lastLine.type === 'line') {
+                focusBlockAt(lastLine.id, lastLine.text.length, lastLine.text.length);
+              }
+              return;
+            }
           }
         }
       }
@@ -1242,6 +1786,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         window.removeEventListener('mousemove', handleMove);
         window.removeEventListener('mouseup', handleUp);
         setMarqueeRect(null);
+        if (started) {
+          containerRef.current?.focus({ preventScroll: true });
+        }
       };
 
       window.addEventListener('mousemove', handleMove);
@@ -1371,12 +1918,14 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     return (
       <div
         ref={containerRef}
+        tabIndex={-1}
         className={`writing-column writing-column--blocks${
           fileDropActive ? ' writing-column--file-drop' : ''
         }`}
         data-font={font}
         style={{ ['--editor-font-size' as string]: `${fontSize}px` }}
         onMouseDown={handleContainerMouseDown}
+        onKeyDownCapture={handleContainerKeyDownCapture}
         onDragEnter={handleContainerDragEnter}
         onDragOver={handleContainerDragOver}
         onDragLeave={handleContainerDragLeave}
@@ -1389,6 +1938,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             <span>Solte para inserir imagem, áudio, vídeo, PDF, DOCX, Excel ou MD</span>
           </div>
         )}
+        <PageCoverBanner coverId={note.pageCover} onChangeCover={onUpdatePageCover} />
         <div className="note-head-controls">
           <button
             type="button"
@@ -1405,6 +1955,26 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               </>
             )}
           </button>
+
+          {onUpdatePageCover && (
+            <button
+              type="button"
+              className="note-subpage-add-btn"
+              onClick={() => {
+                if (!note.pageCover) {
+                  onUpdatePageCover(PAGE_COVER_OPTIONS[0].id);
+                } else {
+                  const idx = PAGE_COVER_OPTIONS.findIndex((c) => c.id === note.pageCover);
+                  const next = PAGE_COVER_OPTIONS[(idx + 1) % PAGE_COVER_OPTIONS.length];
+                  onUpdatePageCover(next.id);
+                }
+              }}
+              title={note.pageCover ? 'Alternar capa da página' : 'Adicionar capa decorativa'}
+            >
+              <CoverBannerIcon size={13} />
+              <span>{note.pageCover ? 'Mudar capa' : 'Capa'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1423,6 +1993,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           className="title-input"
           placeholder="Sem título"
           value={note.title}
+          spellCheck={spellCheck}
+          lang={spellLang}
+          {...extAttrs}
           onChange={(e) => {
             onUpdateTitle(e.target.value);
             onTypingActivity();
@@ -1448,6 +2021,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
             const rowClasses = [
               'block-row',
+              freshBlockIdsRef.current.has(block.id) ? 'block-row--fresh' : '',
               isSelected ? 'block-row--selected' : '',
               isDragging ? 'block-row--dragging' : '',
               isDropBefore ? 'block-drop-before' : '',
@@ -1506,7 +2080,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                   onClick={() =>
                                     applyInlineActionToFocused({ kind: 'wrap', prefix: '**' })
                                   }
-                                  title="Negrito"
+                                  title="Negrito (Ctrl+B)"
                                 >
                                   <BoldIcon size={12} />
                                 </button>
@@ -1515,67 +2089,302 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                   onClick={() =>
                                     applyInlineActionToFocused({ kind: 'wrap', prefix: '*' })
                                   }
-                                  title="Itálico"
+                                  title="Itálico (Ctrl+I)"
                                 >
                                   <ItalicIcon size={12} />
                                 </button>
+                                <div className="selection-toolbar-wrap">
+                                  <button
+                                    type="button"
+                                    className={selectionMenu === 'underline' ? 'is-open' : undefined}
+                                    onClick={() =>
+                                      setSelectionMenu((m) =>
+                                        m === 'underline' ? null : 'underline',
+                                      )
+                                    }
+                                    title="Estilos de sublinhado"
+                                  >
+                                    <UnderlineIcon size={12} />
+                                  </button>
+                                  {selectionMenu === 'underline' && (
+                                    <div className="selection-popover">
+                                      <div className="selection-menu-list">
+                                        {UNDERLINE_STYLES.map((u) => (
+                                          <button
+                                            key={u.id}
+                                            type="button"
+                                            className="selection-menu-item"
+                                            onClick={() =>
+                                              applyInlineActionToFocused({
+                                                kind: 'underline',
+                                                style: u.id,
+                                              })
+                                            }
+                                          >
+                                            <u className={`md-underline md-underline--${u.id}`}>
+                                              Aa
+                                            </u>
+                                            <span>{u.label}</span>
+                                          </button>
+                                        ))}
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item selection-menu-item--clear"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({
+                                              kind: 'underline',
+                                              style: null,
+                                            })
+                                          }
+                                        >
+                                          Remover sublinhado
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    applyInlineActionToFocused({ kind: 'wrap', prefix: '++' })
+                                    applyInlineActionToFocused({ kind: 'wrap', prefix: '~~' })
                                   }
-                                  title="Sublinhar"
+                                  title="Tachado"
                                 >
-                                  <UnderlineIcon size={12} />
+                                  <StrikethroughIcon size={12} />
                                 </button>
+
+                                <div className="selection-toolbar-wrap">
+                                  <button
+                                    type="button"
+                                    className={selectionMenu === 'color' ? 'is-open' : undefined}
+                                    onClick={() =>
+                                      setSelectionMenu((m) => (m === 'color' ? null : 'color'))
+                                    }
+                                    title="Cor do texto"
+                                  >
+                                    <TextColorIcon size={12} />
+                                  </button>
+                                  {selectionMenu === 'color' && (
+                                    <div className="selection-popover">
+                                      <div className="selection-dot-grid">
+                                        {TEXT_COLORS.map((c) => (
+                                          <button
+                                            key={c.id}
+                                            type="button"
+                                            className="selection-dot-btn"
+                                            title={c.label}
+                                            aria-label={c.label}
+                                            onClick={() =>
+                                              applyInlineActionToFocused({
+                                                kind: 'textColor',
+                                                color: c.id,
+                                              })
+                                            }
+                                          >
+                                            <span className={`fmt-color-aa md-color--${c.id}`}>
+                                              A
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="selection-menu-item selection-menu-item--clear"
+                                        onClick={() =>
+                                          applyInlineActionToFocused({
+                                            kind: 'textColor',
+                                            color: null,
+                                          })
+                                        }
+                                      >
+                                        Cor padrão
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="selection-toolbar-wrap">
+                                  <button
+                                    type="button"
+                                    className={selectionMenu === 'highlight' ? 'is-open' : undefined}
+                                    onClick={() =>
+                                      setSelectionMenu((m) =>
+                                        m === 'highlight' ? null : 'highlight',
+                                      )
+                                    }
+                                    title="Cor do grifado"
+                                  >
+                                    <HighlightIcon size={12} />
+                                  </button>
+                                  {selectionMenu === 'highlight' && (
+                                    <div className="selection-popover">
+                                      <div className="selection-dot-grid">
+                                        {HIGHLIGHT_COLORS.map((h) => (
+                                          <button
+                                            key={h.id}
+                                            type="button"
+                                            className="selection-dot-btn"
+                                            title={h.label}
+                                            aria-label={`Grifar ${h.label}`}
+                                            onClick={() =>
+                                              applyInlineActionToFocused({
+                                                kind: 'highlight',
+                                                color: h.id,
+                                              })
+                                            }
+                                          >
+                                            <span
+                                              className="fmt-swatch-dot"
+                                              style={{ backgroundColor: h.swatch }}
+                                            />
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <button
+                                        type="button"
+                                        className="selection-menu-item selection-menu-item--clear"
+                                        onClick={() =>
+                                          applyInlineActionToFocused({
+                                            kind: 'highlight',
+                                            color: null,
+                                          })
+                                        }
+                                      >
+                                        Sem grifado
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="selection-toolbar-wrap">
+                                  <button
+                                    type="button"
+                                    className={`selection-toolbar-text${
+                                      selectionMenu === 'more' ? ' is-open' : ''
+                                    }`}
+                                    onClick={() =>
+                                      setSelectionMenu((m) => (m === 'more' ? null : 'more'))
+                                    }
+                                    title="Mais estilos (Pílula, Destaque, Spoiler, x², x₂, Tecla, CAPS)"
+                                  >
+                                    +
+                                  </button>
+                                  {selectionMenu === 'more' && (
+                                    <div className="selection-popover">
+                                      <div className="selection-menu-list">
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({ kind: 'wrap', prefix: '::' })
+                                          }
+                                        >
+                                          <TagMarkIcon size={11} />
+                                          <span>Pílula</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({ kind: 'wrap', prefix: '!!' })
+                                          }
+                                        >
+                                          <ZapIcon size={11} />
+                                          <span>Destaque sólido</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({ kind: 'wrap', prefix: '||' })
+                                          }
+                                        >
+                                          <span className="fmt-style-badge">||</span>
+                                          <span>Spoiler / Oculto</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({
+                                              kind: 'decoration',
+                                              decoration: 'sup',
+                                            })
+                                          }
+                                        >
+                                          <span className="fmt-style-badge">x²</span>
+                                          <span>Sobrescrito</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({
+                                              kind: 'decoration',
+                                              decoration: 'sub',
+                                            })
+                                          }
+                                        >
+                                          <span className="fmt-style-badge">x₂</span>
+                                          <span>Subscrito</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({
+                                              kind: 'decoration',
+                                              decoration: 'kbd',
+                                            })
+                                          }
+                                        >
+                                          <kbd className="md-kbd">Kbd</kbd>
+                                          <span>Tecla</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({
+                                              kind: 'decoration',
+                                              decoration: 'caps',
+                                            })
+                                          }
+                                        >
+                                          <span className="md-caps">Aa</span>
+                                          <span>Versalete</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({ kind: 'wrap', prefix: '`' })
+                                          }
+                                        >
+                                          <CodeIcon size={11} />
+                                          <span>Código</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="selection-menu-item"
+                                          onClick={() =>
+                                            applyInlineActionToFocused({ kind: 'size', size: 'lg' })
+                                          }
+                                        >
+                                          <span className="fmt-style-badge">A+</span>
+                                          <span>Aumentar texto</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    applyInlineActionToFocused({
-                                      kind: 'highlight',
-                                      color: 'amarelo',
-                                    })
-                                  }
-                                  title="Grifar"
+                                  onClick={() => applyInlineActionToFocused({ kind: 'clear' })}
+                                  title="Limpar formatação"
                                 >
-                                  <HighlightIcon size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    applyInlineActionToFocused({ kind: 'wrap', prefix: '::' })
-                                  }
-                                  title="Marcar"
-                                >
-                                  <TagMarkIcon size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    applyInlineActionToFocused({ kind: 'wrap', prefix: '!!' })
-                                  }
-                                  title="Destacar"
-                                >
-                                  <ZapIcon size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    applyInlineActionToFocused({ kind: 'wrap', prefix: '`' })
-                                  }
-                                  title="Código"
-                                >
-                                  <CodeIcon size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="selection-toolbar-text"
-                                  onClick={() =>
-                                    applyInlineActionToFocused({ kind: 'size', size: 'lg' })
-                                  }
-                                  title="Aumentar texto selecionado"
-                                >
-                                  A+
+                                  <EraserIcon size={12} />
                                 </button>
                                 <button
                                   type="button"
@@ -1599,6 +2408,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                             onKeyDown={(e) => handleLineKeyDown(e, block, index)}
                             onSelect={(e) => {
                               const target = e.currentTarget;
+                              if (target.selectionEnd <= target.selectionStart) {
+                                setSelectionMenu(null);
+                              }
                               setSelectionOverlay({
                                 blockId: block.id,
                                 start: target.selectionStart,
@@ -1608,9 +2420,18 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                             onBlur={() => {
                               // Keep focusedBlockId short-lived only when clicking outside
                               window.setTimeout(() => {
+                                const el = lineRefs.current[block.id];
+                                if (el && el.value !== block.text) {
+                                  handleLineChange(block.id, el.value);
+                                }
+                                // Keep textarea mounted when user clicks floating extension widget outside #root (e.g. QuillBot)
+                                if (!lastPointerInsideRootRef.current) {
+                                  return;
+                                }
                                 const activeEl = document.activeElement;
-                                if (activeEl !== lineRefs.current[block.id]) {
+                                if (activeEl !== el) {
                                   setFocusedBlockId((cur) => (cur === block.id ? null : cur));
+                                  setSelectionMenu(null);
                                   setSelectionOverlay((cur) =>
                                     cur?.blockId === block.id ? null : cur,
                                   );
@@ -1620,7 +2441,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 }
                               }, 120);
                             }}
-                            spellCheck
+                            spellCheck={spellCheck}
+                            lang={spellLang}
+                            {...extAttrs}
                             aria-label={`Bloco de texto ${index + 1}`}
                           />
 
@@ -1647,6 +2470,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       {cmd.id === 'slash-postit' && <StickyNoteIcon size={14} />}
                                       {cmd.id === 'slash-prompt' && <PromptIcon size={14} />}
                                       {cmd.id === 'slash-callout' && <ZapIcon size={14} />}
+                                      {cmd.id === 'slash-toggle' && <ChevronRightIcon size={14} />}
                                       {cmd.id === 'slash-gif' && <GifIcon size={14} />}
                                       {cmd.id === 'slash-image' && <ImageIcon size={14} />}
                                       {cmd.id === 'slash-audio' && <AudioIcon size={14} />}
@@ -1666,6 +2490,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                         'slash-postit',
                                         'slash-prompt',
                                         'slash-callout',
+                                        'slash-toggle',
                                         'slash-gif',
                                         'slash-image',
                                         'slash-audio',
@@ -1759,6 +2584,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         headers={block.headers}
                         alignments={block.alignments}
                         rows={block.rows}
+                        spellCheck={spellCheck}
                         onChange={(nextTable) =>
                           commitBlocks(
                             blocks.map((b) =>
@@ -1778,6 +2604,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       onChangeCode={(code) =>
                         commitBlocks(
                           blocks.map((b) => (b.id === block.id ? { ...b, code } : b)),
+                          `code:${block.id}`,
                         )
                       }
                       onChangeLanguage={(language) =>
@@ -1801,6 +2628,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                               blocks.map((b) =>
                                 b.id === block.id ? { ...b, title: e.target.value } : b,
                               ),
+                              `postit-title:${block.id}`,
                             )
                           }
                         />
@@ -1837,19 +2665,58 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                           </button>
                         </div>
                       </div>
-                      <textarea
-                        className="pore-postit-body"
-                        rows={3}
-                        value={block.body}
-                        placeholder="Escreva uma nota adesiva…"
-                        onChange={(e) =>
-                          commitBlocks(
-                            blocks.map((b) =>
-                              b.id === block.id ? { ...b, body: e.target.value } : b,
-                            ),
-                          )
-                        }
-                      />
+                      {focusedRichBoxId === `postit:${block.id}` || block.body.trim() === '' ? (
+                        <textarea
+                          className="pore-postit-body"
+                          rows={3}
+                          value={block.body}
+                          autoFocus={focusedRichBoxId === `postit:${block.id}`}
+                          placeholder="Escreva uma nota adesiva…"
+                          spellCheck={spellCheck}
+                          lang={spellLang}
+                          {...extAttrs}
+                          onFocus={() => setFocusedRichBoxId(`postit:${block.id}`)}
+                          onBlur={(e) => {
+                            if (e.currentTarget.value !== block.body) {
+                              commitBlocks(
+                                blocks.map((b) =>
+                                  b.id === block.id ? { ...b, body: e.currentTarget.value } : b,
+                                ),
+                                `postit-body:${block.id}`,
+                              );
+                            }
+                            if (!lastPointerInsideRootRef.current) return;
+                            setFocusedRichBoxId((cur) =>
+                              cur === `postit:${block.id}` ? null : cur,
+                            );
+                          }}
+                          onChange={(e) =>
+                            commitBlocks(
+                              blocks.map((b) =>
+                                b.id === block.id ? { ...b, body: e.target.value } : b,
+                              ),
+                              `postit-body:${block.id}`,
+                            )
+                          }
+                        />
+                      ) : (
+                        <div
+                          role="textbox"
+                          tabIndex={0}
+                          aria-label="Editar texto do post-it"
+                          className="pore-callout-rendered"
+                          onClick={() => setFocusedRichBoxId(`postit:${block.id}`)}
+                          onFocus={() => setFocusedRichBoxId(`postit:${block.id}`)}
+                        >
+                          {block.body.split('\n').map((line, lIdx) => (
+                            <div key={`${block.id}-pr-${lIdx}`}>
+                              {line.trim() === ''
+                                ? '\u00A0'
+                                : renderRenderedLine(line, `${block.id}-pr-${lIdx}`)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1861,15 +2728,21 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       model={block.model}
                       tags={block.tags}
                       editable
+                      spellCheck={spellCheck}
                       autoFocusTitle={autoFocusPromptId === block.id}
                       onChange={(patch) => {
                         if (autoFocusPromptId === block.id) {
                           setAutoFocusPromptId(null);
                         }
+                        const coalesce =
+                          patch.body !== undefined || patch.title !== undefined
+                            ? `prompt:${block.id}`
+                            : undefined;
                         commitBlocks(
                           blocks.map((b) =>
                             b.id === block.id ? { ...b, ...patch } : b,
                           ),
+                          coalesce,
                         );
                       }}
                       onRemove={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
@@ -1877,35 +2750,244 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   )}
 
                   {block.type === 'callout' && (
-                    <div className="pore-callout pore-callout--editable">
+                    <div className={`pore-callout pore-callout--${block.kind} pore-callout--editable`}>
                       <div className="pore-callout-head">
-                        <span className="pore-callout-badge">
-                          <ZapIcon size={12} />
-                          <span>Destaque</span>
-                        </span>
+                        <div className="pore-callout-kinds" role="group" aria-label="Tipo de caixa">
+                          {CALLOUT_KIND_OPTIONS.map((k) => (
+                            <button
+                              key={k.id}
+                              type="button"
+                              className={`pore-callout-kind-btn${
+                                block.kind === k.id ? ' is-active' : ''
+                              }`}
+                              onClick={() =>
+                                commitBlocks(
+                                  blocks.map((b) =>
+                                    b.id === block.id && b.type === 'callout'
+                                      ? { ...b, kind: k.id as CalloutKind }
+                                      : b,
+                                  ),
+                                )
+                              }
+                            >
+                              <span aria-hidden="true">{k.icon}</span>
+                              <span>{k.label}</span>
+                            </button>
+                          ))}
+                        </div>
                         <button
                           type="button"
                           className="pore-block-remove"
                           onClick={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
-                          title="Remover destaque"
-                          aria-label="Remover destaque"
+                          title="Remover caixa"
+                          aria-label="Remover caixa"
                         >
                           <CloseIcon size={12} />
                         </button>
                       </div>
-                      <textarea
-                        className="pore-callout-textarea"
-                        rows={2}
-                        value={block.text}
-                        placeholder="Escreva uma informação em destaque…"
+                      <input
+                        type="text"
+                        className="pore-callout-title-input"
+                        value={block.title}
+                        placeholder="Título opcional da caixa…"
                         onChange={(e) =>
                           commitBlocks(
                             blocks.map((b) =>
-                              b.id === block.id ? { ...b, text: e.target.value } : b,
+                              b.id === block.id ? { ...b, title: e.target.value } : b,
                             ),
+                            `callout-title:${block.id}`,
                           )
                         }
                       />
+                      {focusedRichBoxId === `callout:${block.id}` || block.text.trim() === '' ? (
+                        <textarea
+                          className="pore-callout-textarea"
+                          rows={2}
+                          value={block.text}
+                          autoFocus={focusedRichBoxId === `callout:${block.id}`}
+                          placeholder="Escreva o conteúdo em destaque…"
+                          spellCheck={spellCheck}
+                          lang={spellLang}
+                          {...extAttrs}
+                          onFocus={() => setFocusedRichBoxId(`callout:${block.id}`)}
+                          onBlur={(e) => {
+                            if (e.currentTarget.value !== block.text) {
+                              commitBlocks(
+                                blocks.map((b) =>
+                                  b.id === block.id ? { ...b, text: e.currentTarget.value } : b,
+                                ),
+                                `callout:${block.id}`,
+                              );
+                            }
+                            if (!lastPointerInsideRootRef.current) return;
+                            setFocusedRichBoxId((cur) =>
+                              cur === `callout:${block.id}` ? null : cur,
+                            );
+                          }}
+                          onChange={(e) =>
+                            commitBlocks(
+                              blocks.map((b) =>
+                                b.id === block.id ? { ...b, text: e.target.value } : b,
+                              ),
+                              `callout:${block.id}`,
+                            )
+                          }
+                        />
+                      ) : (
+                        <div
+                          role="textbox"
+                          tabIndex={0}
+                          aria-label="Editar conteúdo em destaque"
+                          className="pore-callout-rendered"
+                          onClick={() => setFocusedRichBoxId(`callout:${block.id}`)}
+                          onFocus={() => setFocusedRichBoxId(`callout:${block.id}`)}
+                        >
+                          {block.text.split('\n').map((line, lIdx) => (
+                            <div key={`${block.id}-cr-${lIdx}`}>
+                              {line.trim() === ''
+                                ? '\u00A0'
+                                : renderRenderedLine(line, `${block.id}-cr-${lIdx}`)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {block.type === 'toggle' && (
+                    <div className="pore-toggle-block pore-toggle-block--editable">
+                      <div className="pore-toggle-head">
+                        <button
+                          type="button"
+                          className="pore-toggle-btn"
+                          aria-expanded={block.open}
+                          onClick={() =>
+                            commitBlocks(
+                              blocks.map((b) =>
+                                b.id === block.id && b.type === 'toggle'
+                                  ? { ...b, open: !b.open }
+                                  : b,
+                              ),
+                            )
+                          }
+                          title={block.open ? 'Recolher seção' : 'Expandir seção'}
+                        >
+                          <ChevronRightIcon
+                            size={13}
+                            className={`pore-toggle-chevron${block.open ? ' is-open' : ''}`}
+                          />
+                        </button>
+                        <input
+                          type="text"
+                          className="pore-toggle-title-input"
+                          value={block.title}
+                          placeholder="Título do bloco recolhível…"
+                          onChange={(e) =>
+                            commitBlocks(
+                              blocks.map((b) =>
+                                b.id === block.id ? { ...b, title: e.target.value } : b,
+                              ),
+                              `toggle-title:${block.id}`,
+                            )
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="pore-block-remove"
+                          onClick={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
+                          title="Remover bloco recolhível"
+                          aria-label="Remover bloco recolhível"
+                        >
+                          <CloseIcon size={12} />
+                        </button>
+                      </div>
+                      {block.open && (
+                        <textarea
+                          className="pore-toggle-body-input"
+                          rows={3}
+                          value={block.body}
+                          spellCheck={spellCheck}
+                          lang={spellLang}
+                          {...extAttrs}
+                          placeholder="Conteúdo visível ao expandir… (suporta Markdown inline)"
+                          onChange={(e) =>
+                            commitBlocks(
+                              blocks.map((b) =>
+                                b.id === block.id ? { ...b, body: e.target.value } : b,
+                              ),
+                              `toggle-body:${block.id}`,
+                            )
+                          }
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {block.type === 'columns' && (
+                    <div className="pore-columns-editor">
+                      <div className="pore-columns-head">
+                        <span className="pore-columns-badge">
+                          <ColumnsLayoutIcon size={12} />
+                          <span>{block.columns.length} colunas</span>
+                        </span>
+                        <div className="pore-columns-tools">
+                          {([2, 3] as const).map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              className={`spec-chip${block.columns.length === n ? ' is-active' : ''}`}
+                              onClick={() =>
+                                commitBlocks(
+                                  blocks.map((b) => {
+                                    if (b.id !== block.id || b.type !== 'columns') return b;
+                                    const nextCols = b.columns.slice(0, n);
+                                    while (nextCols.length < n) nextCols.push('');
+                                    return { ...b, columns: nextCols };
+                                  }),
+                                )
+                              }
+                            >
+                              {n} col
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            className="pore-block-remove"
+                            onClick={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
+                            title="Remover bloco de colunas"
+                            aria-label="Remover bloco de colunas"
+                          >
+                            <CloseIcon size={12} />
+                          </button>
+                        </div>
+                      </div>
+                      <div className={`pore-columns-grid pore-columns-grid--${block.columns.length === 3 ? 3 : 2}`}>
+                        {block.columns.map((colVal, colIdx) => (
+                          <textarea
+                            key={colIdx}
+                            className="pore-column-textarea"
+                            rows={4}
+                            value={colVal}
+                            spellCheck={spellCheck}
+                            lang={spellLang}
+                            {...extAttrs}
+                            placeholder={`Coluna ${colIdx + 1} (Markdown, links, tarefas…)…`}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              commitBlocks(
+                                blocks.map((b) => {
+                                  if (b.id !== block.id || b.type !== 'columns') return b;
+                                  const nextCols = b.columns.map((c, idx) =>
+                                    idx === colIdx ? nextVal : c,
+                                  );
+                                  return { ...b, columns: nextCols };
+                                }),
+                                `col:${block.id}:${colIdx}`,
+                              );
+                            }}
+                          />
+                        ))}
+                      </div>
                     </div>
                   )}
 
@@ -1924,6 +3006,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                           ),
                         )
                       }
+                      onEditImage={
+                        onOpenImageStudio
+                          ? () => {
+                              const gifIndex = blocks
+                                .slice(0, index)
+                                .filter((x) => x.type === 'gif').length;
+                              onOpenImageStudio(gifIndex, block.url, block.alt);
+                            }
+                          : undefined
+                      }
+                      onCopyImage={() => void handleCopyBlocks([block.id], false)}
                       onRemove={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
                       onBlockDragStart={(e) => handleDragStart(e, block.id)}
                       onBlockDragEnd={handleDragEnd}
@@ -2023,36 +3116,46 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     />
                   )}
 
-                  {block.type === 'subpage' && (
-                    <div className="subpage-card-row">
-                      <button
-                        type="button"
-                        className="subpage-card"
-                        onClick={() => {
-                          if (notesById.has(block.noteId)) {
-                            onSelectNote(block.noteId);
-                          }
-                        }}
-                      >
-                        <span className="subpage-card-icon">
-                          {notesById.get(block.noteId)?.icon || '📄'}
-                        </span>
-                        <span className="subpage-card-title">
-                          {notesById.get(block.noteId)?.title.trim() || 'Subpágina sem título'}
-                        </span>
-                        <ChevronRightIcon size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="pore-block-remove"
-                        onClick={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
-                        title="Remover link da subpágina"
-                        aria-label="Remover cartão de subpágina"
-                      >
-                        <CloseIcon size={12} />
-                      </button>
-                    </div>
-                  )}
+                  {block.type === 'subpage' && !notesById.get(block.noteId)?.trashedAt && (() => {
+                    const targetSub = notesById.get(block.noteId);
+                    const isSubLocked = Boolean(targetSub?.lock) && !unlockedIds?.has(block.noteId);
+                    const hideSubTitle = isSubLocked && Boolean(targetSub?.lock?.hideTitle);
+                    const subLabel = hideSubTitle
+                      ? 'Página privada'
+                      : targetSub?.title.trim() || 'Subpágina sem título';
+                    return (
+                      <div className="subpage-card-row">
+                        <button
+                          type="button"
+                          className="subpage-card"
+                          onClick={() => {
+                            if (targetSub) {
+                              onSelectNote(block.noteId);
+                            }
+                          }}
+                        >
+                          <span className="subpage-card-icon">
+                            {isSubLocked ? (
+                              <LockIcon size={13} />
+                            ) : (
+                              targetSub?.icon || '📄'
+                            )}
+                          </span>
+                          <span className="subpage-card-title">{subLabel}</span>
+                          <ChevronRightIcon size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pore-block-remove"
+                          onClick={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
+                          title="Remover link da subpágina"
+                          aria-label="Remover cartão de subpágina"
+                        >
+                          <CloseIcon size={12} />
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
             );
@@ -2068,6 +3171,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               focusBlockAt(last.id, 0);
             } else {
               const newLine = createEmptyLineBlock('');
+              markFreshBlock(newLine.id);
               commitBlocks([...blocks, newLine]);
               focusBlockAt(newLine.id, 0);
             }
@@ -2086,20 +3190,27 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               </button>
             </div>
             <div className="subpages-grid">
-              {childSubpages.map((child) => (
-                <button
-                  key={child.id}
-                  type="button"
-                  className="subpage-card"
-                  onClick={() => onSelectNote(child.id)}
-                >
-                  <span className="subpage-card-icon">{child.icon || '📄'}</span>
-                  <span className="subpage-card-title">
-                    {child.title.trim() || 'Sem título'}
-                  </span>
-                  <ChevronRightIcon size={14} />
-                </button>
-              ))}
+              {childSubpages.map((child) => {
+                const isChildLocked = Boolean(child.lock) && !unlockedIds?.has(child.id);
+                const hideChildTitle = isChildLocked && Boolean(child.lock?.hideTitle);
+                const childTitle = hideChildTitle
+                  ? 'Página privada'
+                  : child.title.trim() || 'Sem título';
+                return (
+                  <button
+                    key={child.id}
+                    type="button"
+                    className="subpage-card"
+                    onClick={() => onSelectNote(child.id)}
+                  >
+                    <span className="subpage-card-icon">
+                      {isChildLocked ? <LockIcon size={13} /> : child.icon || '📄'}
+                    </span>
+                    <span className="subpage-card-title">{childTitle}</span>
+                    <ChevronRightIcon size={14} />
+                  </button>
+                );
+              })}
             </div>
           </section>
         )}
@@ -2180,6 +3291,24 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Destacar grupo"
             >
               <ZapIcon size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyBlocks(selectedBlockIds, false)}
+              title="Copiar grupo (Ctrl+C)"
+              aria-label="Copiar selecionados"
+            >
+              <CopyIcon size={13} />
+              <span>Copiar</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCopyBlocks(selectedBlockIds, true)}
+              title="Recortar grupo (Ctrl+X)"
+              aria-label="Recortar selecionados"
+            >
+              <ScissorsCutIcon size={13} />
+              <span>Recortar</span>
             </button>
             <button
               type="button"

@@ -28,6 +28,42 @@ export interface ExcelParsed {
   legacyUnsupported?: boolean;
 }
 
+const MAX_COMPRESSED_BYTES = 25 * 1024 * 1024;
+const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
+const MAX_ZIP_ENTRIES = 2_000;
+
+function safeUnzipXml(
+  buffer: Uint8Array,
+  allowPath: (normalizedPath: string) => boolean,
+): Record<string, Uint8Array> {
+  if (buffer.byteLength > MAX_COMPRESSED_BYTES) {
+    throw new Error('Arquivo excede o limite de tamanho para leitura local (25 MB).');
+  }
+  let entryCount = 0;
+  let totalUncompressed = 0;
+  const result = unzipSync(buffer, {
+    filter(file) {
+      entryCount += 1;
+      if (entryCount > MAX_ZIP_ENTRIES) {
+        throw new Error('Arquivo contém entradas demais para leitura segura.');
+      }
+      const norm = file.name.replace(/^\/+/, '').toLowerCase();
+      if (!allowPath(norm)) return false;
+      totalUncompressed += file.originalSize ?? 0;
+      if (totalUncompressed > MAX_UNCOMPRESSED_BYTES) {
+        throw new Error('Arquivo excede o limite seguro de descompactação (50 MB).');
+      }
+      return true;
+    },
+  });
+  for (const data of Object.values(result)) {
+    if (data.byteLength > MAX_UNCOMPRESSED_BYTES) {
+      throw new Error('Conteúdo descompactado excede o limite seguro (50 MB).');
+    }
+  }
+  return result;
+}
+
 function findZipEntry(
   entries: Record<string, Uint8Array>,
   targetPath: string,
@@ -175,7 +211,7 @@ function tableToMarkdown(rows: string[][]): string {
  */
 export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
   const buffer = new Uint8Array(await blob.arrayBuffer());
-  const unzipped = unzipSync(buffer);
+  const unzipped = safeUnzipXml(buffer, (norm) => norm === 'word/document.xml');
   const docBytes = findZipEntry(unzipped, 'word/document.xml');
   if (!docBytes) {
     throw new Error('Arquivo DOCX inválido (word/document.xml ausente).');
@@ -388,7 +424,14 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
   }
 
   const buffer = new Uint8Array(await blob.arrayBuffer());
-  const unzipped = unzipSync(buffer);
+  const unzipped = safeUnzipXml(
+    buffer,
+    (norm) =>
+      norm === 'xl/sharedstrings.xml' ||
+      norm === 'xl/workbook.xml' ||
+      norm === 'xl/_rels/workbook.xml.rels' ||
+      /^xl\/worksheets\/[^/]+\.xml$/.test(norm),
+  );
   const sharedStrings = parseSharedStrings(findZipEntry(unzipped, 'xl/sharedStrings.xml'));
 
   const workbookBytes = findZipEntry(unzipped, 'xl/workbook.xml');

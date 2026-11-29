@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "pore. Modo Noturno para Sites",
+  "version": "1.0.0",
+  "description": "Aplica tema escuro confortável automaticamente em páginas claras durante a leitura.",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["dark.css"],
+      "run_at": "document_start"
+    }
+  ]
+}

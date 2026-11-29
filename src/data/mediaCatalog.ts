@@ -1,4 +1,12 @@
-import type { EditorFont, HighlightColor, InlineFont, InlineSize, PostitColor } from '../types/note';
+import type {
+  EditorFont,
+  HighlightColor,
+  InlineFont,
+  InlineSize,
+  PostitColor,
+  TextColor,
+  UnderlineStyle,
+} from '../types/note';
 
 export interface FontOption {
   id: EditorFont;
@@ -34,12 +42,41 @@ export const INLINE_FONT_OPTIONS: { id: InlineFont; label: string }[] = [
   { id: 'hand', label: 'Manuscrita' },
 ];
 
+export const TEXT_COLORS: {
+  id: TextColor;
+  label: string;
+  swatch: string;
+  darkSwatch: string;
+}[] = [
+  { id: 'cinza', label: 'Cinza suave', swatch: '#64748b', darkSwatch: '#94a3b8' },
+  { id: 'marrom', label: 'Marrom sépia', swatch: '#8b5a2b', darkSwatch: '#d29b68' },
+  { id: 'vermelho', label: 'Vermelho coral', swatch: '#dc2626', darkSwatch: '#f87171' },
+  { id: 'laranja', label: 'Laranja âmbar', swatch: '#d97706', darkSwatch: '#fb923c' },
+  { id: 'amarelo', label: 'Ouro ocre', swatch: '#a16207', darkSwatch: '#facc15' },
+  { id: 'verde', label: 'Verde esmeralda', swatch: '#15803d', darkSwatch: '#4ade80' },
+  { id: 'azul', label: 'Azul cobalto', swatch: '#1d4ed8', darkSwatch: '#60a5fa' },
+  { id: 'roxo', label: 'Roxo violeta', swatch: '#7c3aed', darkSwatch: '#c084fc' },
+  { id: 'rosa', label: 'Rosa magenta', swatch: '#be185d', darkSwatch: '#f472b6' },
+];
+
 export const HIGHLIGHT_COLORS: { id: HighlightColor; label: string; swatch: string }[] = [
   { id: 'amarelo', label: 'Amarelo suave', swatch: '#f5e68c' },
-  { id: 'cinza', label: 'Cinza neutro', swatch: '#d4d4d4' },
-  { id: 'verde', label: 'Verde menta', swatch: '#b9e4c9' },
+  { id: 'laranja', label: 'Laranja pêssego', swatch: '#fbd3a8' },
+  { id: 'vermelho', label: 'Vermelho coral', swatch: '#fbc4c4' },
   { id: 'rosa', label: 'Rosa pálido', swatch: '#f3c6d3' },
+  { id: 'roxo', label: 'Roxo lavanda', swatch: '#dfd0fb' },
   { id: 'azul', label: 'Azul gelo', swatch: '#bfdcf5' },
+  { id: 'verde', label: 'Verde menta', swatch: '#b9e4c9' },
+  { id: 'marrom', label: 'Marrom areia', swatch: '#e5d4c0' },
+  { id: 'cinza', label: 'Cinza neutro', swatch: '#d4d4d4' },
+];
+
+export const UNDERLINE_STYLES: { id: UnderlineStyle; label: string; desc: string }[] = [
+  { id: 'solido', label: 'Contínuo', desc: 'Sublinhado clássico fino' },
+  { id: 'ondulado', label: 'Ondulado', desc: 'Linha ondulada de ênfase ou revisão' },
+  { id: 'duplo', label: 'Duplo', desc: 'Traço duplo editorial' },
+  { id: 'tracejado', label: 'Tracejado', desc: 'Linha tracejada para termos' },
+  { id: 'grifo', label: 'Barra baixa', desc: 'Faixa inferior espessa de destaque' },
 ];
 
 export const POSTIT_COLORS: { id: PostitColor; label: string; swatch: string }[] = [

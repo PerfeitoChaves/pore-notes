@@ -1,0 +1,296 @@
+import { useEffect, useRef, type CSSProperties } from 'react';
+import type { Note } from '../types/note';
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  CopyIcon,
+  FilePlusIcon,
+  LockIcon,
+  PinIcon,
+  SettingsIcon,
+  SplitPaneIcon,
+  TrashIcon,
+  UnlockIcon,
+} from './Icons';
+import type { PinModalMode } from './PinModal';
+
+export interface PageQuickMenuState {
+  noteId: string;
+  rect: { top: number; left: number; right: number; bottom: number };
+}
+
+interface PageQuickMenuProps {
+  menu: PageQuickMenuState | null;
+  note: Note | null;
+  isLocked: boolean;
+  readOnly?: boolean;
+  onClose: () => void;
+  onOpenSettings: (noteId: string, tab?: 'general' | 'links' | 'share') => void;
+  onOpenSideBySide?: (noteId: string) => void;
+  isSideBySide?: boolean;
+  onCreateSubpage: (noteId: string) => void;
+  onTogglePin: (noteId: string) => void;
+  onDuplicateNote: (noteId: string) => void;
+  onLockNote: (noteId: string) => void;
+  onOpenPinModal: (noteId: string, mode: PinModalMode) => void;
+  onSelectNote: (noteId: string) => void;
+  onArchiveNote: (noteId: string) => void;
+  onUnarchiveNote: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+}
+
+/**
+ * Compact HyperOS cascade dropdown opened immediately from any page's 3-dots (`⋯`) button.
+ * Provides fast single-click page actions plus entry into the centered Settings modal.
+ */
+export function PageQuickMenu({
+  menu,
+  note,
+  isLocked,
+  readOnly = false,
+  onClose,
+  onOpenSettings,
+  onOpenSideBySide,
+  isSideBySide = false,
+  onCreateSubpage,
+  onTogglePin,
+  onDuplicateNote,
+  onLockNote,
+  onOpenPinModal,
+  onSelectNote,
+  onArchiveNote,
+  onUnarchiveNote,
+  onDeleteNote,
+}: PageQuickMenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu || !note) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-page-dots-trigger]')) return;
+      if (menuRef.current && !menuRef.current.contains(target)) {
+        onClose();
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    const handleViewportChange = () => onClose();
+
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey, true);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey, true);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [menu, note, onClose]);
+
+  if (!menu || !note) return null;
+
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+  const menuWidth = 188;
+
+  const left =
+    menu.rect.right <= 290
+      ? Math.max(8, Math.min(menu.rect.right - menuWidth + 8, 260 - menuWidth))
+      : Math.max(10, Math.min(menu.rect.right - menuWidth, vw - menuWidth - 12));
+
+  const spaceBelow = vh - menu.rect.bottom - 10;
+  const spaceAbove = menu.rect.top - 10;
+  const openDown = spaceBelow >= 232 || spaceBelow >= spaceAbove;
+
+  const posStyle: CSSProperties = openDown
+    ? {
+        top: `${Math.max(8, menu.rect.bottom + 4)}px`,
+        bottom: 'auto',
+        left: `${left}px`,
+        maxHeight: `${Math.max(150, spaceBelow)}px`,
+        transformOrigin: 'top right',
+      }
+    : {
+        top: 'auto',
+        bottom: `${Math.max(8, vh - menu.rect.top + 4)}px`,
+        left: `${left}px`,
+        maxHeight: `${Math.max(150, spaceAbove)}px`,
+        transformOrigin: 'bottom right',
+      };
+
+  const displayTitle =
+    isLocked && note.lock?.hideTitle
+      ? 'Página privada'
+      : note.title.trim() || 'Sem título';
+
+  return (
+    <div
+      ref={menuRef}
+      className="cascade-menu page-quick-menu"
+      style={posStyle}
+      role="menu"
+      aria-label={`Opções da página ${displayTitle}`}
+    >
+      <button
+        type="button"
+        role="menuitem"
+        className="cascade-item"
+        onClick={() => {
+          onClose();
+          onOpenSettings(note.id, 'general');
+        }}
+      >
+        <SettingsIcon size={12} />
+        <span>Configurações…</span>
+      </button>
+
+      {onOpenSideBySide && !note.trashedAt && (
+        <button
+          type="button"
+          role="menuitem"
+          className="cascade-item"
+          onClick={() => {
+            onClose();
+            onOpenSideBySide(note.id);
+          }}
+        >
+          <SplitPaneIcon size={12} />
+          <span>{isSideBySide ? 'Fechar painel ao lado' : 'Abrir ao lado'}</span>
+        </button>
+      )}
+
+      {!readOnly && (
+        <>
+          <div className="cascade-sep" role="separator" />
+
+          {!isLocked && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                className="cascade-item"
+                onClick={() => {
+                  onClose();
+                  onCreateSubpage(note.id);
+                }}
+              >
+                <FilePlusIcon size={12} />
+                <span>Criar subpágina</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="cascade-item"
+                onClick={() => {
+                  onClose();
+                  onTogglePin(note.id);
+                }}
+              >
+                <PinIcon size={12} filled={note.pinned} />
+                <span>{note.pinned ? 'Desafixar' : 'Fixar'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="cascade-item"
+                onClick={() => {
+                  onClose();
+                  onDuplicateNote(note.id);
+                }}
+              >
+                <CopyIcon size={12} />
+                <span>Duplicar</span>
+              </button>
+            </>
+          )}
+
+          {!note.lock ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="cascade-item"
+              onClick={() => {
+                onClose();
+                onOpenPinModal(note.id, 'set');
+              }}
+            >
+              <LockIcon size={12} />
+              <span>Proteger com PIN</span>
+            </button>
+          ) : !isLocked ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="cascade-item"
+              onClick={() => {
+                onClose();
+                onLockNote(note.id);
+              }}
+            >
+              <LockIcon size={12} />
+              <span>Bloquear agora</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              className="cascade-item"
+              onClick={() => {
+                onClose();
+                onSelectNote(note.id);
+              }}
+            >
+              <UnlockIcon size={12} />
+              <span>Desbloquear</span>
+            </button>
+          )}
+
+          {!isLocked && (
+            <>
+              <div className="cascade-sep" role="separator" />
+
+              <button
+                type="button"
+                role="menuitem"
+                className="cascade-item"
+                onClick={() => {
+                  onClose();
+                  if (note.archived) onUnarchiveNote(note.id);
+                  else onArchiveNote(note.id);
+                }}
+              >
+                {note.archived ? (
+                  <ArchiveRestoreIcon size={12} />
+                ) : (
+                  <ArchiveIcon size={12} />
+                )}
+                <span>{note.archived ? 'Restaurar' : 'Arquivar'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                className="cascade-item cascade-item--danger"
+                onClick={() => {
+                  onClose();
+                  onDeleteNote(note.id);
+                }}
+              >
+                <TrashIcon size={12} />
+                <span>Excluir</span>
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { extractMediaId, getMediaBlobUrl } from '../lib/mediaStore';
 
-export function useMediaUrl(src: string): {
+export function useMediaUrl(
+  src: string,
+  options?: { expectedMime?: string },
+): {
   url: string | null;
   loading: boolean;
   error: boolean;
 } {
+  const expectedMime = options?.expectedMime;
   const mediaId = extractMediaId(src);
   const [url, setUrl] = useState<string | null>(() => (mediaId ? null : src || null));
   const [loading, setLoading] = useState<boolean>(() => Boolean(mediaId));
@@ -30,7 +34,7 @@ export function useMediaUrl(src: string): {
     setLoading(true);
     setError(false);
 
-    getMediaBlobUrl(mediaId).then((resolved) => {
+    getMediaBlobUrl(mediaId, expectedMime ? { expectedMime } : undefined).then((resolved) => {
       if (cancelled) return;
       if (resolved) {
         setUrl(resolved);
@@ -45,7 +49,7 @@ export function useMediaUrl(src: string): {
     return () => {
       cancelled = true;
     };
-  }, [src, mediaId]);
+  }, [src, mediaId, expectedMime]);
 
   return { url, loading, error };
 }

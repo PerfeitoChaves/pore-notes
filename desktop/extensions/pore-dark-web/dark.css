@@ -1,0 +1,18 @@
+/* pore. Modo Noturno para Sites — aplicado apenas quando a página não declara color-scheme escuro */
+:root:not([data-theme="dark"]):not([style*="color-scheme: dark"]):not([style*="color-scheme:dark"]) {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="dark"]):not([class*="dark" i]):not([style*="background-color: rgb(0"]) {
+    filter: invert(0.92) hue-rotate(180deg);
+    background-color: #101010 !important;
+  }
+
+  html:not([data-theme="dark"]):not([class*="dark" i]):not([style*="background-color: rgb(0"]) img,
+  html:not([data-theme="dark"]):not([class*="dark" i]):not([style*="background-color: rgb(0"]) video,
+  html:not([data-theme="dark"]):not([class*="dark" i]):not([style*="background-color: rgb(0"]) picture,
+  html:not([data-theme="dark"]):not([class*="dark" i]):not([style*="background-color: rgb(0"]) canvas {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}

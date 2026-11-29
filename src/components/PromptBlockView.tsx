@@ -6,9 +6,9 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { Collapsible } from './Collapsible';
 import {
   CheckIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CloseIcon,
   CopyIcon,
@@ -22,6 +22,7 @@ interface PromptBlockViewProps {
   model?: string;
   tags?: string[];
   editable?: boolean;
+  spellCheck?: boolean;
   autoFocusTitle?: boolean;
   onChange?: (patch: {
     title?: string;
@@ -43,6 +44,7 @@ export function PromptBlockView({
   model = '',
   tags = [],
   editable = false,
+  spellCheck = true,
   autoFocusTitle = false,
   onChange,
   onRemove,
@@ -228,7 +230,9 @@ export function PromptBlockView({
           title={collapsed ? 'Expandir prompt' : 'Recolher prompt'}
           aria-label={collapsed ? 'Expandir prompt' : 'Recolher prompt'}
         >
-          {collapsed ? <ChevronRightIcon size={14} /> : <ChevronDownIcon size={14} />}
+          <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
+            <ChevronRightIcon size={14} />
+          </span>
         </button>
 
         <span className="pore-file-badge pore-prompt-badge">
@@ -249,6 +253,7 @@ export function PromptBlockView({
             className="pore-prompt-title-input"
             value={title}
             placeholder="Título do prompt (ex: Prompt para gerar uma casa da praia)"
+            spellCheck={spellCheck}
             onChange={(e) => onChange({ title: e.target.value })}
             onPaste={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
@@ -317,7 +322,7 @@ export function PromptBlockView({
         </div>
       </div>
 
-      {collapsed ? (
+      {collapsed && (
         <button
           type="button"
           className="pore-prompt-collapsed-preview"
@@ -325,7 +330,8 @@ export function PromptBlockView({
         >
           {oneLinePreview}
         </button>
-      ) : (
+      )}
+      <Collapsible open={!collapsed}>
         <div className="pore-prompt-body">
           {(editable && onChange) || model.trim() || tags.length > 0 ? (
             <div className="pore-prompt-meta-row">
@@ -433,7 +439,7 @@ export function PromptBlockView({
               onChange={(e) => onChange({ body: e.target.value })}
               onKeyDown={handleTextareaKeyDown}
               onPaste={(e) => e.stopPropagation()}
-              spellCheck
+              spellCheck={spellCheck}
               aria-label="Texto do prompt"
             />
           ) : (
@@ -468,7 +474,7 @@ export function PromptBlockView({
             </div>
           </div>
         </div>
-      )}
+      </Collapsible>
     </div>
   );
 }

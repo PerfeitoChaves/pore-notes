@@ -1,8 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  decryptNoteContent,
-  encryptNoteContent,
-  isValidPin,
+  decryptNoteMediaRecordsToPlain,
+  deleteOrphanMediaForNotes,
+  encryptNoteMediaRecords,
+  reencryptNoteMediaRecords,
+  revokeNoteMediaBlobUrls,
+} from '../lib/mediaStore';
+import {
+  decryptNoteVersionSnapshotsToPlain,
+  encryptNoteVersionSnapshots,
+  reencryptNoteVersionSnapshots,
+} from '../lib/versionHistory';
+import {
+  clearAllSessionKeys,
+  clearPinAttempts,
+  clearSessionKey,
+  createLockedNoteSession,
+  decryptNotePayload,
+  encryptWithSessionKey,
+  getActiveSessionKey,
+  getPinLockoutRemainingMs,
+  hasActiveSessionKey,
+  inferSecretMode,
+  isValidSecret,
+  recordFailedPinAttempt,
+  setActiveSessionKey,
 } from '../lib/noteLock';
 import {
   createDefaultPageContent,
@@ -10,23 +32,32 @@ import {
   getNotePageType,
   getNoteSearchableText,
 } from '../lib/pageTypes';
+import { matchesSearch } from '../lib/search';
 import {
   createCategory,
   createFolder,
   createNote,
   exportNoteAsMarkdown,
-  extractTags,
+  extractAllNoteTags,
+  extractMediaIdsFromContent,
   getArchivedFolderIdSet,
   getDescendantIds,
   getFolderDescendantIds,
   isNoteEffectivelyArchived,
   loadNotes,
   loadWorkspaceStructure,
+  normalizeWikiTarget,
   parseImportedMarkdown,
+  rewriteWikiLinksInNote,
   saveNotes,
   saveWorkspaceStructure,
 } from '../lib/storage';
+import {
+  deleteVersionSnapshotsForNotes,
+  saveNoteVersionSnapshot,
+} from '../lib/versionHistory';
 import type {
+  LockSecretMode,
   Note,
   NoteLockPayload,
   PageType,
@@ -37,11 +68,12 @@ import type {
 } from '../types/note';
 
 interface DeletedSnapshot {
-  notes: Note[];
+  notes: { id: string; title: string; prevPinned: boolean; prevTrashedAt?: number }[];
   restoreActiveId: string | null;
 }
 
 const ACTIVE_NOTE_STORAGE_KEY = 'pore.active.v1';
+const TRASH_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 function sortNotes(list: Note[]): Note[] {
   return [...list].sort((a, b) => {
@@ -53,30 +85,39 @@ function sortNotes(list: Note[]): Note[] {
 function loadInitialActiveId(initialNotes: Note[]): string | null {
   try {
     const saved = localStorage.getItem(ACTIVE_NOTE_STORAGE_KEY);
-    if (saved && initialNotes.some((n) => n.id === saved)) {
+    if (saved && initialNotes.some((n) => n.id === saved && !n.trashedAt)) {
       return saved;
     }
   } catch {
     // Ignore storage errors
   }
-  const activeOnly = sortNotes(initialNotes.filter((n) => !n.archived));
-  return activeOnly[0]?.id ?? sortNotes(initialNotes)[0]?.id ?? null;
+  const activeOnly = sortNotes(initialNotes.filter((n) => !n.archived && !n.trashedAt));
+  return activeOnly[0]?.id ?? sortNotes(initialNotes.filter((n) => !n.trashedAt))[0]?.id ?? null;
 }
 
-export function useNotes() {
-  const [notes, setNotes] = useState<Note[]>(() => loadNotes());
+export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
+  const [initialSetup] = useState(() => {
+    const rawNotes = loadNotes();
+    const now = Date.now();
+    const expired = rawNotes.filter(
+      (n) => typeof n.trashedAt === 'number' && now - n.trashedAt > TRASH_RETENTION_MS,
+    );
+    const expiredIds = new Set(expired.map((n) => n.id));
+    const kept = expired.length > 0 ? rawNotes.filter((n) => !expiredIds.has(n.id)) : rawNotes;
+    return { kept, expired, expiredIds };
+  });
+
+  const [notes, setNotes] = useState<Note[]>(initialSetup.kept);
   const [initialWorkspace] = useState(() => loadWorkspaceStructure());
   const [folders, setFolders] = useState<WorkspaceFolder[]>(initialWorkspace.folders);
   const [categories, setCategories] = useState<WorkspaceCategory[]>(initialWorkspace.categories);
   const [activeNoteId, setActiveNoteId] = useState<string | null>(() =>
-    loadInitialActiveId(notes),
+    loadInitialActiveId(initialSetup.kept),
   );
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [noteSaveState, setSaveState] = useState<SaveState>('saved');
-  // Folder/category writes fail independently of note writes (e.g. storage quota full),
-  // so track them separately and surface either failure as an error.
   const [structureSaveFailed, setStructureSaveFailed] = useState(false);
   const saveState: SaveState = structureSaveFailed ? 'error' : noteSaveState;
   const [lastDeleted, setLastDeleted] = useState<DeletedSnapshot | null>(null);
@@ -85,8 +126,12 @@ export function useNotes() {
   const latestFoldersRef = useRef<WorkspaceFolder[]>(folders);
   const latestCategoriesRef = useRef<WorkspaceCategory[]>(categories);
   const unlockedIdsRef = useRef<Set<string>>(unlockedIds);
-  const unlockedPinsRef = useRef<Map<string, string>>(new Map());
   const encryptedLocksRef = useRef<Map<string, NoteLockPayload>>(new Map());
+  const pendingEncryptRef = useRef<Promise<boolean> | null>(null);
+  const committedTitlesRef = useRef<Map<string, string>>(new Map());
+  const lastSnapshotMetaRef = useRef<Map<string, { at: number; len: number; hash: number }>>(
+    new Map(),
+  );
   const isFirstRenderRef = useRef(true);
   const isFirstStructureRenderRef = useRef(true);
   const hasPendingSaveRef = useRef(false);
@@ -103,16 +148,62 @@ export function useNotes() {
   latestCategoriesRef.current = categories;
   unlockedIdsRef.current = unlockedIds;
 
-  // Seed encryptedLocksRef for initially locked notes
+  // Purge expired trash notes & orphan media once at startup
+  useEffect(() => {
+    if (readOnly || initialSetup.expired.length === 0) return;
+    void saveNotes(initialSetup.kept);
+    const activeMediaIds = new Set<string>();
+    let hasLocked = false;
+    for (const n of initialSetup.kept) {
+      if (n.lock) hasLocked = true;
+      for (const mid of extractMediaIdsFromContent(n.content)) {
+        activeMediaIds.add(mid);
+      }
+    }
+    const deletedMediaIds = new Set<string>();
+    for (const n of initialSetup.expired) {
+      for (const mid of extractMediaIdsFromContent(n.content)) {
+        deletedMediaIds.add(mid);
+      }
+    }
+    void deleteOrphanMediaForNotes(
+      initialSetup.expiredIds,
+      activeMediaIds,
+      deletedMediaIds,
+      hasLocked,
+    );
+    void deleteVersionSnapshotsForNotes(initialSetup.expiredIds);
+  }, [initialSetup, readOnly]);
+
+  useEffect(() => {
+    for (const n of initialSetup.kept) {
+      if (!lastSnapshotMetaRef.current.has(n.id)) {
+        lastSnapshotMetaRef.current.set(n.id, {
+          at: Date.now() - 120_000,
+          len: n.content.length,
+          hash: n.updatedAt,
+        });
+      }
+    }
+  }, [initialSetup]);
+
+  // Seed encryptedLocksRef and committedTitlesRef on startup
   useEffect(() => {
     for (const n of notes) {
       if (n.lock && !encryptedLocksRef.current.has(n.id)) {
         encryptedLocksRef.current.set(n.id, n.lock);
       }
+      if (!committedTitlesRef.current.has(n.id)) {
+        const isLockedHidden = Boolean(n.lock?.hideTitle && !unlockedIdsRef.current.has(n.id));
+        if (!isLockedHidden && n.title.trim()) {
+          committedTitlesRef.current.set(n.id, n.title.trim());
+        }
+      }
     }
   }, [notes]);
 
   useEffect(() => {
+    if (readOnly) return;
     try {
       if (activeNoteId) {
         localStorage.setItem(ACTIVE_NOTE_STORAGE_KEY, activeNoteId);
@@ -122,7 +213,7 @@ export function useNotes() {
     } catch {
       // Ignore storage errors
     }
-  }, [activeNoteId]);
+  }, [activeNoteId, readOnly]);
 
   const serializeForStorage = useCallback((list: Note[]): Note[] => {
     return list.map((note) => {
@@ -131,18 +222,15 @@ export function useNotes() {
       return {
         ...note,
         content: '',
+        ...(latestLock.hideTitle ? { title: '', icon: undefined } : {}),
         lock: latestLock,
       };
     });
   }, []);
 
-  /**
-   * Writes notes to storage (async). On failure the save stays pending, so the next
-   * edit, tab hide or unload retries it instead of silently dropping changes.
-   * Only the newest write sets the status; results of older, superseded writes are ignored.
-   */
   const persistNow = useCallback(
     (list: Note[], options?: { urgent?: boolean }) => {
+      if (readOnly) return;
       const seq = ++noteSaveSeqRef.current;
       hasPendingSaveRef.current = false;
       noteWritesInFlightRef.current += 1;
@@ -154,16 +242,39 @@ export function useNotes() {
           setSaveState('error');
           return;
         }
-        // Never clear the pending flag on success: an edit made while this write was in
-        // flight is still waiting for its debounced write, and a flush must still save it.
-        if (!hasPendingSaveRef.current) setSaveState('saved');
+        if (!hasPendingSaveRef.current) {
+          setSaveState('saved');
+          const now = Date.now();
+          for (const note of list) {
+            if (note.trashedAt) continue;
+            if (note.lock && (!unlockedIdsRef.current.has(note.id) || !hasActiveSessionKey(note.id))) {
+              continue;
+            }
+            const meta = lastSnapshotMetaRef.current.get(note.id);
+            const lenDiff = meta ? Math.abs(note.content.length - meta.len) : note.content.length;
+            const elapsed = meta ? now - meta.at : Infinity;
+            if (
+              (note.content.trim().length > 0 || note.title.trim().length > 0) &&
+              ((!meta && note.content.length >= 24) ||
+                (elapsed >= 60_000 && (lenDiff >= 16 || note.updatedAt !== meta?.hash)))
+            ) {
+              lastSnapshotMetaRef.current.set(note.id, {
+                at: now,
+                len: note.content.length,
+                hash: note.updatedAt,
+              });
+              void saveNoteVersionSnapshot(note, 'auto');
+            }
+          }
+        }
       });
     },
-    [serializeForStorage],
+    [readOnly, serializeForStorage],
   );
 
   const persistStructureNow = useCallback(
     (structure: WorkspaceStructure, options?: { urgent?: boolean }) => {
+      if (readOnly) return;
       const seq = ++structureSaveSeqRef.current;
       hasPendingStructureSaveRef.current = false;
       structureWritesInFlightRef.current += 1;
@@ -174,7 +285,7 @@ export function useNotes() {
         setStructureSaveFailed(!ok);
       });
     },
-    [],
+    [readOnly],
   );
 
   const getBackupSnapshot = useCallback(async (): Promise<{
@@ -182,15 +293,18 @@ export function useNotes() {
     structure: WorkspaceStructure;
   }> => {
     const snapshot = latestNotesRef.current;
-    const unlockedWithPin = snapshot.filter(
-      (n) => n.lock && unlockedIdsRef.current.has(n.id) && unlockedPinsRef.current.has(n.id),
+    const unlockedWithKey = snapshot.filter(
+      (n) => n.lock && unlockedIdsRef.current.has(n.id) && hasActiveSessionKey(n.id),
     );
-    if (unlockedWithPin.length > 0) {
+    if (unlockedWithKey.length > 0) {
       const results = await Promise.all(
-        unlockedWithPin.map(async (n) => {
-          const pin = unlockedPinsRef.current.get(n.id);
-          if (!pin) return null;
-          const payload = await encryptNoteContent(n.content, pin);
+        unlockedWithKey.map(async (n) => {
+          const sk = getActiveSessionKey(n.id);
+          if (!sk) return null;
+          const payload = await encryptWithSessionKey(
+            { content: n.content, title: n.title, icon: n.icon },
+            sk,
+          );
           return { id: n.id, payload };
         }),
       );
@@ -211,6 +325,7 @@ export function useNotes() {
 
   const restoreWorkspaceBackup = useCallback(
     (backup: { notes: Note[]; structure: WorkspaceStructure }) => {
+      if (readOnly) return;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -222,11 +337,14 @@ export function useNotes() {
       hasPendingSaveRef.current = false;
       hasPendingStructureSaveRef.current = false;
 
-      unlockedPinsRef.current.clear();
+      clearAllSessionKeys();
       encryptedLocksRef.current.clear();
+      committedTitlesRef.current.clear();
       for (const n of backup.notes) {
         if (n.lock) {
           encryptedLocksRef.current.set(n.id, n.lock);
+        } else if (n.title.trim()) {
+          committedTitlesRef.current.set(n.id, n.title.trim());
         }
       }
 
@@ -246,6 +364,7 @@ export function useNotes() {
       const firstActive = sortNotes(
         backup.notes.filter(
           (n) =>
+            !n.trashedAt &&
             !isNoteEffectivelyArchived(
               n,
               backup.structure.folders,
@@ -256,16 +375,65 @@ export function useNotes() {
       )[0];
       setActiveNoteId(firstActive?.id ?? null);
     },
-    [persistNow, persistStructureNow],
+    [persistNow, persistStructureNow, readOnly],
   );
 
+  const reloadFromStorage = useCallback(() => {
+    const nextNotes = loadNotes();
+    const nextStructure = loadWorkspaceStructure();
+
+    const nextUnlocked = new Set<string>();
+    const byId = new Map(latestNotesRef.current.map((n) => [n.id, n]));
+
+    const mergedNotes = nextNotes.map((n) => {
+      if (!n.lock) {
+        if (unlockedIdsRef.current.has(n.id)) {
+          clearSessionKey(n.id);
+        }
+        return n;
+      }
+      const prevEncrypted = encryptedLocksRef.current.get(n.id);
+      const wasUnlocked = unlockedIdsRef.current.has(n.id);
+      if (
+        wasUnlocked &&
+        hasActiveSessionKey(n.id) &&
+        prevEncrypted &&
+        prevEncrypted.ciphertext === n.lock.ciphertext
+      ) {
+        nextUnlocked.add(n.id);
+        const existing = byId.get(n.id);
+        if (existing) {
+          return {
+            ...n,
+            content: existing.content,
+            title: existing.title,
+            icon: existing.icon,
+          };
+        }
+      } else if (wasUnlocked) {
+        clearSessionKey(n.id);
+        revokeNoteMediaBlobUrls(n.id);
+      }
+      encryptedLocksRef.current.set(n.id, n.lock);
+      return n;
+    });
+
+    setUnlockedIds(nextUnlocked);
+    setNotes(mergedNotes);
+    setFolders(nextStructure.folders);
+    setCategories(nextStructure.categories);
+    setActiveNoteId((prevId) => {
+      if (prevId && mergedNotes.some((n) => n.id === prevId)) return prevId;
+      return loadInitialActiveId(mergedNotes);
+    });
+  }, []);
+
   const flushSaveSync = useCallback(() => {
+    if (readOnly) return;
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
-    // The page may be closing: an IndexedDB write still in flight might never commit,
-    // so rewrite with `urgent`, which also leaves a synchronous snapshot behind.
     if (hasPendingSaveRef.current || noteWritesInFlightRef.current > 0) {
       persistNow(latestNotesRef.current, { urgent: true });
     }
@@ -275,24 +443,57 @@ export function useNotes() {
         { urgent: true },
       );
     }
-  }, [persistNow, persistStructureNow]);
+  }, [persistNow, persistStructureNow, readOnly]);
 
   useEffect(() => {
     if (isFirstStructureRenderRef.current) {
       isFirstStructureRenderRef.current = false;
       return;
     }
+    if (readOnly) return;
     persistStructureNow({ folders, categories });
-  }, [folders, categories, persistStructureNow]);
+  }, [folders, categories, persistStructureNow, readOnly]);
 
   useEffect(() => {
     if (isFirstRenderRef.current) {
       isFirstRenderRef.current = false;
       return;
     }
+    if (readOnly) return;
 
     hasPendingSaveRef.current = true;
     setSaveState('saving');
+
+    // Immediately kick off fast (<1ms) AES-GCM encryption for unlocked protected notes
+    // so `encryptedLocksRef` stays current even if the tab closes before the 150ms timer.
+    const unlockedWithKey = notes.filter(
+      (n) => n.lock && unlockedIdsRef.current.has(n.id) && hasActiveSessionKey(n.id),
+    );
+    if (unlockedWithKey.length > 0) {
+      const encPromise = Promise.all(
+        unlockedWithKey.map(async (n) => {
+          const sk = getActiveSessionKey(n.id);
+          if (!sk) return null;
+          const payload = await encryptWithSessionKey(
+            { content: n.content, title: n.title, icon: n.icon },
+            sk,
+          );
+          return { id: n.id, payload };
+        }),
+      )
+        .then((results) => {
+          for (const res of results) {
+            if (res) {
+              encryptedLocksRef.current.set(res.id, res.payload);
+            }
+          }
+          return true;
+        })
+        .catch(() => false);
+      pendingEncryptRef.current = encPromise;
+    } else {
+      pendingEncryptRef.current = null;
+    }
 
     if (saveTimerRef.current !== null) {
       window.clearTimeout(saveTimerRef.current);
@@ -300,39 +501,91 @@ export function useNotes() {
 
     saveTimerRef.current = window.setTimeout(() => {
       saveTimerRef.current = null;
-      const snapshot = latestNotesRef.current;
-
-      const unlockedWithPin = snapshot.filter(
-        (n) => n.lock && unlockedIdsRef.current.has(n.id) && unlockedPinsRef.current.has(n.id),
-      );
-
-      if (unlockedWithPin.length === 0) {
-        persistNow(snapshot);
+      const pendingEnc = pendingEncryptRef.current;
+      if (!pendingEnc) {
+        persistNow(latestNotesRef.current);
         return;
       }
-
-      void Promise.all(
-        unlockedWithPin.map(async (n) => {
-          const pin = unlockedPinsRef.current.get(n.id);
-          if (!pin) return null;
-          const payload = await encryptNoteContent(n.content, pin);
-          return { id: n.id, payload };
-        }),
-      ).then((results) => {
-        for (const res of results) {
-          if (res) {
-            encryptedLocksRef.current.set(res.id, res.payload);
-          }
+      void pendingEnc.then((ok) => {
+        if (pendingEncryptRef.current === pendingEnc) {
+          pendingEncryptRef.current = null;
+        }
+        if (!ok) {
+          setSaveState('error');
+          return;
         }
         persistNow(latestNotesRef.current);
-      }).catch(() => {
-        // Encryption failed: keep the save pending and say so instead of hanging on "Salvando…".
-        setSaveState('error');
       });
     }, 150);
-  }, [notes, persistNow]);
+  }, [notes, persistNow, readOnly]);
+
+  // Debounced wiki-link rename propagation across unlocked notes
+  useEffect(() => {
+    if (readOnly) return;
+    const timer = window.setTimeout(() => {
+      const current = latestNotesRef.current;
+      const renames: { oldTitle: string; newTitle: string }[] = [];
+
+      for (const n of current) {
+        if (n.trashedAt) continue;
+        const isLockedHidden = Boolean(n.lock?.hideTitle && !unlockedIdsRef.current.has(n.id));
+        if (isLockedHidden) continue;
+
+        const curTitle = n.title.trim();
+        const prevTitle = committedTitlesRef.current.get(n.id);
+        if (curTitle) {
+          if (prevTitle && normalizeWikiTarget(prevTitle) !== normalizeWikiTarget(curTitle)) {
+            const oldKey = normalizeWikiTarget(prevTitle);
+            const stillExists = current.some(
+              (other) =>
+                other.id !== n.id &&
+                !other.trashedAt &&
+                !(other.lock?.hideTitle && !unlockedIdsRef.current.has(other.id)) &&
+                normalizeWikiTarget(other.title) === oldKey,
+            );
+            if (!stillExists) {
+              renames.push({ oldTitle: prevTitle, newTitle: curTitle });
+            }
+          }
+          committedTitlesRef.current.set(n.id, curTitle);
+        }
+      }
+
+      if (renames.length === 0) return;
+
+      let anyChanged = false;
+      const nextNotes = current.map((candidate) => {
+        if (candidate.lock && !unlockedIdsRef.current.has(candidate.id)) return candidate;
+        let updatedContent = candidate.content;
+        let changed = false;
+        for (const r of renames) {
+          const rewritten = rewriteWikiLinksInNote(
+            { ...candidate, content: updatedContent },
+            r.oldTitle,
+            r.newTitle,
+          );
+          if (rewritten !== null) {
+            updatedContent = rewritten;
+            changed = true;
+          }
+        }
+        if (changed) {
+          anyChanged = true;
+          return { ...candidate, content: updatedContent };
+        }
+        return candidate;
+      });
+
+      if (anyChanged) {
+        setNotes(nextNotes);
+      }
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [notes, readOnly]);
 
   useEffect(() => {
+    if (readOnly) return;
     const handleBeforeUnload = () => flushSaveSync();
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
@@ -350,7 +603,7 @@ export function useNotes() {
         window.clearTimeout(undoTimerRef.current);
       }
     };
-  }, [flushSaveSync]);
+  }, [flushSaveSync, readOnly]);
 
   const isNoteProtected = useCallback((note: Note | null | undefined): boolean => {
     return Boolean(note?.lock);
@@ -363,6 +616,10 @@ export function useNotes() {
     },
     [unlockedIds],
   );
+
+  const isNoteTrashed = useCallback((note: Note | null | undefined): boolean => {
+    return Boolean(note?.trashedAt);
+  }, []);
 
   const sortedNotes = useMemo(() => sortNotes(notes), [notes]);
 
@@ -387,7 +644,7 @@ export function useNotes() {
 
   const isNoteArchived = useCallback(
     (note: Note | null | undefined): boolean => {
-      if (!note) return false;
+      if (!note || note.trashedAt) return false;
       return isNoteEffectivelyArchived(note, folders, categories, archivedFolderIdSet);
     },
     [folders, categories, archivedFolderIdSet],
@@ -396,18 +653,20 @@ export function useNotes() {
   const activeNotes = useMemo(
     () =>
       sortedNotes.filter(
-        (n) => !isNoteEffectivelyArchived(n, folders, categories, archivedFolderIdSet),
+        (n) =>
+          !n.trashedAt &&
+          !isNoteEffectivelyArchived(n, folders, categories, archivedFolderIdSet),
       ),
     [sortedNotes, folders, categories, archivedFolderIdSet],
   );
 
   const archivedNotes = useMemo(() => {
     const directlyArchivedIds = new Set(
-      sortedNotes.filter((n) => Boolean(n.archived)).map((n) => n.id),
+      sortedNotes.filter((n) => Boolean(n.archived) && !n.trashedAt).map((n) => n.id),
     );
     const catFolderMap = new Map(categories.map((c) => [c.id, c.folderId]));
     return sortedNotes.filter((n) => {
-      if (!n.archived) return false;
+      if (n.trashedAt || !n.archived) return false;
       if (n.parentId && directlyArchivedIds.has(n.parentId)) return false;
       const effectiveFolderId =
         n.categoryId && catFolderMap.has(n.categoryId)
@@ -420,13 +679,20 @@ export function useNotes() {
     });
   }, [sortedNotes, categories, archivedFolderIdSet]);
 
+  const trashedNotes = useMemo(() => {
+    const trashedIdSet = new Set(
+      notes.filter((n) => Boolean(n.trashedAt)).map((n) => n.id),
+    );
+    return notes
+      .filter((n) => Boolean(n.trashedAt) && (!n.parentId || !trashedIdSet.has(n.parentId)))
+      .sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
+  }, [notes]);
+
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
     for (const note of activeNotes) {
       if (note.lock && !unlockedIds.has(note.id)) continue;
-      if (getNotePageType(note) !== 'note') continue;
-      const tags = extractTags(note.content);
-      for (const tag of tags) {
+      for (const tag of extractAllNoteTags(note)) {
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
       }
     }
@@ -445,18 +711,18 @@ export function useNotes() {
   }, [selectedTag, allTags]);
 
   const filteredNotes = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim();
     return activeNotes.filter((note) => {
       const locked = Boolean(note.lock) && !unlockedIds.has(note.id);
       if (selectedTag) {
-        if (locked || getNotePageType(note) !== 'note') return false;
-        const noteTags = extractTags(note.content);
-        if (!noteTags.includes(selectedTag)) return false;
+        if (locked) return false;
+        if (!extractAllNoteTags(note).includes(selectedTag)) return false;
       }
       if (!query) return true;
-      if (note.title.toLowerCase().includes(query)) return true;
+      const titleHidden = locked && Boolean(note.lock?.hideTitle);
+      if (!titleHidden && matchesSearch(note.title, query)) return true;
       if (locked) return false;
-      return getNoteSearchableText(note).toLowerCase().includes(query);
+      return matchesSearch(getNoteSearchableText(note), query);
     });
   }, [activeNotes, searchQuery, selectedTag, unlockedIds]);
 
@@ -470,10 +736,24 @@ export function useNotes() {
       initial?: Partial<
         Pick<
           Note,
-          'title' | 'content' | 'pageType' | 'pinned' | 'parentId' | 'folderId' | 'categoryId' | 'icon'
+          | 'title'
+          | 'content'
+          | 'pageType'
+          | 'pageWidth'
+          | 'pageTheme'
+          | 'pageSheet'
+          | 'pageCover'
+          | 'pageFont'
+          | 'lockedEdit'
+          | 'pinned'
+          | 'parentId'
+          | 'folderId'
+          | 'categoryId'
+          | 'icon'
         >
       >,
     ) => {
+      if (readOnly) return null;
       let resolvedFolderId = initial?.folderId;
       const resolvedCategoryId = initial?.categoryId ?? null;
       if (resolvedCategoryId && resolvedFolderId === undefined) {
@@ -486,13 +766,16 @@ export function useNotes() {
         folderId: resolvedFolderId ?? null,
         categoryId: resolvedCategoryId,
       });
+      if (created.title.trim()) {
+        committedTitlesRef.current.set(created.id, created.title.trim());
+      }
       setNotes((prev) => [created, ...prev]);
       setActiveNoteId(created.id);
       setSearchQuery('');
       setSelectedTag(null);
       return created;
     },
-    [],
+    [readOnly],
   );
 
   const createSubpage = useCallback(
@@ -500,6 +783,7 @@ export function useNotes() {
       parentId: string,
       options?: { title?: string; linkInParent?: boolean; pageType?: PageType },
     ) => {
+      if (readOnly) return null;
       const parentNote = latestNotesRef.current.find((n) => n.id === parentId);
       const pageType = options?.pageType ?? 'note';
       const subpage = createNote({
@@ -512,7 +796,7 @@ export function useNotes() {
         icon: '📄',
       });
 
-      const parentPin = unlockedPinsRef.current.get(parentId);
+      const parentSk = getActiveSessionKey(parentId);
       const shouldLink =
         (options?.linkInParent ?? true) && getNotePageType(parentNote) === 'note';
       const now = Date.now();
@@ -531,13 +815,17 @@ export function useNotes() {
         return [subpage, ...updated];
       });
 
-      // Inherit parent PIN protection automatically when parent is protected & unlocked
-      if (parentNote?.lock && parentPin) {
+      // Inherit parent session key automatically when parent is protected & unlocked
+      if (parentNote?.lock && parentSk) {
         const initialEncryptedText =
           pageType === 'note' ? '' : createDefaultPageContent(pageType);
-        unlockedPinsRef.current.set(subpage.id, parentPin);
+        const childSk = { ...parentSk };
+        setActiveSessionKey(subpage.id, childSk);
         setUnlockedIds((prev) => new Set([...prev, subpage.id]));
-        void encryptNoteContent(initialEncryptedText, parentPin).then((lockPayload) => {
+        void encryptWithSessionKey(
+          { content: initialEncryptedText, title: subpage.title, icon: subpage.icon },
+          childSk,
+        ).then((lockPayload) => {
           encryptedLocksRef.current.set(subpage.id, lockPayload);
           setNotes((prev) =>
             prev.map((n) => (n.id === subpage.id ? { ...n, lock: lockPayload } : n)),
@@ -550,16 +838,32 @@ export function useNotes() {
       setSelectedTag(null);
       return subpage;
     },
-    [],
+    [readOnly],
   );
 
   const updateNote = useCallback(
     (
       id: string,
       patch: Partial<
-        Pick<Note, 'title' | 'content' | 'pinned' | 'icon' | 'parentId' | 'folderId' | 'categoryId'>
+        Pick<
+          Note,
+          | 'title'
+          | 'content'
+          | 'pageWidth'
+          | 'pageTheme'
+          | 'pageSheet'
+          | 'pageCover'
+          | 'pageFont'
+          | 'lockedEdit'
+          | 'pinned'
+          | 'icon'
+          | 'parentId'
+          | 'folderId'
+          | 'categoryId'
+        >
       >,
     ) => {
+      if (readOnly) return;
       const nextPatch = { ...patch };
       if (patch.categoryId && patch.folderId === undefined) {
         const cat = latestCategoriesRef.current.find((c) => c.id === patch.categoryId);
@@ -580,29 +884,64 @@ export function useNotes() {
         ),
       );
     },
-    [],
+    [readOnly],
   );
 
-  const unlockNote = useCallback(async (id: string, pin: string): Promise<boolean> => {
-    const target = latestNotesRef.current.find((n) => n.id === id);
-    if (!target) return false;
-    if (!target.lock) return true;
+  const unlockNote = useCallback(
+    async (id: string, secret: string): Promise<boolean> => {
+      if (getPinLockoutRemainingMs(id) > 0) return false;
+      const target = latestNotesRef.current.find((n) => n.id === id);
+      if (!target) return false;
+      if (!target.lock) return true;
 
-    const decrypted = await decryptNoteContent(target.lock, pin);
-    if (decrypted === null) return false;
+      const res = await decryptNotePayload(target.lock, secret);
+      if (!res) {
+        recordFailedPinAttempt(id);
+        return false;
+      }
 
-    encryptedLocksRef.current.set(id, target.lock);
-    unlockedPinsRef.current.set(id, pin);
-    setUnlockedIds((prev) => {
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
-    setNotes((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, content: decrypted } : n)),
-    );
-    return true;
-  }, []);
+      clearPinAttempts(id);
+      setActiveSessionKey(id, res.sessionKey);
+
+      const restoredTitle = target.lock.hideTitle ? res.title ?? '' : target.title;
+      const restoredIcon = target.lock.hideTitle ? res.icon || undefined : target.icon;
+
+      let activeLock = target.lock;
+      if (res.needsMigration && !readOnly) {
+        activeLock = await encryptWithSessionKey(
+          { content: res.content, title: restoredTitle, icon: restoredIcon },
+          res.sessionKey,
+        );
+      }
+      encryptedLocksRef.current.set(id, activeLock);
+
+      if (restoredTitle.trim()) {
+        committedTitlesRef.current.set(id, restoredTitle.trim());
+      }
+
+      setUnlockedIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                content: res.content,
+                ...(target.lock?.hideTitle
+                  ? { title: restoredTitle, icon: restoredIcon }
+                  : {}),
+                lock: activeLock,
+              }
+            : n,
+        ),
+      );
+      return true;
+    },
+    [readOnly],
+  );
 
   const lockNote = useCallback(
     async (id: string): Promise<number> => {
@@ -615,12 +954,16 @@ export function useNotes() {
       for (const cid of lockIds) {
         const note = byId.get(cid);
         if (!note?.lock) continue;
-        const pin = unlockedPinsRef.current.get(cid);
-        if (pin) {
-          const freshLock = await encryptNoteContent(note.content, pin);
+        const sk = getActiveSessionKey(cid);
+        if (sk && !readOnly) {
+          const freshLock = await encryptWithSessionKey(
+            { content: note.content, title: note.title, icon: note.icon },
+            sk,
+          );
           encryptedLocksRef.current.set(cid, freshLock);
         }
-        unlockedPinsRef.current.delete(cid);
+        clearSessionKey(cid);
+        revokeNoteMediaBlobUrls(cid);
       }
 
       const lockIdSet = new Set(lockIds);
@@ -635,13 +978,18 @@ export function useNotes() {
       const nextList = latestNotesRef.current.map((n) => {
         if (!lockIdSet.has(n.id) || !n.lock) return n;
         const latestLock = encryptedLocksRef.current.get(n.id) ?? n.lock;
-        return { ...n, content: '', lock: latestLock };
+        return {
+          ...n,
+          content: '',
+          ...(latestLock.hideTitle ? { title: '', icon: undefined } : {}),
+          lock: latestLock,
+        };
       });
       setNotes(nextList);
-      persistNow(nextList);
+      if (!readOnly) persistNow(nextList);
       return lockIds.length;
     },
-    [persistNow],
+    [persistNow, readOnly],
   );
 
   const lockAllNotes = useCallback(async (): Promise<void> => {
@@ -650,28 +998,46 @@ export function useNotes() {
     if (toLock.length === 0) return;
 
     for (const target of toLock) {
-      const pin = unlockedPinsRef.current.get(target.id);
-      if (pin) {
-        const payload = await encryptNoteContent(target.content, pin);
+      const sk = getActiveSessionKey(target.id);
+      if (sk && !readOnly) {
+        const payload = await encryptWithSessionKey(
+          { content: target.content, title: target.title, icon: target.icon },
+          sk,
+        );
         encryptedLocksRef.current.set(target.id, payload);
       }
-      unlockedPinsRef.current.delete(target.id);
+      clearSessionKey(target.id);
+      revokeNoteMediaBlobUrls(target.id);
     }
 
     setUnlockedIds(new Set());
     const nextList = latestNotesRef.current.map((n) => {
       if (!n.lock) return n;
       const latestLock = encryptedLocksRef.current.get(n.id) ?? n.lock;
-      return { ...n, content: '', lock: latestLock };
+      return {
+        ...n,
+        content: '',
+        ...(latestLock.hideTitle ? { title: '', icon: undefined } : {}),
+        lock: latestLock,
+      };
     });
     setNotes(nextList);
-    persistNow(nextList);
-  }, [persistNow]);
+    if (!readOnly) persistNow(nextList);
+  }, [persistNow, readOnly]);
 
   const setPinForNote = useCallback(
-    async (id: string, pin: string, includeSubpages = false): Promise<void> => {
-      if (!isValidPin(pin)) {
-        throw new Error('O PIN deve conter 4 dígitos.');
+    async (
+      id: string,
+      secret: string,
+      options?: { mode?: LockSecretMode; includeSubpages?: boolean; hideTitle?: boolean },
+    ): Promise<void> => {
+      if (readOnly) return;
+      const mode = options?.mode ?? inferSecretMode(secret);
+      const includeSubpages = Boolean(options?.includeSubpages);
+      const hideTitle = Boolean(options?.hideTitle);
+
+      if (!isValidSecret(secret, mode)) {
+        throw new Error('Segredo inválido para o modo de proteção escolhido.');
       }
 
       const current = latestNotesRef.current;
@@ -682,15 +1048,23 @@ export function useNotes() {
       for (const targetId of targetIds) {
         const target = current.find((n) => n.id === targetId);
         if (!target) continue;
-        // Skip descendants that are already locked and not unlocked in this session
         if (target.lock && !unlockedIdsRef.current.has(targetId)) {
           continue;
         }
-        const payload = await encryptNoteContent(target.content, pin);
+        const { payload, sessionKey } = await createLockedNoteSession(
+          { content: target.content, title: target.title, icon: target.icon },
+          secret,
+          { mode, hideTitle },
+        );
+        setActiveSessionKey(targetId, sessionKey);
         encryptedLocksRef.current.set(targetId, payload);
-        unlockedPinsRef.current.set(targetId, pin);
         unlockedNew.add(targetId);
         updates.set(targetId, payload);
+        const snapMediaIds = await encryptNoteVersionSnapshots(targetId, sessionKey);
+        const allMediaIds = Array.from(
+          new Set([...extractMediaIdsFromContent(target.content), ...snapMediaIds]),
+        );
+        await encryptNoteMediaRecords(targetId, allMediaIds, sessionKey);
       }
 
       setUnlockedIds(unlockedNew);
@@ -701,102 +1075,159 @@ export function useNotes() {
       setNotes(nextList);
       persistNow(nextList);
     },
-    [persistNow],
+    [persistNow, readOnly],
   );
 
   const changePinForNote = useCallback(
-    async (id: string, currentPin: string, newPin: string): Promise<boolean> => {
-      if (!isValidPin(currentPin) || !isValidPin(newPin)) return false;
+    async (
+      id: string,
+      currentSecret: string,
+      newSecret: string,
+      options?: { mode?: LockSecretMode; hideTitle?: boolean },
+    ): Promise<boolean> => {
+      if (readOnly) return false;
+      if (getPinLockoutRemainingMs(id) > 0) return false;
       const target = latestNotesRef.current.find((n) => n.id === id);
       if (!target?.lock) return false;
 
-      let plainContent: string | null = null;
-      const isUnlocked = unlockedIdsRef.current.has(id);
-      if (isUnlocked && unlockedPinsRef.current.get(id) === currentPin) {
-        plainContent = target.content;
-      } else {
-        plainContent = await decryptNoteContent(target.lock, currentPin);
+      const newMode = options?.mode ?? inferSecretMode(newSecret);
+      if (!isValidSecret(newSecret, newMode)) return false;
+
+      const verified = await decryptNotePayload(target.lock, currentSecret);
+      if (!verified) {
+        recordFailedPinAttempt(id);
+        return false;
       }
+      clearPinAttempts(id);
 
-      if (plainContent === null) return false;
+      const isUnlocked = unlockedIdsRef.current.has(id);
+      const effectiveContent = isUnlocked ? target.content : verified.content;
+      const effectiveTitle = isUnlocked
+        ? target.title
+        : target.lock.hideTitle
+          ? verified.title ?? ''
+          : target.title;
+      const effectiveIcon = isUnlocked
+        ? target.icon
+        : target.lock.hideTitle
+          ? verified.icon || undefined
+          : target.icon;
+      const hideTitle = options?.hideTitle ?? Boolean(target.lock.hideTitle);
 
-      const freshLock = await encryptNoteContent(plainContent, newPin);
+      const { payload: freshLock, sessionKey: newSessionKey } = await createLockedNoteSession(
+        { content: effectiveContent, title: effectiveTitle, icon: effectiveIcon },
+        newSecret,
+        { mode: newMode, hideTitle },
+      );
+
+      await reencryptNoteMediaRecords(id, verified.sessionKey, newSessionKey);
+      await reencryptNoteVersionSnapshots(id, verified.sessionKey, newSessionKey);
+
       encryptedLocksRef.current.set(id, freshLock);
       if (isUnlocked) {
-        unlockedPinsRef.current.set(id, newPin);
+        setActiveSessionKey(id, newSessionKey);
+      } else {
+        clearSessionKey(id);
       }
 
       const nextList = latestNotesRef.current.map((n) =>
-        n.id === id ? { ...n, lock: freshLock } : n,
+        n.id === id
+          ? {
+              ...n,
+              ...(hideTitle && !isUnlocked ? { title: '', icon: undefined } : {}),
+              lock: freshLock,
+            }
+          : n,
       );
       setNotes(nextList);
       persistNow(nextList);
       return true;
     },
-    [persistNow],
+    [persistNow, readOnly],
   );
 
   const removePinForNote = useCallback(
-    async (id: string, currentPin: string): Promise<boolean> => {
-      if (!isValidPin(currentPin)) return false;
+    async (id: string, currentSecret: string): Promise<boolean> => {
+      if (readOnly) return false;
+      if (getPinLockoutRemainingMs(id) > 0) return false;
       const target = latestNotesRef.current.find((n) => n.id === id);
       if (!target?.lock) return true;
 
-      let plainContent: string | null = null;
-      const isUnlocked = unlockedIdsRef.current.has(id);
-      if (isUnlocked && unlockedPinsRef.current.get(id) === currentPin) {
-        plainContent = target.content;
-      } else {
-        plainContent = await decryptNoteContent(target.lock, currentPin);
+      const verified = await decryptNotePayload(target.lock, currentSecret);
+      if (!verified) {
+        recordFailedPinAttempt(id);
+        return false;
       }
+      clearPinAttempts(id);
 
-      if (plainContent === null) return false;
+      const isUnlocked = unlockedIdsRef.current.has(id);
+      const plainContent = isUnlocked ? target.content : verified.content;
+      const plainTitle = isUnlocked
+        ? target.title
+        : target.lock.hideTitle
+          ? verified.title ?? ''
+          : target.title;
+      const plainIcon = isUnlocked
+        ? target.icon
+        : target.lock.hideTitle
+          ? verified.icon || undefined
+          : target.icon;
 
-      unlockedPinsRef.current.delete(id);
+      await decryptNoteMediaRecordsToPlain(id, verified.sessionKey);
+      await decryptNoteVersionSnapshotsToPlain(id, verified.sessionKey);
+
+      clearSessionKey(id);
       encryptedLocksRef.current.delete(id);
       setUnlockedIds((prev) => {
         const next = new Set(prev);
         next.delete(id);
         return next;
       });
+      if (plainTitle.trim()) {
+        committedTitlesRef.current.set(id, plainTitle.trim());
+      }
 
       const nextList = latestNotesRef.current.map((n) =>
-        n.id === id ? { ...n, content: plainContent, lock: undefined } : n,
+        n.id === id
+          ? {
+              ...n,
+              content: plainContent,
+              title: plainTitle,
+              icon: plainIcon,
+              lock: undefined,
+            }
+          : n,
       );
       setNotes(nextList);
       persistNow(nextList);
       return true;
     },
-    [persistNow],
+    [persistNow, readOnly],
   );
 
+  /** Soft-deletes notes (moves to 30-day Trash) with quick 6s Undo toast. */
   const deleteNotesBatch = useCallback(
     (ids: string[]) => {
-      if (ids.length === 0) return;
-      const toRemoveSet = new Set<string>(ids);
+      if (readOnly || ids.length === 0) return;
+      const current = latestNotesRef.current;
+      const toTrashSet = new Set<string>(ids);
       for (const id of ids) {
-        for (const descId of getDescendantIds(notes, id)) {
-          toRemoveSet.add(descId);
+        for (const descId of getDescendantIds(current, id)) {
+          toTrashSet.add(descId);
         }
       }
 
-      const removedNotes = notes.filter((n) => toRemoveSet.has(n.id));
-      if (removedNotes.length === 0) return;
+      const affected = current.filter((n) => toTrashSet.has(n.id) && !n.trashedAt);
+      if (affected.length === 0) return;
 
-      const remaining = sortNotes(activeNotes.filter((n) => !toRemoveSet.has(n.id)));
-      const wasActiveRemoved = activeNoteId !== null && toRemoveSet.has(activeNoteId);
+      const now = Date.now();
+      const remaining = sortNotes(activeNotes.filter((n) => !toTrashSet.has(n.id)));
+      const wasActiveRemoved = activeNoteId !== null && toTrashSet.has(activeNoteId);
 
       setNotes((prev) =>
-        prev
-          .filter((n) => !toRemoveSet.has(n.id))
-          .map((n) => {
-            let nextContent = n.content;
-            for (const removedId of toRemoveSet) {
-              const tokenRegex = new RegExp(`\\n?\\n?\\[\\[subpage:${removedId}\\]\\]`, 'g');
-              nextContent = nextContent.replace(tokenRegex, '');
-            }
-            return nextContent !== n.content ? { ...n, content: nextContent.trim() } : n;
-          }),
+        prev.map((n) =>
+          toTrashSet.has(n.id) && !n.trashedAt ? { ...n, trashedAt: now, pinned: false } : n,
+        ),
       );
 
       if (wasActiveRemoved) {
@@ -807,7 +1238,12 @@ export function useNotes() {
         window.clearTimeout(undoTimerRef.current);
       }
       setLastDeleted({
-        notes: removedNotes,
+        notes: affected.map((n) => ({
+          id: n.id,
+          title: n.title,
+          prevPinned: n.pinned,
+          prevTrashedAt: n.trashedAt,
+        })),
         restoreActiveId: wasActiveRemoved ? activeNoteId : null,
       });
       undoTimerRef.current = window.setTimeout(() => {
@@ -815,7 +1251,7 @@ export function useNotes() {
         undoTimerRef.current = null;
       }, 6000);
     },
-    [notes, activeNotes, activeNoteId],
+    [activeNotes, activeNoteId, readOnly],
   );
 
   const deleteNote = useCallback(
@@ -826,26 +1262,34 @@ export function useNotes() {
   );
 
   const undoDelete = useCallback(() => {
-    if (!lastDeleted || lastDeleted.notes.length === 0) return;
+    if (readOnly || !lastDeleted || lastDeleted.notes.length === 0) return;
     if (undoTimerRef.current !== null) {
       window.clearTimeout(undoTimerRef.current);
       undoTimerRef.current = null;
     }
 
-    const restoredIds = new Set(lastDeleted.notes.map((n) => n.id));
-    setNotes((prev) => {
-      const existingIds = new Set(prev.map((n) => n.id));
-      const missing = lastDeleted.notes.filter((n) => !existingIds.has(n.id));
-      return [...missing, ...prev];
-    });
+    const byId = new Map(lastDeleted.notes.map((item) => [item.id, item]));
+    setNotes((prev) =>
+      prev.map((n) => {
+        const snap = byId.get(n.id);
+        if (!snap) return n;
+        const copy = { ...n, pinned: snap.prevPinned };
+        if (snap.prevTrashedAt !== undefined) {
+          copy.trashedAt = snap.prevTrashedAt;
+        } else {
+          delete copy.trashedAt;
+        }
+        return copy;
+      }),
+    );
 
-    if (lastDeleted.restoreActiveId && restoredIds.has(lastDeleted.restoreActiveId)) {
+    if (lastDeleted.restoreActiveId && byId.has(lastDeleted.restoreActiveId)) {
       setActiveNoteId(lastDeleted.restoreActiveId);
     } else {
       setActiveNoteId(lastDeleted.notes[0].id);
     }
     setLastDeleted(null);
-  }, [lastDeleted]);
+  }, [lastDeleted, readOnly]);
 
   const dismissDeleted = useCallback(() => {
     if (undoTimerRef.current !== null) {
@@ -855,33 +1299,160 @@ export function useNotes() {
     setLastDeleted(null);
   }, []);
 
-  const togglePin = useCallback((id: string) => {
-    const now = Date.now();
-    setNotes((prev) =>
-      prev.map((note) =>
-        note.id === id
-          ? {
-              ...note,
-              pinned: !note.pinned,
-              updatedAt: now,
-            }
-          : note,
-      ),
-    );
-  }, []);
+  const restoreNoteFromTrash = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const current = latestNotesRef.current;
+      const target = current.find((n) => n.id === id);
+      if (!target) return;
 
-  const togglePinBatch = useCallback((ids: string[]) => {
-    if (ids.length === 0) return;
-    const idSet = new Set(ids);
-    const now = Date.now();
-    setNotes((prev) => {
-      const targets = prev.filter((n) => idSet.has(n.id));
-      const shouldPin = targets.some((n) => !n.pinned);
-      return prev.map((note) =>
-        idSet.has(note.id) ? { ...note, pinned: shouldPin, updatedAt: now } : note,
+      const targetIds = new Set<string>([id, ...getDescendantIds(current, id)]);
+      const parentNote = target.parentId
+        ? current.find((n) => n.id === target.parentId) ?? null
+        : null;
+      const detachParent = Boolean(
+        parentNote && !targetIds.has(parentNote.id) && parentNote.trashedAt,
       );
-    });
-  }, []);
+
+      setNotes((prev) =>
+        prev.map((n) => {
+          if (!targetIds.has(n.id)) return n;
+          const next = { ...n };
+          delete next.trashedAt;
+          if (n.id === id && detachParent) {
+            next.parentId = null;
+          }
+          return next;
+        }),
+      );
+      setActiveNoteId(id);
+    },
+    [readOnly],
+  );
+
+  const permanentlyDeleteNotesInternal = useCallback(
+    (ids: string[]) => {
+      if (readOnly || ids.length === 0) return;
+      const current = latestNotesRef.current;
+      const toRemoveSet = new Set<string>(ids);
+      for (const id of ids) {
+        for (const descId of getDescendantIds(current, id)) {
+          toRemoveSet.add(descId);
+        }
+      }
+
+      const removedNotes = current.filter((n) => toRemoveSet.has(n.id));
+      if (removedNotes.length === 0) return;
+
+      for (const rem of removedNotes) {
+        clearSessionKey(rem.id);
+        encryptedLocksRef.current.delete(rem.id);
+        committedTitlesRef.current.delete(rem.id);
+        revokeNoteMediaBlobUrls(rem.id);
+      }
+
+      setUnlockedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of toRemoveSet) next.delete(id);
+        return next;
+      });
+
+      const remainingList = current.filter((n) => !toRemoveSet.has(n.id));
+      const activeMediaIds = new Set<string>();
+      let hasLocked = false;
+      for (const n of remainingList) {
+        if (n.lock) hasLocked = true;
+        for (const mid of extractMediaIdsFromContent(n.content)) {
+          activeMediaIds.add(mid);
+        }
+      }
+      const deletedMediaIds = new Set<string>();
+      for (const rem of removedNotes) {
+        for (const mid of extractMediaIdsFromContent(rem.content)) {
+          deletedMediaIds.add(mid);
+        }
+      }
+      void deleteOrphanMediaForNotes(toRemoveSet, activeMediaIds, deletedMediaIds, hasLocked);
+      void deleteVersionSnapshotsForNotes(toRemoveSet);
+
+      const wasActiveRemoved = activeNoteId !== null && toRemoveSet.has(activeNoteId);
+      const remainingActive = sortNotes(
+        remainingList.filter(
+          (n) =>
+            !n.trashedAt &&
+            !isNoteEffectivelyArchived(n, latestFoldersRef.current, latestCategoriesRef.current),
+        ),
+      );
+
+      setNotes((prev) =>
+        prev
+          .filter((n) => !toRemoveSet.has(n.id))
+          .map((n) => {
+            if (n.lock && !unlockedIdsRef.current.has(n.id)) return n;
+            let nextContent = n.content;
+            for (const removedId of toRemoveSet) {
+              const tokenRegex = new RegExp(`\\n?\\n?\\[\\[subpage:${removedId}\\]\\]`, 'g');
+              nextContent = nextContent.replace(tokenRegex, '');
+            }
+            return nextContent !== n.content ? { ...n, content: nextContent.trim() } : n;
+          }),
+      );
+
+      if (wasActiveRemoved) {
+        setActiveNoteId(remainingActive[0]?.id ?? null);
+      }
+    },
+    [activeNoteId, readOnly],
+  );
+
+  const permanentlyDeleteNote = useCallback(
+    (id: string) => {
+      permanentlyDeleteNotesInternal([id]);
+    },
+    [permanentlyDeleteNotesInternal],
+  );
+
+  const emptyTrash = useCallback(() => {
+    const ids = latestNotesRef.current.filter((n) => Boolean(n.trashedAt)).map((n) => n.id);
+    if (ids.length > 0) {
+      permanentlyDeleteNotesInternal(ids);
+    }
+  }, [permanentlyDeleteNotesInternal]);
+
+  const togglePin = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const now = Date.now();
+      setNotes((prev) =>
+        prev.map((note) =>
+          note.id === id
+            ? {
+                ...note,
+                pinned: !note.pinned,
+                updatedAt: now,
+              }
+            : note,
+        ),
+      );
+    },
+    [readOnly],
+  );
+
+  const togglePinBatch = useCallback(
+    (ids: string[]) => {
+      if (readOnly || ids.length === 0) return;
+      const idSet = new Set(ids);
+      const now = Date.now();
+      setNotes((prev) => {
+        const targets = prev.filter((n) => idSet.has(n.id));
+        const shouldPin = targets.some((n) => !n.pinned);
+        return prev.map((note) =>
+          idSet.has(note.id) ? { ...note, pinned: shouldPin, updatedAt: now } : note,
+        );
+      });
+    },
+    [readOnly],
+  );
 
   const exportNotesBatch = useCallback(
     (ids: string[]) => {
@@ -911,15 +1482,23 @@ export function useNotes() {
 
   const duplicateNote = useCallback(
     (id: string) => {
+      if (readOnly) return null;
       const original = notes.find((n) => n.id === id);
       if (!original) return null;
       if (original.lock && !unlockedIds.has(id)) return null;
 
-      const copyTitle = original.title.trim() ? `${original.title.trim()} (cópia)` : 'Sem título (cópia)';
+      const copyTitle = original.title.trim()
+        ? `${original.title.trim()} (cópia)`
+        : 'Sem título (cópia)';
       const copy = createNote({
         title: copyTitle,
         content: original.content,
         pageType: original.pageType,
+        pageWidth: original.pageWidth,
+        pageTheme: original.pageTheme,
+        pageSheet: original.pageSheet,
+        pageCover: original.pageCover,
+        pageFont: original.pageFont,
         pinned: false,
         parentId: original.parentId,
         folderId: original.folderId ?? null,
@@ -930,117 +1509,136 @@ export function useNotes() {
       setActiveNoteId(copy.id);
       return copy;
     },
-    [notes, unlockedIds],
+    [notes, readOnly, unlockedIds],
   );
 
-  const importNote = useCallback((filename: string, raw: string) => {
-    const parsed = parseImportedMarkdown(filename, raw);
-    const imported = createNote({
-      title: parsed.title,
-      content: parsed.content,
-      pinned: false,
-      parentId: null,
-      folderId: null,
-      categoryId: null,
-    });
-    setNotes((prev) => [imported, ...prev]);
-    setActiveNoteId(imported.id);
-    setSearchQuery('');
-    setSelectedTag(null);
-    return imported;
-  }, []);
+  const importNote = useCallback(
+    (filename: string, raw: string) => {
+      if (readOnly) return null;
+      const parsed = parseImportedMarkdown(filename, raw);
+      const imported = createNote({
+        title: parsed.title,
+        content: parsed.content,
+        pinned: false,
+        parentId: null,
+        folderId: null,
+        categoryId: null,
+      });
+      setNotes((prev) => [imported, ...prev]);
+      setActiveNoteId(imported.id);
+      setSearchQuery('');
+      setSelectedTag(null);
+      return imported;
+    },
+    [readOnly],
+  );
 
   /* ───────────── Workspace Folders & Categories ───────────── */
 
   const createWorkspaceFolder = useCallback(
     (name: string, parentId: string | null = null): WorkspaceFolder | null => {
+      if (readOnly) return null;
       const clean = name.trim();
       if (!clean) return null;
       const validParent =
         parentId && latestFoldersRef.current.some((f) => f.id === parentId) ? parentId : null;
       const created = createFolder(clean, validParent);
-      setFolders((prev) =>
-        [
-          ...prev.map((f) => (f.id === validParent ? { ...f, collapsed: false } : f)),
-          created,
-        ],
-      );
+      setFolders((prev) => [
+        ...prev.map((f) => (f.id === validParent ? { ...f, collapsed: false } : f)),
+        created,
+      ]);
       return created;
     },
-    [],
+    [readOnly],
   );
 
-  const renameWorkspaceFolder = useCallback((id: string, name: string) => {
-    const clean = name.trim();
-    if (!clean) return;
-    setFolders((prev) => prev.map((f) => (f.id === id ? { ...f, name: clean } : f)));
-  }, []);
+  const renameWorkspaceFolder = useCallback(
+    (id: string, name: string) => {
+      if (readOnly) return;
+      const clean = name.trim();
+      if (!clean) return;
+      setFolders((prev) => prev.map((f) => (f.id === id ? { ...f, name: clean } : f)));
+    },
+    [readOnly],
+  );
 
-  const toggleWorkspaceFolderCollapse = useCallback((id: string) => {
-    setFolders((prev) =>
-      prev.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f)),
-    );
-  }, []);
+  const toggleWorkspaceFolderCollapse = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      setFolders((prev) =>
+        prev.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f)),
+      );
+    },
+    [readOnly],
+  );
 
-  const moveWorkspaceFolder = useCallback((folderId: string, targetParentId: string | null) => {
-    const current = latestFoldersRef.current;
-    const targetFolder = current.find((f) => f.id === folderId);
-    if (!targetFolder) return;
-    if (targetParentId === folderId) return;
-    if (targetParentId) {
-      const descendants = new Set(getFolderDescendantIds(current, folderId));
-      if (descendants.has(targetParentId)) return;
-      if (!current.some((f) => f.id === targetParentId)) return;
-    }
-    setFolders((prev) =>
-      prev.map((f) => {
-        if (f.id === folderId) return { ...f, parentId: targetParentId };
-        if (targetParentId && f.id === targetParentId) return { ...f, collapsed: false };
-        return f;
-      }),
-    );
-  }, []);
+  const moveWorkspaceFolder = useCallback(
+    (folderId: string, targetParentId: string | null) => {
+      if (readOnly) return;
+      const current = latestFoldersRef.current;
+      const targetFolder = current.find((f) => f.id === folderId);
+      if (!targetFolder) return;
+      if (targetParentId === folderId) return;
+      if (targetParentId) {
+        const descendants = new Set(getFolderDescendantIds(current, folderId));
+        if (descendants.has(targetParentId)) return;
+        if (!current.some((f) => f.id === targetParentId)) return;
+      }
+      setFolders((prev) =>
+        prev.map((f) => {
+          if (f.id === folderId) return { ...f, parentId: targetParentId };
+          if (targetParentId && f.id === targetParentId) return { ...f, collapsed: false };
+          return f;
+        }),
+      );
+    },
+    [readOnly],
+  );
 
-  const deleteWorkspaceFolder = useCallback((id: string) => {
-    const target = latestFoldersRef.current.find((f) => f.id === id);
-    if (!target) return;
-    const nextParentId = target.parentId ?? null;
-    const wasArchived = Boolean(target.archived);
-    const childCatIds = new Set(
-      latestCategoriesRef.current.filter((c) => c.folderId === id).map((c) => c.id),
-    );
+  const deleteWorkspaceFolder = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const target = latestFoldersRef.current.find((f) => f.id === id);
+      if (!target) return;
+      const nextParentId = target.parentId ?? null;
+      const wasArchived = Boolean(target.archived);
+      const childCatIds = new Set(
+        latestCategoriesRef.current.filter((c) => c.folderId === id).map((c) => c.id),
+      );
 
-    setFolders((prev) =>
-      prev
-        .filter((f) => f.id !== id)
-        .map((f) =>
-          f.parentId === id
-            ? { ...f, parentId: nextParentId, archived: wasArchived ? true : f.archived }
-            : f,
-        ),
-    );
-    setCategories((prev) =>
-      prev.map((c) => (c.folderId === id ? { ...c, folderId: nextParentId } : c)),
-    );
-    setNotes((prev) =>
-      prev.map((n) => {
-        const inDirectFolder = n.folderId === id && !n.categoryId;
-        const inMovedCat = Boolean(n.categoryId && childCatIds.has(n.categoryId));
-        if (inDirectFolder || inMovedCat) {
-          return {
-            ...n,
-            folderId: nextParentId,
-            archived: wasArchived ? true : n.archived,
-          };
-        }
-        return n;
-      }),
-    );
-  }, []);
+      setFolders((prev) =>
+        prev
+          .filter((f) => f.id !== id)
+          .map((f) =>
+            f.parentId === id
+              ? { ...f, parentId: nextParentId, archived: wasArchived ? true : f.archived }
+              : f,
+          ),
+      );
+      setCategories((prev) =>
+        prev.map((c) => (c.folderId === id ? { ...c, folderId: nextParentId } : c)),
+      );
+      setNotes((prev) =>
+        prev.map((n) => {
+          const inDirectFolder = n.folderId === id && !n.categoryId;
+          const inMovedCat = Boolean(n.categoryId && childCatIds.has(n.categoryId));
+          if (inDirectFolder || inMovedCat) {
+            return {
+              ...n,
+              folderId: nextParentId,
+              archived: wasArchived ? true : n.archived,
+            };
+          }
+          return n;
+        }),
+      );
+    },
+    [readOnly],
+  );
 
   const archiveNotesBatch = useCallback(
     (ids: string[]): string[] => {
-      if (ids.length === 0) return [];
+      if (readOnly || ids.length === 0) return [];
       const currentNotes = latestNotesRef.current;
       const toArchive = new Set<string>(ids);
       for (const id of ids) {
@@ -1048,11 +1646,13 @@ export function useNotes() {
           toArchive.add(descId);
         }
       }
-      const archivedIds = currentNotes.filter((n) => toArchive.has(n.id)).map((n) => n.id);
+      const archivedIds = currentNotes
+        .filter((n) => toArchive.has(n.id) && !n.trashedAt)
+        .map((n) => n.id);
       if (archivedIds.length === 0) return [];
 
       setNotes((prev) =>
-        prev.map((n) => (toArchive.has(n.id) ? { ...n, archived: true } : n)),
+        prev.map((n) => (toArchive.has(n.id) && !n.trashedAt ? { ...n, archived: true } : n)),
       );
 
       if (activeNoteId && toArchive.has(activeNoteId)) {
@@ -1062,6 +1662,7 @@ export function useNotes() {
         const remainingActive = sortNotes(
           currentNotes.filter(
             (n) =>
+              !n.trashedAt &&
               !toArchive.has(n.id) &&
               !isNoteEffectivelyArchived(n, curFolders, curCats, archFolders),
           ),
@@ -1071,7 +1672,7 @@ export function useNotes() {
 
       return archivedIds;
     },
-    [activeNoteId],
+    [activeNoteId, readOnly],
   );
 
   const archiveNote = useCallback(
@@ -1081,57 +1682,62 @@ export function useNotes() {
     [archiveNotesBatch],
   );
 
-  const unarchiveNote = useCallback((id: string) => {
-    const currentNotes = latestNotesRef.current;
-    const target = currentNotes.find((n) => n.id === id);
-    if (!target) return;
+  const unarchiveNote = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const currentNotes = latestNotesRef.current;
+      const target = currentNotes.find((n) => n.id === id);
+      if (!target) return;
 
-    const currentFolders = latestFoldersRef.current;
-    const currentCats = latestCategoriesRef.current;
-    const archFolderIds = getArchivedFolderIdSet(currentFolders);
+      const currentFolders = latestFoldersRef.current;
+      const currentCats = latestCategoriesRef.current;
+      const archFolderIds = getArchivedFolderIdSet(currentFolders);
 
-    const targetIds = new Set<string>([id, ...getDescendantIds(currentNotes, id)]);
-    const parentNote = target.parentId
-      ? currentNotes.find((n) => n.id === target.parentId) ?? null
-      : null;
-    const detachFromParent = Boolean(
-      parentNote &&
-        !targetIds.has(parentNote.id) &&
-        isNoteEffectivelyArchived(parentNote, currentFolders, currentCats, archFolderIds),
-    );
+      const targetIds = new Set<string>([id, ...getDescendantIds(currentNotes, id)]);
+      const parentNote = target.parentId
+        ? currentNotes.find((n) => n.id === target.parentId) ?? null
+        : null;
+      const detachFromParent = Boolean(
+        parentNote &&
+          !targetIds.has(parentNote.id) &&
+          isNoteEffectivelyArchived(parentNote, currentFolders, currentCats, archFolderIds),
+      );
 
-    const cat = target.categoryId
-      ? currentCats.find((c) => c.id === target.categoryId) ?? null
-      : null;
-    const effectiveFolderId = cat ? cat.folderId : target.folderId ?? null;
-    const detachFolder = Boolean(effectiveFolderId && archFolderIds.has(effectiveFolderId));
+      const cat = target.categoryId
+        ? currentCats.find((c) => c.id === target.categoryId) ?? null
+        : null;
+      const effectiveFolderId = cat ? cat.folderId : target.folderId ?? null;
+      const detachFolder = Boolean(effectiveFolderId && archFolderIds.has(effectiveFolderId));
 
-    setNotes((prev) =>
-      prev.map((n) => {
-        if (!targetIds.has(n.id)) return n;
-        if (n.id === id) {
+      setNotes((prev) =>
+        prev.map((n) => {
+          if (!targetIds.has(n.id)) return n;
+          if (n.id === id) {
+            return {
+              ...n,
+              archived: false,
+              parentId: detachFromParent ? null : n.parentId,
+              folderId: detachFolder ? null : n.folderId,
+              categoryId: detachFolder ? null : n.categoryId,
+            };
+          }
           return {
             ...n,
             archived: false,
-            parentId: detachFromParent ? null : n.parentId,
             folderId: detachFolder ? null : n.folderId,
             categoryId: detachFolder ? null : n.categoryId,
           };
-        }
-        return {
-          ...n,
-          archived: false,
-          folderId: detachFolder ? null : n.folderId,
-          categoryId: detachFolder ? null : n.categoryId,
-        };
-      }),
-    );
+        }),
+      );
 
-    setActiveNoteId(id);
-  }, []);
+      setActiveNoteId(id);
+    },
+    [readOnly],
+  );
 
   const archiveWorkspaceFolder = useCallback(
     (id: string) => {
+      if (readOnly) return;
       const currentFolders = latestFoldersRef.current;
       if (!currentFolders.some((f) => f.id === id)) return;
       const nextFolders = currentFolders.map((f) =>
@@ -1151,6 +1757,7 @@ export function useNotes() {
           const remaining = sortNotes(
             currentNotes.filter(
               (n) =>
+                !n.trashedAt &&
                 !isNoteEffectivelyArchived(
                   n,
                   nextFolders,
@@ -1163,32 +1770,37 @@ export function useNotes() {
         }
       }
     },
-    [activeNoteId],
+    [activeNoteId, readOnly],
   );
 
-  const unarchiveWorkspaceFolder = useCallback((id: string) => {
-    const currentFolders = latestFoldersRef.current;
-    const target = currentFolders.find((f) => f.id === id);
-    if (!target) return;
-    const archIds = getArchivedFolderIdSet(currentFolders);
-    const detachParent = Boolean(
-      target.parentId && archIds.has(target.parentId) && target.parentId !== id,
-    );
-    setFolders((prev) =>
-      prev.map((f) =>
-        f.id === id
-          ? {
-              ...f,
-              archived: false,
-              parentId: detachParent ? null : f.parentId,
-            }
-          : f,
-      ),
-    );
-  }, []);
+  const unarchiveWorkspaceFolder = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const currentFolders = latestFoldersRef.current;
+      const target = currentFolders.find((f) => f.id === id);
+      if (!target) return;
+      const archIds = getArchivedFolderIdSet(currentFolders);
+      const detachParent = Boolean(
+        target.parentId && archIds.has(target.parentId) && target.parentId !== id,
+      );
+      setFolders((prev) =>
+        prev.map((f) =>
+          f.id === id
+            ? {
+                ...f,
+                archived: false,
+                parentId: detachParent ? null : f.parentId,
+              }
+            : f,
+        ),
+      );
+    },
+    [readOnly],
+  );
 
   const createWorkspaceCategory = useCallback(
     (name: string, folderId: string | null = null): WorkspaceCategory | null => {
+      if (readOnly) return null;
       const clean = name.trim();
       if (!clean) return null;
       const validFolder =
@@ -1202,23 +1814,32 @@ export function useNotes() {
       }
       return created;
     },
-    [],
+    [readOnly],
   );
 
-  const renameWorkspaceCategory = useCallback((id: string, name: string) => {
-    const clean = name.trim();
-    if (!clean) return;
-    setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, name: clean } : c)));
-  }, []);
+  const renameWorkspaceCategory = useCallback(
+    (id: string, name: string) => {
+      if (readOnly) return;
+      const clean = name.trim();
+      if (!clean) return;
+      setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, name: clean } : c)));
+    },
+    [readOnly],
+  );
 
-  const toggleWorkspaceCategoryCollapse = useCallback((id: string) => {
-    setCategories((prev) =>
-      prev.map((c) => (c.id === id ? { ...c, collapsed: !c.collapsed } : c)),
-    );
-  }, []);
+  const toggleWorkspaceCategoryCollapse = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      setCategories((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, collapsed: !c.collapsed } : c)),
+      );
+    },
+    [readOnly],
+  );
 
   const moveWorkspaceCategory = useCallback(
     (categoryId: string, targetFolderId: string | null) => {
+      if (readOnly) return;
       const validTarget =
         targetFolderId && latestFoldersRef.current.some((f) => f.id === targetFolderId)
           ? targetFolderId
@@ -1235,25 +1856,30 @@ export function useNotes() {
         prev.map((n) => (n.categoryId === categoryId ? { ...n, folderId: validTarget } : n)),
       );
     },
-    [],
+    [readOnly],
   );
 
-  const deleteWorkspaceCategory = useCallback((id: string) => {
-    const target = latestCategoriesRef.current.find((c) => c.id === id);
-    if (!target) return;
-    const inheritedFolderId = target.folderId ?? null;
-    setCategories((prev) => prev.filter((c) => c.id !== id));
-    setNotes((prev) =>
-      prev.map((n) =>
-        n.categoryId === id
-          ? { ...n, categoryId: null, folderId: inheritedFolderId }
-          : n,
-      ),
-    );
-  }, []);
+  const deleteWorkspaceCategory = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      const target = latestCategoriesRef.current.find((c) => c.id === id);
+      if (!target) return;
+      const inheritedFolderId = target.folderId ?? null;
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.categoryId === id
+            ? { ...n, categoryId: null, folderId: inheritedFolderId }
+            : n,
+        ),
+      );
+    },
+    [readOnly],
+  );
 
   const moveNoteToContainer = useCallback(
     (noteId: string, folderId: string | null, categoryId: string | null) => {
+      if (readOnly) return;
       const cat = categoryId
         ? latestCategoriesRef.current.find((c) => c.id === categoryId)
         : null;
@@ -1299,12 +1925,12 @@ export function useNotes() {
         );
       }
     },
-    [],
+    [readOnly],
   );
 
   const moveNotesBatchToContainer = useCallback(
     (noteIds: string[], folderId: string | null, categoryId: string | null) => {
-      if (noteIds.length === 0) return;
+      if (readOnly || noteIds.length === 0) return;
       const cat = categoryId
         ? latestCategoriesRef.current.find((c) => c.id === categoryId)
         : null;
@@ -1355,13 +1981,14 @@ export function useNotes() {
         );
       }
     },
-    [],
+    [readOnly],
   );
 
   return {
     notes: sortedNotes,
     activeNotes,
     archivedNotes,
+    trashedNotes,
     folders,
     activeFolders,
     archivedFolders,
@@ -1374,6 +2001,7 @@ export function useNotes() {
     isNoteProtected,
     isNoteLocked,
     isNoteArchived,
+    isNoteTrashed,
     searchQuery,
     setSearchQuery,
     selectedTag,
@@ -1392,6 +2020,9 @@ export function useNotes() {
     removePinForNote,
     deleteNote,
     deleteNotesBatch,
+    restoreNoteFromTrash,
+    permanentlyDeleteNote,
+    emptyTrash,
     archiveNote,
     archiveNotesBatch,
     unarchiveNote,
@@ -1418,5 +2049,6 @@ export function useNotes() {
     moveNotesBatchToContainer,
     getBackupSnapshot,
     restoreWorkspaceBackup,
+    reloadFromStorage,
   };
 }

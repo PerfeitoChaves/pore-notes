@@ -1,0 +1,515 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { handleGrammarCheck, handleWebExtract, handleWebProxy, handleWebSearch } from './web-bridge.mjs';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DIST_DIR = path.join(ROOT_DIR, 'dist');
+
+const PORT = Number(process.env.PORE_PORT || 45771);
+const HOST = '127.0.0.1';
+const MANAGED = process.argv.includes('--managed');
+const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024;
+const MAX_DAILY_SNAPSHOTS = 14;
+
+function resolveVaultDir() {
+  const configured = process.env.PORE_VAULT_DIR;
+  const primary = configured && configured.trim()
+    ? path.resolve(configured.trim())
+    : path.join(os.homedir(), 'Documents', 'PoreVault');
+  try {
+    fs.mkdirSync(path.join(primary, 'snapshots'), { recursive: true });
+    return primary;
+  } catch {
+    const fallback = path.join(ROOT_DIR, '.pore-vault');
+    fs.mkdirSync(path.join(fallback, 'snapshots'), { recursive: true });
+    return fallback;
+  }
+}
+
+const VAULT_DIR = resolveVaultDir();
+const SNAPSHOTS_DIR = path.join(VAULT_DIR, 'snapshots');
+const QUICK_CAPTURE_PATH = path.join(VAULT_DIR, 'quick-capture.json');
+
+const ALLOWED_ORIGINS = new Set([
+  `http://127.0.0.1:${PORT}`,
+  `http://localhost:${PORT}`,
+]);
+
+const ALLOWED_HOSTS = new Set([
+  `127.0.0.1:${PORT}`,
+  `localhost:${PORT}`,
+]);
+
+const CSP_HEADER =
+  "default-src 'self'; script-src 'self' chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com chrome-extension: moz-extension:; font-src 'self' data: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+
+function findWindowsChromium() {
+  if (process.platform !== 'win32') return null;
+  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const candidates = [
+    path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(localApp, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+  ];
+  for (const c of candidates) {
+    try {
+      if (c && fs.existsSync(c)) return c;
+    } catch {
+      // ignore fs errors
+    }
+  }
+  return null;
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+let lastHeartbeatAt = Date.now();
+const startedAt = Date.now();
+let byeReceivedAt = 0;
+
+function sendJson(res, statusCode, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(body);
+}
+
+function isTrustedLocalRequest(req, requireClientHeader = true, allowVerifiedOriginFallback = false) {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (!ALLOWED_HOSTS.has(host)) {
+    return false;
+  }
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(String(origin))) {
+    return false;
+  }
+  if (requireClientHeader) {
+    const hasHeader = req.headers['x-pore-client'] === '1';
+    const hasVerifiedOrigin = Boolean(allowVerifiedOriginFallback && origin && ALLOWED_ORIGINS.has(String(origin)));
+    if (!hasHeader && !hasVerifiedOrigin) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > MAX_JSON_BODY_BYTES) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        resolve(raw ? JSON.parse(raw) : {});
+      } catch {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+function writeJsonAtomic(filePath, payload) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+  fs.renameSync(tmpPath, filePath);
+}
+
+function readJsonSafe(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function listSnapshotFiles() {
+  try {
+    if (!fs.existsSync(SNAPSHOTS_DIR)) return [];
+    return fs
+      .readdirSync(SNAPSHOTS_DIR)
+      .filter((name) => /^notes-\d{4}-\d{2}-\d{2}\.json$/.test(name))
+      .sort();
+  } catch {
+    return [];
+  }
+}
+
+function maybeWriteDailySnapshot(notesRecord) {
+  const today = new Date().toISOString().slice(0, 10);
+  const snapPath = path.join(SNAPSHOTS_DIR, `notes-${today}.json`);
+  if (!fs.existsSync(snapPath)) {
+    writeJsonAtomic(snapPath, notesRecord);
+    const all = listSnapshotFiles();
+    while (all.length > MAX_DAILY_SNAPSHOTS) {
+      const oldest = all.shift();
+      if (oldest) {
+        try {
+          fs.unlinkSync(path.join(SNAPSHOTS_DIR, oldest));
+        } catch {
+          // ignore cleanup failures
+        }
+      }
+    }
+  }
+  return listSnapshotFiles().length;
+}
+
+function resolveSafeFile(urlPathname) {
+  const cleanPath = decodeURIComponent(urlPathname.split('?')[0] || '/');
+  const rel = cleanPath === '/' ? 'index.html' : cleanPath.replace(/^\/+/, '');
+  const resolved = path.resolve(DIST_DIR, rel);
+  if (!resolved.startsWith(DIST_DIR)) {
+    return null;
+  }
+  if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+    return resolved;
+  }
+  const indexHtml = path.join(DIST_DIR, 'index.html');
+  return fs.existsSync(indexHtml) ? indexHtml : null;
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
+
+  if (url.pathname === '/__pore_ping') {
+    if (!isTrustedLocalRequest(req, false)) {
+      sendJson(res, 403, { ok: false, error: 'Host ou origem não autorizada' });
+      return;
+    }
+    const isClient = req.headers['x-pore-client'] === '1';
+    sendJson(
+      res,
+      200,
+      isClient
+        ? {
+            ok: true,
+            app: 'pore.',
+            pid: process.pid,
+            nativeVault: true,
+            vaultDir: VAULT_DIR,
+            capabilities: ['vault', 'extensions', 'web-reader', 'grammar'],
+          }
+        : {
+            ok: true,
+            app: 'pore.',
+            nativeVault: true,
+            capabilities: ['vault', 'extensions', 'web-reader', 'grammar'],
+          },
+    );
+    return;
+  }
+
+  if (url.pathname === '/__pore_heartbeat' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    lastHeartbeatAt = Date.now();
+    byeReceivedAt = 0;
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (url.pathname === '/__pore_bye' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    byeReceivedAt = Date.now();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (url.pathname === '/__pore_vault/read' && req.method === 'GET') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Origem não autorizada' });
+      return;
+    }
+    const notesRec = readJsonSafe(path.join(VAULT_DIR, 'notes.json'));
+    const workspaceRec = readJsonSafe(path.join(VAULT_DIR, 'workspace.json'));
+    const snapshots = listSnapshotFiles();
+    sendJson(res, 200, {
+      ok: true,
+      vaultDir: VAULT_DIR,
+      records: {
+        notes:
+          notesRec && typeof notesRec.savedAt === 'number' && 'data' in notesRec ? notesRec : null,
+        workspace:
+          workspaceRec && typeof workspaceRec.savedAt === 'number' && 'data' in workspaceRec
+            ? workspaceRec
+            : null,
+      },
+      snapshots,
+    });
+    return;
+  }
+
+  if (url.pathname === '/__pore_vault/write' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Requisição sem cabeçalho X-Pore-Client' });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const key = body?.key;
+      const savedAt = body?.savedAt;
+      if ((key !== 'notes' && key !== 'workspace') || typeof savedAt !== 'number' || !('data' in body)) {
+        sendJson(res, 400, { ok: false, error: 'Payload inválido' });
+        return;
+      }
+      const targetPath = path.join(VAULT_DIR, `${key}.json`);
+      const existing = readJsonSafe(targetPath);
+      if (existing && typeof existing.savedAt === 'number' && existing.savedAt > savedAt) {
+        sendJson(res, 200, {
+          ok: true,
+          skipped: true,
+          savedAt: existing.savedAt,
+          snapshotCount: listSnapshotFiles().length,
+        });
+        return;
+      }
+      const envelope = { savedAt, data: body.data };
+      writeJsonAtomic(targetPath, envelope);
+      const snapshotCount =
+        key === 'notes' ? maybeWriteDailySnapshot(envelope) : listSnapshotFiles().length;
+      sendJson(res, 200, { ok: true, savedAt, vaultDir: VAULT_DIR, snapshotCount });
+    } catch (err) {
+      const code = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+      sendJson(res, code, { ok: false, error: err?.message || 'Erro ao gravar cofre' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/__pore_vault/open-folder' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    try {
+      fs.mkdirSync(VAULT_DIR, { recursive: true });
+      if (process.platform === 'win32') {
+        const child = spawn('explorer.exe', [VAULT_DIR], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+      }
+      sendJson(res, 200, { ok: true, vaultDir: VAULT_DIR });
+    } catch {
+      sendJson(res, 500, { ok: false, error: 'Não foi possível abrir a pasta' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/__pore_extensions/open' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const target = body?.target;
+      const targetUrl =
+        target === 'store'
+          ? 'https://chromewebstore.google.com'
+          : 'https://chromewebstore.google.com/search/QuillBot';
+      const browserExe = findWindowsChromium();
+      if (browserExe) {
+        const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+        const profileDir = path.join(localApp, 'PoreNotes', 'DesktopProfile');
+        fs.mkdirSync(profileDir, { recursive: true });
+        const child = spawn(
+          browserExe,
+          [
+            `--user-data-dir=${profileDir}`,
+            '--lang=pt-BR',
+            '--no-first-run',
+            '--no-default-browser-check',
+            targetUrl,
+          ],
+          { detached: true, stdio: 'ignore' },
+        );
+        child.unref();
+        sendJson(res, 200, { ok: true, launchedInProfile: true, url: targetUrl });
+        return;
+      }
+      sendJson(res, 200, { ok: true, launchedInProfile: false, url: targetUrl });
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Erro ao abrir loja de extensões' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/__pore_quick_capture' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    try {
+      const body = await readJsonBody(req);
+      const content = typeof body?.content === 'string' ? body.content.trim() : '';
+      const title = typeof body?.title === 'string' ? body.title.trim() : '';
+      if (!content && !title) {
+        sendJson(res, 400, { ok: false, error: 'Captura vazia' });
+        return;
+      }
+      const existing = readJsonSafe(QUICK_CAPTURE_PATH);
+      const queue = Array.isArray(existing) ? existing : [];
+      const item = {
+        id: `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: title || 'Captura rápida',
+        content,
+        createdAt: Date.now(),
+      };
+      queue.push(item);
+      writeJsonAtomic(QUICK_CAPTURE_PATH, queue);
+      sendJson(res, 200, { ok: true, item, count: queue.length });
+    } catch {
+      sendJson(res, 400, { ok: false, error: 'Erro na captura rápida' });
+    }
+    return;
+  }
+
+  if (url.pathname === '/__pore_quick_capture/drain' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    const existing = readJsonSafe(QUICK_CAPTURE_PATH);
+    const items = Array.isArray(existing) ? existing : [];
+    if (items.length > 0) {
+      writeJsonAtomic(QUICK_CAPTURE_PATH, []);
+    }
+    sendJson(res, 200, { ok: true, items });
+    return;
+  }
+
+  if (url.pathname === '/__pore_web/extract' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await handleWebExtract(req, res, readJsonBody, sendJson);
+    return;
+  }
+
+  if (url.pathname === '/__pore_web/proxy' && req.method === 'GET') {
+    const secSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (!isTrustedLocalRequest(req, false) || secSite === 'cross-site') {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await handleWebProxy(res, url.searchParams.get('url') || '');
+    return;
+  }
+
+  if (url.pathname === '/__pore_web/grammar' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await handleGrammarCheck(req, res, readJsonBody, sendJson);
+    return;
+  }
+
+  if (url.pathname === '/__pore_web/search' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await handleWebSearch(req, res, readJsonBody, sendJson);
+    return;
+  }
+
+  const filePath = resolveSafeFile(url.pathname);
+  if (!filePath) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('dist/ not built yet. Run npm run build first.');
+    return;
+  }
+
+  const ext = path.extname(filePath).toLowerCase();
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  const isImmutableAsset = filePath.includes(`${path.sep}assets${path.sep}`);
+
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Cache-Control': isImmutableAsset ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'Content-Security-Policy': CSP_HEADER,
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+  });
+  fs.createReadStream(filePath).pipe(res);
+});
+
+if (MANAGED) {
+  const watchdog = setInterval(() => {
+    const now = Date.now();
+    if (byeReceivedAt > 0 && now - byeReceivedAt >= 5000 && lastHeartbeatAt <= byeReceivedAt) {
+      clearInterval(watchdog);
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 500).unref();
+      return;
+    }
+    if (now - startedAt > 45000 && now - lastHeartbeatAt > 30000) {
+      clearInterval(watchdog);
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 500).unref();
+    }
+  }, 2500);
+  watchdog.unref();
+}
+
+server.on('error', (err) => {
+  if (err && err.code === 'EADDRINUSE') {
+    process.exit(0);
+  }
+  console.error(err);
+  process.exit(1);
+});
+
+server.listen(PORT, HOST, () => {
+  if (process.argv.includes('--print-ready')) {
+    console.log(`pore. desktop server listening on http://${HOST}:${PORT}`);
+  }
+});

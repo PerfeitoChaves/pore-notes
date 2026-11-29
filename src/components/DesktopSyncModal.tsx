@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { usePresence } from '../hooks/usePresence';
+import {
+  disconnectMirrorDirectory,
+  getSavedMirrorDirectory,
+  isDesktopAppRuntime,
+  isFileSystemAccessSupported,
+  pickMirrorDirectory,
+  requestMirrorPermission,
+} from '../lib/desktopSync';
+import {
+  getNativeVaultInfo,
+  openNativeVaultFolder,
+  refreshNativeVaultInfo,
+  type NativeVaultInfo,
+} from '../lib/persistence';
+import { formatRelativeTime } from '../lib/storage';
+import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from './Icons';
+
+interface DesktopSyncModalProps {
+  open: boolean;
+  lastSyncedAt: number | null;
+  lastSyncCount: number | null;
+  onSyncNow: () => Promise<{ ok: boolean; writtenCount: number; error?: string }>;
+  onFolderChanged: () => void;
+  onClose: () => void;
+}
+
+export function DesktopSyncModal({
+  open,
+  lastSyncedAt,
+  lastSyncCount,
+  onSyncNow,
+  onFolderChanged,
+  onClose,
+}: DesktopSyncModalProps) {
+  const { mounted, stage } = usePresence(open, 210);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [permission, setPermission] = useState<'granted' | 'prompt' | 'denied'>('prompt');
+  const [busy, setBusy] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [vaultInfo, setVaultInfo] = useState<NativeVaultInfo>(() => getNativeVaultInfo());
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
+
+  const fsSupported = isFileSystemAccessSupported();
+  const isDesktopRuntime = isDesktopAppRuntime();
+
+  const refreshFolder = useCallback(async () => {
+    const [info, native] = await Promise.all([
+      getSavedMirrorDirectory(),
+      refreshNativeVaultInfo(),
+    ]);
+    setFolderName(info.name);
+    setPermission(info.permission);
+    setVaultInfo(native);
+  }, []);
+
+  useEffect(() => {
+    if (open) {
+      setStatusMsg(null);
+      void refreshFolder();
+    }
+  }, [open, refreshFolder]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open, onClose]);
+
+  if (!mounted) return null;
+
+  const handlePick = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const picked = await pickMirrorDirectory();
+      if (picked) {
+        await refreshFolder();
+        onFolderChanged();
+        const res = await onSyncNow();
+        if (res.ok) {
+          setStatusMsg(`Espelho ativo em "${picked.name}" (${res.writtenCount} arquivos).`);
+        } else if (res.error) {
+          setStatusMsg(res.error);
+        }
+      }
+    } catch {
+      setStatusMsg('Seleção cancelada ou sem permissão.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGrantAndSync = async () => {
+    setBusy(true);
+    setStatusMsg(null);
+    const ok = await requestMirrorPermission();
+    await refreshFolder();
+    if (ok) {
+      onFolderChanged();
+      const res = await onSyncNow();
+      setStatusMsg(
+        res.ok
+          ? `Sincronizado (${res.writtenCount} arquivos).`
+          : res.error ?? 'Erro ao sincronizar.',
+      );
+    } else {
+      setStatusMsg('Permissão recusada pelo sistema.');
+    }
+    setBusy(false);
+  };
+
+  const handleDisconnect = async () => {
+    setBusy(true);
+    await disconnectMirrorDirectory();
+    await refreshFolder();
+    onFolderChanged();
+    setStatusMsg('Pasta desconectada.');
+    setBusy(false);
+  };
+
+  return (
+    <div
+      className="palette-overlay"
+      data-motion={stage}
+      role="presentation"
+      onClick={onClose}
+    >
+      <div
+        ref={dialogRef}
+        className="backup-confirm-modal backup-modal"
+        data-motion={stage}
+        role="dialog"
+        aria-modal="true"
+        aria-label="App Desktop e Pasta Local"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="picker-header">
+          <h2 className="backup-confirm-title desktop-modal-title">
+            <MonitorIcon size={15} />
+            <span>App Desktop &amp; Pasta Local</span>
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <div className="desktop-sync-card">
+          <div className="desktop-sync-row">
+            <span className="desktop-sync-label">Ambiente atual</span>
+            <span className="desktop-runtime-badge">
+              {isDesktopRuntime ? 'App Desktop Instalado' : 'Navegador Web'}
+            </span>
+          </div>
+          <p className="desktop-sync-hint">
+            Use <code>Pore.exe</code> na raiz do projeto (ou <code>npm run desktop:shortcut</code>)
+            para rodar em janela nativa dedicada, ícone na bandeja do Windows e captura rápida.
+          </p>
+        </div>
+
+        {vaultInfo.active && (
+          <div className="desktop-sync-card">
+            <div className="desktop-sync-row">
+              <span className="desktop-sync-label">Cofre Nativo em Disco (Automático)</span>
+              <span className="desktop-runtime-badge">
+                <CheckIcon size={11} />
+                <span>Gravando no PC</span>
+              </span>
+            </div>
+            {vaultInfo.vaultDir && (
+              <div className="desktop-folder-pill">
+                <FolderIcon size={14} />
+                <strong>{vaultInfo.vaultDir}</strong>
+                <span>
+                  · {vaultInfo.snapshotCount}{' '}
+                  {vaultInfo.snapshotCount === 1 ? 'snapshot diário' : 'snapshots diários'}
+                </span>
+              </div>
+            )}
+            <p className="desktop-sync-hint">
+              Suas notas e estrutura são salvas atomicamente no disco do Windows com cópias
+              rotativas diárias de segurança em <code>snapshots/</code>.
+            </p>
+            <div className="backup-confirm-actions">
+              <button
+                type="button"
+                className="spec-chip"
+                onClick={() => void openNativeVaultFolder()}
+              >
+                <FolderIcon size={13} />
+                <span>Abrir pasta do Cofre no Explorer</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="desktop-sync-card">
+          <div className="desktop-sync-row">
+            <span className="desktop-sync-label">Espelhamento automático em pasta do PC</span>
+            {folderName && permission === 'granted' && (
+              <span className="desktop-runtime-badge">
+                <CheckIcon size={11} />
+                <span>Ativo</span>
+              </span>
+            )}
+          </div>
+
+          {!fsSupported ? (
+            <p className="desktop-sync-hint">
+              Seu ambiente atual não expõe acesso direto a pastas (File System Access API). Use o
+              executável <code>Pore.exe</code> / Edge ou Chrome para espelhar suas notas como `.md`
+              em tempo real.
+            </p>
+          ) : folderName ? (
+            <>
+              <div className="desktop-folder-pill">
+                <FolderIcon size={14} />
+                <strong>{folderName}</strong>
+                {lastSyncedAt && (
+                  <span>
+                    · {formatRelativeTime(lastSyncedAt)}
+                    {lastSyncCount !== null ? ` (${lastSyncCount} arq.)` : ''}
+                  </span>
+                )}
+              </div>
+              <p className="desktop-sync-hint">
+                Grava <code>pore-workspace.json</code> e arquivos <code>.md</code> na subpasta{' '}
+                <code>notas/</code>. Notas protegidas por PIN permanecem criptografadas.
+              </p>
+              <div className="backup-confirm-actions">
+                <button
+                  type="button"
+                  className="spec-chip"
+                  disabled={busy}
+                  onClick={() => void handleDisconnect()}
+                >
+                  Desconectar
+                </button>
+                <button
+                  type="button"
+                  className="spec-chip"
+                  disabled={busy}
+                  onClick={() => void handlePick()}
+                >
+                  Trocar pasta
+                </button>
+                <button
+                  type="button"
+                  className="primary-mono-btn"
+                  disabled={busy}
+                  onClick={() => void handleGrantAndSync()}
+                >
+                  {busy
+                    ? 'Sincronizando…'
+                    : permission === 'granted'
+                      ? 'Sincronizar agora'
+                      : 'Reautorizar e sincronizar'}
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <p className="desktop-sync-hint">
+                Escolha uma pasta no computador (ex.: <code>Documentos/Pore</code> ou pasta do
+                OneDrive/Google Drive) para salvar automaticamente cópias em Markdown e backup JSON.
+              </p>
+              <div className="backup-confirm-actions">
+                <button
+                  type="button"
+                  className="primary-mono-btn"
+                  disabled={busy}
+                  onClick={() => void handlePick()}
+                >
+                  <FolderIcon size={14} />
+                  <span>{busy ? 'Abrindo…' : 'Conectar pasta no PC'}</span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+
+        {statusMsg && (
+          <p className="desktop-sync-status" role="status">
+            {statusMsg}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -15,6 +15,8 @@
  * IndexedDB holds the winner.
  */
 
+import { notifyWorkspaceUpdated } from './tabLock';
+
 const DB_NAME = 'pore.data.v1';
 const STORE_NAME = 'kv';
 const DB_VERSION = 1;
@@ -57,10 +59,186 @@ const IDB_MARKER_KEY = 'pore.idb.v1';
 /** `unavailable`: saved data exists in IndexedDB but cannot be opened right now. */
 export type PersistenceStatus = 'idb' | 'local' | 'unavailable';
 
+export interface NativeVaultInfo {
+  active: boolean;
+  vaultDir: string | null;
+  snapshotCount: number;
+}
+
+export interface QuickCaptureItem {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: number;
+}
+
 let backend: PersistenceStatus = 'local';
 let markerWritten = false;
 let suspended = false;
 const inFlightWrites = new Set<Promise<boolean>>();
+let nativeVaultInfo: NativeVaultInfo = {
+  active: false,
+  vaultDir: null,
+  snapshotCount: 0,
+};
+
+function canUseNativeVaultOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.hostname === '127.0.0.1' ||
+    window.location.hostname === 'localhost'
+  );
+}
+
+interface VaultReadResponse {
+  ok: boolean;
+  vaultDir?: string;
+  records?: {
+    notes?: StoredRecord | null;
+    workspace?: StoredRecord | null;
+  };
+  snapshots?: string[];
+}
+
+async function fetchNativeVaultRecords(): Promise<VaultReadResponse | null> {
+  if (!canUseNativeVaultOrigin()) return null;
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 700) : null;
+    const res = await fetch('/__pore_vault/read', {
+      method: 'GET',
+      cache: 'no-store',
+      headers: {
+        'X-Pore-Client': '1',
+      },
+      signal: controller?.signal,
+    });
+    if (timer !== null) window.clearTimeout(timer);
+    if (!res.ok) return null;
+    const json = (await res.json()) as VaultReadResponse;
+    if (!json.ok) return null;
+    nativeVaultInfo = {
+      active: true,
+      vaultDir: json.vaultDir ?? null,
+      snapshotCount: Array.isArray(json.snapshots) ? json.snapshots.length : 0,
+    };
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+async function pushRecordToNativeVault(
+  key: RecordKey,
+  record: StoredRecord,
+  urgent = false,
+): Promise<boolean> {
+  if (!nativeVaultInfo.active && !canUseNativeVaultOrigin()) return false;
+  try {
+    const res = await fetch('/__pore_vault/write', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Pore-Client': '1',
+      },
+      body: JSON.stringify({ key, savedAt: record.savedAt, data: record.data }),
+      keepalive: urgent,
+    });
+    if (!res.ok) return false;
+    const json = (await res.json()) as {
+      ok?: boolean;
+      vaultDir?: string;
+      snapshotCount?: number;
+    };
+    if (json.ok) {
+      nativeVaultInfo = {
+        active: true,
+        vaultDir: json.vaultDir ?? nativeVaultInfo.vaultDir,
+        snapshotCount:
+          typeof json.snapshotCount === 'number'
+            ? json.snapshotCount
+            : nativeVaultInfo.snapshotCount,
+      };
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function getNativeVaultInfo(): NativeVaultInfo {
+  return nativeVaultInfo;
+}
+
+export async function refreshNativeVaultInfo(): Promise<NativeVaultInfo> {
+  await fetchNativeVaultRecords();
+  return nativeVaultInfo;
+}
+
+export async function openNativeVaultFolder(): Promise<boolean> {
+  if (!nativeVaultInfo.active && !canUseNativeVaultOrigin()) return false;
+  try {
+    const res = await fetch('/__pore_vault/open-folder', {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1' },
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function openBrowserExtensionsStore(
+  target: 'quillbot' | 'store' = 'quillbot',
+): Promise<void> {
+  const fallbackUrl =
+    target === 'quillbot'
+      ? 'https://chromewebstore.google.com/search/QuillBot'
+      : 'https://chromewebstore.google.com';
+  if (
+    typeof window !== 'undefined' &&
+    window.location.search.includes('desktop=1') &&
+    canUseNativeVaultOrigin()
+  ) {
+    try {
+      const res = await fetch('/__pore_extensions/open', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Pore-Client': '1',
+        },
+        body: JSON.stringify({ target }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { ok?: boolean; launchedInProfile?: boolean };
+        if (json.ok && json.launchedInProfile) {
+          return;
+        }
+      }
+    } catch {
+      // Fallback to browser tab
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+  }
+}
+
+export async function drainQuickCaptures(): Promise<QuickCaptureItem[]> {
+  if (!canUseNativeVaultOrigin()) return [];
+  try {
+    const res = await fetch('/__pore_quick_capture/drain', {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1' },
+    });
+    if (!res.ok) return [];
+    const json = (await res.json()) as { ok?: boolean; items?: QuickCaptureItem[] };
+    return json.ok && Array.isArray(json.items) ? json.items : [];
+  } catch {
+    return [];
+  }
+}
 
 function markIdbHoldsData(): void {
   if (markerWritten) return;
@@ -221,8 +399,8 @@ function idbPutIfNewer(
   });
 }
 
-async function initIdb(): Promise<void> {
-  const database = await openDb();
+async function initIdb(readOnly = false): Promise<void> {
+  const [database, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
   const keys: RecordKey[] = ['notes', 'workspace'];
   const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
 
@@ -230,49 +408,66 @@ async function initIdb(): Promise<void> {
   const winners: Partial<Record<RecordKey, StoredRecord>> = {};
 
   keys.forEach((key, i) => {
-    // Legacy data (first run, or saved by the fallback while IndexedDB was unavailable) and a
-    // close snapshot compete with the IndexedDB record; the newest wins.
+    // Native disk vault, IndexedDB, legacy localStorage and close snapshot compete; newest wins.
+    const diskRec = diskVault?.records?.[key] ?? null;
     const legacy = readLegacy(key);
     const pending = readPending(key);
-    const best = newest(stored[i], legacy, pending);
+    const best = newest(diskRec, stored[i], legacy, pending);
     if (best && best !== stored[i]) toWrite.push([key, best]);
     if (best) {
       loaded[key] = best.data;
       winners[key] = best;
     }
-    for (const rec of [stored[i], legacy, pending]) {
+    for (const rec of [diskRec, stored[i], legacy, pending]) {
       if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
   });
 
-  // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
-  // winner fails; the newest data is in memory and the next save retries. localStorage copies
-  // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
-  const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
-  if (committed) {
-    for (const key of keys) {
-      // Another tab may have committed something newer since the reads above: load that instead.
-      const winner = committed[key] ?? winners[key];
-      if (!winner) continue;
-      loaded[key] = winner.data;
-      lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
-      removeLocalCopiesIfSuperseded(key, winner.savedAt);
+  if (!readOnly) {
+    // Push any local winner to disk vault if disk didn't have it or had an older copy
+    if (diskVault?.ok) {
+      for (const key of keys) {
+        const winner = winners[key];
+        const diskRec = diskVault.records?.[key] ?? null;
+        if (winner && (!diskRec || diskRec.savedAt < winner.savedAt)) {
+          void pushRecordToNativeVault(key, winner);
+        }
+      }
     }
-  }
-  if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
-    markIdbHoldsData();
+
+    // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
+    // winner fails; the newest data is in memory and the next save retries. localStorage copies
+    // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
+    const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
+    if (committed) {
+      for (const key of keys) {
+        // Another tab may have committed something newer since the reads above: load that instead.
+        const winner = committed[key] ?? winners[key];
+        if (!winner) continue;
+        loaded[key] = winner.data;
+        lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
+        removeLocalCopiesIfSuperseded(key, winner.savedAt);
+      }
+    }
+    if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
+      markIdbHoldsData();
+    }
   }
 
   db = database;
   backend = 'idb';
 }
 
-function initLocal(): void {
+function initLocal(readOnly = false): void {
   // Once IndexedDB has held the workspace it is the source of truth. Whatever survives in
   // localStorage (a close snapshot of one record, say) may be partial or older than it, and
   // seeding or saving on top would later replace the real data. So refuse to run at all;
   // the local copies stay untouched for the next successful start to reconcile.
-  if (readLocal(IDB_MARKER_KEY) !== null) {
+  if (!readOnly && readLocal(IDB_MARKER_KEY) !== null) {
+    backend = 'unavailable';
+    return;
+  }
+  if (readOnly && readLocal(IDB_MARKER_KEY) !== null && !readLegacy('notes') && !readPending('notes')) {
     backend = 'unavailable';
     return;
   }
@@ -301,11 +496,51 @@ export function forgetUnreachableWorkspace(): void {
 }
 
 /** Loads notes and workspace into memory. Call once and await it before rendering. */
-export function initPersistence(): Promise<void> {
+export function initPersistence(options?: { readOnly?: boolean }): Promise<void> {
+  const readOnly = Boolean(options?.readOnly);
+  if (readOnly) {
+    suspended = true;
+  }
   if (!initPromise) {
-    initPromise = initIdb().catch(() => initLocal());
+    initPromise = initIdb(readOnly).catch(() => initLocal(readOnly));
   }
   return initPromise;
+}
+
+/** Refreshes in-memory records from IndexedDB / localStorage for read-only tabs without writing. */
+export async function reloadReadOnlyRecords(): Promise<boolean> {
+  try {
+    const keys: RecordKey[] = ['notes', 'workspace'];
+    const diskVault = nativeVaultInfo.active ? await fetchNativeVaultRecords() : null;
+    if (backend === 'idb' || db) {
+      const database = db ?? (await openDb());
+      db = database;
+      const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
+      keys.forEach((key, i) => {
+        const best = newest(
+          diskVault?.records?.[key] ?? null,
+          stored[i],
+          readLegacy(key),
+          readPending(key),
+        );
+        if (best) {
+          loaded[key] = best.data;
+          lastSavedAt = Math.max(lastSavedAt, best.savedAt);
+        }
+      });
+      return true;
+    }
+    for (const key of keys) {
+      const best = newest(diskVault?.records?.[key] ?? null, readLegacy(key), readPending(key));
+      if (best) {
+        loaded[key] = best.data;
+        lastSavedAt = Math.max(lastSavedAt, best.savedAt);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Whether a record has ever been saved. */
@@ -336,12 +571,19 @@ export function writeRecord(
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
+  if (nativeVaultInfo.active) {
+    const diskWrite = pushRecordToNativeVault(key, record, Boolean(options.urgent));
+    inFlightWrites.add(diskWrite);
+    void diskWrite.finally(() => inFlightWrites.delete(diskWrite));
+  }
+
   if (backend === 'local' || !db) {
     try {
       localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(data));
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeSnapshotIfSuperseded(key, record.savedAt);
+      notifyWorkspaceUpdated();
       return Promise.resolve(true);
     } catch {
       return Promise.resolve(false);
@@ -360,6 +602,7 @@ export function writeRecord(
     if (ok) {
       markIdbHoldsData();
       removeSnapshotIfSuperseded(key, record.savedAt);
+      if (!suspended) notifyWorkspaceUpdated();
     }
     return ok;
   });

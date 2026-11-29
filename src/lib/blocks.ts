@@ -1,5 +1,6 @@
 import type {
   AttachmentKind,
+  CalloutKind,
   GifSize,
   MediaAlignment,
   PostitColor,
@@ -9,10 +10,13 @@ import {
   normalizePostitColor,
   parseAttachmentLine,
   parseAudioLine,
+  parseCalloutHeader,
+  parseColumnsHeader,
   parseGifSyntax,
   parseLinkCardLine,
   parsePromptHeader,
   parseTableAlignments,
+  parseToggleHeader,
   parseVideoLine,
   splitTableRow,
 } from './markdown';
@@ -37,7 +41,9 @@ export type EditorBlock =
       model?: string;
       tags?: string[];
     }
-  | { id: string; type: 'callout'; text: string }
+  | { id: string; type: 'callout'; kind: CalloutKind; title: string; text: string }
+  | { id: string; type: 'toggle'; open: boolean; title: string; body: string }
+  | { id: string; type: 'columns'; columns: string[] }
   | {
       id: string;
       type: 'gif';
@@ -62,7 +68,6 @@ export type EditorBlock =
 
 const FENCE_REGEX = /^\s*```([a-zA-Z0-9_-]*)\s*$/;
 const POSTIT_OPEN_REGEX = /^\s*:::postit(?:\[([a-z]+)\])?(?:\s+(.*))?$/i;
-const CALLOUT_OPEN_REGEX = /^\s*:::destaque\s*$/i;
 const FENCE_CLOSE_COLON_REGEX = /^\s*:::\s*$/;
 const GIF_LINE_REGEX = /^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/;
 const SUBPAGE_LINE_REGEX = /^\s*\[\[subpage:([a-zA-Z0-9_-]+)\]\]\s*$/;
@@ -122,8 +127,28 @@ export function createDefaultPromptBlock(
   };
 }
 
-export function createDefaultCalloutBlock(text = ''): EditorBlock {
-  return { id: createBlockId(), type: 'callout', text };
+export function createDefaultCalloutBlock(
+  text = '',
+  kind: CalloutKind = 'destaque',
+  title = '',
+): EditorBlock {
+  return { id: createBlockId(), type: 'callout', kind, title, text };
+}
+
+export function createDefaultToggleBlock(
+  title = '',
+  body = '',
+  open = true,
+): EditorBlock {
+  return { id: createBlockId(), type: 'toggle', open, title, body };
+}
+
+export function createDefaultColumnsBlock(count: 2 | 3 = 2): EditorBlock {
+  return {
+    id: createBlockId(),
+    type: 'columns',
+    columns: count === 3 ? ['', '', ''] : ['', ''],
+  };
 }
 
 export function createGifBlock(
@@ -262,7 +287,8 @@ export function parseContentToBlocks(
     }
 
     // Callout / Destaque block
-    if (CALLOUT_OPEN_REGEX.test(line)) {
+    const calloutParsed = parseCalloutHeader(line);
+    if (calloutParsed) {
       const calloutLines: string[] = [];
       i += 1;
       while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
@@ -270,7 +296,53 @@ export function parseContentToBlocks(
         i += 1;
       }
       if (i < lines.length) i += 1;
-      rawBlocks.push({ type: 'callout', text: calloutLines.join('\n').trim() });
+      rawBlocks.push({
+        type: 'callout',
+        kind: calloutParsed.kind,
+        title: calloutParsed.title,
+        text: calloutLines.join('\n').trim(),
+      });
+      continue;
+    }
+
+    // Collapsible toggle block
+    const toggleParsed = parseToggleHeader(line);
+    if (toggleParsed) {
+      const toggleLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
+        toggleLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      rawBlocks.push({
+        type: 'toggle',
+        open: toggleParsed.open,
+        title: toggleParsed.title,
+        body: toggleLines.join('\n'),
+      });
+      continue;
+    }
+
+    // Multi-column layout block
+    const columnsParsed = parseColumnsHeader(line);
+    if (columnsParsed) {
+      const colBuffers: string[][] = [[]];
+      i += 1;
+      while (i < lines.length && !FENCE_CLOSE_COLON_REGEX.test(lines[i])) {
+        if (/^\s*---col---\s*$/i.test(lines[i])) {
+          colBuffers.push([]);
+        } else {
+          colBuffers[colBuffers.length - 1].push(lines[i]);
+        }
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      const cols = colBuffers.map((buf) => buf.join('\n').trim());
+      while (cols.length < columnsParsed.count) {
+        cols.push('');
+      }
+      rawBlocks.push({ type: 'columns', columns: cols.slice(0, 3) });
       continue;
     }
 
@@ -412,7 +484,18 @@ function serializeSingleBlock(block: EditorBlock): string {
       return `:::prompt[${attrs.join('|')}]${titlePart}\n${block.body}\n:::`;
     }
     case 'callout':
-      return `:::destaque\n${block.text}\n:::`;
+      if (block.kind === 'destaque' && !block.title.trim()) {
+        return `:::destaque\n${block.text}\n:::`;
+      }
+      return `:::callout[${block.kind}]${block.title.trim() ? ` ${block.title.trim()}` : ''}\n${block.text}\n:::`;
+    case 'toggle':
+      return `:::toggle[open=${block.open}]${block.title.trim() ? ` ${block.title.trim()}` : ''}\n${block.body}\n:::`;
+    case 'columns': {
+      const count = block.columns.length === 3 ? 3 : 2;
+      const cols = block.columns.slice(0, count);
+      while (cols.length < count) cols.push('');
+      return `:::colunas[${count}]\n${cols.join('\n---col---\n')}\n:::`;
+    }
     case 'gif': {
       const cleanAlt = block.alt.replace(/[|\]]/g, '').trim();
       const parts = [cleanAlt ? `gif:${cleanAlt}` : 'gif:'];

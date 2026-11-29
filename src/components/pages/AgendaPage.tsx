@@ -14,6 +14,7 @@ import {
   CloseIcon,
   FilePlusIcon,
 } from '../Icons';
+import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
 interface AgendaPageProps {
@@ -209,26 +210,16 @@ export function AgendaPage({
               aria-label="Título da agenda"
             />
             <div className="spec-header-actions">
-              <div className="segmented-control" role="tablist" aria-label="Visão da agenda">
-                {(
-                  [
-                    { id: 'day', label: 'Dia' },
-                    { id: 'week', label: 'Semana' },
-                    { id: 'upcoming', label: 'Próximos' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={view === tab.id}
-                    className={`segmented-btn${view === tab.id ? ' segmented-btn--active' : ''}`}
-                    onClick={() => setView(tab.id)}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl<AgendaView>
+                options={[
+                  { value: 'day', label: 'Dia' },
+                  { value: 'week', label: 'Semana' },
+                  { value: 'upcoming', label: 'Próximos' },
+                ]}
+                value={view}
+                onChange={setView}
+                ariaLabel="Visão da agenda"
+              />
               <button type="button" className="spec-ghost-btn" onClick={jumpToToday}>
                 Hoje
               </button>
@@ -305,7 +296,9 @@ export function AgendaPage({
             </div>
 
             <div className="agenda-cal-summary">
-              <span>{todayEventCount} pendentes hoje</span>
+              <span>
+                {todayEventCount} {todayEventCount === 1 ? 'pendente hoje' : 'pendentes hoje'}
+              </span>
               <span>{monthEventCount} no mês</span>
             </div>
           </aside>

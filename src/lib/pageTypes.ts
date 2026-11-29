@@ -66,6 +66,13 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     description: 'Canvas 2D infinito com post-its, conectores e caneta',
     defaultTitle: 'Quadro Infinito',
   },
+  {
+    type: 'browser',
+    label: 'Navegador Web',
+    shortLabel: 'Web',
+    description: 'Navegue em sites, leia sem distrações e salve como nota',
+    defaultTitle: 'Navegador Web',
+  },
 ];
 
 export const VALID_PAGE_TYPES = new Set<PageType>(
@@ -599,7 +606,7 @@ export function parseStreamData(raw: string): StreamData {
 
 /* ─────────────────────────── Canvas (Miro-style Infinite Board) ─────────────────────────── */
 
-export type CanvasItemKind = 'sticky' | 'card' | 'checklist' | 'frame';
+export type CanvasItemKind = 'sticky' | 'card' | 'checklist' | 'frame' | 'image';
 
 export interface CanvasChecklistRow {
   id: string;
@@ -616,6 +623,7 @@ export interface CanvasItem {
   height: number;
   title: string;
   body: string;
+  imageUrl?: string;
   color?: PostitColor;
   items?: CanvasChecklistRow[];
 }
@@ -644,7 +652,13 @@ export interface CanvasData {
   strokes: CanvasStroke[];
 }
 
-const VALID_CANVAS_KINDS = new Set<CanvasItemKind>(['sticky', 'card', 'checklist', 'frame']);
+const VALID_CANVAS_KINDS = new Set<CanvasItemKind>([
+  'sticky',
+  'card',
+  'checklist',
+  'frame',
+  'image',
+]);
 const VALID_POSTIT_COLORS = new Set<PostitColor>([
   'amarelo',
   'cinza',
@@ -718,6 +732,7 @@ export function parseCanvasData(raw: string): CanvasData {
           height: typeof it.height === 'number' ? Math.max(110, it.height) : 160,
           title: typeof it.title === 'string' ? it.title : '',
           body: typeof it.body === 'string' ? it.body : '',
+          imageUrl: typeof it.imageUrl === 'string' ? it.imageUrl : undefined,
           color:
             typeof it.color === 'string' &&
             VALID_POSTIT_COLORS.has(it.color as PostitColor)
@@ -1210,6 +1225,156 @@ export function parseRoutineData(raw: string): RoutineData {
   return createDefaultRoutineData();
 }
 
+/* ─────────────────────────── Browser ─────────────────────────── */
+
+export interface BrowserBookmark {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface BrowserHistoryEntry {
+  url: string;
+  title: string;
+  visitedAt: number;
+}
+
+export type BrowserSearchEngine =
+  | 'integrated'
+  | 'wikipedia'
+  | 'academic'
+  | 'dev'
+  | 'google'
+  | 'bing'
+  | 'brave'
+  | 'startpage'
+  | 'ecosia'
+  | 'duckduckgo';
+
+const VALID_BROWSER_ENGINES = new Set<BrowserSearchEngine>([
+  'integrated',
+  'wikipedia',
+  'academic',
+  'dev',
+  'google',
+  'bing',
+  'brave',
+  'startpage',
+  'ecosia',
+  'duckduckgo',
+]);
+
+export interface BrowserTabItem {
+  id: string;
+  title: string;
+  url: string;
+  faviconUrl?: string;
+  pinned?: boolean;
+  groupColor?: 'none' | 'blue' | 'violet' | 'emerald' | 'amber' | 'rose';
+}
+
+export interface BrowserData {
+  currentUrl: string;
+  viewMode: 'browse' | 'reader';
+  searchEngine?: BrowserSearchEngine;
+  bookmarks: BrowserBookmark[];
+  history: BrowserHistoryEntry[];
+  tabs?: BrowserTabItem[];
+  activeTabId?: string;
+  cachedTitle?: string;
+  cachedSiteName?: string;
+  cachedMarkdown?: string;
+  scratchpad?: string;
+}
+
+export function createDefaultBrowserData(): BrowserData {
+  return {
+    currentUrl: '',
+    viewMode: 'browse',
+    searchEngine: 'duckduckgo',
+    bookmarks: [],
+    history: [],
+  };
+}
+
+export function parseBrowserData(raw: string): BrowserData {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      const bookmarks: BrowserBookmark[] = [];
+      if (Array.isArray(parsed.bookmarks)) {
+        for (const item of parsed.bookmarks) {
+          if (!item || typeof item !== 'object') continue;
+          const b = item as Record<string, unknown>;
+          if (typeof b.url !== 'string' || !b.url.trim()) continue;
+          bookmarks.push({
+            id: typeof b.id === 'string' ? b.id : makePageItemId('bm'),
+            title: typeof b.title === 'string' && b.title.trim() ? b.title.trim() : b.url,
+            url: b.url.trim(),
+          });
+        }
+      }
+
+      const history: BrowserHistoryEntry[] = [];
+      if (Array.isArray(parsed.history)) {
+        for (const item of parsed.history) {
+          if (!item || typeof item !== 'object') continue;
+          const h = item as Record<string, unknown>;
+          if (typeof h.url !== 'string' || !h.url.trim()) continue;
+          history.push({
+            url: h.url.trim(),
+            title: typeof h.title === 'string' && h.title.trim() ? h.title.trim() : h.url,
+            visitedAt: typeof h.visitedAt === 'number' ? h.visitedAt : Date.now(),
+          });
+        }
+      }
+
+      const tabs: BrowserTabItem[] = [];
+      if (Array.isArray(parsed.tabs)) {
+        for (const item of parsed.tabs) {
+          if (!item || typeof item !== 'object') continue;
+          const t = item as Record<string, unknown>;
+          if (typeof t.id !== 'string' || !t.id.trim()) continue;
+          tabs.push({
+            id: t.id.trim(),
+            title: typeof t.title === 'string' && t.title.trim() ? t.title.trim() : 'Nova aba',
+            url: typeof t.url === 'string' ? t.url : '',
+            faviconUrl: typeof t.faviconUrl === 'string' ? t.faviconUrl : undefined,
+            pinned: Boolean(t.pinned),
+            groupColor:
+              typeof t.groupColor === 'string'
+                ? (t.groupColor as BrowserTabItem['groupColor'])
+                : undefined,
+          });
+        }
+      }
+
+      return {
+        currentUrl: typeof parsed.currentUrl === 'string' ? parsed.currentUrl : '',
+        viewMode: parsed.viewMode === 'reader' ? 'reader' : 'browse',
+        searchEngine:
+          typeof parsed.searchEngine === 'string' &&
+          VALID_BROWSER_ENGINES.has(parsed.searchEngine as BrowserSearchEngine)
+            ? (parsed.searchEngine as BrowserSearchEngine)
+            : 'duckduckgo',
+        bookmarks: bookmarks.slice(0, 40),
+        history: history.slice(0, 20),
+        tabs: tabs.length > 0 ? tabs.slice(0, 12) : undefined,
+        activeTabId: typeof parsed.activeTabId === 'string' ? parsed.activeTabId : undefined,
+        cachedTitle: typeof parsed.cachedTitle === 'string' ? parsed.cachedTitle : undefined,
+        cachedSiteName:
+          typeof parsed.cachedSiteName === 'string' ? parsed.cachedSiteName : undefined,
+        cachedMarkdown:
+          typeof parsed.cachedMarkdown === 'string' ? parsed.cachedMarkdown : undefined,
+        scratchpad: typeof parsed.scratchpad === 'string' ? parsed.scratchpad : undefined,
+      };
+    }
+  } catch {
+    // Fallback to empty browser
+  }
+  return createDefaultBrowserData();
+}
+
 /* ─────────────────────────── Factories & Excerpts ─────────────────────────── */
 
 export function createDefaultPageContent(pageType: PageType): string {
@@ -1228,6 +1393,8 @@ export function createDefaultPageContent(pageType: PageType): string {
       return JSON.stringify(createDefaultStreamData());
     case 'canvas':
       return JSON.stringify(createDefaultCanvasData());
+    case 'browser':
+      return JSON.stringify(createDefaultBrowserData());
     case 'note':
     default:
       return '';
@@ -1314,6 +1481,17 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
     return `${itemsLabel} no quadro`;
   }
 
+  if (pageType === 'browser') {
+    const data = parseBrowserData(note.content);
+    if (!data.currentUrl) return 'Nova aba web';
+    if (data.cachedTitle?.trim()) return data.cachedTitle.trim();
+    try {
+      return new URL(data.currentUrl).hostname.replace(/^www\./, '');
+    } catch {
+      return data.currentUrl;
+    }
+  }
+
   return '';
 }
 
@@ -1388,6 +1566,17 @@ export function getNoteSearchableText(note: Note): string {
           `${i.title} ${i.body} ${i.items?.map((r) => r.text).join(' ') ?? ''}`,
       )
       .join('\n');
+  }
+
+  if (pageType === 'browser') {
+    const data = parseBrowserData(note.content);
+    return [
+      data.currentUrl,
+      data.cachedTitle ?? '',
+      data.cachedSiteName ?? '',
+      data.cachedMarkdown ?? '',
+      data.bookmarks.map((b) => `${b.title} ${b.url}`).join('\n'),
+    ].join('\n');
   }
 
   return '';
@@ -1561,10 +1750,59 @@ export function exportPageToMarkdown(note: Note): string {
             .map((r) => `- [${r.done ? 'x' : ' '}] ${r.text}`)
             .join('\n')}`;
         }
+        if (it.kind === 'image' && it.imageUrl) {
+          return `${header}\n![${it.title.trim() || 'Imagem'}](${it.imageUrl})`;
+        }
         return `${header}\n${it.body}`;
       })
       .join('\n\n');
   }
 
+  if (pageType === 'browser') {
+    const data = parseBrowserData(note.content);
+    if (!data.currentUrl && !data.cachedMarkdown) return '_Navegador vazio._';
+    const header = data.currentUrl ? `> Fonte: ${data.currentUrl}\n\n` : '';
+    return `${header}${data.cachedMarkdown || ''}`.trim();
+  }
+
   return note.content;
+}
+
+/**
+ * Counts today's remaining unchecked Agenda, Routine, Matrix ('do'), and priority Checklist items.
+ */
+export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>): number {
+  const todayIso = getTodayIso();
+  const parts = todayIso.split('-').map((n) => Number.parseInt(n, 10));
+  const todayDow = new Date(parts[0] || 2026, (parts[1] || 1) - 1, parts[2] || 1).getDay() as WeekdayIndex;
+  let pending = 0;
+
+  for (const n of notes) {
+    if (n.archived || n.trashedAt) continue;
+    if (n.lock && !unlockedIds.has(n.id)) continue;
+    const pType = getNotePageType(n);
+
+    if (pType === 'agenda') {
+      const ag = parseAgendaData(n.content);
+      pending += ag.events.filter((e) => e.date === todayIso && !e.done).length;
+    } else if (pType === 'routine') {
+      const rt = parseRoutineData(n.content);
+      const doneSet = new Set(rt.habitLogs[todayIso] ?? []);
+      for (const h of rt.habits) {
+        if ((h.days.length === 0 || h.days.includes(todayDow)) && !doneSet.has(h.id)) {
+          pending += 1;
+        }
+      }
+    } else if (pType === 'matrix') {
+      const mx = parseMatrixData(n.content);
+      pending += mx.items.filter((it) => it.quadrant === 'do' && !it.done).length;
+    } else if (pType === 'checklist') {
+      const chk = parseChecklistData(n.content);
+      for (const sec of chk.sections) {
+        pending += sec.items.filter((it) => it.priority && !it.done).length;
+      }
+    }
+  }
+
+  return pending;
 }

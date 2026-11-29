@@ -1,0 +1,1277 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  SHEET_STYLE_OPTIONS,
+  SURFACE_THEME_OPTIONS,
+} from '../data/appearanceCatalog';
+import { FONT_OPTIONS } from '../data/mediaCatalog';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { useMediaUrl } from '../hooks/useMediaUrl';
+import { usePresence } from '../hooks/usePresence';
+import {
+  inspectWorkspaceMedia,
+  purgeOrphanMedia,
+  type MediaDiagnosticItem,
+  type MediaDiagnosticsReport,
+} from '../lib/mediaDiagnostics';
+import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { openBrowserExtensionsStore } from '../lib/persistence';
+import type {
+  EditorFont,
+  EditorLineHeight,
+  MotionLevel,
+  Note,
+  PageWidth,
+  SheetStyle,
+  SpellCheckLanguage,
+  StartupView,
+  SurfaceTone,
+  ThemePreference,
+  TypingAnimationStyle,
+  UiDensity,
+  UserPrefs,
+  ViewMode,
+} from '../types/note';
+import {
+  AudioIcon,
+  CloseIcon,
+  CropIcon,
+  DownloadIcon,
+  ImageIcon,
+  MonitorIcon,
+  PdfIcon,
+  ShieldIcon,
+  SidebarIcon,
+  SmartphoneIcon,
+  SunIcon,
+  TrashIcon,
+  TypeIcon,
+  UploadIcon,
+  ZapIcon,
+} from './Icons';
+import { SegmentedControl } from './SegmentedControl';
+
+export type AppSettingsSection =
+  | 'appearance'
+  | 'editor'
+  | 'motion'
+  | 'sidebar'
+  | 'privacy'
+  | 'media'
+  | 'data';
+
+interface AppSettingsModalProps {
+  open: boolean;
+  initialSection?: AppSettingsSection;
+  prefs: UserPrefs;
+  readOnly?: boolean;
+  stats: {
+    activeCount: number;
+    archivedCount: number;
+    folderCount: number;
+    trashedCount: number;
+    unlockedProtectedCount: number;
+  };
+  allNotes?: Note[];
+  unlockedIds?: Set<string>;
+  pwaCanInstall: boolean;
+  pwaInstalled: boolean;
+  onClose: () => void;
+  onSelectNote?: (id: string) => void;
+  onEditMediaInNote?: (noteId: string, mediaUrl: string, alt: string) => void;
+  onUpdatePrefs: (patch: Partial<UserPrefs>) => void;
+  onResetPrefs: () => void;
+  onChangeThemePreference: (
+    pref: ThemePreference,
+    origin?: { x: number; y: number },
+  ) => void;
+  onChangeSurfaceTone?: (
+    tone: SurfaceTone,
+    origin?: { x: number; y: number },
+  ) => void;
+  onLockAll: () => void;
+  onExportBackup: () => void;
+  onImportBackup: () => void;
+  onOpenDesktopSync: () => void;
+  onInstallPwa: () => void;
+  onEmptyTrash: () => void;
+  onNotify: (msg: string) => void;
+}
+
+const SECTIONS: { id: AppSettingsSection; label: string }[] = [
+  { id: 'appearance', label: 'Aparência' },
+  { id: 'editor', label: 'Editor & Escrita' },
+  { id: 'motion', label: 'Movimento & Cursor' },
+  { id: 'sidebar', label: 'Barra Lateral' },
+  { id: 'privacy', label: 'Privacidade & Cofre' },
+  { id: 'media', label: 'Mídias & Espaço' },
+  { id: 'data', label: 'Dados & Atalhos' },
+];
+
+const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
+  { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
+  { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
+  { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
+  { keys: 'Alt + N', desc: 'Criar nova página livre' },
+  { keys: 'Alt + H', desc: 'Abrir painel Meu Dia' },
+  { keys: 'Alt + ← / →', desc: 'Voltar e avançar no histórico de páginas' },
+  { keys: 'Alt + W', desc: 'Fechar aba aberta atual' },
+  { keys: 'Ctrl + \\', desc: 'Recolher / abrir barra lateral' },
+  { keys: 'Ctrl + E', desc: 'Alternar entre Escrever e Ler' },
+  { keys: 'Ctrl + Z', desc: 'Desfazer alteração' },
+  {
+    keys: 'Ctrl + Y / Ctrl + Shift + C',
+    desc: 'Refazer (Ctrl+Y ou Ctrl+Shift+Z evita conflito com DevTools no navegador)',
+  },
+  { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota' },
+  { keys: 'Ctrl + Shift + O', desc: 'Sumário flutuante da nota (Outline)' },
+  { keys: 'Ctrl + Shift + H', desc: 'Log de atividades e histórico de versões' },
+  { keys: 'Ctrl + Shift + G', desc: 'Grafo de conhecimento interativo' },
+  { keys: 'Ctrl + Shift + D', desc: 'Alternar tema claro / escuro' },
+  { keys: 'Ctrl + Shift + F', desc: 'Entrar / sair do modo foco (Zen)' },
+  { keys: 'Ctrl + Alt + N', desc: 'Captura rápida global (app desktop na bandeja)' },
+];
+
+function MediaThumb({ item }: { item: MediaDiagnosticItem }) {
+  const { url } = useMediaUrl(item.kind === 'image' && !item.encrypted ? item.src : '');
+  if (item.kind === 'image' && url) {
+    return <img src={url} alt={item.name} className="media-diag-thumb-img" loading="lazy" />;
+  }
+  return (
+    <div className="media-diag-thumb-icon" aria-hidden="true">
+      {item.kind === 'image' ? (
+        <ImageIcon size={16} />
+      ) : item.kind === 'audio' ? (
+        <AudioIcon size={16} />
+      ) : (
+        <PdfIcon size={16} />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Full-featured global preferences & customization screen for `pore.`.
+ */
+export function AppSettingsModal({
+  open,
+  initialSection = 'appearance',
+  prefs,
+  readOnly = false,
+  stats,
+  allNotes = [],
+  unlockedIds,
+  pwaCanInstall,
+  pwaInstalled,
+  onClose,
+  onSelectNote,
+  onEditMediaInNote,
+  onUpdatePrefs,
+  onResetPrefs,
+  onChangeThemePreference,
+  onChangeSurfaceTone,
+  onLockAll,
+  onExportBackup,
+  onImportBackup,
+  onOpenDesktopSync,
+  onInstallPwa,
+  onEmptyTrash,
+  onNotify,
+}: AppSettingsModalProps) {
+  const { mounted, stage } = usePresence(open, 190);
+  const [section, setSection] = useState<AppSettingsSection>(initialSection);
+  const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
+  const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
+
+  const loadMediaDiagnostics = useCallback(async () => {
+    setMediaBusy(true);
+    const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
+    setMediaReport(report);
+    setMediaBusy(false);
+  }, [allNotes, unlockedIds]);
+
+  useEffect(() => {
+    if (open && section === 'media') {
+      void loadMediaDiagnostics();
+    }
+  }, [loadMediaDiagnostics, open, section]);
+
+  useEffect(() => {
+    if (open) {
+      setSection(initialSection);
+    }
+  }, [initialSection, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [onClose, open]);
+
+  if (!mounted) return null;
+
+  const activeSurfaceOption =
+    SURFACE_THEME_OPTIONS.find((item) => item.id === prefs.surfaceTone) ??
+    SURFACE_THEME_OPTIONS[0];
+  const activeSheetOption =
+    SHEET_STYLE_OPTIONS.find((item) => item.id === prefs.defaultSheetStyle) ??
+    SHEET_STYLE_OPTIONS[0];
+
+  const renderNavIcon = (id: AppSettingsSection) => {
+    switch (id) {
+      case 'appearance':
+        return <SunIcon size={14} />;
+      case 'editor':
+        return <TypeIcon size={14} />;
+      case 'motion':
+        return <ZapIcon size={14} />;
+      case 'sidebar':
+        return <SidebarIcon size={14} />;
+      case 'privacy':
+        return <ShieldIcon size={14} />;
+      case 'media':
+        return <ImageIcon size={14} />;
+      case 'data':
+        return <MonitorIcon size={14} />;
+    }
+  };
+
+  return (
+    <div
+      className="page-settings-backdrop"
+      data-motion={stage}
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        ref={dialogRef}
+        className="app-settings-modal"
+        data-motion={stage}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Configurações do aplicativo pore."
+      >
+        <div className="app-settings-head">
+          <div className="app-settings-head-title">
+            <h2>Configurações do pore.</h2>
+            <span>Personalize aparência, escrita, movimento, privacidade e dados locais</span>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="Fechar configurações"
+          >
+            <CloseIcon size={15} />
+          </button>
+        </div>
+
+        <div className="app-settings-shell">
+          <nav className="app-settings-nav" aria-label="Categorias de configurações">
+            {SECTIONS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`app-settings-nav-btn${section === item.id ? ' is-active' : ''}`}
+                onClick={() => setSection(item.id)}
+              >
+                {renderNavIcon(item.id)}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
+
+          <div className="app-settings-content">
+            {section === 'appearance' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Tema do aplicativo</span>
+                      <span className="page-settings-row-sub">
+                        {prefs.themePreference === 'system'
+                          ? `Automático (${prefs.theme === 'dark' ? 'Escuro' : 'Claro'})`
+                          : prefs.theme === 'dark'
+                            ? 'Modo escuro ativo'
+                            : 'Modo claro ativo'}
+                      </span>
+                    </div>
+                    <SegmentedControl<ThemePreference>
+                      options={[
+                        { value: 'light', label: 'Claro' },
+                        { value: 'dark', label: 'Escuro' },
+                        { value: 'system', label: 'Sistema' },
+                      ]}
+                      value={prefs.themePreference}
+                      onChange={(nextPref) => onChangeThemePreference(nextPref)}
+                      ariaLabel="Tema do aplicativo"
+                    />
+                  </div>
+
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Paleta de cores</span>
+                      <span className="page-settings-row-sub">
+                        {activeSurfaceOption.label} · {activeSurfaceOption.desc}
+                      </span>
+                    </div>
+                    <div
+                      className="theme-swatch-grid"
+                      role="group"
+                      aria-label="Paleta de cores do aplicativo"
+                    >
+                      {SURFACE_THEME_OPTIONS.map((opt) => {
+                        const swatch = prefs.theme === 'dark' ? opt.dark : opt.light;
+                        const active = prefs.surfaceTone === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`theme-swatch-card${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            title={`${opt.label} — ${opt.desc}`}
+                            onClick={(e) => {
+                              const origin = { x: e.clientX, y: e.clientY };
+                              if (onChangeSurfaceTone) {
+                                onChangeSurfaceTone(opt.id, origin);
+                              } else {
+                                onUpdatePrefs({ surfaceTone: opt.id });
+                              }
+                            }}
+                          >
+                            <span
+                              className="theme-swatch-window"
+                              style={{
+                                backgroundColor: swatch.bg,
+                                borderColor: swatch.border,
+                              }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="theme-swatch-sidebar"
+                                style={{
+                                  backgroundColor: swatch.sidebar,
+                                  borderRightColor: swatch.border,
+                                }}
+                              />
+                              <span className="theme-swatch-lines">
+                                <span
+                                  className="theme-swatch-line theme-swatch-line--title"
+                                  style={{ backgroundColor: swatch.accent }}
+                                />
+                                <span
+                                  className="theme-swatch-line"
+                                  style={{ backgroundColor: swatch.ink, opacity: 0.45 }}
+                                />
+                                <span
+                                  className="theme-swatch-line theme-swatch-line--short"
+                                  style={{ backgroundColor: swatch.ink, opacity: 0.28 }}
+                                />
+                              </span>
+                            </span>
+                            <span className="theme-swatch-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Fonte da interface</span>
+                      <span className="page-settings-row-sub">
+                        Menus, barra lateral e cartões
+                      </span>
+                    </div>
+                    <select
+                      className="page-settings-select-inline"
+                      value={prefs.uiFont}
+                      aria-label="Fonte da interface"
+                      onChange={(e) => onUpdatePrefs({ uiFont: e.target.value as EditorFont })}
+                    >
+                      {FONT_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Densidade visual</span>
+                      <span className="page-settings-row-sub">
+                        Espaçamento de menus e listas
+                      </span>
+                    </div>
+                    <SegmentedControl<UiDensity>
+                      options={[
+                        { value: 'compact', label: 'Compacta' },
+                        { value: 'comfortable', label: 'Padrão' },
+                        { value: 'spacious', label: 'Ampla' },
+                      ]}
+                      value={prefs.uiDensity}
+                      onChange={(uiDensity) => onUpdatePrefs({ uiDensity })}
+                      ariaLabel="Densidade visual"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Barra de abas abertas</span>
+                      <span className="page-settings-row-sub">
+                        Alternar páginas abertas e abrir lado a lado
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.showTabsBar}
+                      aria-label="Alternar barra de abas abertas"
+                      className={`pore-switch${prefs.showTabsBar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ showTabsBar: !prefs.showTabsBar })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'editor' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Modo padrão das notas</span>
+                      <span className="page-settings-row-sub">
+                        Visualização ao abrir páginas livres
+                      </span>
+                    </div>
+                    <SegmentedControl<ViewMode>
+                      options={[
+                        { value: 'blocks', label: 'Escrever' },
+                        { value: 'markdown', label: 'MD' },
+                        { value: 'read', label: 'Ler' },
+                        { value: 'split', label: 'Dividir' },
+                      ]}
+                      value={prefs.viewMode}
+                      onChange={(viewMode) => onUpdatePrefs({ viewMode })}
+                      ariaLabel="Modo padrão de visualização"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Fonte padrão das notas</span>
+                      <span className="page-settings-row-sub">
+                        Páginas sem fonte individual usam esta
+                      </span>
+                    </div>
+                    <select
+                      className="page-settings-select-inline"
+                      value={prefs.font}
+                      aria-label="Fonte padrão das notas"
+                      onChange={(e) => onUpdatePrefs({ font: e.target.value as EditorFont })}
+                    >
+                      {FONT_OPTIONS.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.label} ({f.category})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Tamanho do texto</span>
+                      <span className="page-settings-row-sub">Escala global (13px–24px)</span>
+                    </div>
+                    <div className="app-settings-slider-group">
+                      <input
+                        type="range"
+                        min={13}
+                        max={24}
+                        step={1}
+                        value={prefs.fontSize}
+                        aria-label="Tamanho base do texto"
+                        className="pore-range"
+                        onChange={(e) => onUpdatePrefs({ fontSize: Number(e.target.value) })}
+                      />
+                      <span className="app-settings-readout">{prefs.fontSize}px</span>
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Altura de linha</span>
+                      <span className="page-settings-row-sub">Ritmo vertical da leitura</span>
+                    </div>
+                    <SegmentedControl<EditorLineHeight>
+                      options={[
+                        { value: 'compact', label: 'Firme' },
+                        { value: 'relaxed', label: 'Conforto' },
+                        { value: 'airy', label: 'Ampla' },
+                      ]}
+                      value={prefs.lineHeight}
+                      onChange={(lineHeight) => onUpdatePrefs({ lineHeight })}
+                      ariaLabel="Altura de linha do editor"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Largura padrão das páginas</span>
+                      <span className="page-settings-row-sub">
+                        Usada quando a página não define outra
+                      </span>
+                    </div>
+                    <SegmentedControl<PageWidth>
+                      options={[
+                        { value: 'normal', label: 'Padrão' },
+                        { value: 'wide', label: 'Larga' },
+                        { value: 'full', label: 'Cheia' },
+                      ]}
+                      value={prefs.defaultPageWidth}
+                      onChange={(defaultPageWidth) => onUpdatePrefs({ defaultPageWidth })}
+                      ariaLabel="Largura padrão das páginas"
+                    />
+                  </div>
+
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Estilo padrão da folha</span>
+                      <span className="page-settings-row-sub">
+                        {activeSheetOption.label} · {activeSheetOption.desc}
+                      </span>
+                    </div>
+                    <div
+                      className="sheet-style-grid"
+                      role="group"
+                      aria-label="Estilo padrão da folha"
+                    >
+                      {SHEET_STYLE_OPTIONS.map((opt) => {
+                        const active = prefs.defaultSheetStyle === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`sheet-style-card${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            title={`${opt.label} — ${opt.desc}`}
+                            onClick={() =>
+                              onUpdatePrefs({ defaultSheetStyle: opt.id as SheetStyle })
+                            }
+                          >
+                            <span
+                              className="sheet-mini-preview"
+                              data-sheet-preview={opt.id}
+                              aria-hidden="true"
+                            />
+                            <span className="sheet-style-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Corretor ortográfico</span>
+                      <span className="page-settings-row-sub">
+                        Sublinhado nativo do sistema no editor
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.spellCheck}
+                      aria-label="Alternar corretor ortográfico"
+                      className={`pore-switch${prefs.spellCheck ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ spellCheck: !prefs.spellCheck })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Idioma do corretor</span>
+                      <span className="page-settings-row-sub">
+                        Define o atributo de idioma para o sistema e extensões
+                      </span>
+                    </div>
+                    <select
+                      className="page-settings-select-inline"
+                      value={prefs.spellLang}
+                      aria-label="Idioma do corretor ortográfico"
+                      onChange={(e) =>
+                        onUpdatePrefs({ spellLang: e.target.value as SpellCheckLanguage })
+                      }
+                    >
+                      <option value="pt-BR">Português (Brasil)</option>
+                      <option value="en-US">English (US)</option>
+                      <option value="es-ES">Español</option>
+                      <option value="auto">Automático do sistema</option>
+                    </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">
+                        Bloquear extensões em páginas com PIN
+                      </span>
+                      <span className="page-settings-row-sub">
+                        Impede que extensões externas na nuvem (QuillBot, Grammarly, LanguageTool)
+                        leiam notas protegidas por senha
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.blockExtensionsOnLockedNotes}
+                      aria-label="Bloquear extensões em páginas protegidas por PIN"
+                      className={`pore-switch${
+                        prefs.blockExtensionsOnLockedNotes ? ' is-on' : ''
+                      }`}
+                      onClick={() =>
+                        onUpdatePrefs({
+                          blockExtensionsOnLockedNotes: !prefs.blockExtensionsOnLockedNotes,
+                        })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">
+                        Extensões de escrita (QuillBot, LanguageTool, Grammarly)
+                      </span>
+                      <span className="page-settings-row-sub">
+                        No app desktop (Pore.exe), abre uma janela com barra de extensões no mesmo
+                        perfil do pore. Basta clicar em &quot;Usar no Chrome&quot; uma vez. Dica:
+                        use o modo Markdown no topo para revisar a página inteira de uma só vez.
+                      </span>
+                    </div>
+                    <div className="page-settings-btn-row">
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => void openBrowserExtensionsStore('quillbot')}
+                      >
+                        <span>Instalar QuillBot (Chrome Web Store)</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => void openBrowserExtensionsStore('store')}
+                      >
+                        <span>Abrir Chrome Web Store</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Barra de formatação</span>
+                      <span className="page-settings-row-sub">
+                        Atalhos de estilo e blocos no topo do editor
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.showFormatToolbar}
+                      aria-label="Alternar barra de formatação"
+                      className={`pore-switch${prefs.showFormatToolbar ? ' is-on' : ''}`}
+                      onClick={() =>
+                        onUpdatePrefs({ showFormatToolbar: !prefs.showFormatToolbar })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Barra inferior de status</span>
+                      <span className="page-settings-row-sub">
+                        Contagem de palavras, fonte e exportação rápida
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.showFooterBar}
+                      aria-label="Alternar barra inferior"
+                      className={`pore-switch${prefs.showFooterBar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ showFooterBar: !prefs.showFooterBar })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Foco suave ao digitar</span>
+                      <span className="page-settings-row-sub">
+                        Esmaece as barras enquanto você escreve
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.dimChromeWhenTyping}
+                      aria-label="Alternar foco suave ao digitar"
+                      className={`pore-switch${prefs.dimChromeWhenTyping ? ' is-on' : ''}`}
+                      onClick={() =>
+                        onUpdatePrefs({ dimChromeWhenTyping: !prefs.dimChromeWhenTyping })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'motion' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Física de animações</span>
+                      <span className="page-settings-row-sub">
+                        {prefs.motionLevel === 'fluid'
+                          ? 'Molas HyperOS completas (60/120 Hz)'
+                          : prefs.motionLevel === 'snappy'
+                            ? 'Transições ultrarrápidas'
+                            : 'Movimento mínimo / reduzido'}
+                      </span>
+                    </div>
+                    <SegmentedControl<MotionLevel>
+                      options={[
+                        { value: 'fluid', label: 'Fluida' },
+                        { value: 'snappy', label: 'Rápida' },
+                        { value: 'minimal', label: 'Mínima' },
+                      ]}
+                      value={prefs.motionLevel}
+                      onChange={(motionLevel) => onUpdatePrefs({ motionLevel })}
+                      ariaLabel="Física de animações"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Animação rápida de digitação</span>
+                      <span className="page-settings-row-sub">
+                        Cursor deslizante em GPU ao digitar
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.typingAnimation}
+                      aria-label="Alternar animação rápida de digitação"
+                      className={`pore-switch${prefs.typingAnimation ? ' is-on' : ''}`}
+                      onClick={() =>
+                        onUpdatePrefs({ typingAnimation: !prefs.typingAnimation })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  {prefs.typingAnimation && (
+                    <div className="page-settings-row">
+                      <div className="page-settings-row-info">
+                        <span className="page-settings-row-title">Estilo do cursor</span>
+                        <span className="page-settings-row-sub">
+                          {prefs.typingAnimationStyle === 'comet'
+                            ? 'Deslize + rastro sutil e pulso por tecla'
+                            : 'Apenas deslize limpo do cursor'}
+                        </span>
+                      </div>
+                      <SegmentedControl<TypingAnimationStyle>
+                        options={[
+                          { value: 'comet', label: 'Rastro + Pulso' },
+                          { value: 'glide', label: 'Só deslize' },
+                        ]}
+                        value={prefs.typingAnimationStyle}
+                        onChange={(typingAnimationStyle) =>
+                          onUpdatePrefs({ typingAnimationStyle })
+                        }
+                        ariaLabel="Estilo da animação de digitação"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {section === 'sidebar' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Ao iniciar o pore.</span>
+                      <span className="page-settings-row-sub">
+                        Tela exibida ao abrir o aplicativo
+                      </span>
+                    </div>
+                    <SegmentedControl<StartupView>
+                      options={[
+                        { value: 'last', label: 'Última nota' },
+                        { value: 'myday', label: 'Meu Dia' },
+                        { value: 'new', label: 'Nova nota' },
+                      ]}
+                      value={prefs.startupView}
+                      onChange={(startupView) => onUpdatePrefs({ startupView })}
+                      ariaLabel="Tela inicial ao abrir"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Largura da barra lateral</span>
+                      <span className="page-settings-row-sub">
+                        <button
+                          type="button"
+                          className="page-settings-inline-link"
+                          onClick={() => onUpdatePrefs({ sidebarWidth: 268 })}
+                        >
+                          Restaurar padrão (268px)
+                        </button>
+                      </span>
+                    </div>
+                    <div className="app-settings-slider-group">
+                      <input
+                        type="range"
+                        min={220}
+                        max={380}
+                        step={4}
+                        value={prefs.sidebarWidth}
+                        aria-label="Largura da barra lateral"
+                        className="pore-range"
+                        onChange={(e) =>
+                          onUpdatePrefs({ sidebarWidth: Number(e.target.value) })
+                        }
+                      />
+                      <span className="app-settings-readout">{prefs.sidebarWidth}px</span>
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Prévia das notas na lista</span>
+                      <span className="page-settings-row-sub">
+                        Exibe trecho do conteúdo abaixo do título
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.showSidebarExcerpts}
+                      aria-label="Mostrar prévia nas notas da barra lateral"
+                      className={`pore-switch${prefs.showSidebarExcerpts ? ' is-on' : ''}`}
+                      onClick={() =>
+                        onUpdatePrefs({ showSidebarExcerpts: !prefs.showSidebarExcerpts })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'privacy' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Trava automática (PIN / Senha)</span>
+                      <span className="page-settings-row-sub">
+                        Bloqueia páginas protegidas após inatividade
+                      </span>
+                    </div>
+                    <div className="sidebar-autolock-pills app-settings-autolock">
+                      {[
+                        { value: 0, label: 'Off' },
+                        { value: 5, label: '5m' },
+                        { value: 15, label: '15m' },
+                        { value: 30, label: '30m' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`sidebar-autolock-btn${
+                            prefs.autoLockMinutes === opt.value ? ' is-active' : ''
+                          }`}
+                          onClick={() => onUpdatePrefs({ autoLockMinutes: opt.value })}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Trancar ao sair da aba</span>
+                      <span className="page-settings-row-sub">
+                        Protege imediatamente ao trocar de janela
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.lockOnHide}
+                      aria-label="Trancar páginas protegidas ao sair da aba"
+                      className={`pore-switch${prefs.lockOnHide ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ lockOnHide: !prefs.lockOnHide })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Sessão do cofre</span>
+                      <span className="page-settings-row-sub">
+                        {stats.unlockedProtectedCount === 0
+                          ? 'Nenhuma página protegida aberta no momento'
+                          : `${stats.unlockedProtectedCount} ${
+                              stats.unlockedProtectedCount === 1
+                                ? 'página protegida aberta'
+                                : 'páginas protegidas abertas'
+                            }`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      disabled={stats.unlockedProtectedCount === 0}
+                      onClick={() => {
+                        onLockAll();
+                        onClose();
+                      }}
+                    >
+                      <span>Trancar todas</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'media' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="app-settings-stats-grid">
+                    <div className="app-settings-stat">
+                      <strong>{mediaReport?.totalCount ?? 0}</strong>
+                      <span>Arquivos salvos</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.totalBytes ?? 0)}</strong>
+                      <span>Uso de mídia</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.imageBytes ?? 0)}</strong>
+                      <span>Em imagens</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{mediaReport?.orphanCount ?? 0}</strong>
+                      <span>Órfãs removíveis</span>
+                    </div>
+                  </div>
+                  {mediaReport?.quotaUsedBytes !== undefined && mediaReport.quotaTotalBytes ? (
+                    <div className="media-diag-quota">
+                      Uso total do navegador: {formatFileSize(mediaReport.quotaUsedBytes)} de{' '}
+                      {formatFileSize(mediaReport.quotaTotalBytes)}
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="media-diag-toolbar">
+                    <div className="activity-log-cats">
+                      {(
+                        [
+                          ['all', 'Todas'],
+                          ['image', 'Imagens'],
+                          ['audio', 'Áudio/Vídeo'],
+                          ['document', 'Docs'],
+                          ['orphan', 'Órfãs'],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          className={`spec-chip${mediaFilter === id ? ' is-active' : ''}`}
+                          onClick={() => setMediaFilter(id)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {!readOnly && (mediaReport?.orphanCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        className="spec-chip"
+                        disabled={mediaBusy}
+                        onClick={() => {
+                          if (!mediaReport) return;
+                          const orphanIds = mediaReport.items
+                            .filter((it) => it.isOrphan)
+                            .map((it) => it.id);
+                          void purgeOrphanMedia(orphanIds).then((deleted) => {
+                            void loadMediaDiagnostics();
+                            onNotify(`${deleted} mídia(s) órfã(s) removida(s)`);
+                          });
+                        }}
+                      >
+                        <TrashIcon size={12} />
+                        <span>Limpar órfãs ({formatFileSize(mediaReport?.orphanBytes ?? 0)})</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {mediaBusy && !mediaReport ? (
+                    <div className="picker-empty">Analisando armazenamento de mídias…</div>
+                  ) : (
+                    <div className="media-diag-list">
+                      {(mediaReport?.items ?? [])
+                        .filter((it) => {
+                          if (mediaFilter === 'all') return true;
+                          if (mediaFilter === 'orphan') return it.isOrphan;
+                          if (mediaFilter === 'audio') {
+                            return it.kind === 'audio' || it.kind === 'video';
+                          }
+                          return it.kind === mediaFilter;
+                        })
+                        .map((item) => {
+                          const firstNote = item.referencedByNotes[0];
+                          return (
+                            <div key={item.id} className="media-diag-row">
+                              <div className="media-diag-thumb">
+                                <MediaThumb item={item} />
+                              </div>
+                              <div className="media-diag-info">
+                                <div className="media-diag-name">
+                                  {item.name}
+                                  {item.isOrphan && (
+                                    <span className="media-diag-badge is-orphan">Órfã</span>
+                                  )}
+                                  {item.referencedInSnapshots && item.referencedByNotes.length === 0 && (
+                                    <span className="media-diag-badge">Em snapshot</span>
+                                  )}
+                                </div>
+                                <div className="media-diag-meta">
+                                  {formatFileSize(item.size)} ·{' '}
+                                  {firstNote
+                                    ? `Usado em: ${firstNote.title}`
+                                    : item.encrypted
+                                      ? 'Protegida em nota trancada'
+                                      : 'Sem referência em notas'}
+                                </div>
+                              </div>
+                              <div className="media-diag-actions">
+                                {firstNote && onSelectNote && (
+                                  <button
+                                    type="button"
+                                    className="spec-chip"
+                                    onClick={() => {
+                                      onSelectNote(firstNote.id);
+                                      onClose();
+                                    }}
+                                  >
+                                    Ir à nota
+                                  </button>
+                                )}
+                                {firstNote && item.kind === 'image' && !item.encrypted && onEditMediaInNote && (
+                                  <button
+                                    type="button"
+                                    className="spec-chip"
+                                    onClick={() => {
+                                      onClose();
+                                      onEditMediaInNote(firstNote.id, item.src, item.name);
+                                    }}
+                                    title="Abrir no Estúdio de Imagem"
+                                  >
+                                    <CropIcon size={11} />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="spec-chip"
+                                  onClick={() => void downloadMediaSrc(item.src, item.name)}
+                                  aria-label={`Baixar ${item.name}`}
+                                >
+                                  <DownloadIcon size={11} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      {(mediaReport?.items ?? []).length === 0 && (
+                        <div className="picker-empty">Nenhuma mídia local armazenada.</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {section === 'data' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="app-settings-stats-grid">
+                    <div className="app-settings-stat">
+                      <strong>{stats.activeCount}</strong>
+                      <span>Páginas ativas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.folderCount}</strong>
+                      <span>Pastas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.archivedCount}</strong>
+                      <span>Arquivadas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.trashedCount}</strong>
+                      <span>Na lixeira</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="page-settings-card">
+                  <button
+                    type="button"
+                    className="cascade-item"
+                    onClick={() => {
+                      onClose();
+                      onExportBackup();
+                    }}
+                  >
+                    <DownloadIcon size={13} />
+                    <span>Exportar backup completo (.zip / .pore / .json)</span>
+                  </button>
+
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onImportBackup();
+                      }}
+                    >
+                      <UploadIcon size={13} />
+                      <span>Importar backup (.json / .zip / .pore)</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="cascade-item"
+                    onClick={() => {
+                      onClose();
+                      onOpenDesktopSync();
+                    }}
+                  >
+                    <MonitorIcon size={13} />
+                    <span>App Desktop &amp; Sincronizar Pasta Local</span>
+                  </button>
+
+                  {pwaCanInstall ? (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onInstallPwa();
+                      }}
+                    >
+                      <SmartphoneIcon size={13} />
+                      <span>Instalar pore. como aplicativo (PWA)</span>
+                    </button>
+                  ) : (
+                    <div className="sidebar-pwa-status">
+                      <SmartphoneIcon size={12} />
+                      <span>
+                        {pwaInstalled
+                          ? 'Instalado como aplicativo'
+                          : 'Pronto para uso offline no desktop e navegador'}
+                      </span>
+                    </div>
+                  )}
+
+                  {!readOnly && stats.trashedCount > 0 && (
+                    <button
+                      type="button"
+                      className="cascade-item cascade-item--danger"
+                      onClick={onEmptyTrash}
+                    >
+                      <TrashIcon size={13} />
+                      <span>Esvaziar lixeira ({stats.trashedCount})</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="cascade-section-label">Atalhos de teclado</div>
+                  <div className="app-settings-shortcuts">
+                    {SHORTCUTS_LIST.map((s) => (
+                      <div key={s.keys} className="app-settings-shortcut-row">
+                        <span>{s.desc}</span>
+                        <kbd>{s.keys}</kbd>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Restaurar padrões</span>
+                      <span className="page-settings-row-sub">
+                        Reinicia apenas preferências visuais; suas notas continuam intactas
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={() => {
+                        onResetPrefs();
+                        onNotify('Preferências padrão restauradas');
+                      }}
+                    >
+                      <span>Restaurar</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

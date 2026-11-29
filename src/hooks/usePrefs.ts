@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { clampFontSize, loadPrefs, normalizeAutoLockMinutes, savePrefs } from '../lib/storage';
+import {
+  clampFontSize,
+  getDefaultPrefs,
+  loadPrefs,
+  normalizeAutoLockMinutes,
+  resolveSystemTheme,
+  savePrefs,
+} from '../lib/storage';
 import type { EditorFont, ThemeMode, UserPrefs, ViewMode } from '../types/note';
 
 export function usePrefs() {
@@ -7,16 +14,67 @@ export function usePrefs() {
   const [focusMode, setFocusMode] = useState(false);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = prefs.theme;
+    const ds = document.documentElement.dataset;
+    ds.theme = prefs.theme;
+    ds.surface = prefs.surfaceTone;
+    ds.density = prefs.uiDensity;
+    ds.uiFont = prefs.uiFont;
+    ds.motion = prefs.motionLevel;
+    ds.lineHeight = prefs.lineHeight;
+    ds.sheet = prefs.defaultSheetStyle;
+    document.documentElement.style.setProperty('--sidebar-width', `${prefs.sidebarWidth}px`);
     savePrefs(prefs);
   }, [prefs]);
 
+  useEffect(() => {
+    if (
+      prefs.themePreference !== 'system' ||
+      typeof window === 'undefined' ||
+      typeof window.matchMedia !== 'function'
+    ) {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      const nextTheme = mq.matches ? 'dark' : 'light';
+      setPrefs((prev) =>
+        prev.themePreference === 'system' && prev.theme !== nextTheme
+          ? { ...prev, theme: nextTheme }
+          : prev,
+      );
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, [prefs.themePreference]);
+
+  const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.themePreference === 'system') {
+        next.theme = resolveSystemTheme();
+      } else if (patch.themePreference === 'light' || patch.themePreference === 'dark') {
+        next.theme = patch.themePreference;
+      } else if (patch.theme && patch.themePreference === undefined) {
+        next.themePreference = patch.theme;
+      }
+      return next;
+    });
+  }, []);
+
+  const resetPrefs = useCallback(() => {
+    setPrefs(getDefaultPrefs());
+  }, []);
+
   const setTheme = useCallback((theme: ThemeMode) => {
-    setPrefs((prev) => ({ ...prev, theme }));
+    setPrefs((prev) => ({ ...prev, theme, themePreference: theme }));
   }, []);
 
   const toggleTheme = useCallback(() => {
-    setPrefs((prev) => ({ ...prev, theme: prev.theme === 'light' ? 'dark' : 'light' }));
+    setPrefs((prev) => {
+      const nextTheme: ThemeMode = prev.theme === 'light' ? 'dark' : 'light';
+      return { ...prev, theme: nextTheme, themePreference: nextTheme };
+    });
   }, []);
 
   const setFont = useCallback((font: EditorFont) => {
@@ -54,6 +112,22 @@ export function usePrefs() {
     setPrefs((prev) => ({ ...prev, autoLockMinutes: normalizeAutoLockMinutes(minutes) }));
   }, []);
 
+  const setLockOnHide = useCallback((lockOnHide: boolean) => {
+    setPrefs((prev) => ({ ...prev, lockOnHide }));
+  }, []);
+
+  const toggleLockOnHide = useCallback(() => {
+    setPrefs((prev) => ({ ...prev, lockOnHide: !prev.lockOnHide }));
+  }, []);
+
+  const setTypingAnimation = useCallback((typingAnimation: boolean) => {
+    setPrefs((prev) => ({ ...prev, typingAnimation }));
+  }, []);
+
+  const toggleTypingAnimation = useCallback(() => {
+    setPrefs((prev) => ({ ...prev, typingAnimation: !prev.typingAnimation }));
+  }, []);
+
   const applyPrefs = useCallback((next: UserPrefs) => {
     setPrefs(next);
   }, []);
@@ -67,6 +141,8 @@ export function usePrefs() {
     focusMode,
     setFocusMode,
     toggleFocusMode,
+    updatePrefs,
+    resetPrefs,
     setTheme,
     toggleTheme,
     setFont,
@@ -77,6 +153,10 @@ export function usePrefs() {
     setSidebarOpen,
     toggleSidebar,
     setAutoLockMinutes,
+    setLockOnHide,
+    toggleLockOnHide,
+    setTypingAnimation,
+    toggleTypingAnimation,
     applyPrefs,
   };
 }

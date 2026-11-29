@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ANIMATED_EMOJIS, EMOJI_CATEGORIES } from '../data/mediaCatalog';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { usePresence } from '../hooks/usePresence';
 import { AnimatedEmoji } from './AnimatedEmoji';
 import { CloseIcon, SearchIcon } from './Icons';
 
@@ -20,9 +22,12 @@ export function EmojiPicker({
   onClear,
   onClose,
 }: EmojiPickerProps) {
+  const { mounted, stage } = usePresence(open, 200);
   const [tab, setTab] = useState<'static' | 'animated'>(initialTab);
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, open);
 
   useEffect(() => {
     if (open) {
@@ -69,12 +74,19 @@ export function EmojiPicker({
     );
   }, [query]);
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   return (
-    <div className="picker-backdrop" onClick={onClose} role="presentation">
+    <div
+      className="picker-backdrop"
+      data-motion={stage}
+      onClick={onClose}
+      role="presentation"
+    >
       <div
+        ref={dialogRef}
         className="picker-popover"
+        data-motion={stage}
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"

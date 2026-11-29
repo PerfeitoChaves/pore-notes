@@ -1,10 +1,11 @@
-import { memo, useMemo, type ReactNode } from 'react';
-import { parseMarkdown, type MarkdownBlock } from '../lib/markdown';
+import { memo, useMemo, useState, type ReactNode } from 'react';
+import { CALLOUT_KIND_OPTIONS } from '../data/appearanceCatalog';
+import { parseMarkdown, type InlineNode, type MarkdownBlock } from '../lib/markdown';
 import { getNotePageType } from '../lib/pageTypes';
 import { getNoteBacklinks } from '../lib/storage';
 import type { EditorFont, Note } from '../types/note';
 import { CodeBlockView } from './CodeBlockView';
-import { ChevronRightIcon, ZapIcon } from './Icons';
+import { ChevronRightIcon, LockIcon } from './Icons';
 import { MarkdownInline } from './MarkdownInline';
 import {
   AudioBlockView,
@@ -14,12 +15,81 @@ import {
   PdfBlockView,
   VideoBlockView,
 } from './MediaBlockViews';
+import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import { PromptBlockView } from './PromptBlockView';
+
+function ToggleBlockPreview({
+  initialOpen,
+  titleNodes,
+  lines,
+  allNotes,
+  onSelectTag,
+  onSelectNote,
+  onCreateLinkedNote,
+  keyPrefix,
+}: {
+  initialOpen: boolean;
+  titleNodes: InlineNode[];
+  lines: InlineNode[][];
+  allNotes: Note[];
+  onSelectTag: (tag: string) => void;
+  onSelectNote: (id: string) => void;
+  onCreateLinkedNote?: (title: string) => void;
+  keyPrefix: string;
+}) {
+  const [open, setOpen] = useState(initialOpen);
+  return (
+    <div className="pore-toggle-block pore-toggle-block--preview preview-block-gap">
+      <button
+        type="button"
+        className="pore-toggle-trigger"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ChevronRightIcon
+          size={13}
+          className={`pore-toggle-chevron${open ? ' is-open' : ''}`}
+        />
+        <span className="pore-toggle-summary">
+          <MarkdownInline
+            nodes={titleNodes}
+            allNotes={allNotes}
+            onSelectTag={onSelectTag}
+            onSelectNote={onSelectNote}
+            onCreateLinkedNote={onCreateLinkedNote}
+            keyPrefix={`${keyPrefix}-t`}
+          />
+        </span>
+      </button>
+      {open && (
+        <div className="pore-toggle-body">
+          {lines.length === 0 ? (
+            <p className="markdown-preview--empty">Bloco vazio.</p>
+          ) : (
+            lines.map((line, lIdx) => (
+              <p key={`${keyPrefix}-tb-${lIdx}`}>
+                <MarkdownInline
+                  nodes={line}
+                  allNotes={allNotes}
+                  onSelectTag={onSelectTag}
+                  onSelectNote={onSelectNote}
+                  onCreateLinkedNote={onCreateLinkedNote}
+                  keyPrefix={`${keyPrefix}-tb-${lIdx}`}
+                />
+              </p>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface MarkdownPreviewProps {
   note: Note;
   allNotes: Note[];
+  unlockedIds?: Set<string>;
   font: EditorFont;
   fontSize: number;
   onToggleTask: (lineIndex: number) => void;
@@ -32,8 +102,10 @@ interface MarkdownPreviewProps {
 function renderBlock(
   block: MarkdownBlock,
   index: number,
+  outlineOrd: number | null,
   allNotes: Note[],
   notesById: Map<string, Note>,
+  unlockedIds: Set<string> | undefined,
   onToggleTask: (lineIndex: number) => void,
   onSelectTag: (tag: string) => void,
   onSelectNote: (id: string) => void,
@@ -41,6 +113,7 @@ function renderBlock(
   onOpenNewNote?: (title: string, content: string) => void,
 ): ReactNode {
   const key = `block-${index}`;
+  const ordAttr = outlineOrd !== null ? { 'data-outline-ord': outlineOrd } : {};
   switch (block.type) {
     case 'heading': {
       const content = (
@@ -53,10 +126,10 @@ function renderBlock(
           keyPrefix={key}
         />
       );
-      if (block.level === 1) return <h1 key={key}>{content}</h1>;
-      if (block.level === 2) return <h2 key={key}>{content}</h2>;
-      if (block.level === 3) return <h3 key={key}>{content}</h3>;
-      return <h4 key={key}>{content}</h4>;
+      if (block.level === 1) return <h1 key={key} {...ordAttr}>{content}</h1>;
+      if (block.level === 2) return <h2 key={key} {...ordAttr}>{content}</h2>;
+      if (block.level === 3) return <h3 key={key} {...ordAttr}>{content}</h3>;
+      return <h4 key={key} {...ordAttr}>{content}</h4>;
     }
     case 'paragraph':
       return (
@@ -206,7 +279,7 @@ function renderBlock(
       );
     case 'prompt':
       return (
-        <div key={key} className="preview-block-gap">
+        <div key={key} className="preview-block-gap" {...ordAttr}>
           <PromptBlockView
             title={block.title}
             body={block.body}
@@ -216,12 +289,17 @@ function renderBlock(
           />
         </div>
       );
-    case 'callout':
+    case 'callout': {
+      const meta =
+        CALLOUT_KIND_OPTIONS.find((k) => k.id === block.kind) ?? CALLOUT_KIND_OPTIONS[0];
       return (
-        <aside key={key} className="pore-callout preview-block-gap">
+        <aside
+          key={key}
+          className={`pore-callout pore-callout--${block.kind} preview-block-gap`}
+        >
           <div className="pore-callout-badge">
-            <ZapIcon size={12} />
-            <span>Destaque</span>
+            <span aria-hidden="true">{meta.icon}</span>
+            <span>{block.title || meta.label}</span>
           </div>
           <div className="pore-callout-content">
             {block.lines.map((line, lIdx) => (
@@ -239,6 +317,57 @@ function renderBlock(
           </div>
         </aside>
       );
+    }
+    case 'toggle':
+      return (
+        <ToggleBlockPreview
+          key={key}
+          initialOpen={block.open}
+          titleNodes={block.title}
+          lines={block.lines}
+          allNotes={allNotes}
+          onSelectTag={onSelectTag}
+          onSelectNote={onSelectNote}
+          onCreateLinkedNote={onCreateLinkedNote}
+          keyPrefix={key}
+        />
+      );
+    case 'columns': {
+      const colCount = Math.max(2, Math.min(3, block.columns.length));
+      return (
+        <div
+          key={key}
+          className={`pore-columns-preview pore-columns-preview--${colCount} preview-block-gap`}
+        >
+          {block.columns.map((colMd, colIdx) => {
+            const subBlocks = parseMarkdown(colMd).filter((sb) => sb.type !== 'columns');
+            return (
+              <div key={`${key}-col-${colIdx}`} className="pore-column-pane">
+                {subBlocks.length === 0 ? (
+                  <p className="markdown-preview--empty">Coluna vazia.</p>
+                ) : (
+                  subBlocks.map((sb, sbIdx) =>
+                    renderBlock(
+                      sb,
+                      index * 100 + colIdx * 20 + sbIdx,
+                      null,
+                      allNotes,
+                      notesById,
+                      unlockedIds,
+                      onToggleTask,
+                      onSelectTag,
+                      onSelectNote,
+                      onCreateLinkedNote,
+                      onOpenNewNote,
+                    ),
+                  )
+                )}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
     case 'gif':
       return (
         <div key={key} className="preview-block-gap">
@@ -291,6 +420,12 @@ function renderBlock(
       );
     case 'subpage': {
       const target = notesById.get(block.noteId);
+      if (target?.trashedAt) return null;
+      const isSubLocked = Boolean(target?.lock) && !unlockedIds?.has(block.noteId);
+      const hideSubTitle = isSubLocked && Boolean(target?.lock?.hideTitle);
+      const subLabel = hideSubTitle
+        ? 'Página privada'
+        : target?.title.trim() || 'Subpágina sem título';
       return (
         <div key={key} className="preview-block-gap">
           <button
@@ -298,10 +433,10 @@ function renderBlock(
             className="subpage-card"
             onClick={() => target && onSelectNote(target.id)}
           >
-            <span className="subpage-card-icon">{target?.icon || '📄'}</span>
-            <span className="subpage-card-title">
-              {target?.title.trim() || 'Subpágina sem título'}
+            <span className="subpage-card-icon">
+              {isSubLocked ? <LockIcon size={13} /> : target?.icon || '📄'}
             </span>
+            <span className="subpage-card-title">{subLabel}</span>
             <ChevronRightIcon size={14} />
           </button>
         </div>
@@ -313,6 +448,7 @@ function renderBlock(
 export const MarkdownPreview = memo(function MarkdownPreview({
   note,
   allNotes,
+  unlockedIds,
   font,
   fontSize,
   onToggleTask,
@@ -324,7 +460,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
   const blocks = useMemo(() => parseMarkdown(note.content), [note.content]);
   const notesById = useMemo(() => new Map(allNotes.map((n) => [n.id, n])), [allNotes]);
   const childSubpages = useMemo(
-    () => allNotes.filter((n) => n.parentId === note.id),
+    () => allNotes.filter((n) => n.parentId === note.id && !n.trashedAt),
     [allNotes, note.id],
   );
   const backlinks = useMemo(() => getNoteBacklinks(note, allNotes), [note, allNotes]);
@@ -336,6 +472,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       data-font={font}
       style={{ ['--editor-font-size' as string]: `${fontSize}px` }}
     >
+      <PageCoverBanner coverId={note.pageCover} compact />
       <h1 className={`preview-title${hasTitle ? '' : ' preview-title--untitled'}`}>
         {note.icon && <span className="preview-title-icon">{note.icon}</span>}
         {hasTitle ? note.title : 'Sem título'}
@@ -345,19 +482,26 @@ export const MarkdownPreview = memo(function MarkdownPreview({
         {blocks.length === 0 ? (
           <p className="markdown-preview--empty">Nada escrito ainda.</p>
         ) : (
-          blocks.map((block, index) =>
-            renderBlock(
-              block,
-              index,
-              allNotes,
-              notesById,
-              onToggleTask,
-              onSelectTag,
-              onSelectNote,
-              onCreateLinkedNote,
-              onOpenNewNote,
-            ),
-          )
+          (() => {
+            let nextOrd = 0;
+            return blocks.map((block, index) => {
+              const ord =
+                block.type === 'heading' || block.type === 'prompt' ? nextOrd++ : null;
+              return renderBlock(
+                block,
+                index,
+                ord,
+                allNotes,
+                notesById,
+                unlockedIds,
+                onToggleTask,
+                onSelectTag,
+                onSelectNote,
+                onCreateLinkedNote,
+                onOpenNewNote,
+              );
+            });
+          })()
         )}
       </div>
 
@@ -367,18 +511,27 @@ export const MarkdownPreview = memo(function MarkdownPreview({
             <span>Subpáginas ({childSubpages.length})</span>
           </div>
           <div className="subpages-grid">
-            {childSubpages.map((child) => (
-              <button
-                key={child.id}
-                type="button"
-                className="subpage-card"
-                onClick={() => onSelectNote(child.id)}
-              >
-                <span className="subpage-card-icon">{child.icon || '📄'}</span>
-                <span className="subpage-card-title">{child.title.trim() || 'Sem título'}</span>
-                <ChevronRightIcon size={14} />
-              </button>
-            ))}
+            {childSubpages.map((child) => {
+              const isChildLocked = Boolean(child.lock) && !unlockedIds?.has(child.id);
+              const hideChildTitle = isChildLocked && Boolean(child.lock?.hideTitle);
+              const childTitle = hideChildTitle
+                ? 'Página privada'
+                : child.title.trim() || 'Sem título';
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  className="subpage-card"
+                  onClick={() => onSelectNote(child.id)}
+                >
+                  <span className="subpage-card-icon">
+                    {isChildLocked ? <LockIcon size={13} /> : child.icon || '📄'}
+                  </span>
+                  <span className="subpage-card-title">{childTitle}</span>
+                  <ChevronRightIcon size={14} />
+                </button>
+              );
+            })}
           </div>
         </section>
       )}

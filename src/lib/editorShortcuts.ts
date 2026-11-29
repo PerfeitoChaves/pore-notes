@@ -51,7 +51,7 @@ export function wrapSelection(
 }
 
 /**
- * Replaces an existing inline tag wrapper (such as {size:...}...{/size}) or wraps selection cleanly.
+ * Replaces or toggles an inline tag wrapper (such as {cor:azul}...{/cor} or {sup}...{/sup}) cleanly.
  */
 export function wrapWithTag(
   value: string,
@@ -59,13 +59,212 @@ export function wrapWithTag(
   end: number,
   openTag: string,
   closeTag: string,
+  tagName?: string,
 ): EditResult {
   const selected = value.slice(start, end);
+
+  if (!tagName) {
+    const before = openTag ? value.slice(Math.max(0, start - openTag.length), start) : '';
+    const after = closeTag ? value.slice(end, end + closeTag.length) : '';
+    if (openTag && before === openTag && after === closeTag) {
+      const nextValue =
+        value.slice(0, start - openTag.length) + selected + value.slice(end + closeTag.length);
+      return {
+        value: nextValue,
+        selectionStart: start - openTag.length,
+        selectionEnd: end - openTag.length,
+      };
+    }
+    if (
+      openTag &&
+      selected.length >= openTag.length + closeTag.length &&
+      selected.startsWith(openTag) &&
+      selected.endsWith(closeTag)
+    ) {
+      const inner = selected.slice(openTag.length, selected.length - closeTag.length);
+      const nextValue = value.slice(0, start) + inner + value.slice(end);
+      return {
+        value: nextValue,
+        selectionStart: start,
+        selectionEnd: start + inner.length,
+      };
+    }
+    const nextValue = value.slice(0, start) + openTag + selected + closeTag + value.slice(end);
+    return {
+      value: nextValue,
+      selectionStart: start + openTag.length,
+      selectionEnd: end + openTag.length,
+    };
+  }
+
+  const names = tagName === 'cor' ? '(?:cor|color)' : tagName;
+  const surroundedRegex = new RegExp(`(\\{${names}:[^}]+\\})$`);
+  const beforeSlice = value.slice(0, start);
+  const openMatch = beforeSlice.match(surroundedRegex);
+  const closeRegex = new RegExp(`^\\{\\/${names}\\}`);
+  const afterSlice = value.slice(end);
+  const closeMatch = afterSlice.match(closeRegex);
+
+  if (openMatch && closeMatch) {
+    const existingOpen = openMatch[1];
+    const existingClose = closeMatch[0];
+    const prefixStart = start - existingOpen.length;
+    const suffixEnd = end + existingClose.length;
+    if (!openTag || existingOpen === openTag) {
+      const nextValue =
+        value.slice(0, prefixStart) + selected + value.slice(suffixEnd);
+      return {
+        value: nextValue,
+        selectionStart: prefixStart,
+        selectionEnd: prefixStart + selected.length,
+      };
+    }
+    const nextValue =
+      value.slice(0, prefixStart) + openTag + selected + closeTag + value.slice(suffixEnd);
+    return {
+      value: nextValue,
+      selectionStart: prefixStart + openTag.length,
+      selectionEnd: prefixStart + openTag.length + selected.length,
+    };
+  }
+
+  const innerMatchRegex = new RegExp(`^(\\{${names}:[^}]+\\})([\\s\\S]*)\\{\\/${names}\\}$`);
+  const innerMatch = selected.match(innerMatchRegex);
+  if (innerMatch) {
+    const existingOpen = innerMatch[1];
+    const inner = innerMatch[2];
+    if (!openTag || existingOpen === openTag) {
+      const nextValue = value.slice(0, start) + inner + value.slice(end);
+      return {
+        value: nextValue,
+        selectionStart: start,
+        selectionEnd: start + inner.length,
+      };
+    }
+    const replacement = openTag + inner + closeTag;
+    const nextValue = value.slice(0, start) + replacement + value.slice(end);
+    return {
+      value: nextValue,
+      selectionStart: start,
+      selectionEnd: start + replacement.length,
+    };
+  }
+
+  if (!openTag) {
+    return { value, selectionStart: start, selectionEnd: end };
+  }
+
   const nextValue = value.slice(0, start) + openTag + selected + closeTag + value.slice(end);
   return {
     value: nextValue,
     selectionStart: start + openTag.length,
     selectionEnd: end + openTag.length,
+  };
+}
+
+/**
+ * Wraps, switches variant, or removes bracketed formatting such as ==[color]..== or ++[style]..++.
+ */
+export function wrapBracketedStyle(
+  value: string,
+  start: number,
+  end: number,
+  marker: '==' | '++',
+  variant: string | null,
+  defaultVariant: string,
+): EditResult {
+  const escaped = marker === '==' ? '==' : '\\+\\+';
+  const targetOpen =
+    variant === null
+      ? ''
+      : variant === defaultVariant
+        ? marker
+        : `${marker}[${variant}]`;
+
+  const selected = value.slice(start, end);
+  const beforeSlice = value.slice(0, start);
+  const afterSlice = value.slice(end);
+  const surroundingOpenRegex = new RegExp(`(${escaped}(?:\\[[a-z]+\\])?)$`, 'i');
+  const surroundingOpenMatch = beforeSlice.match(surroundingOpenRegex);
+  const hasClosingAfter = afterSlice.startsWith(marker);
+
+  if (surroundingOpenMatch && hasClosingAfter) {
+    const existingOpen = surroundingOpenMatch[1];
+    const outerStart = start - existingOpen.length;
+    const outerEnd = end + marker.length;
+    if (!targetOpen || existingOpen.toLowerCase() === targetOpen.toLowerCase()) {
+      const nextValue = value.slice(0, outerStart) + selected + value.slice(outerEnd);
+      return {
+        value: nextValue,
+        selectionStart: outerStart,
+        selectionEnd: outerStart + selected.length,
+      };
+    }
+    const nextValue =
+      value.slice(0, outerStart) + targetOpen + selected + marker + value.slice(outerEnd);
+    return {
+      value: nextValue,
+      selectionStart: outerStart + targetOpen.length,
+      selectionEnd: outerStart + targetOpen.length + selected.length,
+    };
+  }
+
+  const innerRegex = new RegExp(`^(${escaped}(?:\\[[a-z]+\\])?)([\\s\\S]*?)${escaped}$`, 'i');
+  const innerMatch = selected.match(innerRegex);
+  if (innerMatch) {
+    const existingOpen = innerMatch[1];
+    const inner = innerMatch[2];
+    if (!targetOpen || existingOpen.toLowerCase() === targetOpen.toLowerCase()) {
+      const nextValue = value.slice(0, start) + inner + value.slice(end);
+      return {
+        value: nextValue,
+        selectionStart: start,
+        selectionEnd: start + inner.length,
+      };
+    }
+    const replacement = targetOpen + inner + marker;
+    const nextValue = value.slice(0, start) + replacement + value.slice(end);
+    return {
+      value: nextValue,
+      selectionStart: start,
+      selectionEnd: start + replacement.length,
+    };
+  }
+
+  if (!targetOpen) {
+    return { value, selectionStart: start, selectionEnd: end };
+  }
+
+  const nextValue = value.slice(0, start) + targetOpen + selected + marker + value.slice(end);
+  return {
+    value: nextValue,
+    selectionStart: start + targetOpen.length,
+    selectionEnd: end + targetOpen.length,
+  };
+}
+
+/**
+ * Strips inline formatting wrappers from the selected range while keeping plain text intact.
+ */
+export function clearInlineFormatting(
+  value: string,
+  start: number,
+  end: number,
+): EditResult {
+  if (start === end) {
+    return { value, selectionStart: start, selectionEnd: end };
+  }
+  const selected = value.slice(start, end);
+  const cleaned = selected
+    .replace(/\{(?:cor|color|size|font):[^}]+\}([\s\S]*?)\{\/(?:cor|color|size|font)\}/gi, '$1')
+    .replace(/\{(sup|sub|kbd|caps)\}([\s\S]*?)\{\/\1\}/gi, '$2')
+    .replace(/==\[[a-z]+\]|\+\+\[[a-z]+\]/gi, '')
+    .replace(/(==|\+\+|\*\*|__|~~|::|!!|\|\||`|(?<!\\)\*|(?<!\\)_)/g, '');
+  const nextValue = value.slice(0, start) + cleaned + value.slice(end);
+  return {
+    value: nextValue,
+    selectionStart: start,
+    selectionEnd: start + cleaned.length,
   };
 }
 

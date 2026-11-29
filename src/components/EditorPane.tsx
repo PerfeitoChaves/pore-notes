@@ -10,8 +10,10 @@ import {
 } from 'react';
 import { serializeBlocksToContent, type EditorBlock } from '../lib/blocks';
 import {
+  clearInlineFormatting,
   handleListContinuation,
   handleTabIndent,
+  wrapBracketedStyle,
   wrapSelection,
   wrapWithTag,
   type EditResult,
@@ -21,11 +23,15 @@ import { isSafeLinkUrl } from '../lib/markdown';
 import type { EditorFont, Note } from '../types/note';
 import type { EditorCommandHandle } from './BlockEditor';
 import type { InlineFormatAction } from './FormatToolbar';
+import { PageCoverBanner } from './PageCoverBanner';
 
 interface EditorPaneProps {
   note: Note;
   font: EditorFont;
   fontSize: number;
+  spellCheck?: boolean;
+  spellLang?: string;
+  disableExtensions?: boolean;
   focusTitleToken: number;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
@@ -39,6 +45,9 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
       note,
       font,
       fontSize,
+      spellCheck = true,
+      spellLang,
+      disableExtensions = false,
       focusTitleToken,
       onUpdateTitle,
       onUpdateContent,
@@ -49,6 +58,89 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
   ) {
     const titleRef = useRef<HTMLInputElement>(null);
     const bodyRef = useRef<HTMLTextAreaElement>(null);
+    const mdHistoryRef = useRef<{
+      noteId: string;
+      past: { value: string; start: number; end: number }[];
+      future: { value: string; start: number; end: number }[];
+      lastSnapAt: number;
+    }>({
+      noteId: note.id,
+      past: [],
+      future: [],
+      lastSnapAt: 0,
+    });
+
+    if (mdHistoryRef.current.noteId !== note.id) {
+      mdHistoryRef.current = {
+        noteId: note.id,
+        past: [],
+        future: [],
+        lastSnapAt: 0,
+      };
+    }
+
+    const pushMarkdownSnap = (coalesce = false) => {
+      const now = Date.now();
+      const hist = mdHistoryRef.current;
+      if (coalesce && now - hist.lastSnapAt < 650 && hist.past.length > 0) {
+        hist.lastSnapAt = now;
+        hist.future = [];
+        return;
+      }
+      const el = bodyRef.current;
+      hist.past.push({
+        value: note.content,
+        start: el ? el.selectionStart : note.content.length,
+        end: el ? el.selectionEnd : note.content.length,
+      });
+      if (hist.past.length > 80) hist.past.shift();
+      hist.future = [];
+      hist.lastSnapAt = now;
+    };
+
+    const runMarkdownUndo = (): boolean => {
+      const hist = mdHistoryRef.current;
+      const prev = hist.past.pop();
+      if (!prev) return false;
+      const el = bodyRef.current;
+      hist.future.push({
+        value: note.content,
+        start: el ? el.selectionStart : note.content.length,
+        end: el ? el.selectionEnd : note.content.length,
+      });
+      hist.lastSnapAt = 0;
+      onUpdateContent(prev.value);
+      onTypingActivity();
+      window.requestAnimationFrame(() => {
+        const b = bodyRef.current;
+        if (!b) return;
+        b.focus();
+        b.setSelectionRange(prev.start, prev.end);
+      });
+      return true;
+    };
+
+    const runMarkdownRedo = (): boolean => {
+      const hist = mdHistoryRef.current;
+      const next = hist.future.pop();
+      if (!next) return false;
+      const el = bodyRef.current;
+      hist.past.push({
+        value: note.content,
+        start: el ? el.selectionStart : note.content.length,
+        end: el ? el.selectionEnd : note.content.length,
+      });
+      hist.lastSnapAt = 0;
+      onUpdateContent(next.value);
+      onTypingActivity();
+      window.requestAnimationFrame(() => {
+        const b = bodyRef.current;
+        if (!b) return;
+        b.focus();
+        b.setSelectionRange(next.start, next.end);
+      });
+      return true;
+    };
 
     const resizeTextarea = () => {
       const el = bodyRef.current;
@@ -76,6 +168,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
     }, [focusTitleToken]);
 
     const applyEditResult = (result: EditResult) => {
+      pushMarkdownSnap(false);
       onUpdateContent(result.value);
       onTypingActivity();
       window.requestAnimationFrame(() => {
@@ -98,7 +191,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
     const handleFiles = async (files: FileList | File[]) => {
       const snippets: string[] = [];
       for (const file of Array.from(files)) {
-        const blk = await fileToEditorBlock(file);
+        const blk = await fileToEditorBlock(file, note.id);
         if (blk) snippets.push(serializeBlocksToContent([blk]));
       }
       if (snippets.length > 0) {
@@ -118,17 +211,45 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
             applyEditResult(
               wrapSelection(note.content, start, end, action.prefix, action.suffix),
             );
+          } else if (action.kind === 'textColor') {
+            applyEditResult(
+              wrapWithTag(
+                note.content,
+                start,
+                end,
+                action.color ? `{cor:${action.color}}` : '',
+                action.color ? '{/cor}' : '',
+                'cor',
+              ),
+            );
           } else if (action.kind === 'highlight') {
-            const open = action.color === 'amarelo' ? '==' : `==[${action.color}]`;
-            applyEditResult(wrapSelection(note.content, start, end, open, '=='));
+            applyEditResult(
+              wrapBracketedStyle(note.content, start, end, '==', action.color, 'amarelo'),
+            );
+          } else if (action.kind === 'underline') {
+            applyEditResult(
+              wrapBracketedStyle(note.content, start, end, '++', action.style, 'solido'),
+            );
+          } else if (action.kind === 'decoration') {
+            applyEditResult(
+              wrapWithTag(
+                note.content,
+                start,
+                end,
+                `{${action.decoration}}`,
+                `{/${action.decoration}}`,
+              ),
+            );
           } else if (action.kind === 'size') {
             applyEditResult(
-              wrapWithTag(note.content, start, end, `{size:${action.size}}`, '{/size}'),
+              wrapWithTag(note.content, start, end, `{size:${action.size}}`, '{/size}', 'size'),
+            );
+          } else if (action.kind === 'font') {
+            applyEditResult(
+              wrapWithTag(note.content, start, end, `{font:${action.font}}`, '{/font}', 'font'),
             );
           } else {
-            applyEditResult(
-              wrapWithTag(note.content, start, end, `{font:${action.font}}`, '{/font}'),
-            );
+            applyEditResult(clearInlineFormatting(note.content, start, end));
           }
         },
         insertBlockKind: (kind) => {
@@ -143,7 +264,11 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
           } else if (kind === 'prompt') {
             insertAtSelection('\n\n:::prompt[collapsed=false] Título do prompt\nCole seu prompt aqui...\n:::\n');
           } else if (kind === 'callout') {
-            insertAtSelection('\n\n:::destaque\nInformação importante\n:::\n');
+            insertAtSelection('\n\n:::callout[destaque] Nota\nInformação importante\n:::\n');
+          } else if (kind === 'toggle') {
+            insertAtSelection('\n\n:::toggle[open=true] Seção recolhível\nEscreva os detalhes aqui...\n:::\n');
+          } else if (kind === 'columns') {
+            insertAtSelection('\n\n:::colunas[2]\nColuna 1\n---col---\nColuna 2\n:::\n');
           }
         },
         insertBlock: (block: EditorBlock) => {
@@ -170,6 +295,43 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         },
         insertSubpageCard: (noteId: string) => {
           insertAtSelection(`\n\n[[subpage:${noteId}]]\n`);
+        },
+        undo: () => runMarkdownUndo(),
+        redo: () => runMarkdownRedo(),
+        scrollToLine: (lineIndex: number) => {
+          const el = bodyRef.current;
+          if (!el) return;
+          const lines = note.content.split('\n');
+          let charOffset = 0;
+          for (let i = 0; i < Math.min(lineIndex, lines.length); i += 1) {
+            charOffset += lines[i].length + 1;
+          }
+          el.focus();
+          el.setSelectionRange(charOffset, charOffset);
+          const ratio = lines.length > 1 ? lineIndex / lines.length : 0;
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          const scroller = el.closest('.editor-stage, .split-pane');
+          if (scroller) {
+            scroller.scrollTo({
+              top: Math.max(0, ratio * scroller.scrollHeight - 120),
+              behavior: 'smooth',
+            });
+          }
+        },
+        revealMatch: (start: number, end: number) => {
+          const el = bodyRef.current;
+          if (!el) return;
+          el.focus();
+          el.setSelectionRange(start, end);
+          const linesBefore = note.content.slice(0, start).split('\n').length;
+          const totalLines = Math.max(1, note.content.split('\n').length);
+          const scroller = el.closest('.editor-stage, .split-pane');
+          if (scroller) {
+            scroller.scrollTo({
+              top: Math.max(0, (linesBefore / totalLines) * scroller.scrollHeight - 140),
+              behavior: 'smooth',
+            });
+          }
         },
       }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -204,6 +366,22 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
 
       if (mod && !e.altKey) {
         const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) {
+          if (runMarkdownUndo()) {
+            e.preventDefault();
+            e.stopPropagation();
+            onNotify?.('Desfeito');
+          }
+          return;
+        }
+        if ((key === 'c' && e.shiftKey) || (key === 'z' && e.shiftKey) || key === 'y') {
+          if (runMarkdownRedo()) {
+            e.preventDefault();
+            e.stopPropagation();
+            onNotify?.('Refeito');
+          }
+          return;
+        }
         if (key === 'b') {
           e.preventDefault();
           applyEditResult(wrapSelection(value, selectionStart, selectionEnd, '**'));
@@ -222,6 +400,13 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         if (key === 'x' && e.shiftKey) {
           e.preventDefault();
           applyEditResult(wrapSelection(value, selectionStart, selectionEnd, '~~'));
+          return;
+        }
+        if (key === 'm' && e.shiftKey) {
+          e.preventDefault();
+          applyEditResult(
+            wrapBracketedStyle(value, selectionStart, selectionEnd, '==', 'amarelo', 'amarelo'),
+          );
           return;
         }
         if (e.key === '`') {
@@ -282,6 +467,19 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
       }
     };
 
+    const extAttrs = disableExtensions
+      ? {
+          'data-gramm': 'false',
+          'data-gramm_editor': 'false',
+          'data-enable-grammarly': 'false',
+          'data-lt-active': 'false',
+        }
+      : {
+          'data-gramm': spellCheck ? 'true' : 'false',
+          'data-enable-grammarly': spellCheck ? 'true' : 'false',
+          'data-lt-active': spellCheck ? 'true' : 'false',
+        };
+
     return (
       <div
         className="writing-column"
@@ -294,12 +492,16 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         }}
         onDrop={handleDrop}
       >
+        <PageCoverBanner coverId={note.pageCover} compact />
         <input
           ref={titleRef}
           type="text"
           className="title-input"
           placeholder="Sem título"
           value={note.title}
+          spellCheck={spellCheck}
+          lang={spellLang}
+          {...extAttrs}
           onChange={(e) => {
             onUpdateTitle(e.target.value);
             onTypingActivity();
@@ -313,12 +515,15 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
           placeholder="Comece a escrever em Markdown ou arraste arquivos aqui…"
           value={note.content}
           onChange={(e) => {
+            pushMarkdownSnap(true);
             onUpdateContent(e.target.value);
             onTypingActivity();
           }}
           onKeyDown={handleBodyKeyDown}
           onPaste={handlePaste}
-          spellCheck
+          spellCheck={spellCheck}
+          lang={spellLang}
+          {...extAttrs}
           aria-label="Conteúdo da nota em Markdown"
         />
       </div>

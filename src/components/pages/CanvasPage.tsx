@@ -2,10 +2,13 @@ import {
   useEffect,
   useRef,
   useState,
+  type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
+import { useMediaUrl } from '../../hooks/useMediaUrl';
+import { saveMediaFile } from '../../lib/mediaStore';
 import {
   makePageItemId,
   parseCanvasData,
@@ -23,10 +26,12 @@ import {
   FilePlusIcon,
   FrameIcon,
   HandIcon,
+  ImageIcon,
   ListChecksIcon,
   MaximizeIcon,
   PenIcon,
   PlusIcon,
+  RedoIcon,
   StickyNoteIcon,
   UndoIcon,
   ZoomInIcon,
@@ -92,6 +97,37 @@ function clampZoom(z: number): number {
   return Math.min(2.5, Math.max(0.25, Math.round(z * 100) / 100));
 }
 
+function CanvasImageNodeBody({
+  item,
+  onChangeTitle,
+}: {
+  item: CanvasItem;
+  onChangeTitle: (title: string) => void;
+}) {
+  const { url, loading, error } = useMediaUrl(item.imageUrl ?? '');
+  return (
+    <div className="canvas-image-inner">
+      <div className="canvas-image-stage">
+        {loading ? (
+          <span className="canvas-image-status">Carregando…</span>
+        ) : error || !url ? (
+          <span className="canvas-image-status">Imagem indisponível</span>
+        ) : (
+          <img src={url} alt={item.title || 'Imagem'} draggable={false} />
+        )}
+      </div>
+      <input
+        type="text"
+        className="canvas-card-title"
+        value={item.title}
+        placeholder="Legenda da imagem…"
+        onPointerDown={(e) => e.stopPropagation()}
+        onChange={(e) => onChangeTitle(e.target.value)}
+      />
+    </div>
+  );
+}
+
 export function CanvasPage({
   note,
   onUpdateTitle,
@@ -102,6 +138,9 @@ export function CanvasPage({
   const lastEmittedRef = useRef<string | null>(null);
   const lastNoteIdRef = useRef(note.id);
   const historyRef = useRef<CanvasData[]>([]);
+  const futureRef = useRef<CanvasData[]>([]);
+  const copiedItemRef = useRef<CanvasItem | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const [tool, setTool] = useState<CanvasTool>('select');
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
@@ -120,6 +159,7 @@ export function CanvasPage({
       lastNoteIdRef.current = note.id;
       lastEmittedRef.current = null;
       historyRef.current = [];
+      futureRef.current = [];
       setSelectedItemId(null);
       setConnectFromId(null);
       setData(parseCanvasData(note.content));
@@ -133,6 +173,7 @@ export function CanvasPage({
   const commitData = (next: CanvasData, recordUndo = true) => {
     if (recordUndo) {
       historyRef.current = [...historyRef.current.slice(-24), latestDataRef.current];
+      futureRef.current = [];
     }
     const serialized = JSON.stringify(next);
     lastEmittedRef.current = serialized;
@@ -143,10 +184,64 @@ export function CanvasPage({
   const handleUndo = () => {
     const prev = historyRef.current.pop();
     if (!prev) return;
+    futureRef.current.push(latestDataRef.current);
     const serialized = JSON.stringify(prev);
     lastEmittedRef.current = serialized;
     setData(prev);
     onUpdateContent(serialized);
+  };
+
+  const handleRedo = () => {
+    const next = futureRef.current.pop();
+    if (!next) return;
+    historyRef.current = [...historyRef.current.slice(-24), latestDataRef.current];
+    const serialized = JSON.stringify(next);
+    lastEmittedRef.current = serialized;
+    setData(next);
+    onUpdateContent(serialized);
+  };
+
+  const addImagesFromFiles = async (
+    files: FileList | File[],
+    worldPos?: { x: number; y: number },
+  ) => {
+    const imageFiles = Array.from(files).filter(
+      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|svg)$/i.test(f.name),
+    );
+    if (imageFiles.length === 0) return;
+
+    const rect = viewportElRef.current?.getBoundingClientRect();
+    const { x: vx, y: vy, zoom } = latestDataRef.current.viewport;
+    const baseX = worldPos
+      ? worldPos.x
+      : ((rect?.width ?? 900) / 2 - vx) / zoom - 140;
+    const baseY = worldPos
+      ? worldPos.y
+      : ((rect?.height ?? 600) / 2 - vy) / zoom - 110;
+
+    const created: CanvasItem[] = [];
+    for (let i = 0; i < imageFiles.length; i += 1) {
+      const f = imageFiles[i];
+      const meta = await saveMediaFile(f, f.name, note.id);
+      created.push({
+        id: makePageItemId('node'),
+        kind: 'image',
+        x: Math.round(baseX + i * 24),
+        y: Math.round(baseY + i * 24),
+        width: 280,
+        height: 220,
+        title: f.name.replace(/\.[^.]+$/, '') || 'Imagem',
+        body: '',
+        imageUrl: `media:${meta.id}`,
+      });
+    }
+    if (created.length > 0) {
+      commitData({
+        ...latestDataRef.current,
+        items: [...latestDataRef.current.items, ...created],
+      });
+      setSelectedItemId(created[created.length - 1].id);
+    }
   };
 
   useEffect(() => {
@@ -163,10 +258,32 @@ export function CanvasPage({
       }
       if (inInput) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        handleUndo();
-      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItemId) {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+
+      if (mod && !e.altKey) {
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+          return;
+        }
+        if ((key === 'c' && e.shiftKey) || (key === 'z' && e.shiftKey) || key === 'y') {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
+        if (key === 'c' && !e.shiftKey && selectedItemId) {
+          const item = latestDataRef.current.items.find((i) => i.id === selectedItemId);
+          if (item) {
+            copiedItemRef.current = { ...item };
+          }
+          return;
+        }
+      }
+
+      if (mod || e.altKey || e.shiftKey) return;
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedItemId) {
         e.preventDefault();
         const next: CanvasData = {
           ...latestDataRef.current,
@@ -177,18 +294,59 @@ export function CanvasPage({
         };
         setSelectedItemId(null);
         commitData(next);
-      } else if (e.key.toLowerCase() === 'v') {
+      } else if (key === 'v') {
         setTool('select');
-      } else if (e.key.toLowerCase() === 'h') {
+      } else if (key === 'h') {
         setTool('pan');
-      } else if (e.key.toLowerCase() === 'c') {
+      } else if (key === 'c') {
         setTool('connect');
-      } else if (e.key.toLowerCase() === 'p') {
+      } else if (key === 'p') {
         setTool('pen');
       }
     };
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.isContentEditable;
+      if (inInput) return;
+
+      const clipFiles = Array.from(e.clipboardData?.items ?? [])
+        .filter((it) => it.kind === 'file')
+        .map((it) => it.getAsFile())
+        .filter((f): f is File => f !== null);
+
+      if (clipFiles.length > 0) {
+        e.preventDefault();
+        void addImagesFromFiles(clipFiles);
+        return;
+      }
+
+      if (copiedItemRef.current) {
+        e.preventDefault();
+        const copy: CanvasItem = {
+          ...copiedItemRef.current,
+          id: makePageItemId('node'),
+          x: copiedItemRef.current.x + 28,
+          y: copiedItemRef.current.y + 28,
+        };
+        copiedItemRef.current = copy;
+        commitData({
+          ...latestDataRef.current,
+          items: [...latestDataRef.current.items, copy],
+        });
+        setSelectedItemId(copy.id);
+      }
+    };
+
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    window.addEventListener('paste', handlePaste);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      window.removeEventListener('paste', handlePaste);
+    };
   }, [selectedItemId]);
 
   const clientToWorld = (clientX: number, clientY: number) => {
@@ -574,6 +732,17 @@ export function CanvasPage({
       onPointerUp={handleViewportPointerUp}
       onWheel={handleWheel}
       onDoubleClick={handleDoubleClick}
+      onDragOver={(e: ReactDragEvent<HTMLDivElement>) => {
+        if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDrop={(e: ReactDragEvent<HTMLDivElement>) => {
+        const files = e.dataTransfer?.files;
+        if (!files || files.length === 0) return;
+        e.preventDefault();
+        void addImagesFromFiles(files, clientToWorld(e.clientX, e.clientY));
+      }}
       role="application"
       aria-label="Quadro infinito"
     >
@@ -719,7 +888,9 @@ export function CanvasPage({
                       ? 'FRAME'
                       : item.kind === 'checklist'
                         ? 'CHECKLIST'
-                        : 'CARTÃO'}
+                        : item.kind === 'image'
+                          ? 'IMAGEM'
+                          : 'CARTÃO'}
                 </span>
                 <button
                   type="button"
@@ -750,6 +921,13 @@ export function CanvasPage({
                   placeholder="Nome da área…"
                   onPointerDown={(e) => e.stopPropagation()}
                   onChange={(e) => updateItem(item.id, { title: e.target.value })}
+                />
+              )}
+
+              {item.kind === 'image' && (
+                <CanvasImageNodeBody
+                  item={item}
+                  onChangeTitle={(title) => updateItem(item.id, { title })}
                 />
               )}
 
@@ -1065,6 +1243,30 @@ export function CanvasPage({
           <span>Frame</span>
         </button>
 
+        <button
+          type="button"
+          className="canvas-dock-btn"
+          onClick={() => imageInputRef.current?.click()}
+          title="Inserir imagem no quadro (ou cole com Ctrl+V)"
+        >
+          <ImageIcon size={14} />
+          <span>Imagem</span>
+        </button>
+
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files?.length) {
+              void addImagesFromFiles(e.target.files);
+            }
+            e.target.value = '';
+          }}
+        />
+
         <span className="canvas-dock-sep" aria-hidden="true" />
 
         <button
@@ -1101,6 +1303,16 @@ export function CanvasPage({
         >
           <UndoIcon size={14} />
           <span>Desfazer</span>
+        </button>
+
+        <button
+          type="button"
+          className="canvas-dock-btn"
+          onClick={handleRedo}
+          title="Refazer / Voltar o que foi desfeito (Ctrl+Shift+C)"
+        >
+          <RedoIcon size={14} />
+          <span>Refazer</span>
         </button>
       </div>
     </div>

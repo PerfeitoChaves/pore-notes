@@ -16,6 +16,7 @@ import {
   SearchIcon,
 } from '../Icons';
 import { MarkdownInline } from '../MarkdownInline';
+import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
 interface KanbanPageProps {
@@ -197,27 +198,18 @@ export function KanbanPage({
                 />
               </div>
 
-              <div className="segmented-control" role="group" aria-label="Filtrar prioridade">
-                {(
-                  [
-                    { id: 'all', label: 'Todas' },
-                    { id: 'high', label: 'Alta' },
-                    { id: 'medium', label: 'Média' },
-                    { id: 'low', label: 'Baixa' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className={`segmented-btn${
-                      priorityFilter === item.id ? ' segmented-btn--active' : ''
-                    }`}
-                    onClick={() => setPriorityFilter(item.id)}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
+              <SegmentedControl
+                options={[
+                  { value: 'all' as const, label: 'Todas' },
+                  { value: 'high' as const, label: 'Alta' },
+                  { value: 'medium' as const, label: 'Média' },
+                  { value: 'low' as const, label: 'Baixa' },
+                ]}
+                value={priorityFilter}
+                onChange={setPriorityFilter}
+                ariaLabel="Filtrar prioridade"
+                role="group"
+              />
 
               <button type="button" className="spec-primary-btn" onClick={addColumn}>
                 <PlusIcon size={13} />
