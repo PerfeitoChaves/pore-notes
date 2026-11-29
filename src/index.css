@@ -16764,3 +16764,30 @@ a:focus-visible {
 .window-btn:active {
   opacity: 0.8;
 }
+
+/* =========================================================
+   BARRA LATERAL: MOVIMENTO SÓ COM TRANSFORM (lib/sidebarMotion.ts)
+   ========================================================= */
+@media (min-width: 768px) {
+  /* Sem animar a largura: o layout muda uma vez e o deslize é feito por transform. */
+  .sidebar {
+    transition:
+      border-color var(--dur-panel, 260ms) var(--ease-panel, ease),
+      opacity calc(var(--dur-panel, 260ms) * 0.7) ease;
+  }
+
+  .workspace {
+    will-change: auto;
+  }
+}
+
+/* Foto do site borrada enquanto a barra lateral se move; o blur sai no fim. */
+.pore-browser-snapshot {
+  transition: filter 140ms ease, transform 140ms ease;
+}
+
+.pore-browser-snapshot.is-blurred {
+  filter: blur(14px) saturate(1.05);
+  transform: scale(1.02);
+  transition: none;
+}

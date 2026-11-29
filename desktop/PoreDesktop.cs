@@ -2021,6 +2021,12 @@ namespace PoreDesktop
                 }
                 return;
             }
+            if (type == "wv2-snapshot-only")
+            {
+                await PostSnapshotAsync(targetTabId);
+                return;
+            }
+
             if (type == "wv2-media")
             {
                 string mediaAction = msg.ContainsKey("action") ? Convert.ToString(msg["action"]) : "info";

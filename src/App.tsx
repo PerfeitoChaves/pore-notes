@@ -98,6 +98,7 @@ import {
 } from './lib/versionHistory';
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
+import { animateSidebarToggle } from './lib/sidebarMotion';
 import {
   findNamedNote,
   isWritableTextNote,
@@ -1422,7 +1423,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setSidebarOpen(true);
       return;
     }
-    toggleSidebar();
+    // Muda o layout uma vez e desliza com transform (ver lib/sidebarMotion.ts).
+    const next = animateSidebarToggle();
+    if (next === null) {
+      toggleSidebar();
+    } else {
+      setSidebarOpen(next);
+    }
   }, [focusMode, setFocusMode, setSidebarOpen, toggleSidebar]);
 
   const handleCopyMarkdown = useCallback(async () => {

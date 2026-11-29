@@ -76,6 +76,7 @@ import { MarkdownPreview } from '../MarkdownPreview';
 import { WindowControls } from '../WindowControls';
 import { BrowserDrawers, type BrowserDrawerTab, type DrawerTabRuntime } from './BrowserDrawers';
 import { BookmarksBar } from './BookmarksBar';
+import { SIDEBAR_MOTION_EVENT, type SidebarMotionDetail } from '../../lib/sidebarMotion';
 import { PageNotesPanel } from './PageNotesPanel';
 import { WebStartPage, computeTopSites } from './WebStartPage';
 import {
@@ -282,6 +283,11 @@ export function BrowserPage({
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
+  // Barra lateral se movendo: o site (janela nativa) não acompanha transform,
+  // então some por um instante e uma foto borrada desliza no lugar dele.
+  const [sidebarMoving, setSidebarMoving] = useState(false);
+  // Segura o site escondido um pouco mais que o movimento, pro blur sair antes.
+  const [siteHeld, setSiteHeld] = useState(false);
   const [siteSnapshot, setSiteSnapshot] = useState<{
     tabId: string;
     url: string;
@@ -1149,7 +1155,8 @@ export function BrowserPage({
       Boolean(currentUrl) &&
       effectiveViewMode === 'browse' &&
       !engineMenuOpen &&
-      !isOverlayOpen;
+      !isOverlayOpen &&
+      !siteHeld;
 
     // Algo do app cobre o site (menu, configurações…): o WebView nativo não
     // pode ficar por baixo do HTML, então tira uma foto do site antes de escondê-lo.
@@ -1216,6 +1223,7 @@ export function BrowserPage({
   }, [
     activeDrawer,
     notesPanelOpen,
+    siteHeld,
     currentUrl,
     effectiveViewMode,
     engineMenuOpen,
@@ -1689,6 +1697,42 @@ export function BrowserPage({
       }
     });
   }, [isNativeWv2, isSurfaceOwner]);
+
+  useEffect(() => {
+    if (!isNativeWv2) return;
+    let timer = 0;
+    let holdTimer = 0;
+    const onMotion = (ev: Event) => {
+      const detail = (ev as CustomEvent<SidebarMotionDetail>).detail;
+      if (!isSurfaceOwner || !latestCurrentUrlRef.current) return;
+      // Esconde já, no mesmo quadro (sem esperar o React), pra não aparecer
+      // o site parado no lugar antigo enquanto a barra desliza.
+      sendNativeWebViewMessage({ type: 'wv2-bounds', visible: false });
+      setSidebarMoving(true);
+      setSiteHeld(true);
+      window.clearTimeout(timer);
+      window.clearTimeout(holdTimer);
+      const dur = detail?.durationMs ?? 260;
+      timer = window.setTimeout(() => setSidebarMoving(false), dur + 20);
+      holdTimer = window.setTimeout(() => setSiteHeld(false), dur + 160);
+    };
+    window.addEventListener(SIDEBAR_MOTION_EVENT, onMotion);
+    return () => {
+      window.removeEventListener(SIDEBAR_MOTION_EVENT, onMotion);
+      window.clearTimeout(timer);
+      window.clearTimeout(holdTimer);
+    };
+  }, [isNativeWv2, isSurfaceOwner]);
+
+  // Mantém uma foto recente do site (pra usar borrada nas transições).
+  useEffect(() => {
+    if (!isNativeWv2 || !isSurfaceOwner || !currentUrl || activeTabRuntime.isLoading) return;
+    if (effectiveViewMode !== 'browse' || siteHeld) return;
+    const timer = window.setTimeout(() => {
+      sendNativeWebViewMessage({ type: 'wv2-snapshot-only', tabId: activeTabId });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [activeTabId, activeTabRuntime.isLoading, currentUrl, effectiveViewMode, isNativeWv2, isSurfaceOwner, siteHeld]);
 
   // Repinta os destaques no site quando a página termina de carregar.
   const highlightTexts = useMemo(() => pageHighlights.map((h) => h.text), [pageHighlights]);
@@ -2501,7 +2545,11 @@ export function BrowserPage({
             ) : (
               <div className="pore-browser-native-host">
                 {siteSnapshot && siteSnapshot.tabId === activeTabId && siteSnapshot.url === currentUrl ? (
-                  <img className="pore-browser-snapshot" src={siteSnapshot.dataUrl} alt="" />
+                  <img
+                    className={`pore-browser-snapshot${sidebarMoving ? ' is-blurred' : ''}`}
+                    src={siteSnapshot.dataUrl}
+                    alt=""
+                  />
                 ) : (
                 <span>
                   {isOverlayOpen || engineMenuOpen
