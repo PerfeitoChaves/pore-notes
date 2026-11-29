@@ -73,6 +73,8 @@ interface TopBarProps {
   isPageSettingsOpen?: boolean;
   onOpenPageSettings?: (rect: DOMRect) => void;
   onOpenAppSettings?: () => void;
+  /** Some sem desmontar (o Início & Web usa a própria barra; o Pomodoro continua contando). */
+  concealed?: boolean;
 }
 
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
@@ -124,6 +126,7 @@ export function TopBar({
   isPageSettingsOpen = false,
   onOpenPageSettings,
   onOpenAppSettings,
+  concealed = false,
 }: TopBarProps) {
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
@@ -163,7 +166,7 @@ export function TopBar({
       : activeNote?.title.trim() || 'Sem título';
 
   return (
-    <header className="topbar chrome-fade">
+    <header className="topbar chrome-fade" style={concealed ? { display: 'none' } : undefined}>
       <div className="topbar-left">
         <button
           type="button"

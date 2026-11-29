@@ -63,10 +63,12 @@ import {
   CloseIcon,
   FilePlusIcon,
   GlobeBrowserIcon,
+  EditIcon,
   LockIcon,
-  PinIcon,
+  MoreHorizontalIcon,
   RefreshCwIcon,
   SearchIcon,
+  SidebarIcon,
 } from '../Icons';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { BrowserDrawers, type BrowserDrawerTab, type DrawerTabRuntime } from './BrowserDrawers';
@@ -92,6 +94,35 @@ import {
   type WebHighlight,
 } from '../../lib/webNotes';
 
+export interface BrowserAppChrome {
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+  theme: string;
+  onToggleTheme: () => void;
+  onOpenPalette: () => void;
+  onOpenGraph: () => void;
+  onOpenAppSettings: () => void;
+}
+
+/** Estrela de favorito (vazada ou cheia). */
+function StarIcon({ filled = false }: { filled?: boolean }) {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 24 24"
+      fill={filled ? 'currentColor' : 'none'}
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </svg>
+  );
+}
+
 export interface BrowserPendingCommand {
   token: number;
   action: string;
@@ -115,6 +146,8 @@ interface BrowserPageProps {
   onUpdateContent: (content: string) => void;
   onOpenAsNewNote: (title: string, content: string) => void;
   onAppendToPrimary?: (markdown: string) => void;
+  /** Botões do app que moram na barra do navegador quando ele ocupa a tela (Início & Web). */
+  appChrome?: BrowserAppChrome;
   /** Acesso às notas (Inbox, notas da página, Ler depois). */
   notesBridge?: BrowserNotesBridge;
   onNotify: (msg: string) => void;
@@ -218,6 +251,7 @@ export function BrowserPage({
   onOpenAsNewNote,
   onAppendToPrimary,
   notesBridge,
+  appChrome,
   onNotify,
 }: BrowserPageProps) {
   const isNativeWv2 = hasNativeWebViewBridge();
@@ -244,6 +278,15 @@ export function BrowserPage({
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
   const [notesPanelOpen, setNotesPanelOpen] = useState(false);
+  const [barMenuOpen, setBarMenuOpen] = useState(false);
+  const [barSubmenu, setBarSubmenu] = useState<'browser' | 'app' | null>(null);
+  const barMenuRef = useRef<HTMLDivElement>(null);
+  /** Fecha o menu ⋯ e executa a ação escolhida. */
+  const runBarAction = (fn: () => void) => {
+    setBarMenuOpen(false);
+    setBarSubmenu(null);
+    fn();
+  };
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [tabContextMenu, setTabContextMenu] = useState<{
     tabId: string;
@@ -317,6 +360,29 @@ export function BrowserPage({
   useEffect(() => {
     setAddressInput(currentUrl);
   }, [currentUrl, note.id]);
+
+  // Fecha o menu ⋯ ao clicar fora ou apertar Esc
+  useEffect(() => {
+    if (!barMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (barMenuRef.current && !barMenuRef.current.contains(e.target as Node)) {
+        setBarMenuOpen(false);
+        setBarSubmenu(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setBarMenuOpen(false);
+        setBarSubmenu(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [barMenuOpen]);
 
   // Close engine selector popover or tab context menu on outside click
   useEffect(() => {
@@ -1814,15 +1880,30 @@ export function BrowserPage({
         </div>
       )}
 
-      {/* Single Clean 44px Toolbar */}
-      <header className="pore-browser-bar">
+      {/* Barra única: navegação, endereço, Notas e um menu ⋯ com o resto */}
+      <header className={`pore-browser-bar${appChrome ? ' pore-browser-bar--app' : ''}`}>
         <div className="pore-browser-nav-btns">
+          {appChrome && (
+            <button
+              type="button"
+              className="pore-nav-icon-btn"
+              onClick={appChrome.onToggleSidebar}
+              title={
+                appChrome.sidebarOpen
+                  ? 'Recolher barra lateral (Ctrl+\\)'
+                  : 'Abrir barra lateral (Ctrl+\\)'
+              }
+              aria-label={appChrome.sidebarOpen ? 'Recolher barra lateral' : 'Abrir barra lateral'}
+            >
+              <SidebarIcon size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="pore-nav-icon-btn"
             disabled={!canGoBack}
             onClick={handleBack}
-            title="Voltar"
+            title="Voltar (Alt+←)"
             aria-label="Voltar"
           >
             <ArrowLeftIcon size={14} />
@@ -1832,7 +1913,7 @@ export function BrowserPage({
             className="pore-nav-icon-btn"
             disabled={!canGoForward}
             onClick={handleForward}
-            title="Avançar"
+            title="Avançar (Alt+→)"
             aria-label="Avançar"
           >
             <ArrowRightIcon size={14} />
@@ -1842,26 +1923,14 @@ export function BrowserPage({
             className="pore-nav-icon-btn"
             disabled={!currentUrl}
             onClick={handleReload}
-            title={activeTabRuntime.isLoading ? 'Parar' : 'Recarregar'}
-            aria-label="Recarregar"
+            title={activeTabRuntime.isLoading ? 'Parar' : 'Recarregar (F5)'}
+            aria-label={activeTabRuntime.isLoading ? 'Parar' : 'Recarregar'}
           >
             {activeTabRuntime.isLoading ? <CloseIcon size={13} /> : <RefreshCwIcon size={13} />}
           </button>
-          <button
-            type="button"
-            className="pore-nav-icon-btn"
-            onClick={() => {
-              setActiveDrawer(null);
-              navigateToUrl('', false);
-            }}
-            title="Página inicial"
-            aria-label="Início"
-          >
-            <GlobeBrowserIcon size={14} />
-          </button>
         </div>
 
-        {/* Centered Pill Omnibox */}
+        {/* Endereço */}
         <div className="pore-omnibox-wrap" ref={engineWrapRef}>
           <form className="pore-omnibox" onSubmit={handleSubmitAddress}>
             <button
@@ -1895,45 +1964,30 @@ export function BrowserPage({
               aria-label="Endereço URL ou busca"
             />
 
-            <div className="pore-omnibox-tail">
-              <button
-                type="button"
-                className="pore-omnibox-icon-btn"
-                onClick={() => void handlePasteUrl()}
-                title="Colar endereço ou pesquisa"
-                aria-label="Colar URL"
-              >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="9" y="2" width="6" height="4" rx="1" />
-                  <path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2" />
-                </svg>
-              </button>
-
-              {currentUrl && (
-                <>
-                  <button
-                    type="button"
-                    className={`pore-omnibox-icon-btn${
-                      effectiveViewMode === 'reader' ? ' is-active' : ''
-                    }`}
-                    onClick={toggleReaderMode}
-                    title={effectiveViewMode === 'reader' ? 'Voltar ao site completo' : 'Modo Leitor limpo'}
-                    aria-label="Alternar Modo Leitor"
-                  >
-                    <BookOpenIcon size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className={`pore-omnibox-icon-btn${isBookmarked ? ' is-active' : ''}`}
-                    onClick={toggleBookmark}
-                    title={isBookmarked ? 'Remover favorito (Ctrl+D)' : 'Favoritar (Ctrl+D)'}
-                    aria-label="Favoritar página"
-                  >
-                    <PinIcon size={12} filled={isBookmarked} />
-                  </button>
-                </>
-              )}
-            </div>
+            {currentUrl && (
+              <div className="pore-omnibox-tail">
+                <button
+                  type="button"
+                  className={`pore-omnibox-icon-btn${
+                    effectiveViewMode === 'reader' ? ' is-active' : ''
+                  }`}
+                  onClick={toggleReaderMode}
+                  title={effectiveViewMode === 'reader' ? 'Voltar ao site completo' : 'Modo leitor'}
+                  aria-label="Alternar modo leitor"
+                >
+                  <BookOpenIcon size={13} />
+                </button>
+                <button
+                  type="button"
+                  className={`pore-omnibox-icon-btn${isBookmarked ? ' is-active' : ''}`}
+                  onClick={toggleBookmark}
+                  title={isBookmarked ? 'Remover dos favoritos (Ctrl+D)' : 'Favoritar (Ctrl+D)'}
+                  aria-label="Favoritar página"
+                >
+                  <StarIcon filled={isBookmarked} />
+                </button>
+              </div>
+            )}
           </form>
 
           {engineMenuOpen && (
@@ -1965,7 +2019,7 @@ export function BrowserPage({
           )}
         </div>
 
-        {/* Right Utility Icons */}
+        {/* Direita: só o que se usa toda hora */}
         <div className="pore-browser-actions">
           {isNativeBrowseActive && (activeTabRuntime.isPlayingAudio || activeTabRuntime.isMuted) && (
             <button
@@ -1985,120 +2039,219 @@ export function BrowserPage({
             </button>
           )}
 
-          {currentUrl && (
-            <>
-              <button
-                type="button"
-                className="pore-bar-pill-btn"
-                onClick={() => void handleCaptureToNote()}
-                title="Salvar página como nova nota Markdown"
-              >
-                <FilePlusIcon size={13} />
-                {!compact && <span>+ Nota</span>}
-              </button>
-
-              {(onAppendToPrimary || notesBridge) && (
-                <button
-                  type="button"
-                  className="pore-bar-pill-btn"
-                  onClick={() => void handleSendToPrimaryNote()}
-                  title={
-                    onAppendToPrimary
-                      ? 'Citar trecho selecionado ou resumo na nota'
-                      : 'Citar o trecho selecionado na nota desta página'
-                  }
-                >
-                  <BookOpenIcon size={13} />
-                  {!compact && <span>Citar</span>}
-                </button>
-              )}
-
-              {notesBridge && (
-                <button
-                  type="button"
-                  className={`pore-bar-pill-btn pore-bar-notes-btn${notesPanelOpen ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setActiveDrawer(null);
-                    setNotesPanelOpen((open) => !open);
-                  }}
-                  title="Notas desta página"
-                  aria-pressed={notesPanelOpen}
-                >
-                  <span aria-hidden="true">✎</span>
-                  {!compact && <span>Notas</span>}
-                  {pageNotes.length + pageHighlights.length > 0 && (
-                    <span className="pore-bar-count">{pageNotes.length}</span>
-                  )}
-                </button>
-              )}
-            </>
+          {currentUrl && notesBridge && (
+            <button
+              type="button"
+              className={`pore-bar-pill-btn pore-bar-notes-btn${notesPanelOpen ? ' is-active' : ''}`}
+              onClick={() => {
+                setActiveDrawer(null);
+                setNotesPanelOpen((open) => !open);
+              }}
+              title="Notas desta página"
+              aria-pressed={notesPanelOpen}
+            >
+              <EditIcon size={13} />
+              {!compact && <span>Notas</span>}
+              {pageNotes.length > 0 && <span className="pore-bar-count">{pageNotes.length}</span>}
+            </button>
           )}
 
-          <button
-            type="button"
-            className="pore-nav-icon-btn"
-            onClick={() => handleNewTab('')}
-            title="Nova aba (Ctrl+T)"
-            aria-label="Nova aba"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
+          {currentUrl && !notesBridge && onAppendToPrimary && (
+            <button
+              type="button"
+              className="pore-bar-pill-btn"
+              onClick={() => void handleSendToPrimaryNote()}
+              title="Citar trecho selecionado ou resumo na nota"
+            >
+              <BookOpenIcon size={13} />
+              {!compact && <span>Citar</span>}
+            </button>
+          )}
 
-          <button
-            type="button"
-            className={`pore-nav-icon-btn${activeDrawer === 'bookmarks' ? ' is-active' : ''}`}
-            onClick={() => toggleDrawer('bookmarks')}
-            title="Favoritos"
-            aria-label="Favoritos"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-            </svg>
-          </button>
+          <div className="pore-bar-menu-wrap" ref={barMenuRef}>
+            <button
+              type="button"
+              className={`pore-nav-icon-btn pore-ext-btn${barMenuOpen ? ' is-active' : ''}`}
+              onClick={() => {
+                setEngineMenuOpen(false);
+                setBarSubmenu(null);
+                setBarMenuOpen((v) => !v);
+              }}
+              title="Mais opções"
+              aria-label="Mais opções"
+              aria-haspopup="menu"
+              aria-expanded={barMenuOpen}
+            >
+              <MoreHorizontalIcon size={16} />
+              {enabledExtensionsCount > 0 && <span className="pore-ext-dot" />}
+            </button>
 
-          <button
-            type="button"
-            className={`pore-nav-icon-btn${activeDrawer === 'history' ? ' is-active' : ''}`}
-            onClick={() => toggleDrawer('history')}
-            title={store.settings.privateMode ? 'Histórico (Modo Privado)' : 'Histórico'}
-            aria-label="Histórico"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="9" />
-              <polyline points="12 7 12 12 15.5 14" />
-            </svg>
-          </button>
+            {barMenuOpen && (
+              <div className="context-menu pore-bar-menu" role="menu" aria-label="Mais opções">
+                {currentUrl && (
+                  <>
+                    {(notesBridge || onAppendToPrimary) && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => runBarAction(() => void handleSendToPrimaryNote())}
+                      >
+                        <span>Citar seleção na nota</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => runBarAction(() => void handleCaptureToNote())}
+                    >
+                      <span>Salvar página como nota</span>
+                    </button>
+                    {notesBridge && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isQueuedToRead}
+                        onClick={() =>
+                          runBarAction(() =>
+                            addToReadLater(
+                              currentUrl,
+                              activeTab?.title || effectiveCachedTitle || currentUrl,
+                            ),
+                          )
+                        }
+                      >
+                        <span>{isQueuedToRead ? 'Já está em Ler depois' : 'Ler depois'}</span>
+                      </button>
+                    )}
+                    <div className="pore-bar-menu-sep" role="separator" />
+                  </>
+                )}
 
-          <button
-            type="button"
-            className={`pore-nav-icon-btn pore-ext-btn${
-              activeDrawer === 'extensions' ? ' is-active' : ''
-            }`}
-            onClick={() => toggleDrawer('extensions')}
-            title="Extensões e Assistente de Escrita"
-            aria-label="Extensões"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M19.4 13a2 2 0 0 0 0-2V7a2 2 0 0 0-2-2h-3a2 2 0 1 1-4 0H7a2 2 0 0 0-2 2v3a2 2 0 1 1 0 4v3a2 2 0 0 0 2 2h3a2 2 0 1 0 4 0h3a2 2 0 0 0 2-2Z" />
-            </svg>
-            {enabledExtensionsCount > 0 && <span className="pore-ext-dot" />}
-          </button>
+                <button type="button" role="menuitem" onClick={() => runBarAction(() => handleNewTab(''))}>
+                  <span>Nova aba</span>
+                  <kbd>Ctrl+T</kbd>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() =>
+                    runBarAction(() => {
+                      setActiveDrawer(null);
+                      navigateToUrl('', false);
+                    })
+                  }
+                >
+                  <span>Página inicial</span>
+                </button>
+                <button type="button" role="menuitem" onClick={() => runBarAction(() => void handlePasteUrl())}>
+                  <span>Colar e ir</span>
+                </button>
 
-          <button
-            type="button"
-            className={`pore-nav-icon-btn${activeDrawer === 'settings' ? ' is-active' : ''}`}
-            onClick={() => toggleDrawer('settings')}
-            title="Configurações do Navegador"
-            aria-label="Configurações"
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z" />
-            </svg>
-          </button>
+                <div className="pore-bar-menu-sep" role="separator" />
+
+                <div
+                  className={`pore-bar-sub${barSubmenu === 'browser' ? ' is-open' : ''}`}
+                  onMouseEnter={() => setBarSubmenu('browser')}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={barSubmenu === 'browser'}
+                    onClick={() => setBarSubmenu((s) => (s === 'browser' ? null : 'browser'))}
+                  >
+                    <span>Navegador</span>
+                    <span className="pore-bar-sub-caret">›</span>
+                  </button>
+                  {barSubmenu === 'browser' && (
+                    <div className="context-menu pore-bar-menu pore-bar-submenu" role="menu">
+                      {(
+                        [
+                          ['tabs', 'Abas', 'Ctrl+Shift+A'],
+                          ['bookmarks', 'Favoritos', ''],
+                          ['history', 'Histórico', ''],
+                          ['extensions', 'Extensões', ''],
+                          ['settings', 'Ajustes do navegador', ''],
+                        ] as const
+                      ).map(([drawer, label, hint]) => (
+                        <button
+                          key={drawer}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => runBarAction(() => toggleDrawer(drawer))}
+                        >
+                          <span>{label}</span>
+                          {drawer === 'extensions' && enabledExtensionsCount > 0 && (
+                            <span className="pore-bar-menu-badge">{enabledExtensionsCount}</span>
+                          )}
+                          {hint && <kbd>{hint}</kbd>}
+                        </button>
+                      ))}
+                      <div className="pore-bar-menu-sep" role="separator" />
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={store.settings.bookmarksBarMode === 'always'}
+                        onClick={() =>
+                          runBarAction(() =>
+                            updateBrowserPreferences({
+                              bookmarksBarMode:
+                                store.settings.bookmarksBarMode === 'always' ? 'newtab' : 'always',
+                            }),
+                          )
+                        }
+                      >
+                        <span>Barra de favoritos em todas as páginas</span>
+                        {store.settings.bookmarksBarMode === 'always' && <span>✓</span>}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {appChrome && (
+                  <div
+                    className={`pore-bar-sub${barSubmenu === 'app' ? ' is-open' : ''}`}
+                    onMouseEnter={() => setBarSubmenu('app')}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-haspopup="menu"
+                      aria-expanded={barSubmenu === 'app'}
+                      onClick={() => setBarSubmenu((s) => (s === 'app' ? null : 'app'))}
+                    >
+                      <span>pore.</span>
+                      <span className="pore-bar-sub-caret">›</span>
+                    </button>
+                    {barSubmenu === 'app' && (
+                      <div className="context-menu pore-bar-menu pore-bar-submenu" role="menu">
+                        <button type="button" role="menuitem" onClick={() => runBarAction(appChrome.onOpenPalette)}>
+                          <span>Buscar e comandos</span>
+                          <kbd>Ctrl+K</kbd>
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => runBarAction(appChrome.onToggleTheme)}>
+                          <span>{appChrome.theme === 'light' ? 'Modo escuro' : 'Modo claro'}</span>
+                          <kbd>Ctrl+Shift+D</kbd>
+                        </button>
+                        <button type="button" role="menuitem" onClick={() => runBarAction(appChrome.onOpenGraph)}>
+                          <span>Grafo de conhecimento</span>
+                          <kbd>Ctrl+Shift+G</kbd>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => runBarAction(appChrome.onOpenAppSettings)}
+                        >
+                          <span>Configurações do pore.</span>
+                          <kbd>Ctrl+,</kbd>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 

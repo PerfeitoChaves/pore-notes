@@ -16314,3 +16314,105 @@ a:focus-visible {
   color: var(--ink-muted);
   font-weight: 400;
 }
+
+/* =========================================================
+   BARRA ÚNICA DO NAVEGADOR + MENU ⋯ EM CASCATA
+   ========================================================= */
+.pore-browser-bar--app {
+  height: 48px;
+  padding: 0 10px 0 8px;
+}
+
+.pore-browser-bar .pore-omnibox-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.pore-ext-btn {
+  position: relative;
+}
+
+.pore-bar-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.pore-bar-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 60;
+  min-width: 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.14);
+}
+
+.pore-bar-menu button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pore-bar-menu button:hover:not(:disabled),
+.pore-bar-sub.is-open > button {
+  background-color: var(--bg-hover);
+}
+
+.pore-bar-menu button:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.pore-bar-menu kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.pore-bar-menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background-color: var(--border-hairline);
+}
+
+.pore-bar-sub {
+  position: relative;
+}
+
+.pore-bar-sub-caret {
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+
+/* O submenu abre para a esquerda: o botão ⋯ fica colado na borda direita. */
+.pore-bar-submenu {
+  top: -5px;
+  right: calc(100% + 4px);
+}
+
+.pore-bar-menu-badge {
+  margin-left: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  background-color: var(--bg-hover);
+  color: var(--ink-secondary);
+}

@@ -2572,6 +2572,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             activeNote && handleTogglePageQuickMenu(activeNote.id, rect)
           }
           onOpenAppSettings={() => setAppSettingsOpen(true)}
+          concealed={webHubOpen && !focusMode && saveState !== 'error'}
         />
 
         {prefs.showTabsBar &&
@@ -2754,6 +2755,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 note={WEB_HUB_NOTE}
                 isPrimaryHub
                 tabsInSidebar={effectiveSidebarOpen}
+                appChrome={{
+                  sidebarOpen: effectiveSidebarOpen,
+                  onToggleSidebar: handleToggleSidebar,
+                  theme: prefs.theme,
+                  onToggleTheme: () => handleThemeToggle(),
+                  onOpenPalette: () => setPaletteOpen(true),
+                  onOpenGraph: () => setGraphOpen(true),
+                  onOpenAppSettings: () => setAppSettingsOpen(true),
+                }}
                 pendingCommand={webCommand}
                 recentNotes={activeNotes}
                 onOpenNote={handleSelectNote}
