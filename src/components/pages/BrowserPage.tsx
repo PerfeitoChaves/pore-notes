@@ -1908,11 +1908,10 @@ export function BrowserPage({
     : null;
   const contextTabRt = contextTab ? tabStates[contextTab.id] : undefined;
 
-  // pore. flow: os favoritos moram em "Fixados" na barra lateral; a linha fixa
-  // só aparece se a pessoa escolher "Mostrar sempre".
+  // Favoritos ficam na janela do navegador: na nova aba (padrão) ou sempre.
   const showBookmarksBar =
     store.settings.bookmarksBarMode === 'always' ||
-    (!isPrimaryHub && store.settings.bookmarksBarMode === 'newtab' && !currentUrl);
+    (store.settings.bookmarksBarMode === 'newtab' && !currentUrl);
 
   const enabledExtensionsCount = useMemo(
     () => installedExtensions.filter((e) => e.isEnabled).length,

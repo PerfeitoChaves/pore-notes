@@ -52,7 +52,6 @@ import {
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
 import { SidebarMediaPlayer } from './SidebarMediaPlayer';
-import { SidebarPinned } from './SidebarPinned';
 import { SidebarWebTabs, type SidebarWebTabCommand } from './SidebarWebTabs';
 
 interface SidebarProps {
@@ -1513,22 +1512,6 @@ export function Sidebar({
             </button>
           )}
 
-          {onWebTabCommand && (
-            <SidebarWebTabs
-              open={open}
-              webHubOpen={webHubOpen}
-              onCommand={onWebTabCommand}
-              openNotes={openNotes}
-              activeNoteId={activeNoteId}
-              onSelectNote={onSelectNote}
-              onCloseNote={onCloseNoteTab}
-              onTogglePinNote={onTogglePinNote}
-              onTagNotes={onTagNotes}
-            />
-          )}
-
-          <div className="pf-side-sec">Fixados</div>
-
           <button
             type="button"
             className={`sidebar-myday-btn${myDayOpen ? ' is-active' : ''}`}
@@ -1545,13 +1528,19 @@ export function Sidebar({
             )}
           </button>
 
-          <SidebarPinned
-            open={open}
-            notes={allNotes}
-            activeNoteId={webHubOpen ? null : activeNoteId}
-            onSelectNote={onSelectNote}
-            onOpenUrl={onWebTabCommand ? (url) => onWebTabCommand({ action: 'open-url', url }) : undefined}
-          />
+          {onWebTabCommand && (
+            <SidebarWebTabs
+              open={open}
+              webHubOpen={webHubOpen}
+              onCommand={onWebTabCommand}
+              openNotes={openNotes}
+              activeNoteId={activeNoteId}
+              onSelectNote={onSelectNote}
+              onCloseNote={onCloseNoteTab}
+              onTogglePinNote={onTogglePinNote}
+              onTagNotes={onTagNotes}
+            />
+          )}
 
           <div className="pf-side-sec">Espaços</div>
 

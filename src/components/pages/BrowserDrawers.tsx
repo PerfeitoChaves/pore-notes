@@ -857,7 +857,7 @@ export function BrowserDrawers({
                   })
                 }
               >
-                <option value="newtab">Só na barra lateral (Fixados)</option>
+                <option value="newtab">Somente na Nova Aba</option>
                 <option value="always">Mostrar sempre</option>
                 <option value="never">Ocultar</option>
               </select>
