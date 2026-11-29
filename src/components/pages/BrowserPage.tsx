@@ -1180,7 +1180,11 @@ export function BrowserPage({
         return;
       }
       const rect = el.getBoundingClientRect();
-      const key = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${window.devicePixelRatio}`;
+      // Cor da moldura em volta do site: os cantos arredondados são pintados nela.
+      const cornerColor = viewportRef.current
+        ? getComputedStyle(viewportRef.current).backgroundColor
+        : '';
+      const key = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${window.devicePixelRatio}|${cornerColor}`;
       if (key === lastSentKey) return;
       lastSentKey = key;
       sendNativeWebViewMessage({
@@ -1195,6 +1199,7 @@ export function BrowserPage({
         dpr: window.devicePixelRatio,
         // Cantos arredondados do site (como no Edge), em px da página.
         radius: 10,
+        cornerColor,
       });
     };
 

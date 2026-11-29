@@ -1017,32 +1017,73 @@ namespace PoreDesktop
         private bool lastPostedMaximized;
 
         // ───────────── Cantos arredondados do site (como no Edge) ─────────────
-        // O site é uma janela nativa: CSS não arredonda. Usamos uma região de
-        // janela com cantos redondos, refeita só quando o tamanho muda.
+        // O site é uma janela nativa: CSS não arredonda e uma região de janela fica
+        // serrilhada. Em vez disso, 4 janelinhas transparentes (camadas com alfa)
+        // ficam por cima dos cantos e pintam o "lado de fora" da curva na cor da
+        // moldura, com borda suavizada.
         private int stageRadiusPx = 0;
-        private readonly Dictionary<IntPtr, string> regionKeys = new Dictionary<IntPtr, string>();
+        private Color stageCornerColor = Color.Empty;
+        private CornerMask[] cornerMasks;
 
         private void ApplySiteCorners(WebView2 view)
         {
-            if (view == null || view.IsDisposed || !view.IsHandleCreated) return;
-            bool fullscreen = view.CoreWebView2 != null && view.CoreWebView2.ContainsFullScreenElement;
-            int radius = fullscreen ? 0 : stageRadiusPx;
-            Size size = view.Size;
-            string key = radius > 0 ? size.Width + "x" + size.Height + "r" + radius : "none";
-            string applied;
-            if (regionKeys.TryGetValue(view.Handle, out applied) && applied == key) return;
-            regionKeys[view.Handle] = key;
-            if (radius <= 0)
+            UpdateCornerMasks();
+        }
+
+        private void HideCornerMasks()
+        {
+            if (cornerMasks == null) return;
+            foreach (CornerMask m in cornerMasks)
             {
-                SetWindowRgn(view.Handle, IntPtr.Zero, true);
-                return;
-            }
-            IntPtr rgn = CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, radius * 2, radius * 2);
-            if (SetWindowRgn(view.Handle, rgn, true) == 0)
-            {
-                DeleteObject(rgn); // em caso de falha a região continua nossa
+                if (m.Visible) m.Visible = false;
             }
         }
+
+        private void UpdateCornerMasks()
+        {
+            WebView2 view;
+            bool show =
+                lastStageVisible &&
+                stageRadiusPx > 1 &&
+                stageCornerColor != Color.Empty &&
+                tabViews.TryGetValue(activeTabId, out view) &&
+                view.Visible &&
+                (view.CoreWebView2 == null || !view.CoreWebView2.ContainsFullScreenElement);
+            if (!show)
+            {
+                HideCornerMasks();
+                return;
+            }
+            view = tabViews[activeTabId];
+            if (cornerMasks == null)
+            {
+                cornerMasks = new CornerMask[4];
+                for (int i = 0; i < 4; i++)
+                {
+                    cornerMasks[i] = new CornerMask(i);
+                    cornerMasks[i].Visible = false;
+                    Controls.Add(cornerMasks[i]);
+                }
+            }
+            Rectangle r = view.Bounds;
+            int rad = Math.Min(stageRadiusPx, Math.Min(r.Width, r.Height) / 2);
+            Point[] spots = new Point[]
+            {
+                new Point(r.Left, r.Top),
+                new Point(r.Right - rad, r.Top),
+                new Point(r.Left, r.Bottom - rad),
+                new Point(r.Right - rad, r.Bottom - rad),
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                CornerMask m = cornerMasks[i];
+                m.Render(rad, stageCornerColor);
+                if (m.Location != spots[i]) m.Location = spots[i];
+                if (!m.Visible) m.Visible = true;
+                m.BringToFront();
+            }
+        }
+
         private Size lastStageClient = Size.Empty;
 
         private void FollowResizeWithSite()
@@ -1346,6 +1387,7 @@ namespace PoreDesktop
 
         private void HideAllTabViews()
         {
+            HideCornerMasks();
             foreach (KeyValuePair<string, WebView2> kv in tabViews)
             {
                 if (kv.Value.Visible) kv.Value.Visible = false;
@@ -1462,6 +1504,8 @@ namespace PoreDesktop
                 view.CoreWebView2.NewWindowRequested += (s, ev) => Tab_NewWindowRequested(capturedId, ev);
                 view.CoreWebView2.ContextMenuRequested += (s, ev) => Tab_ContextMenuRequested(capturedId, view, ev);
                 view.SizeChanged += (s, ev) => ApplySiteCorners(view);
+                view.LocationChanged += (s, ev) => ApplySiteCorners(view);
+                view.VisibleChanged += (s, ev) => ApplySiteCorners(view);
                 view.CoreWebView2.ContainsFullScreenElementChanged += (s, ev) => ApplySiteCorners(view);
 
                 tabViews[tabId] = view;
@@ -1670,7 +1714,6 @@ namespace PoreDesktop
             if (tabViews.TryGetValue(tabId, out view))
             {
                 tabViews.Remove(tabId);
-                if (view.IsHandleCreated) regionKeys.Remove(view.Handle);
                 try
                 {
                     view.Visible = false;
@@ -2840,6 +2883,11 @@ namespace PoreDesktop
             double scaleY = dpr > 0.2 ? dpr : (double)client.Height / vh;
             double radiusCss = msg.ContainsKey("radius") ? Convert.ToDouble(msg["radius"]) : 0;
             stageRadiusPx = Math.Max(0, Math.Min(40, (int)Math.Round(radiusCss * scaleX)));
+            Color cornerColor;
+            if (TryParseCssRgb(msg.ContainsKey("cornerColor") ? Convert.ToString(msg["cornerColor"]) : "", out cornerColor))
+            {
+                stageCornerColor = cornerColor;
+            }
 
             int pxX = Math.Max(0, (int)Math.Round(x * scaleX));
             int pxY = Math.Max(0, (int)Math.Round(y * scaleY));
@@ -2920,6 +2968,135 @@ namespace PoreDesktop
             catch
             {
                 // ignore during shutdown
+            }
+        }
+    }
+
+    /// <summary>
+    /// Pedacinho de canto (quadrado do tamanho do raio) desenhado com alfa por
+    /// pixel: opaco fora da curva, transparente dentro, borda suavizada.
+    /// Pixels transparentes deixam o clique passar pro site.
+    /// </summary>
+    internal sealed class CornerMask : Control
+    {
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int ULW_ALPHA = 0x00000002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE { public int CX; public int CY; }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        private struct BLENDFUNCTION
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, IntPtr pptDst, ref SIZE psize,
+            IntPtr hdcSrc, ref POINT pptSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        private readonly int corner; // 0 cima-esq, 1 cima-dir, 2 baixo-esq, 3 baixo-dir
+        private string renderedKey = "";
+
+        public CornerMask(int corner)
+        {
+            this.corner = corner;
+            TabStop = false;
+            SetStyle(ControlStyles.Selectable, false);
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_LAYERED | WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        public void Render(int radius, Color color)
+        {
+            if (radius < 2) return;
+            string key = radius + "|" + color.ToArgb();
+            if (key == renderedKey && IsHandleCreated) return;
+            if (!IsHandleCreated) CreateControl();
+            renderedKey = key;
+            Size = new Size(radius, radius);
+
+            using (Bitmap bmp = new Bitmap(radius, radius, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                using (System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath())
+                using (SolidBrush brush = new SolidBrush(Color.FromArgb(255, color)))
+                {
+                    g.Clear(Color.Transparent);
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    // Quadrado menos o quarto de círculo (preenchimento alternado = "XOR").
+                    path.FillMode = System.Drawing.Drawing2D.FillMode.Alternate;
+                    path.AddRectangle(new Rectangle(0, 0, radius, radius));
+                    int d = radius * 2;
+                    int cx = (corner == 0 || corner == 2) ? 0 : -radius;
+                    int cy = (corner == 0 || corner == 1) ? 0 : -radius;
+                    path.AddEllipse(new Rectangle(cx, cy, d, d));
+                    g.FillPath(brush, path);
+                }
+                Push(bmp);
+            }
+        }
+
+        private void Push(Bitmap bmp)
+        {
+            IntPtr screenDc = GetDC(IntPtr.Zero);
+            IntPtr memDc = CreateCompatibleDC(screenDc);
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr old = IntPtr.Zero;
+            try
+            {
+                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
+                old = SelectObject(memDc, hBitmap);
+                SIZE size = new SIZE();
+                size.CX = bmp.Width;
+                size.CY = bmp.Height;
+                POINT src = new POINT();
+                BLENDFUNCTION blend = new BLENDFUNCTION();
+                blend.BlendOp = 0;            // AC_SRC_OVER
+                blend.SourceConstantAlpha = 255;
+                blend.AlphaFormat = 1;        // AC_SRC_ALPHA
+                UpdateLayeredWindow(Handle, screenDc, IntPtr.Zero, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+            }
+            finally
+            {
+                if (old != IntPtr.Zero) SelectObject(memDc, old);
+                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                DeleteDC(memDc);
+                ReleaseDC(IntPtr.Zero, screenDc);
             }
         }
     }

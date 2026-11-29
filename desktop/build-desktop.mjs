@@ -224,6 +224,7 @@ async function main() {
       `/r:${coreDll}`,
       `/r:${winformsDll}`,
       `/win32icon:${icoPath}`,
+      `/win32manifest:${path.join(__dirname, 'pore.manifest')}`,
       `/out:${stagingExe}`,
       csPath,
     ],
