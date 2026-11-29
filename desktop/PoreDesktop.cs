@@ -734,6 +734,90 @@ namespace PoreDesktop
     {
         private const int MaxLiveTabViews = 6;
 
+        // ───────────── Janela sem a barra de título do Windows ─────────────
+        // Mantém a moldura "grossa" (redimensionar, sombra, snap, cantos do Win11)
+        // e só tira a faixa de título: o app desenha a própria barra em cima.
+        private const int WM_NCCALCSIZE = 0x0083;
+        private const int SM_CYFRAME = 33;
+        private const int SM_CXPADDEDBORDER = 92;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWCP_ROUND = 2;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
+        private const uint SWP_FRAMECHANGED = 0x0020;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int left;
+            public int top;
+            public int right;
+            public int bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NCCALCSIZE_PARAMS
+        {
+            public RECT rgrc0;
+            public RECT rgrc1;
+            public RECT rgrc2;
+            public IntPtr lppos;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int GetSystemMetrics(int nIndex);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int corner = DWMWCP_ROUND;
+                DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
+            }
+            catch
+            {
+                // Windows 10: sem cantos arredondados
+            }
+            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+            {
+                NCCALCSIZE_PARAMS before = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
+                int originalTop = before.rgrc0.top;
+                base.WndProc(ref m);
+                NCCALCSIZE_PARAMS after = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
+                // Esquerda/direita/baixo ficam como o Windows calculou (bordas invisíveis
+                // de redimensionar); o topo sobe até a borda da janela.
+                after.rgrc0.top = originalTop;
+                if (WindowState == FormWindowState.Maximized)
+                {
+                    // Maximizada, a janela passa da tela pela espessura da moldura.
+                    after.rgrc0.top += GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                }
+                Marshal.StructureToPtr(after, m.LParam, false);
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        private void PostWindowState()
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "win-state";
+            payload["maximized"] = WindowState == FormWindowState.Maximized;
+            payload["frameless"] = true;
+            PostToUi(payload);
+        }
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
 
@@ -799,6 +883,7 @@ namespace PoreDesktop
             Controls.Add(uiWebView);
 
             Load += (s, e) => InitializeWebViewsAsync();
+            SizeChanged += (s, e) => PostWindowState();
             FormClosing += HandleFormClosing;
         }
 
@@ -895,6 +980,17 @@ namespace PoreDesktop
                 // Security isolation: external websites NEVER get WebMessage bridge access.
                 uiWebView.CoreWebView2.Settings.IsWebMessageEnabled = true;
                 uiWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                try
+                {
+                    // WebView2 1.0.2420+: "app-region: drag" vira área de arrastar a janela.
+                    System.Reflection.PropertyInfo ncProp =
+                        uiWebView.CoreWebView2.Settings.GetType().GetProperty("IsNonClientRegionSupportEnabled");
+                    if (ncProp != null) ncProp.SetValue(uiWebView.CoreWebView2.Settings, true, null);
+                }
+                catch
+                {
+                    // runtime antigo: sem arrastar pela barra
+                }
                 uiWebView.CoreWebView2.WebMessageReceived += UiWebView_WebMessageReceived;
                 uiWebView.CoreWebView2.NewWindowRequested += UiWebView_NewWindowRequested;
 
@@ -1647,6 +1743,32 @@ namespace PoreDesktop
                 }
                 return;
             }
+            if (type == "win-minimize")
+            {
+                WindowState = FormWindowState.Minimized;
+                return;
+            }
+
+            if (type == "win-toggle-maximize")
+            {
+                WindowState = WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal
+                    : FormWindowState.Maximized;
+                return;
+            }
+
+            if (type == "win-close")
+            {
+                Close();
+                return;
+            }
+
+            if (type == "win-query")
+            {
+                PostWindowState();
+                return;
+            }
+
             if (type == "wv2-media")
             {
                 string mediaAction = msg.ContainsKey("action") ? Convert.ToString(msg["action"]) : "info";

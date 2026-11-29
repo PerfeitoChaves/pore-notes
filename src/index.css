@@ -16708,3 +16708,59 @@ a:focus-visible {
     animation: none;
   }
 }
+
+/* =========================================================
+   JANELA INTEGRADA (APP DE DESKTOP SEM BARRA DO WINDOWS)
+   ========================================================= */
+/* Arrastar a janela pelas barras do app (WebView2 entende app-region). */
+.is-desktop-frame .topbar,
+.is-desktop-frame .pore-browser-bar--app,
+.is-desktop-frame .sidebar-header {
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+
+.is-desktop-frame :is(.topbar, .pore-browser-bar--app, .sidebar-header)
+  :is(button, input, a, select, textarea, label, form, [role='button'], [tabindex], .pore-bar-menu, .pore-engine-popover) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.window-controls {
+  --wc-h: 46px;
+  display: flex;
+  align-items: stretch;
+  height: var(--wc-h);
+  margin-left: 6px;
+  margin-right: -22px;
+  flex-shrink: 0;
+}
+
+.pore-browser-bar--app .window-controls {
+  --wc-h: 48px;
+  margin-right: -10px;
+}
+
+.window-btn {
+  width: 46px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink-secondary);
+  transition: background-color 90ms ease, color 90ms ease;
+}
+
+.window-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.window-btn--close:hover {
+  background-color: #c42b1c;
+  color: #fff;
+}
+
+.window-btn:active {
+  opacity: 0.8;
+}

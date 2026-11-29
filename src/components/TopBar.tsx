@@ -29,6 +29,7 @@ import { PageTypeIcon } from './PageTypeIcon';
 import type { PinModalMode } from './PinModal';
 import { PomodoroPill } from './PomodoroPill';
 import { SegmentedControl } from './SegmentedControl';
+import { WindowControls } from './WindowControls';
 
 interface TopBarProps {
   sidebarOpen: boolean;
@@ -525,6 +526,7 @@ export function TopBar({
             <SettingsIcon size={15} />
           </button>
         )}
+        <WindowControls />
       </div>
     </header>
   );

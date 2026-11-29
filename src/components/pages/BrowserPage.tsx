@@ -73,6 +73,7 @@ import {
   SidebarIcon,
 } from '../Icons';
 import { MarkdownPreview } from '../MarkdownPreview';
+import { WindowControls } from '../WindowControls';
 import { BrowserDrawers, type BrowserDrawerTab, type DrawerTabRuntime } from './BrowserDrawers';
 import { BookmarksBar } from './BookmarksBar';
 import { PageNotesPanel } from './PageNotesPanel';
@@ -2281,6 +2282,7 @@ export function BrowserPage({
               </div>
             )}
           </div>
+          {appChrome && <WindowControls />}
         </div>
       </header>
 

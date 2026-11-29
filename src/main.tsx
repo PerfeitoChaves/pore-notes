@@ -2,6 +2,7 @@ import { StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { App } from './App';
 import { OpenElsewhere } from './components/OpenElsewhere';
+import { markDesktopFrame } from './components/WindowControls';
 import { StorageUnavailable } from './components/StorageUnavailable';
 import {
   getPersistenceStatus,
@@ -18,6 +19,8 @@ import {
   requestTakeover,
 } from './lib/tabLock';
 import './index.css';
+
+markDesktopFrame();
 
 const container = document.getElementById('root')!;
 let root: Root = createRoot(container);
