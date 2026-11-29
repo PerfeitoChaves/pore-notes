@@ -1005,6 +1005,32 @@ namespace PoreDesktop
             }
         }
 
+        private bool lastPostedMaximized;
+        private Size lastStageClient = Size.Empty;
+
+        private void FollowResizeWithSite()
+        {
+            if (!lastStageVisible || lastStageClient.IsEmpty || WindowState == FormWindowState.Minimized) return;
+            Size client = uiWebView.ClientSize;
+            if (client.Width <= 0 || client.Height <= 0) return;
+            int dW = client.Width - lastStageClient.Width;
+            int dH = client.Height - lastStageClient.Height;
+            if (dW == 0 && dH == 0) return;
+            Rectangle r = new Rectangle(
+                lastStageRect.X,
+                lastStageRect.Y,
+                Math.Max(24, lastStageRect.Width + dW),
+                Math.Max(24, lastStageRect.Height + dH));
+            lastStageRect = r;
+            lastStageClient = client;
+            WebView2 view;
+            if (tabViews.TryGetValue(activeTabId, out view) && view.Visible && view.Bounds != r &&
+                (view.CoreWebView2 == null || !view.CoreWebView2.ContainsFullScreenElement))
+            {
+                view.Bounds = r;
+            }
+        }
+
         private void PostWindowState()
         {
             Dictionary<string, object> payload = new Dictionary<string, object>();
@@ -1080,7 +1106,18 @@ namespace PoreDesktop
             Controls.Add(uiWebView);
 
             Load += (s, e) => InitializeWebViewsAsync();
-            SizeChanged += (s, e) => { KeepNormalBounds(); PostWindowState(); };
+            SizeChanged += (s, e) =>
+            {
+                KeepNormalBounds();
+                FollowResizeWithSite();
+                bool maxNow = WindowState == FormWindowState.Maximized;
+                if (maxNow != lastPostedMaximized)
+                {
+                    // Só avisa a página quando muda de verdade (antes era a cada pixel).
+                    lastPostedMaximized = maxNow;
+                    PostWindowState();
+                }
+            };
             LocationChanged += (s, e) => KeepNormalBounds();
             ResizeEnd += (s, e) => RememberPlacement();
             VisibleChanged += (s, e) => { if (!Visible) RememberPlacement(); };
@@ -2735,23 +2772,26 @@ namespace PoreDesktop
             double vw = msg.ContainsKey("viewportW") ? Convert.ToDouble(msg["viewportW"]) : 0;
             double vh = msg.ContainsKey("viewportH") ? Convert.ToDouble(msg["viewportH"]) : 0;
 
-            if (!visible || w < 24 || h < 24 || vw <= 0 || vh <= 0 || WindowState == FormWindowState.Minimized)
-            {
-                lastStageVisible = false;
-                HideAllTabViews();
-                return;
-            }
-
             Size client = uiWebView.ClientSize;
-            if (client.Width <= 0 || client.Height <= 0)
+            if (WindowState == FormWindowState.Minimized || client.Width <= 0 || client.Height <= 0)
+            {
+                // Minimizando: a página "encolhe" pra zero e pediria pra esconder o
+                // site. Ignora, pra ele já estar lá quando a janela voltar.
+                return;
+            }
+
+            if (!visible || w < 24 || h < 24 || vw <= 0 || vh <= 0)
             {
                 lastStageVisible = false;
                 HideAllTabViews();
                 return;
             }
 
-            double scaleX = (double)client.Width / vw;
-            double scaleY = (double)client.Height / vh;
+            // Escala pelo devicePixelRatio da página (não pela razão janela/viewport,
+            // que fica errada enquanto a janela está sendo redimensionada).
+            double dpr = msg.ContainsKey("dpr") ? Convert.ToDouble(msg["dpr"]) : 0;
+            double scaleX = dpr > 0.2 ? dpr : (double)client.Width / vw;
+            double scaleY = dpr > 0.2 ? dpr : (double)client.Height / vh;
 
             int pxX = Math.Max(0, (int)Math.Round(x * scaleX));
             int pxY = Math.Max(0, (int)Math.Round(y * scaleY));
@@ -2763,6 +2803,7 @@ namespace PoreDesktop
 
             lastStageRect = new Rectangle(pxX, pxY, pxW, pxH);
             lastStageVisible = true;
+            lastStageClient = client;
 
             foreach (KeyValuePair<string, WebView2> kv in tabViews)
             {

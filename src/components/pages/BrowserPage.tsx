@@ -1167,9 +1167,13 @@ export function BrowserPage({
           visible: false,
           snapshot: coveredByOverlay,
         });
+        lastSentKey = '';
         return;
       }
       const rect = el.getBoundingClientRect();
+      const key = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${window.devicePixelRatio}`;
+      if (key === lastSentKey) return;
+      lastSentKey = key;
       sendNativeWebViewMessage({
         type: 'wv2-bounds',
         visible: rect.width >= 24 && rect.height >= 24,
@@ -1179,24 +1183,35 @@ export function BrowserPage({
         height: rect.height,
         viewportW: window.innerWidth,
         viewportH: window.innerHeight,
+        dpr: window.devicePixelRatio,
+      });
+    };
+
+    // Junta vários avisos (resize, ResizeObserver, scroll) em um envio por quadro.
+    let lastSentKey = '';
+    let frame = 0;
+    const schedule = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        pushBounds();
       });
     };
 
     pushBounds();
-    const raf = window.requestAnimationFrame(pushBounds);
     let ro: ResizeObserver | null = null;
     if (viewportRef.current && typeof ResizeObserver !== 'undefined') {
-      ro = new ResizeObserver(pushBounds);
+      ro = new ResizeObserver(schedule);
       ro.observe(viewportRef.current);
     }
-    window.addEventListener('resize', pushBounds);
-    window.addEventListener('scroll', pushBounds, true);
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);
 
     return () => {
-      window.cancelAnimationFrame(raf);
+      if (frame) window.cancelAnimationFrame(frame);
       ro?.disconnect();
-      window.removeEventListener('resize', pushBounds);
-      window.removeEventListener('scroll', pushBounds, true);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule, true);
     };
   }, [
     activeDrawer,
