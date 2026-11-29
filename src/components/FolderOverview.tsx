@@ -13,6 +13,7 @@ import {
   getNoteSearchableText,
   getPageTypeMeta,
 } from '../lib/pageTypes';
+import { useExitPresenceKey } from '../hooks/usePresence';
 import { matchesSearch } from '../lib/search';
 import { formatRelativeTime, getNotesInFolder } from '../lib/storage';
 import type {
@@ -95,6 +96,7 @@ export function FolderOverview({
   const [draftMode, setDraftMode] = useState<'subfolder' | 'category' | null>(null);
   const [draftName, setDraftName] = useState('');
   const [openMenu, setOpenMenu] = useState<'add' | 'more' | 'type' | null>(null);
+  const menuPresence = useExitPresenceKey(openMenu);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
@@ -445,9 +447,9 @@ export function FolderOverview({
                   <ChevronDownIcon size={12} />
                 </button>
 
-                {openMenu === 'add' && (
+                {menuPresence.shown === 'add' && (
                   <div
-                    className="cascade-menu cascade-menu--right"
+                    className="cascade-menu cascade-menu--right" data-closing={menuPresence.closing || undefined}
                     role="menu"
                     aria-label={`Adicionar em ${folder.name}`}
                   >
@@ -515,9 +517,9 @@ export function FolderOverview({
                   <MoreHorizontalIcon size={16} />
                 </button>
 
-                {openMenu === 'more' && (
+                {menuPresence.shown === 'more' && (
                   <div
-                    className="cascade-menu cascade-menu--right cascade-menu--compact"
+                    className="cascade-menu cascade-menu--right cascade-menu--compact" data-closing={menuPresence.closing || undefined}
                     role="menu"
                     aria-label="Opções do projeto"
                   >
@@ -657,9 +659,9 @@ export function FolderOverview({
                   <ChevronDownIcon size={11} />
                 </button>
 
-                {openMenu === 'type' && (
+                {menuPresence.shown === 'type' && (
                   <div
-                    className="cascade-menu cascade-menu--right cascade-menu--compact"
+                    className="cascade-menu cascade-menu--right cascade-menu--compact" data-closing={menuPresence.closing || undefined}
                     role="menu"
                     aria-label="Filtrar por tipo de página"
                   >

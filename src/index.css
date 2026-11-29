@@ -65,12 +65,17 @@
 
   /* Xiaomi HyperOS-style Spring & Damping Physics */
   --spring-fluid: cubic-bezier(0.32, 0.72, 0, 1);
-  --spring-pop: cubic-bezier(0.22, 1.22, 0.36, 1);
+  --spring-pop: cubic-bezier(0.22, 1.08, 0.36, 1);
   --spring-tactile: cubic-bezier(0.2, 0, 0, 1);
   --dur-instant: 110ms;
   --dur-fast: 200ms;
   --dur-fluid: 320ms;
   --dur-sheet: 420ms;
+
+  /* Panels that change layout (sidebar, rails): gentle start, soft landing.
+     A curve that starts too fast makes any dropped first frame look like a jump. */
+  --ease-panel: cubic-bezier(0.3, 0.1, 0.1, 1);
+  --dur-panel: 260ms;
 
   /* Monochrome Translucent Acrylic Surfaces */
   --surface-glass: rgba(255, 255, 255, 0.80);
@@ -99,9 +104,10 @@
       0, 0.012 1.8%, 0.048 3.8%, 0.185 8.5%, 0.44 15.8%, 0.69 24.5%,
       0.855 34.5%, 0.946 46%, 0.985 60%, 0.998 78%, 1
     );
+    /* Overshoot kept under 1.5%: you feel the "settle", but nothing bounces. */
     --spring-pop: linear(
-      0, 0.015 1.8%, 0.24 7.5%, 0.62 15%, 0.92 24%, 1.032 34%,
-      1.036 42%, 1.008 56%, 0.999 74%, 1
+      0, 0.015 1.8%, 0.25 7.5%, 0.64 15%, 0.93 24%, 1.01 34%,
+      1.012 42%, 1.003 56%, 1
     );
   }
 }
@@ -504,6 +510,7 @@ html[data-line-height='airy'] { --editor-line-height: 2.02; }
 
 /* HyperOS Motion speed presets */
 html[data-motion='snappy'] {
+  --dur-panel: 170ms;
   --dur-instant: 70ms;
   --dur-fast: 120ms;
   --dur-fluid: 190ms;
@@ -511,6 +518,7 @@ html[data-motion='snappy'] {
 }
 
 html[data-motion='minimal'] {
+  --dur-panel: 1ms;
   --dur-instant: 1ms;
   --dur-fast: 1ms;
   --dur-fluid: 1ms;
@@ -652,9 +660,9 @@ a:focus-visible {
   flex-direction: column;
   overflow: hidden;
   transition:
-    width 180ms var(--ease-out-expo),
-    border-color 180ms var(--ease-out-expo),
-    opacity 150ms ease;
+    width var(--dur-panel) var(--ease-panel),
+    border-color var(--dur-panel) var(--ease-panel),
+    opacity calc(var(--dur-panel) * 0.7) ease;
 }
 
 .sidebar--closed {
@@ -665,6 +673,8 @@ a:focus-visible {
 }
 
 .sidebar-inner {
+  /* Fixed width: while .sidebar animates its width, the content inside is
+     only clipped and never re-flows. */
   width: var(--sidebar-width);
   height: 100%;
   display: flex;
@@ -704,8 +714,8 @@ a:focus-visible {
   border-radius: 5px;
   color: var(--ink-secondary);
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .icon-btn:hover {
@@ -732,7 +742,7 @@ a:focus-visible {
   border: 1px solid var(--border-hairline);
   border-radius: 6px;
   background-color: var(--bg-canvas);
-  transition: border-color 140ms ease;
+  transition: border-color var(--dur-fast) ease;
 }
 
 .sidebar-search:focus-within {
@@ -796,9 +806,9 @@ a:focus-visible {
   color: var(--ink-secondary);
   white-space: nowrap;
   transition:
-    background-color 120ms ease,
-    color 120ms ease,
-    border-color 120ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease;
 }
 
 .tag-chip:hover {
@@ -880,7 +890,7 @@ a:focus-visible {
   text-align: left;
   padding: 9px 10px 9px 12px;
   border-radius: 6px;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .note-item::before {
@@ -892,7 +902,7 @@ a:focus-visible {
   width: 2px;
   border-radius: 1px;
   background-color: transparent;
-  transition: background-color 120ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .note-item--child::after {
@@ -1068,7 +1078,7 @@ a:focus-visible {
 }
 
 .chrome-fade {
-  transition: opacity 240ms ease;
+  transition: opacity var(--dur-fluid) ease;
 }
 
 .workspace--typing .chrome-fade {
@@ -1104,9 +1114,9 @@ a:focus-visible {
   font-size: 11.5px;
   opacity: 0.72;
   transition:
-    opacity 160ms ease,
-    color 160ms ease,
-    border-color 160ms ease;
+    opacity var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
 }
 
 .focus-exit-pill:hover {
@@ -1309,8 +1319,8 @@ a:focus-visible {
   pointer-events: none;
   z-index: 0;
   transition:
-    transform 300ms var(--spring-pop),
-    width 300ms var(--spring-pop);
+    transform var(--dur-fluid) var(--spring-pop),
+    width var(--dur-fluid) var(--spring-pop);
 }
 
 .segmented-btn {
@@ -1327,9 +1337,9 @@ a:focus-visible {
   border-radius: 5px;
   color: var(--ink-muted);
   transition:
-    background-color 140ms var(--spring-tactile),
-    color 160ms var(--spring-fluid),
-    transform 140ms var(--spring-pop);
+    background-color var(--dur-fast) var(--spring-tactile),
+    color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fast) var(--spring-pop);
 }
 
 .segmented-btn:hover {
@@ -1364,9 +1374,9 @@ a:focus-visible {
   color: var(--ink-secondary);
   font-size: 11.5px;
   transition:
-    border-color 120ms ease,
-    color 120ms ease,
-    background-color 120ms ease;
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .cmd-trigger:hover {
@@ -1426,8 +1436,8 @@ a:focus-visible {
   flex-shrink: 0;
   color: var(--ink-secondary);
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .fmt-btn:hover {
@@ -1767,7 +1777,7 @@ a:focus-visible {
   gap: 8px;
   margin-bottom: 10px;
   opacity: 0.72;
-  transition: opacity 150ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 
 .writing-column:hover .note-head-controls,
@@ -1785,8 +1795,8 @@ a:focus-visible {
   font-size: 12px;
   color: var(--ink-muted);
   transition:
-    background-color 120ms ease,
-    color 120ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .note-icon-btn:hover,
@@ -1860,7 +1870,7 @@ a:focus-visible {
   gap: 4px;
   padding: 2px 6px 2px 0;
   border-radius: 6px;
-  transition: background-color 110ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .block-row--selected {
@@ -1899,7 +1909,7 @@ a:focus-visible {
   width: 36px;
   flex-shrink: 0;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .block-row:hover .block-gutter,
@@ -2065,9 +2075,9 @@ a:focus-visible {
   opacity: 0.55;
   align-self: flex-start;
   transition:
-    opacity 120ms ease,
-    background-color 120ms ease,
-    color 120ms ease;
+    opacity var(--dur-instant) ease,
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .block-append-area:hover {
@@ -2388,9 +2398,9 @@ a:focus-visible {
   user-select: none;
   cursor: pointer;
   transition:
-    filter 160ms var(--spring-fluid),
-    color 160ms ease,
-    background-color 160ms ease;
+    filter var(--dur-fast) var(--spring-fluid),
+    color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
 }
 
 .md-spoiler:hover {
@@ -2500,7 +2510,7 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
   opacity: 0;
-  transition: opacity 150ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 
 .animated-emoji--ready {
@@ -2599,7 +2609,7 @@ a:focus-visible {
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 110ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .pore-table th:hover .pore-table-col-tools,
@@ -3073,8 +3083,8 @@ a:focus-visible {
   font-weight: 500;
   color: var(--ink-primary);
   transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .subpage-card:hover {
@@ -3248,7 +3258,7 @@ a:focus-visible {
   text-decoration: underline;
   text-decoration-color: var(--border-strong);
   text-underline-offset: 3px;
-  transition: text-decoration-color 120ms ease;
+  transition: text-decoration-color var(--dur-instant) ease;
 }
 
 .markdown-preview a:hover {
@@ -3261,8 +3271,8 @@ a:focus-visible {
   color: var(--ink-secondary);
   border-bottom: 1px dotted var(--border-strong);
   transition:
-    color 120ms ease,
-    border-color 120ms ease;
+    color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease;
 }
 
 .md-tag-btn:hover {
@@ -3296,8 +3306,8 @@ a:focus-visible {
   cursor: pointer;
   position: relative;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
+    background-color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease;
 }
 
 .task-checkbox:hover {
@@ -3639,7 +3649,7 @@ a:focus-visible {
   padding: 2px 6px;
   border-radius: 4px;
   color: var(--ink-muted);
-  transition: color 120ms ease, background-color 120ms ease;
+  transition: color var(--dur-instant) ease, background-color var(--dur-instant) ease;
 }
 
 .font-btn:hover {
@@ -3706,7 +3716,7 @@ a:focus-visible {
   color: var(--accent-contrast);
   font-size: 13px;
   font-weight: 500;
-  transition: opacity 120ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .primary-mono-btn:hover {
@@ -3914,7 +3924,7 @@ a:focus-visible {
   width: 10px;
   cursor: ew-resize;
   opacity: 0;
-  transition: opacity 120ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .pore-image-resize-handle::after {
@@ -4214,7 +4224,7 @@ a:focus-visible {
   border-radius: 7px;
   background-color: var(--bg-sidebar);
   margin: 4px 0;
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .pore-link-card:hover {
@@ -4569,7 +4579,7 @@ a:focus-visible {
   font-weight: 600;
   color: var(--ink-primary);
   caret-color: var(--ink-primary);
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .pin-digit-box:focus {
@@ -4688,7 +4698,7 @@ a:focus-visible {
     z-index: 35;
     width: var(--sidebar-width);
     transform: translateX(0);
-    transition: transform 180ms var(--ease-out-expo);
+    transition: transform var(--dur-fast) var(--ease-out-expo);
   }
 
   .sidebar--closed {
@@ -4768,7 +4778,7 @@ a:focus-visible {
   padding: 7px 8px;
   border-radius: 6px;
   text-align: left;
-  transition: background-color 110ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .sidebar-new-option:hover {
@@ -4850,8 +4860,8 @@ a:focus-visible {
   background-color: var(--bg-sidebar);
   text-align: left;
   transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .page-type-card:hover {
@@ -4990,7 +5000,7 @@ a:focus-visible {
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
-  transition: opacity 120ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .spec-primary-btn:hover {
@@ -5016,9 +5026,9 @@ a:focus-visible {
   font-weight: 500;
   white-space: nowrap;
   transition:
-    border-color 120ms ease,
-    color 120ms ease,
-    background-color 120ms ease;
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .spec-ghost-btn:hover,
@@ -5038,8 +5048,8 @@ a:focus-visible {
   font-size: 11.5px;
   color: var(--ink-secondary);
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .spec-subtle-btn:hover {
@@ -5157,7 +5167,7 @@ a:focus-visible {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  transition: background-color 110ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .agenda-cal-day:hover {
@@ -5306,7 +5316,7 @@ a:focus-visible {
   border-radius: 8px;
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-canvas);
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .agenda-event-row:hover {
@@ -5421,7 +5431,7 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .kanban-column--drop {
@@ -5473,8 +5483,8 @@ a:focus-visible {
   gap: 6px;
   cursor: grab;
   transition:
-    border-color 110ms ease,
-    opacity 110ms ease;
+    border-color var(--dur-instant) ease,
+    opacity var(--dur-instant) ease;
 }
 
 .kanban-card:hover {
@@ -5505,7 +5515,7 @@ a:focus-visible {
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 110ms ease;
+  transition: opacity var(--dur-instant) ease;
   flex-shrink: 0;
 }
 
@@ -5660,7 +5670,7 @@ a:focus-visible {
   flex-direction: column;
   gap: 10px;
   min-height: 230px;
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .matrix-quadrant--drop {
@@ -5764,7 +5774,7 @@ a:focus-visible {
 .checklist-progress-fill {
   height: 100%;
   background-color: var(--accent-solid);
-  transition: width 180ms var(--ease-out-expo);
+  transition: width var(--dur-fast) var(--ease-out-expo);
 }
 
 .checklist-progress-label {
@@ -5986,9 +5996,9 @@ a:focus-visible {
   flex-direction: column;
   overflow: hidden;
   transition:
-    width 160ms var(--ease-out-expo),
-    border-color 160ms ease,
-    opacity 140ms ease;
+    width var(--dur-panel) var(--ease-panel),
+    border-color var(--dur-panel) ease,
+    opacity calc(var(--dur-panel) * 0.7) ease;
 }
 
 .stream-rail--closed {
@@ -6029,9 +6039,9 @@ a:focus-visible {
   font-weight: 500;
   color: var(--ink-secondary);
   transition:
-    border-color 110ms ease,
-    color 110ms ease,
-    background-color 110ms ease;
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .stream-rail-add-btn:hover {
@@ -6083,7 +6093,7 @@ a:focus-visible {
   padding-right: 4px;
   border-radius: 5px;
   cursor: pointer;
-  transition: background-color 100ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .stream-tree-row:hover {
@@ -6350,7 +6360,7 @@ a:focus-visible {
   padding: 3px 10px;
   margin: 0 -10px;
   border-radius: 6px;
-  transition: background-color 100ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .stream-msg:hover {
@@ -6383,7 +6393,7 @@ a:focus-visible {
   user-select: none;
   vertical-align: baseline;
   opacity: 0;
-  transition: opacity 110ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .stream-msg:hover .stream-msg-hover-ts,
@@ -6509,7 +6519,7 @@ a:focus-visible {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 100ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .stream-msg:hover .stream-msg-actions,
@@ -6685,7 +6695,7 @@ a:focus-visible {
   stroke-width: 1.5;
   opacity: 0;
   cursor: pointer;
-  transition: opacity 110ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .canvas-edge-group:hover .canvas-edge-handle {
@@ -6740,7 +6750,7 @@ a:focus-visible {
   opacity: 0;
   display: inline-flex;
   align-items: center;
-  transition: opacity 100ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .canvas-node:hover .canvas-node-del,
@@ -6960,8 +6970,8 @@ a:focus-visible {
   color: var(--ink-secondary);
   white-space: nowrap;
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .canvas-dock-btn:hover {
@@ -7092,8 +7102,8 @@ a:focus-visible {
   text-align: left;
   white-space: nowrap;
   transition:
-    background-color 100ms ease,
-    color 100ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .cascade-item > span:first-of-type {
@@ -7214,7 +7224,7 @@ a:focus-visible {
   padding-right: 4px;
   border-radius: 6px;
   cursor: pointer;
-  transition: background-color 110ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .ws-tree-row:hover {
@@ -7405,8 +7415,8 @@ a:focus-visible {
   cursor: pointer;
   user-select: none;
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .ws-section-divider:hover {
@@ -7442,9 +7452,9 @@ a:focus-visible {
   color: var(--ink-secondary);
   white-space: nowrap;
   transition:
-    border-color 110ms ease,
-    color 110ms ease,
-    background-color 110ms ease;
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .spec-chip:hover {
@@ -7678,9 +7688,9 @@ a:focus-visible {
   color: var(--ink-secondary);
   white-space: nowrap;
   transition:
-    border-color 110ms ease,
-    color 110ms ease,
-    background-color 110ms ease;
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .folder-type-trigger:hover {
@@ -7824,8 +7834,8 @@ a:focus-visible {
   background-color: var(--bg-sidebar);
   color: var(--ink-primary);
   transition:
-    border-color 120ms ease,
-    background-color 120ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .folder-sub-card:hover {
@@ -7871,9 +7881,9 @@ a:focus-visible {
   background-color: var(--bg-canvas);
   cursor: pointer;
   transition:
-    border-color 120ms ease,
-    background-color 120ms ease,
-    transform 120ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease,
+    transform var(--dur-instant) ease;
 }
 
 .folder-page-card:hover {
@@ -7913,7 +7923,7 @@ a:focus-visible {
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 110ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .folder-page-card:hover .folder-page-card-actions,
@@ -8019,8 +8029,8 @@ a:focus-visible {
   font-weight: 500;
   color: var(--ink-muted);
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .sidebar-archive-toggle:hover {
@@ -8199,9 +8209,9 @@ a:focus-visible {
   border: 1px solid transparent;
   color: var(--ink-secondary);
   transition:
-    background-color 110ms ease,
-    border-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .routine-day-pill:hover {
@@ -8437,7 +8447,7 @@ a:focus-visible {
   border-radius: 8px;
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-canvas);
-  transition: border-color 110ms ease, background-color 110ms ease;
+  transition: border-color var(--dur-instant) ease, background-color var(--dur-instant) ease;
 }
 
 .routine-row:hover {
@@ -8461,8 +8471,8 @@ a:focus-visible {
   justify-content: center;
   flex-shrink: 0;
   transition:
-    background-color 110ms ease,
-    border-color 110ms ease;
+    background-color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease;
 }
 
 .routine-check:hover {
@@ -8505,7 +8515,7 @@ a:focus-visible {
   align-items: center;
   gap: 2px;
   opacity: 0;
-  transition: opacity 100ms ease;
+  transition: opacity var(--dur-instant) ease;
 }
 
 .routine-row:hover .routine-row-actions,
@@ -9050,9 +9060,9 @@ a:focus-visible {
   font-weight: 500;
   color: var(--ink-secondary);
   transition:
-    background-color 110ms ease,
-    border-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    border-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .sidebar-myday-btn:hover {
@@ -9098,8 +9108,8 @@ a:focus-visible {
   font-weight: 500;
   color: var(--ink-muted);
   transition:
-    background-color 110ms ease,
-    color 110ms ease;
+    background-color var(--dur-instant) ease,
+    color var(--dur-instant) ease;
 }
 
 .sidebar-utility-btn:hover,
@@ -9367,8 +9377,8 @@ a:focus-visible {
   font-size: 0.94em;
   cursor: pointer;
   transition:
-    border-color 110ms ease,
-    background-color 110ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .md-wikilink:hover {
@@ -9536,7 +9546,7 @@ a:focus-visible {
 .routine-goal-fill {
   height: 100%;
   background-color: var(--accent-solid);
-  transition: width 160ms ease;
+  transition: width var(--dur-fast) ease;
 }
 
 .routine-goal-stepper {
@@ -9989,9 +9999,9 @@ a:focus-visible {
   opacity: 0;
   visibility: hidden;
   transition:
-    grid-template-rows 260ms var(--spring-fluid),
-    opacity 180ms var(--spring-tactile),
-    visibility 0s linear 260ms;
+    grid-template-rows var(--dur-fluid) var(--spring-fluid),
+    opacity var(--dur-fast) var(--spring-tactile),
+    visibility 0s linear var(--dur-fluid);
 }
 
 .pore-collapsible.is-open {
@@ -9999,8 +10009,8 @@ a:focus-visible {
   opacity: 1;
   visibility: visible;
   transition:
-    grid-template-rows 290ms var(--spring-fluid),
-    opacity 220ms var(--spring-fluid),
+    grid-template-rows var(--dur-fluid) var(--spring-fluid),
+    opacity var(--dur-fluid) var(--spring-fluid),
     visibility 0s linear 0s;
 }
 
@@ -10013,7 +10023,7 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 240ms var(--spring-pop);
+  transition: transform var(--dur-fluid) var(--spring-pop);
 }
 
 .pore-chevron--open {
@@ -10026,17 +10036,18 @@ a:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: pore-stage-enter 230ms var(--spring-fluid) both;
+  animation: pore-stage-enter var(--dur-fast) var(--spring-fluid) both;
 }
 
+/* Page switch: fade + short rise. No scale(), which blurs text while it runs. */
 @keyframes pore-stage-enter {
   from {
     opacity: 0;
-    transform: translate3d(0, 7px, 0) scale(0.994);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: none;
   }
 }
 
@@ -10106,9 +10117,9 @@ a:focus-visible {
 .task-checkbox,
 .spec-check-box {
   transition:
-    background-color 180ms var(--spring-fluid),
-    border-color 180ms var(--spring-fluid),
-    transform 240ms var(--spring-pop);
+    background-color var(--dur-fast) var(--spring-fluid),
+    border-color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fluid) var(--spring-pop);
 }
 
 .task-checkbox:active,
@@ -10174,7 +10185,7 @@ a:focus-visible {
   background-color: var(--bg-backdrop);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: opacity 200ms var(--spring-fluid);
+  transition: opacity var(--dur-fast) var(--spring-fluid);
 }
 
 .palette-overlay[data-motion='exit'],
@@ -10196,18 +10207,18 @@ a:focus-visible {
   -webkit-backdrop-filter: var(--blur-glass);
   border-color: var(--border-specular);
   box-shadow: var(--shadow-elevated);
+  /* Only opacity + transform: both run on the GPU compositor. Animating
+     filter: blur() here forced a re-render of the glass on every frame. */
   transition:
-    transform 260ms var(--spring-pop),
-    opacity 190ms var(--spring-fluid),
-    filter 200ms var(--spring-fluid);
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fast) var(--spring-fluid);
 }
 
 .palette-dialog[data-motion='exit'],
 .picker-popover[data-motion='exit'],
 .backup-confirm-modal[data-motion='exit'] {
   opacity: 0;
-  transform: translate3d(0, 10px, 0) scale(0.95);
-  filter: blur(2px);
+  transform: translate3d(0, 8px, 0) scale(0.97);
 }
 
 .palette-dialog[data-motion='enter'],
@@ -10215,7 +10226,6 @@ a:focus-visible {
 .backup-confirm-modal[data-motion='enter'] {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
-  filter: blur(0);
 }
 
 .fmt-popover,
@@ -10232,17 +10242,35 @@ a:focus-visible {
   -webkit-backdrop-filter: var(--blur-glass);
   border-color: var(--border-specular);
   box-shadow: var(--shadow-floating);
-  animation: pore-pop-in 210ms var(--spring-pop) both;
+  animation: pore-pop-in var(--dur-fast) var(--spring-pop) both;
 }
 
 @keyframes pore-pop-in {
   from {
     opacity: 0;
-    transform: translate3d(0, -4px, 0) scale(0.96);
+    transform: translate3d(0, -4px, 0) scale(0.97);
   }
   to {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Menus that are closing (useExitPresence sets data-closing): a short fade
+   instead of disappearing on the spot. Clicks pass through while it fades. */
+[data-closing] {
+  animation: pore-pop-out calc(var(--dur-fast) * 0.6) ease-in both !important;
+  pointer-events: none !important;
+}
+
+@keyframes pore-pop-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, -3px, 0) scale(0.98);
   }
 }
 
@@ -10260,8 +10288,8 @@ a:focus-visible {
   -webkit-backdrop-filter: var(--blur-glass);
   box-shadow: var(--shadow-elevated);
   transition:
-    transform 240ms var(--spring-pop),
-    opacity 180ms var(--spring-fluid);
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fast) var(--spring-fluid);
 }
 
 .toast[data-motion='exit'] {
@@ -10272,14 +10300,6 @@ a:focus-visible {
 .toast[data-motion='enter'] {
   opacity: 1;
   transform: translate3d(-50%, 0, 0) scale(1);
-}
-
-/* Smooth Sidebar timing refinement */
-.sidebar {
-  transition:
-    width 280ms var(--spring-fluid),
-    border-color 240ms var(--spring-fluid),
-    opacity 200ms var(--spring-fluid);
 }
 
 /* Editor stage wrapper + Note Outline (TOC) */
@@ -10315,10 +10335,10 @@ a:focus-visible {
   background: transparent;
   opacity: 0.45;
   transition:
-    opacity 180ms var(--spring-fluid),
-    background-color 180ms var(--spring-fluid),
-    border-color 180ms var(--spring-fluid),
-    transform 180ms var(--spring-pop);
+    opacity var(--dur-fast) var(--spring-fluid),
+    background-color var(--dur-fast) var(--spring-fluid),
+    border-color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fast) var(--spring-pop);
 }
 
 .note-outline-rail:hover,
@@ -10411,8 +10431,8 @@ a:focus-visible {
   color: var(--ink-secondary);
   text-align: left;
   transition:
-    background-color 120ms var(--spring-tactile),
-    color 120ms var(--spring-tactile);
+    background-color var(--dur-instant) var(--spring-tactile),
+    color var(--dur-instant) var(--spring-tactile);
 }
 
 .note-outline-item:hover {
@@ -10489,8 +10509,8 @@ a:focus-visible {
   flex-direction: column;
   gap: 6px;
   transition:
-    transform 220ms var(--spring-pop),
-    opacity 170ms var(--spring-fluid);
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fast) var(--spring-fluid);
 }
 
 .note-find-bar[data-motion='exit'] {
@@ -10612,8 +10632,8 @@ a:focus-visible {
   flex-direction: column;
   gap: 3px;
   transition:
-    background-color 140ms var(--spring-tactile),
-    border-color 140ms var(--spring-tactile);
+    background-color var(--dur-fast) var(--spring-tactile),
+    border-color var(--dur-fast) var(--spring-tactile);
 }
 
 .version-item:hover {
@@ -11345,7 +11365,7 @@ a:focus-visible {
 
 .writing-column,
 .spec-page-container {
-  transition: max-width 280ms var(--spring-fluid);
+  transition: max-width var(--dur-fluid) var(--spring-fluid);
 }
 
 .workspace[data-page-width='wide'] .writing-column,
@@ -11414,7 +11434,7 @@ a:focus-visible {
   background-color: var(--bg-backdrop);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-  transition: opacity 180ms var(--spring-fluid);
+  transition: opacity var(--dur-fast) var(--spring-fluid);
 }
 
 .page-settings-backdrop[data-motion='exit'] {
@@ -11437,8 +11457,8 @@ a:focus-visible {
   overflow: hidden;
   transform-origin: center center;
   transition:
-    opacity 180ms var(--spring-fluid),
-    transform 240ms var(--spring-pop);
+    opacity var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fluid) var(--spring-pop);
 }
 
 .page-settings-popover[data-motion='enter'] {
@@ -11606,8 +11626,8 @@ a:focus-visible {
   background-color: var(--bg-active);
   flex-shrink: 0;
   transition:
-    background-color 180ms var(--spring-fluid),
-    border-color 180ms var(--spring-fluid);
+    background-color var(--dur-fast) var(--spring-fluid),
+    border-color var(--dur-fast) var(--spring-fluid);
 }
 
 .pore-switch.is-on {
@@ -11624,8 +11644,8 @@ a:focus-visible {
   border-radius: 50%;
   background-color: var(--ink-secondary);
   transition:
-    transform 240ms var(--spring-pop),
-    background-color 160ms ease;
+    transform var(--dur-fluid) var(--spring-pop),
+    background-color var(--dur-fast) ease;
 }
 
 .pore-switch.is-on .pore-switch-thumb {
@@ -11706,8 +11726,8 @@ a:focus-visible {
   color: var(--ink-primary);
   text-align: left;
   transition:
-    border-color 110ms ease,
-    background-color 110ms ease;
+    border-color var(--dur-instant) ease,
+    background-color var(--dur-instant) ease;
 }
 
 .page-settings-link-row:hover {
@@ -11796,7 +11816,7 @@ a:focus-visible {
   }
 
   .sidebar {
-    transition: transform 310ms var(--spring-fluid);
+    transition: transform var(--dur-fluid) var(--spring-fluid);
     box-shadow: var(--shadow-elevated);
   }
 
@@ -11821,8 +11841,8 @@ a:focus-visible {
     border-bottom: none;
     padding-bottom: env(safe-area-inset-bottom, 12px);
     transition:
-      transform 340ms var(--spring-fluid),
-      opacity 200ms var(--spring-fluid);
+      transform var(--dur-fluid) var(--spring-fluid),
+      opacity var(--dur-fast) var(--spring-fluid);
   }
 
   .picker-popover[data-motion='exit'],
@@ -12929,7 +12949,7 @@ a:focus-visible {
   height: 100%;
   border-radius: 999px;
   background-color: var(--accent-solid);
-  transition: width 220ms var(--spring-fluid);
+  transition: width var(--dur-fluid) var(--spring-fluid);
 }
 
 .footer-goal-text {
@@ -14172,7 +14192,7 @@ a:focus-visible {
   height: 28px;
   border-radius: 7px;
   color: var(--ink-secondary);
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color var(--dur-instant) ease, color var(--dur-instant) ease;
 }
 
 .pore-nav-icon-btn:hover:not(:disabled) {
@@ -14237,7 +14257,7 @@ a:focus-visible {
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-canvas);
-  transition: border-color 120ms ease;
+  transition: border-color var(--dur-instant) ease;
 }
 
 .pore-omnibox:focus-within {
@@ -14520,7 +14540,7 @@ a:focus-visible {
   padding: 12px 8px;
   border-radius: 12px;
   border: 1px solid transparent;
-  transition: background-color 110ms ease, border-color 110ms ease;
+  transition: background-color var(--dur-instant) ease, border-color var(--dur-instant) ease;
 }
 
 .pore-startpage-tile:hover {
@@ -15442,7 +15462,7 @@ a:focus-visible {
   cursor: pointer;
   border-bottom: 2px solid #ef4444;
   border-radius: 1px;
-  transition: background-color 90ms ease;
+  transition: background-color var(--dur-instant) ease;
 }
 
 .pore-proactive-underline:hover {
@@ -15789,8 +15809,15 @@ a:focus-visible {
   white-space: nowrap;
 }
 
-/* Accessibility: honor prefers-reduced-motion */
+/* Accessibility: honor prefers-reduced-motion.
+   Things don't move or bounce, but quick fades stay, since an element that
+   pops in with no transition at all is harder to follow. */
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --spring-pop: ease-out;
+    --spring-fluid: ease-out;
+  }
+
   .pore-typing-overlay {
     display: none !important;
   }
@@ -15805,5 +15832,38 @@ a:focus-visible {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* Opacity-only fades for overlays, dialogs, menus and page switches. */
+  .palette-overlay,
+  .picker-backdrop,
+  .palette-dialog,
+  .picker-popover,
+  .backup-confirm-modal {
+    transition-property: opacity !important;
+    transition-duration: 120ms !important;
+    transform: none !important;
+  }
+
+  .stage-motion-wrap,
+  .fmt-popover,
+  .cascade-menu,
+  .sidebar-new-popover,
+  .sidebar-move-popover,
+  .slash-menu,
+  .wiki-ac-menu,
+  .selection-toolbar {
+    animation-name: pore-fade-in !important;
+    animation-duration: 120ms !important;
+  }
+}
+
+@keyframes pore-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }

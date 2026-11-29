@@ -156,9 +156,26 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
     useEffect(() => {
       const el = bodyRef.current;
       if (!el || typeof ResizeObserver === 'undefined') return;
-      const observer = new ResizeObserver(() => resizeTextarea());
+      // Re-measure only when the width changes (that is what re-wraps the
+      // text), at most once per frame. Our own height writes also trigger the
+      // observer, and measuring scrollHeight forces a full layout, so doing it
+      // on every callback made panel animations stutter.
+      let lastWidth = el.clientWidth;
+      let frame = 0;
+      const observer = new ResizeObserver(() => {
+        const width = el.clientWidth;
+        if (width === lastWidth || frame) return;
+        frame = window.requestAnimationFrame(() => {
+          frame = 0;
+          lastWidth = el.clientWidth;
+          resizeTextarea();
+        });
+      });
       observer.observe(el);
-      return () => observer.disconnect();
+      return () => {
+        observer.disconnect();
+        if (frame) window.cancelAnimationFrame(frame);
+      };
     }, []);
 
     useEffect(() => {

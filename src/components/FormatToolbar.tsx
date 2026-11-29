@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useExitPresenceKey } from '../hooks/usePresence';
 import {
   FONT_OPTIONS,
   HIGHLIGHT_COLORS,
@@ -110,6 +111,8 @@ export function FormatToolbar({
   const [openMenu, setOpenMenu] = useState<
     'underline' | 'textColor' | 'highlight' | 'styles' | 'font' | 'size' | 'attach' | null
   >(null);
+  // Keeps a menu mounted for its short exit animation after it closes.
+  const menuPresence = useExitPresenceKey(openMenu);
   const [moreOpen, setMoreOpen] = useState<boolean>(() => {
     try {
       return localStorage.getItem('pore.fmtMore.v1') === '1';
@@ -214,8 +217,8 @@ export function FormatToolbar({
             <ChevronDownIcon size={10} />
           </button>
 
-          {openMenu === 'underline' && (
-            <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+          {menuPresence.shown === 'underline' && (
+            <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
               <div className="fmt-popover-title">Sublinhado</div>
               <div className="fmt-underline-list">
                 {UNDERLINE_STYLES.map((item) => (
@@ -274,8 +277,8 @@ export function FormatToolbar({
             <ChevronDownIcon size={11} />
           </button>
 
-          {openMenu === 'textColor' && (
-            <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+          {menuPresence.shown === 'textColor' && (
+            <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
               <div className="fmt-popover-title">Cor do texto</div>
               <div className="fmt-color-grid">
                 {TEXT_COLORS.map((item) => (
@@ -323,8 +326,8 @@ export function FormatToolbar({
             <ChevronDownIcon size={11} />
           </button>
 
-          {openMenu === 'highlight' && (
-            <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+          {menuPresence.shown === 'highlight' && (
+            <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
               <div className="fmt-popover-title">Cor do grifado</div>
               <div className="fmt-color-grid">
                 {HIGHLIGHT_COLORS.map((item) => (
@@ -421,8 +424,8 @@ export function FormatToolbar({
             <ChevronDownIcon size={11} />
           </button>
 
-          {openMenu === 'attach' && (
-            <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+          {menuPresence.shown === 'attach' && (
+            <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
               <div className="fmt-popover-title">Documentos</div>
               <div className="fmt-swatches">
                 <button
@@ -519,8 +522,8 @@ export function FormatToolbar({
                 <ChevronDownIcon size={11} />
               </button>
 
-              {openMenu === 'styles' && (
-                <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+              {menuPresence.shown === 'styles' && (
+                <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
                   <div className="fmt-popover-title">Efeitos e marcações</div>
                   <div className="fmt-swatches">
                     <button
@@ -645,8 +648,8 @@ export function FormatToolbar({
                 <ChevronDownIcon size={11} />
               </button>
 
-              {openMenu === 'font' && (
-                <div className="fmt-popover fmt-popover--fonts" onMouseDown={(e) => e.preventDefault()}>
+              {menuPresence.shown === 'font' && (
+                <div className="fmt-popover fmt-popover--fonts" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
                   <div className="fmt-popover-title">Fonte da nota</div>
                   <div className="fmt-font-list">
                     {FONT_OPTIONS.map((item) => (
@@ -717,8 +720,8 @@ export function FormatToolbar({
                 +
               </button>
 
-              {openMenu === 'size' && (
-                <div className="fmt-popover" onMouseDown={(e) => e.preventDefault()}>
+              {menuPresence.shown === 'size' && (
+                <div className="fmt-popover" data-closing={menuPresence.closing || undefined} onMouseDown={(e) => e.preventDefault()}>
                   <div className="fmt-popover-title">Tamanho na seleção</div>
                   <div className="fmt-inline-chips">
                     {INLINE_SIZE_OPTIONS.map((opt) => (

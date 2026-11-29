@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useExitPresence } from '../hooks/usePresence';
 import { FONT_OPTIONS } from '../data/mediaCatalog';
 import { getTextStats } from '../lib/storage';
 import type { EditorFont, Note } from '../types/note';
@@ -46,6 +47,8 @@ export function FooterBar({
 }: FooterBarProps) {
   const [fontOpen, setFontOpen] = useState(false);
   const [goalOpen, setGoalOpen] = useState(false);
+  const fontMenu = useExitPresence(fontOpen);
+  const goalMenu = useExitPresence(goalOpen);
   const popoverRef = useRef<HTMLDivElement>(null);
   const goalRef = useRef<HTMLDivElement>(null);
 
@@ -94,8 +97,11 @@ export function FooterBar({
           )}
         </button>
 
-        {goalOpen && onChangeWordGoal && (
-          <div className="fmt-popover fmt-popover--up fmt-popover--left">
+        {goalMenu.mounted && onChangeWordGoal && (
+          <div
+            className="fmt-popover fmt-popover--up fmt-popover--left"
+            data-closing={goalMenu.closing || undefined}
+          >
             <div className="fmt-popover-title">Meta de palavras</div>
             <div className="fmt-inline-chips">
               {WORD_GOAL_PRESETS.map((preset) => (
@@ -129,8 +135,11 @@ export function FooterBar({
             <ChevronDownIcon size={11} />
           </button>
 
-          {fontOpen && (
-            <div className="fmt-popover fmt-popover--up fmt-popover--fonts">
+          {fontMenu.mounted && (
+            <div
+              className="fmt-popover fmt-popover--up fmt-popover--fonts"
+              data-closing={fontMenu.closing || undefined}
+            >
               <div className="fmt-popover-title">Tipografia</div>
               <div className="fmt-font-list">
                 {FONT_OPTIONS.map((item) => (

@@ -23,6 +23,7 @@ import type {
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
+import { useExitPresence } from '../hooks/usePresence';
 import { Collapsible } from './Collapsible';
 import {
   ArchiveIcon,
@@ -221,6 +222,8 @@ export function Sidebar({
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
+  const newMenu = useExitPresence(newMenuOpen);
+  const moveMenu = useExitPresence(moveMenuOpen);
   const [rowMenu, setRowMenu] = useState<RowMenuState>(null);
   const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
   const [createName, setCreateName] = useState('');
@@ -1351,8 +1354,13 @@ export function Sidebar({
                     <PlusIcon size={16} />
                   </button>
 
-                  {newMenuOpen && (
-                    <div className="sidebar-new-popover" role="menu" aria-label="Criar no espaço">
+                  {newMenu.mounted && (
+                    <div
+                      className="sidebar-new-popover"
+                      role="menu"
+                      aria-label="Criar no espaço"
+                      data-closing={newMenu.closing || undefined}
+                    >
                       <div className="cascade-section-label">Organizar</div>
                       <button
                         type="button"
@@ -1594,8 +1602,13 @@ export function Sidebar({
                 </button>
               </div>
 
-              {moveMenuOpen && (
-                <div className="sidebar-move-popover" role="menu" aria-label="Mover para">
+              {moveMenu.mounted && (
+                <div
+                  className="sidebar-move-popover"
+                  role="menu"
+                  aria-label="Mover para"
+                  data-closing={moveMenu.closing || undefined}
+                >
                   <div className="fmt-popover-title">Mover para…</div>
                   {batchMoveTargets.map((target) => (
                     <button

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import {
   clampFontSize,
   getDefaultPrefs,
@@ -7,22 +7,42 @@ import {
   resolveSystemTheme,
   savePrefs,
 } from '../lib/storage';
+import { primeSidebarOpenState } from '../lib/motion';
 import type { EditorFont, ThemeMode, UserPrefs, ViewMode } from '../types/note';
 
 export function usePrefs() {
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
   const [focusMode, setFocusMode] = useState(false);
+  // Sidebar state the user asked for most recently. It can run ahead of
+  // `prefs.sidebarOpen` while the low-priority re-render is still pending.
+  const desiredSidebarOpenRef = useRef(prefs.sidebarOpen);
+  const focusModeRef = useRef(focusMode);
+  focusModeRef.current = focusMode;
 
   useEffect(() => {
-    const ds = document.documentElement.dataset;
-    ds.theme = prefs.theme;
-    ds.surface = prefs.surfaceTone;
-    ds.density = prefs.uiDensity;
-    ds.uiFont = prefs.uiFont;
-    ds.motion = prefs.motionLevel;
-    ds.lineHeight = prefs.lineHeight;
-    ds.sheet = prefs.defaultSheetStyle;
-    document.documentElement.style.setProperty('--sidebar-width', `${prefs.sidebarWidth}px`);
+    desiredSidebarOpenRef.current = prefs.sidebarOpen;
+  }, [prefs.sidebarOpen]);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const ds = root.dataset;
+    // Only write what actually changed: touching attributes on <html>, even
+    // with the same value, can invalidate styles for the whole document. That
+    // used to cost a full style recalc every time the sidebar was toggled.
+    const setData = (key: string, value: string) => {
+      if (ds[key] !== value) ds[key] = value;
+    };
+    setData('theme', prefs.theme);
+    setData('surface', prefs.surfaceTone);
+    setData('density', prefs.uiDensity);
+    setData('uiFont', prefs.uiFont);
+    setData('motion', prefs.motionLevel);
+    setData('lineHeight', prefs.lineHeight);
+    setData('sheet', prefs.defaultSheetStyle);
+    const sidebarWidth = `${prefs.sidebarWidth}px`;
+    if (root.style.getPropertyValue('--sidebar-width') !== sidebarWidth) {
+      root.style.setProperty('--sidebar-width', sidebarWidth);
+    }
     savePrefs(prefs);
   }, [prefs]);
 
@@ -100,13 +120,21 @@ export function usePrefs() {
     }));
   }, []);
 
+  // Opening/closing the sidebar starts its CSS transition right away and
+  // re-renders the rest of the app at low priority (see lib/motion.ts).
   const setSidebarOpen = useCallback((sidebarOpen: boolean) => {
-    setPrefs((prev) => ({ ...prev, sidebarOpen }));
+    desiredSidebarOpenRef.current = sidebarOpen;
+    if (!focusModeRef.current) primeSidebarOpenState(sidebarOpen);
+    startTransition(() => {
+      setPrefs((prev) =>
+        prev.sidebarOpen === sidebarOpen ? prev : { ...prev, sidebarOpen },
+      );
+    });
   }, []);
 
   const toggleSidebar = useCallback(() => {
-    setPrefs((prev) => ({ ...prev, sidebarOpen: !prev.sidebarOpen }));
-  }, []);
+    setSidebarOpen(!desiredSidebarOpenRef.current);
+  }, [setSidebarOpen]);
 
   const setAutoLockMinutes = useCallback((minutes: number) => {
     setPrefs((prev) => ({ ...prev, autoLockMinutes: normalizeAutoLockMinutes(minutes) }));
