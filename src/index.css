@@ -16791,3 +16791,25 @@ a:focus-visible {
   transform: scale(1.02);
   transition: none;
 }
+
+/* =========================================================
+   SITE EM "CARTÃO" COM CANTOS ARREDONDADOS (COMO NO EDGE)
+   O recorte do site nativo é feito pelo PoreDesktop (região da janela);
+   aqui só a moldura: margem pro fundo da barra e o mesmo raio (10px).
+   ========================================================= */
+.pore-browser-viewport--card {
+  padding: 0 8px 8px;
+  background-color: var(--bg-sidebar);
+}
+
+.pore-browser-viewport--card .pore-browser-native-host {
+  min-height: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  box-shadow: 0 0 0 1px var(--border-hairline);
+}
+
+.pore-browser-page--compact .pore-browser-viewport--card {
+  padding: 0 4px 4px;
+}

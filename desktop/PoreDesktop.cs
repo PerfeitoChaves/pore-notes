@@ -768,6 +768,15 @@ namespace PoreDesktop
         [DllImport("user32.dll")]
         private static extern int GetSystemMetrics(int nIndex);
 
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int w, int h);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr obj);
+
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
@@ -1006,6 +1015,34 @@ namespace PoreDesktop
         }
 
         private bool lastPostedMaximized;
+
+        // ───────────── Cantos arredondados do site (como no Edge) ─────────────
+        // O site é uma janela nativa: CSS não arredonda. Usamos uma região de
+        // janela com cantos redondos, refeita só quando o tamanho muda.
+        private int stageRadiusPx = 0;
+        private readonly Dictionary<IntPtr, string> regionKeys = new Dictionary<IntPtr, string>();
+
+        private void ApplySiteCorners(WebView2 view)
+        {
+            if (view == null || view.IsDisposed || !view.IsHandleCreated) return;
+            bool fullscreen = view.CoreWebView2 != null && view.CoreWebView2.ContainsFullScreenElement;
+            int radius = fullscreen ? 0 : stageRadiusPx;
+            Size size = view.Size;
+            string key = radius > 0 ? size.Width + "x" + size.Height + "r" + radius : "none";
+            string applied;
+            if (regionKeys.TryGetValue(view.Handle, out applied) && applied == key) return;
+            regionKeys[view.Handle] = key;
+            if (radius <= 0)
+            {
+                SetWindowRgn(view.Handle, IntPtr.Zero, true);
+                return;
+            }
+            IntPtr rgn = CreateRoundRectRgn(0, 0, size.Width + 1, size.Height + 1, radius * 2, radius * 2);
+            if (SetWindowRgn(view.Handle, rgn, true) == 0)
+            {
+                DeleteObject(rgn); // em caso de falha a região continua nossa
+            }
+        }
         private Size lastStageClient = Size.Empty;
 
         private void FollowResizeWithSite()
@@ -1424,6 +1461,8 @@ namespace PoreDesktop
                 };
                 view.CoreWebView2.NewWindowRequested += (s, ev) => Tab_NewWindowRequested(capturedId, ev);
                 view.CoreWebView2.ContextMenuRequested += (s, ev) => Tab_ContextMenuRequested(capturedId, view, ev);
+                view.SizeChanged += (s, ev) => ApplySiteCorners(view);
+                view.CoreWebView2.ContainsFullScreenElementChanged += (s, ev) => ApplySiteCorners(view);
 
                 tabViews[tabId] = view;
                 tabLoadingStates[tabId] = false;
@@ -1631,6 +1670,7 @@ namespace PoreDesktop
             if (tabViews.TryGetValue(tabId, out view))
             {
                 tabViews.Remove(tabId);
+                if (view.IsHandleCreated) regionKeys.Remove(view.Handle);
                 try
                 {
                     view.Visible = false;
@@ -2798,6 +2838,8 @@ namespace PoreDesktop
             double dpr = msg.ContainsKey("dpr") ? Convert.ToDouble(msg["dpr"]) : 0;
             double scaleX = dpr > 0.2 ? dpr : (double)client.Width / vw;
             double scaleY = dpr > 0.2 ? dpr : (double)client.Height / vh;
+            double radiusCss = msg.ContainsKey("radius") ? Convert.ToDouble(msg["radius"]) : 0;
+            stageRadiusPx = Math.Max(0, Math.Min(40, (int)Math.Round(radiusCss * scaleX)));
 
             int pxX = Math.Max(0, (int)Math.Round(x * scaleX));
             int pxY = Math.Max(0, (int)Math.Round(y * scaleY));
@@ -2823,6 +2865,7 @@ namespace PoreDesktop
                     {
                         kv.Value.Bounds = lastStageRect;
                     }
+                    ApplySiteCorners(kv.Value);
                     if (!kv.Value.Visible)
                     {
                         kv.Value.Visible = true;

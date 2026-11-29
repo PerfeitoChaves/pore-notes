@@ -354,6 +354,8 @@ export function BrowserPage({
 
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  // Área exata do site (o "cartão" arredondado dentro do viewport).
+  const nativeHostRef = useRef<HTMLDivElement>(null);
   const urlInputRef = useRef<HTMLInputElement>(null);
   const startSearchInputRef = useRef<HTMLInputElement>(null);
   const engineWrapRef = useRef<HTMLDivElement>(null);
@@ -1167,7 +1169,7 @@ export function BrowserPage({
       (engineMenuOpen || isOverlayOpen);
 
     const pushBounds = () => {
-      const el = viewportRef.current;
+      const el = nativeHostRef.current ?? viewportRef.current;
       if (!shouldShow || !el) {
         sendNativeWebViewMessage({
           type: 'wv2-bounds',
@@ -1191,6 +1193,8 @@ export function BrowserPage({
         viewportW: window.innerWidth,
         viewportH: window.innerHeight,
         dpr: window.devicePixelRatio,
+        // Cantos arredondados do site (como no Edge), em px da página.
+        radius: 10,
       });
     };
 
@@ -1210,6 +1214,7 @@ export function BrowserPage({
     if (viewportRef.current && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(schedule);
       ro.observe(viewportRef.current);
+      if (nativeHostRef.current) ro.observe(nativeHostRef.current);
     }
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', schedule, true);
@@ -2381,7 +2386,14 @@ export function BrowserPage({
 
       {/* Horizontal split body: Viewport left + Side Panel right */}
       <div className="pore-browser-body">
-        <div ref={viewportRef} className="pore-browser-viewport">
+        <div
+          ref={viewportRef}
+          className={`pore-browser-viewport${
+            isNativeWv2 && currentUrl && effectiveViewMode === 'browse'
+              ? ' pore-browser-viewport--card'
+              : ''
+          }`}
+        >
           {!currentUrl && searchState ? (
             <div className="pore-search-results">
               <div className="pore-search-header">
@@ -2543,7 +2555,7 @@ export function BrowserPage({
                 </button>
               </div>
             ) : (
-              <div className="pore-browser-native-host">
+              <div ref={nativeHostRef} className="pore-browser-native-host">
                 {siteSnapshot && siteSnapshot.tabId === activeTabId && siteSnapshot.url === currentUrl ? (
                   <img
                     className={`pore-browser-snapshot${sidebarMoving ? ' is-blurred' : ''}`}
