@@ -14462,14 +14462,6 @@ a:focus-visible {
   color: var(--ink-primary);
 }
 
-.pore-startpage-engine-tag {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-hairline);
-  color: var(--ink-muted);
-}
-
 .pore-startpage-search {
   width: 100%;
   display: flex;
@@ -14503,88 +14495,6 @@ a:focus-visible {
   background-color: var(--ink-primary);
   color: var(--bg-canvas);
   flex-shrink: 0;
-}
-
-.pore-startpage-grid {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.pore-startpage-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  padding: 12px 8px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  transition: background-color 110ms ease, border-color 110ms ease;
-}
-
-.pore-startpage-tile:hover {
-  background-color: var(--bg-sidebar);
-  border-color: var(--border-hairline);
-}
-
-.pore-startpage-monogram {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-surface);
-  color: var(--ink-primary);
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.pore-startpage-label {
-  font-size: 11.5px;
-  color: var(--ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.pore-startpage-recents {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 6px;
-}
-
-.pore-startpage-recent-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  max-width: 168px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-sidebar);
-  color: var(--ink-muted);
-  font-size: 11.5px;
-}
-
-.pore-startpage-recent-pill span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pore-startpage-recent-pill:hover {
-  color: var(--ink-primary);
-  border-color: var(--border-strong);
-}
-
-.pore-browser-page--compact .pore-startpage-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 /* =========================================================
@@ -15720,75 +15630,6 @@ a:focus-visible {
   font-size: 10.5px;
 }
 
-.pore-startpage-clock {
-  font-size: 36px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  color: var(--ink-primary);
-  line-height: 1;
-}
-
-.pore-startpage-kbd-row {
-  font-size: 11px;
-  color: var(--ink-muted);
-  text-align: center;
-}
-
-.pore-startpage-notes {
-  width: 100%;
-  max-width: 560px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 6px;
-}
-
-.pore-startpage-notes-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-muted);
-}
-
-.pore-startpage-notes-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
-}
-
-.pore-startpage-note-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-surface);
-}
-
-.pore-startpage-note-main {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--ink-primary);
-}
-
-.pore-startpage-note-main span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Accessibility: honor prefers-reduced-motion */
 @media (prefers-reduced-motion: reduce) {
   .pore-typing-overlay {
@@ -15806,4 +15647,556 @@ a:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* =========================================================
+   NOVA GUIA "NOTAS PRIMEIRO" + NOTAS DA PÁGINA
+   ========================================================= */
+.pore-startpage {
+  align-items: flex-start;
+  overflow-y: auto;
+  padding-top: clamp(40px, 12vh, 120px);
+}
+
+.pore-startpage-center {
+  gap: 18px;
+}
+
+.pore-startpage-wordmark {
+  font-size: 22px;
+}
+
+.pore-startpage-searchwrap {
+  position: relative;
+  width: 100%;
+}
+
+.pore-startpage-hits {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12);
+}
+
+.pore-startpage-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.pore-startpage-hit.is-active {
+  background-color: var(--bg-hover);
+}
+
+.pore-startpage-hit--web {
+  margin-top: 2px;
+}
+
+.pore-startpage-hit-icon {
+  width: 22px;
+  flex-shrink: 0;
+  display: inline-flex;
+  justify-content: center;
+  color: var(--ink-muted);
+}
+
+.pore-startpage-hit-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+
+.pore-startpage-hit-text strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-startpage-hit-text small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-startpage-hit-text mark {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.pore-startpage-hit kbd,
+.pore-startpage-capture kbd {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-family: inherit;
+}
+
+.pore-startpage-capture {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 14px 0 18px;
+  border-radius: 999px;
+  border: 1px dashed var(--border-strong);
+  color: var(--ink-muted);
+}
+
+.pore-startpage-capture:focus-within {
+  border-style: solid;
+  color: var(--ink-primary);
+}
+
+.pore-startpage-capture input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink-primary);
+}
+
+.pore-startpage-section {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pore-startpage-section h3 {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.pore-startpage-notes-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pore-startpage-note-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-surface);
+  transition: border-color var(--dur-instant, 120ms) ease;
+}
+
+.pore-startpage-note-card:hover {
+  border-color: var(--border-strong);
+}
+
+.pore-startpage-note-main {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  text-align: left;
+  color: var(--ink-primary);
+}
+
+.pore-startpage-note-icon {
+  flex-shrink: 0;
+  font-size: 15px;
+}
+
+.pore-startpage-note-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pore-startpage-note-text strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-startpage-note-text small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-startpage-note-side {
+  width: 30px;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  border-left: 1px solid var(--border-hairline);
+  opacity: 0;
+  transition: opacity var(--dur-instant, 120ms) ease;
+}
+
+.pore-startpage-note-card:hover .pore-startpage-note-side,
+.pore-startpage-note-side:focus-visible {
+  opacity: 1;
+}
+
+.pore-startpage-note-side:hover {
+  color: var(--ink-primary);
+}
+
+.pore-startpage-readlater {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pore-startpage-readlater li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.pore-startpage-readlater li:last-child {
+  border-bottom: none;
+}
+
+.pore-startpage-readlater li > button:first-child {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 2px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-startpage-readlater li > button:first-child:hover {
+  color: var(--ink-primary);
+}
+
+.pore-startpage-readlater-done {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+}
+
+.pore-startpage-readlater-done:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.pore-startpage-sites {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.pore-startpage-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 10px 0 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.pore-startpage-site:hover {
+  background-color: var(--bg-sidebar);
+  color: var(--ink-primary);
+}
+
+.pore-startpage-site-icon {
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  font-size: 10px;
+  font-weight: 700;
+  overflow: hidden;
+}
+
+.pore-startpage-site-icon img {
+  width: 14px;
+  height: 14px;
+}
+
+.pore-browser-page--compact .pore-startpage-notes-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pore-bar-notes-btn.is-active {
+  background-color: var(--ink-primary);
+  color: var(--bg-canvas);
+}
+
+.pore-bar-count {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  background-color: var(--ink-primary);
+  color: var(--bg-canvas);
+}
+
+.pore-bar-notes-btn.is-active .pore-bar-count {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+}
+
+/* Painel "Notas desta página" */
+.pore-pagenotes-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.pore-pagenotes-title strong {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.pore-pagenotes-title small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-pagenotes-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pore-pagenotes-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pore-pagenotes-main-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pore-pagenotes-note-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-pagenotes-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pore-pagenotes-actions button,
+.pore-pagenotes-other button:last-child {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: var(--ink-muted);
+  border: 1px solid var(--border-hairline);
+}
+
+.pore-pagenotes-actions button:hover,
+.pore-pagenotes-other button:last-child:hover {
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+.pore-pagenotes-editor {
+  width: 100%;
+  min-height: 260px;
+  resize: vertical;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
+  outline: none;
+}
+
+.pore-pagenotes-editor:focus {
+  border-color: var(--border-strong);
+}
+
+.pore-pagenotes-readonly {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.pore-pagenotes-readonly small,
+.pore-pagenotes-hint {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+.pore-pagenotes-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.pore-pagenotes-empty p {
+  margin: 0;
+}
+
+.pore-pagenotes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pore-pagenotes-section h4 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-muted);
+}
+
+.pore-pagenotes-other {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pore-pagenotes-other button:first-child {
+  min-width: 0;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-pagenotes-highlights {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pore-pagenotes-highlights li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pore-pagenotes-highlights mark {
+  flex: 1;
+  background-color: rgba(250, 204, 21, 0.28);
+  color: var(--ink-primary);
+  border-radius: 4px;
+  padding: 2px 5px;
+}
+
+.pore-pagenotes-highlights button {
+  color: var(--ink-muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.pore-pagenotes-highlights button:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.pore-pagenotes-readlater {
+  align-self: flex-start;
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.pore-pagenotes-readlater:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.pore-pagenotes-readlater:disabled {
+  opacity: 0.7;
+  cursor: default;
 }

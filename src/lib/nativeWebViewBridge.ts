@@ -68,6 +68,17 @@ export interface NativeWebViewShortcutEvent {
   index?: number;
 }
 
+/** Item do menu do botão direito escolhido dentro de um site. */
+export interface NativeWebViewContextActionEvent {
+  type: 'wv2-context-action';
+  tabId?: string;
+  action: 'clip' | 'highlight' | 'read-later' | 'read-later-link' | 'open-notes';
+  text?: string;
+  url?: string;
+  title?: string;
+  linkUrl?: string;
+}
+
 export type NativeWebViewEvent =
   | NativeWebViewStateEvent
   | NativeWebViewReadyEvent
@@ -76,7 +87,8 @@ export type NativeWebViewEvent =
   | NativeWebViewExtensionsEvent
   | NativeWebViewExtensionToastEvent
   | NativeWebViewDownloadEvent
-  | NativeWebViewShortcutEvent;
+  | NativeWebViewShortcutEvent
+  | NativeWebViewContextActionEvent;
 
 export interface NativeExtractedPage {
   url: string;

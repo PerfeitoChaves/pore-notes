@@ -841,6 +841,40 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  /** Cria uma nota sem trocar a nota ativa (usado pelo navegador). */
+  const createNoteQuietly = useCallback(
+    (initial: { title: string; content: string; icon?: string }): Note | null => {
+      if (readOnly) return null;
+      const created = createNote({ ...initial, folderId: null, categoryId: null });
+      if (created.title.trim()) {
+        committedTitlesRef.current.set(created.id, created.title.trim());
+      }
+      setNotes((prev) => [created, ...prev]);
+      return created;
+    },
+    [readOnly],
+  );
+
+  /** Acrescenta Markdown no fim de uma nota, sem depender de estado antigo. */
+  const appendToNote = useCallback(
+    (id: string, snippet: string) => {
+      if (readOnly) return;
+      const now = Date.now();
+      setNotes((prev) =>
+        prev.map((note) => {
+          if (note.id !== id) return note;
+          const base = note.content.trimEnd();
+          return {
+            ...note,
+            content: base ? `${base}\n${snippet}` : snippet.trimStart(),
+            updatedAt: now,
+          };
+        }),
+      );
+    },
+    [readOnly],
+  );
+
   const updateNote = useCallback(
     (
       id: string,
@@ -1985,6 +2019,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   );
 
   return {
+    createNoteQuietly,
+    appendToNote,
     notes: sortedNotes,
     activeNotes,
     archivedNotes,

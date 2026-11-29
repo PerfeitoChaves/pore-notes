@@ -94,6 +94,11 @@ import {
 } from './lib/versionHistory';
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
+import {
+  findNamedNote,
+  isWritableTextNote,
+  type BrowserNotesBridge,
+} from './lib/webNotes';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SurfaceTone } from './types/note';
 
@@ -234,6 +239,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     saveState,
     lastDeleted,
     createNewNote,
+    createNoteQuietly,
+    appendToNote,
     createSubpage,
     updateNote,
     unlockNote,
@@ -1550,6 +1557,40 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [prefs.viewMode, setViewMode],
   );
 
+  // Ponte navegador ↔ notas: o navegador lê e escreve notas sem sair da página.
+  const activeNotesRef = useRef(activeNotes);
+  activeNotesRef.current = activeNotes;
+  const browserNotesBridge = useMemo<BrowserNotesBridge>(
+    () => ({
+      notes: activeNotes,
+      appendToNote: (noteId, markdown) => appendToNote(noteId, markdown),
+      updateNoteContent: (noteId, content) => updateNote(noteId, { content }),
+      createNoteQuietly: (title, content, icon) => {
+        const created = createNoteQuietly({ title, content, icon });
+        if (created) {
+          // Mantém o ref em dia até o próximo render, pra não criar duplicada.
+          activeNotesRef.current = [created, ...activeNotesRef.current];
+        }
+        return created?.id ?? null;
+      },
+      appendToNamedNote: (title, markdown, icon) => {
+        const existing = findNamedNote(activeNotesRef.current, title);
+        if (existing && isWritableTextNote(existing)) {
+          appendToNote(existing.id, markdown);
+          return;
+        }
+        const created = createNoteQuietly({ title, content: markdown.trimStart(), icon });
+        if (created) activeNotesRef.current = [created, ...activeNotesRef.current];
+      },
+      openNote: (noteId) => handleSelectNote(noteId),
+      openBeside: (noteId) => {
+        setSecondaryNoteId(noteId);
+        setOpenTabIds((prev) => (prev.includes(noteId) ? prev : [...prev.slice(-11), noteId]));
+      },
+    }),
+    [activeNotes, appendToNote, createNoteQuietly, handleSelectNote, updateNote],
+  );
+
   const handleOpenAsNewNote = useCallback(
     (newTitle: string, newContent: string) => {
       createNewNote({ title: newTitle, content: newContent });
@@ -2692,6 +2733,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateTitle={() => {}}
                 onUpdateContent={() => {}}
                 onOpenAsNewNote={handleOpenAsNewNote}
+                notesBridge={browserNotesBridge}
                 onNotify={showFeedback}
               />
             ) : myDayOpen ? (
@@ -2830,6 +2872,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
                 onOpenAsNewNote={handleOpenAsNewNote}
+                notesBridge={browserNotesBridge}
                 onNotify={showFeedback}
               />
             ) : (

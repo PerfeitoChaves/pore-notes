@@ -34,6 +34,7 @@ import {
   sendNativeWebViewMessage,
   type DiscoverableBrowserExtension,
   type InstalledBrowserExtension,
+  type NativeWebViewContextActionEvent,
 } from '../../lib/nativeWebViewBridge';
 import {
   makePageItemId,
@@ -69,6 +70,27 @@ import {
 } from '../Icons';
 import { MarkdownPreview } from '../MarkdownPreview';
 import { BrowserDrawers, type BrowserDrawerTab, type DrawerTabRuntime } from './BrowserDrawers';
+import { PageNotesPanel } from './PageNotesPanel';
+import { WebStartPage, computeTopSites } from './WebStartPage';
+import {
+  INBOX_NOTE_TITLE,
+  READ_LATER_NOTE_TITLE,
+  addHighlight,
+  findNamedNote,
+  findNotesForPage,
+  getHighlights,
+  highlightsForPage,
+  isWritableTextNote,
+  pageKeyFromUrl,
+  parseReadLater,
+  quoteBlock,
+  readLaterLine,
+  removeHighlight,
+  sourceLine,
+  subscribeHighlights,
+  type BrowserNotesBridge,
+  type WebHighlight,
+} from '../../lib/webNotes';
 
 export interface BrowserPendingCommand {
   token: number;
@@ -88,19 +110,10 @@ interface BrowserPageProps {
   onUpdateContent: (content: string) => void;
   onOpenAsNewNote: (title: string, content: string) => void;
   onAppendToPrimary?: (markdown: string) => void;
+  /** Acesso às notas (Inbox, notas da página, Ler depois). */
+  notesBridge?: BrowserNotesBridge;
   onNotify: (msg: string) => void;
 }
-
-const START_SHORTCUTS = [
-  { label: 'DuckDuckGo', badge: 'D', url: 'https://duckduckgo.com' },
-  { label: 'Google', badge: 'G', url: 'https://www.google.com' },
-  { label: 'X', badge: 'X', url: 'https://x.com' },
-  { label: 'YouTube', badge: 'YT', url: 'https://www.youtube.com' },
-  { label: 'WhatsApp Web', badge: 'WA', url: 'https://web.whatsapp.com' },
-  { label: 'Discord', badge: 'DC', url: 'https://discord.com/app' },
-  { label: 'Wikipedia', badge: 'W', url: 'https://pt.wikipedia.org/wiki/Wikip%C3%A9dia:P%C3%A1gina_principal' },
-  { label: 'GitHub', badge: 'GH', url: 'https://github.com/trending' },
-];
 
 const ENGINE_SHORT_CODE: Record<BrowserSearchEngine, string> = {
   duckduckgo: 'DDG',
@@ -198,6 +211,7 @@ export function BrowserPage({
   onUpdateContent,
   onOpenAsNewNote,
   onAppendToPrimary,
+  notesBridge,
   onNotify,
 }: BrowserPageProps) {
   const isNativeWv2 = hasNativeWebViewBridge();
@@ -223,6 +237,7 @@ export function BrowserPage({
   const [bridgeError, setBridgeError] = useState<string | null>(null);
   const [searchState, setSearchState] = useState<SearchViewState | null>(null);
   const [activeDrawer, setActiveDrawer] = useState<BrowserDrawerTab | null>(null);
+  const [notesPanelOpen, setNotesPanelOpen] = useState(false);
   const [engineMenuOpen, setEngineMenuOpen] = useState(false);
   const [tabContextMenu, setTabContextMenu] = useState<{
     tabId: string;
@@ -230,9 +245,6 @@ export function BrowserPage({
     y: number;
   } | null>(null);
   const [dragTabId, setDragTabId] = useState<string | null>(null);
-  const [clockLabel, setClockLabel] = useState(() =>
-    new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
-  );
   const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>(() => ({
     stack: data.currentUrl ? [data.currentUrl] : [],
     index: data.currentUrl ? 0 : -1,
@@ -299,14 +311,6 @@ export function BrowserPage({
   useEffect(() => {
     setAddressInput(currentUrl);
   }, [currentUrl, note.id]);
-
-  // Update clock once per 30s for the start page
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setClockLabel(new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }));
-    }, 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   // Close engine selector popover or tab context menu on outside click
   useEffect(() => {
@@ -1099,6 +1103,7 @@ export function BrowserPage({
     };
   }, [
     activeDrawer,
+    notesPanelOpen,
     currentUrl,
     effectiveViewMode,
     engineMenuOpen,
@@ -1330,7 +1335,11 @@ export function BrowserPage({
   };
 
   const handleSendToPrimaryNote = async () => {
-    if (!onAppendToPrimary || !currentUrl) return;
+    if (!currentUrl) return;
+    if (!onAppendToPrimary) {
+      await handleCiteToPageNote();
+      return;
+    }
     let md = effectiveCachedMarkdown;
     let title = activeTab?.title || effectiveCachedTitle || currentUrl;
     let selection = '';
@@ -1357,6 +1366,26 @@ export function BrowserPage({
     );
   };
 
+  /** "Citar" no navegador principal: o trecho selecionado vai pra nota da página. */
+  const handleCiteToPageNote = async () => {
+    if (!notesBridge || !currentUrl) return;
+    let selection = '';
+    let title = activeTab?.title || effectiveCachedTitle || currentUrl;
+    if (isNativeWv2 && isSurfaceOwner) {
+      const live = await extractFromNativeWebView(latestTabsRef.current.activeTabId);
+      selection = live?.selection.trim() ?? '';
+      title = live?.title || title;
+    }
+    if (!selection) {
+      setActiveDrawer(null);
+      setNotesPanelOpen(true);
+      onNotify('Selecione um trecho na página para citar (ou escreva no painel)');
+      return;
+    }
+    clipToPageNote(currentUrl, title, selection);
+    onNotify('Trecho citado na nota da página');
+  };
+
   const readerPreviewNote: Note = useMemo(
     () => ({
       ...note,
@@ -1375,6 +1404,183 @@ export function BrowserPage({
     () => recentNotes.filter((n) => !n.lock && n.pageType !== 'browser').slice(0, 4),
     [recentNotes],
   );
+
+  /* ───────────── Navegador ↔ notas ───────────── */
+
+  const [allHighlights, setAllHighlights] = useState<WebHighlight[]>(() => getHighlights());
+  useEffect(() => subscribeHighlights(setAllHighlights), []);
+
+  const bookmarksBarOnNewTab = store.settings.bookmarksBarMode !== 'never';
+  const topSites = useMemo(
+    () =>
+      computeTopSites(
+        store.history,
+        bookmarksBarOnNewTab ? store.bookmarks.slice(0, 12).map((b) => b.url) : [],
+      ),
+    [bookmarksBarOnNewTab, store.bookmarks, store.history],
+  );
+
+  const readLaterNote = useMemo(
+    () => (notesBridge ? findNamedNote(notesBridge.notes, READ_LATER_NOTE_TITLE) : undefined),
+    [notesBridge],
+  );
+  const readLaterItems = useMemo(
+    () => (readLaterNote ? parseReadLater(readLaterNote.content) : []),
+    [readLaterNote],
+  );
+  const currentPageKey = useMemo(() => pageKeyFromUrl(currentUrl), [currentUrl]);
+  const isQueuedToRead = Boolean(
+    currentPageKey &&
+      readLaterItems.some((i) => !i.done && pageKeyFromUrl(i.url) === currentPageKey),
+  );
+
+  const pageNotes = useMemo(
+    () => (notesBridge && currentUrl ? findNotesForPage(notesBridge.notes, currentUrl) : []),
+    [currentUrl, notesBridge],
+  );
+  const pageHighlights = useMemo(
+    () => (currentUrl ? highlightsForPage(currentUrl, allHighlights) : []),
+    [allHighlights, currentUrl],
+  );
+
+  // Notas criadas nesta sessão, por página: evita criar duas se o usuário
+  // recortar duas vezes antes da lista de notas atualizar.
+  const createdPageNotesRef = useRef(new Map<string, string>());
+
+  /** Acha (ou cria) a nota desta página e devolve o id. */
+  const ensurePageNote = useCallback(
+    (url: string, title: string): string | null => {
+      if (!notesBridge) return null;
+      const existing = findNotesForPage(notesBridge.notes, url).find(isWritableTextNote);
+      if (existing) return existing.id;
+      const key = pageKeyFromUrl(url);
+      const recent = key ? createdPageNotesRef.current.get(key) : undefined;
+      if (recent) return recent;
+      const cleanTitle = title.trim() || extractHostTitle(url);
+      const id = notesBridge.createNoteQuietly(cleanTitle, `${sourceLine(cleanTitle, url)}\n`, '🔖');
+      if (id && key) createdPageNotesRef.current.set(key, id);
+      return id;
+    },
+    [notesBridge],
+  );
+
+  /** Coloca um trecho na nota da página (cria a nota se precisar). */
+  const clipToPageNote = useCallback(
+    (url: string, title: string, text: string, asHighlight = false) => {
+      const body = quoteBlock(text, asHighlight);
+      if (!body) return;
+      const id = ensurePageNote(url, title);
+      if (!id || !notesBridge) return;
+      notesBridge.appendToNote(id, `\n${body}\n`);
+      setActiveDrawer(null);
+      setNotesPanelOpen(true);
+    },
+    [ensurePageNote, notesBridge],
+  );
+
+  const handleCreatePageNote = useCallback(() => {
+    if (!currentUrl) return;
+    const id = ensurePageNote(currentUrl, activeTab?.title || effectiveCachedTitle || '');
+    if (id) onNotify('Nota da página criada');
+  }, [activeTab?.title, currentUrl, effectiveCachedTitle, ensurePageNote, onNotify]);
+
+  const addToReadLater = useCallback(
+    (url: string, title: string) => {
+      if (!notesBridge || !url) return;
+      const key = pageKeyFromUrl(url);
+      const queue = readLaterNote ? parseReadLater(readLaterNote.content) : [];
+      if (queue.some((i) => !i.done && pageKeyFromUrl(i.url) === key)) {
+        onNotify('Já está na lista Ler depois');
+        return;
+      }
+      notesBridge.appendToNamedNote(READ_LATER_NOTE_TITLE, readLaterLine(title, url), '📚');
+      onNotify('Adicionado em Ler depois');
+    },
+    [notesBridge, onNotify, readLaterNote],
+  );
+
+  const handleReadLaterDone = useCallback(
+    (url: string) => {
+      if (!notesBridge || !readLaterNote) return;
+      const key = pageKeyFromUrl(url);
+      const lines = readLaterNote.content.split('\n');
+      const idx = lines.findIndex((line) => {
+        const [item] = parseReadLater(line);
+        return item && !item.done && pageKeyFromUrl(item.url) === key;
+      });
+      if (idx < 0) return;
+      lines[idx] = lines[idx].replace(/\[ \]/, '[x]');
+      notesBridge.updateNoteContent(readLaterNote.id, lines.join('\n'));
+      onNotify('Marcado como lido');
+    },
+    [notesBridge, onNotify, readLaterNote],
+  );
+
+  const handleQuickCapture = useCallback(
+    (text: string) => {
+      if (!notesBridge) return;
+      notesBridge.appendToNamedNote(INBOX_NOTE_TITLE, `- ${text}`, '📥');
+      onNotify('Anotado na Inbox');
+    },
+    [notesBridge, onNotify],
+  );
+
+  const handleHighlight = useCallback(
+    (url: string, title: string, text: string) => {
+      const saved = addHighlight(url, text);
+      if (!saved) {
+        onNotify('Esse trecho já está destacado');
+        return;
+      }
+      clipToPageNote(url, title, saved.text, true);
+      onNotify('Destacado e salvo na nota da página');
+    },
+    [clipToPageNote, onNotify],
+  );
+
+  // Itens do menu do botão direito dentro do site (app de desktop).
+  const contextActionRef = useRef<(msg: NativeWebViewContextActionEvent) => void>(() => {});
+  contextActionRef.current = (msg) => {
+    if (!notesBridge) {
+      onNotify('Abra o navegador pelo Início & Web para enviar para as notas');
+      return;
+    }
+    const url = msg.url || currentUrl;
+    const title = msg.title || activeTab?.title || extractHostTitle(url);
+    if (msg.action === 'clip' && msg.text) {
+      clipToPageNote(url, title, msg.text);
+      onNotify('Trecho enviado para a nota da página');
+    } else if (msg.action === 'highlight' && msg.text) {
+      handleHighlight(url, title, msg.text);
+    } else if (msg.action === 'read-later') {
+      addToReadLater(url, title);
+    } else if (msg.action === 'read-later-link' && msg.linkUrl) {
+      addToReadLater(msg.linkUrl, msg.text || extractHostTitle(msg.linkUrl));
+    } else if (msg.action === 'open-notes') {
+      setActiveDrawer(null);
+      setNotesPanelOpen(true);
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeWv2) return;
+    return onNativeWebViewMessage((msg) => {
+      if (msg.type === 'wv2-context-action' && isSurfaceOwner) {
+        contextActionRef.current(msg);
+      }
+    });
+  }, [isNativeWv2, isSurfaceOwner]);
+
+  // Repinta os destaques no site quando a página termina de carregar.
+  const highlightTexts = useMemo(() => pageHighlights.map((h) => h.text), [pageHighlights]);
+  useEffect(() => {
+    if (!isNativeWv2 || !isSurfaceOwner || !currentUrl || activeTabRuntime.isLoading) return;
+    sendNativeWebViewMessage({
+      type: 'wv2-apply-highlights',
+      tabId: activeTabId,
+      texts: highlightTexts,
+    });
+  }, [activeTabId, activeTabRuntime.isLoading, currentUrl, highlightTexts, isNativeWv2, isSurfaceOwner]);
 
   const toggleDrawer = useCallback(
     (drawer: BrowserDrawerTab) => {
@@ -1765,15 +1971,38 @@ export function BrowserPage({
                 {!compact && <span>+ Nota</span>}
               </button>
 
-              {onAppendToPrimary && (
+              {(onAppendToPrimary || notesBridge) && (
                 <button
                   type="button"
                   className="pore-bar-pill-btn"
                   onClick={() => void handleSendToPrimaryNote()}
-                  title="Citar trecho selecionado ou resumo na nota"
+                  title={
+                    onAppendToPrimary
+                      ? 'Citar trecho selecionado ou resumo na nota'
+                      : 'Citar o trecho selecionado na nota desta página'
+                  }
                 >
                   <BookOpenIcon size={13} />
-                  <span>Citar</span>
+                  {!compact && <span>Citar</span>}
+                </button>
+              )}
+
+              {notesBridge && (
+                <button
+                  type="button"
+                  className={`pore-bar-pill-btn pore-bar-notes-btn${notesPanelOpen ? ' is-active' : ''}`}
+                  onClick={() => {
+                    setActiveDrawer(null);
+                    setNotesPanelOpen((open) => !open);
+                  }}
+                  title="Notas desta página"
+                  aria-pressed={notesPanelOpen}
+                >
+                  <span aria-hidden="true">✎</span>
+                  {!compact && <span>Notas</span>}
+                  {pageNotes.length + pageHighlights.length > 0 && (
+                    <span className="pore-bar-count">{pageNotes.length}</span>
+                  )}
                 </button>
               )}
             </>
@@ -2003,113 +2232,23 @@ export function BrowserPage({
               )}
             </div>
           ) : !currentUrl ? (
-            <div className="pore-startpage">
-              <div className="pore-startpage-center">
-                <div className="pore-startpage-clock">{clockLabel}</div>
-
-                <div className="pore-startpage-brand">
-                  <span className="pore-startpage-dot" />
-                  <span className="pore-startpage-wordmark">pore. web</span>
-                  <span className="pore-startpage-engine-tag">{selectedEngineOption.shortLabel}</span>
-                </div>
-
-                <form className="pore-startpage-search" onSubmit={handleSubmitAddress}>
-                  <SearchIcon size={16} />
-                  <input
-                    ref={startSearchInputRef}
-                    type="text"
-                    data-grammar-ignore="true"
-                    value={addressInput}
-                    onChange={(e) => setAddressInput(e.target.value)}
-                    placeholder={`Pesquisar no ${selectedEngineOption.shortLabel} ou digitar endereço…`}
-                    aria-label="Pesquisar na web ou abrir endereço"
-                    autoFocus
-                  />
-                  <button type="submit" className="pore-startpage-submit">
-                    <ArrowRightIcon size={15} />
-                  </button>
-                </form>
-
-                <div className="pore-startpage-kbd-row">
-                  Ctrl+T nova busca · Ctrl+W fechar · Ctrl+Shift+T reabrir · Ctrl+Shift+A abas
-                </div>
-
-                <div className="pore-startpage-grid">
-                  {START_SHORTCUTS.map((site) => (
-                    <button
-                      key={site.url}
-                      type="button"
-                      className="pore-startpage-tile"
-                      onClick={() => navigateToUrl(site.url, true, 'browse')}
-                    >
-                      <span className="pore-startpage-monogram">{site.badge}</span>
-                      <span className="pore-startpage-label">{site.label}</span>
-                    </button>
-                  ))}
-                </div>
-
-                {(store.history.length > 0 || store.closedTabs.length > 0) && (
-                  <div className="pore-startpage-recents">
-                    {store.closedTabs.length > 0 && (
-                      <button
-                        type="button"
-                        className="pore-startpage-recent-pill"
-                        onClick={() => handleReopenClosedTab()}
-                        title={`Reabrir: ${store.closedTabs[0].title}`}
-                      >
-                        <span>↺ Reabrir: {store.closedTabs[0].title}</span>
-                      </button>
-                    )}
-                    {store.history.slice(0, 4).map((entry) => (
-                      <button
-                        key={entry.id}
-                        type="button"
-                        className="pore-startpage-recent-pill"
-                        onClick={() => navigateToUrl(entry.url, true, 'browse')}
-                        title={entry.url}
-                      >
-                        {entry.faviconUrl && (
-                          <img src={entry.faviconUrl} alt="" className="pore-browser-favicon" />
-                        )}
-                        <span>{entry.title}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {isPrimaryHub && displayRecentNotes.length > 0 && onOpenNote && (
-                  <div className="pore-startpage-notes">
-                    <div className="pore-startpage-notes-head">
-                      <span>Continuar no pore.</span>
-                    </div>
-                    <div className="pore-startpage-notes-grid">
-                      {displayRecentNotes.map((item) => (
-                        <div key={item.id} className="pore-startpage-note-card">
-                          <button
-                            type="button"
-                            className="pore-startpage-note-main"
-                            onClick={() => onOpenNote(item.id)}
-                          >
-                            <span>{item.icon || '📄'}</span>
-                            <span>{item.title.trim() || 'Sem título'}</span>
-                          </button>
-                          {onOpenSideBySide && (
-                            <button
-                              type="button"
-                              className="spec-ghost-btn"
-                              onClick={() => onOpenSideBySide(item.id)}
-                              title="Abrir nota ao lado do navegador"
-                            >
-                              Ao lado
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
+            <WebStartPage
+              inputRef={startSearchInputRef}
+              query={addressInput}
+              onQueryChange={setAddressInput}
+              onSubmitWeb={handleSubmitAddress}
+              engineLabel={selectedEngineOption.shortLabel}
+              notes={notesBridge?.notes ?? (isPrimaryHub ? displayRecentNotes : [])}
+              sites={topSites}
+              readLater={readLaterItems}
+              closedTabTitle={store.closedTabs[0]?.title}
+              onReopenClosedTab={() => handleReopenClosedTab()}
+              onOpenUrl={(url) => navigateToUrl(url, true, 'browse')}
+              onOpenNote={notesBridge?.openNote ?? (isPrimaryHub ? onOpenNote : undefined)}
+              onOpenBeside={notesBridge?.openBeside ?? (isPrimaryHub ? onOpenSideBySide : undefined)}
+              onQuickCapture={notesBridge ? handleQuickCapture : undefined}
+              onReadLaterDone={notesBridge ? handleReadLaterDone : undefined}
+            />
           ) : effectiveViewMode === 'reader' ? (
             <div className="pore-browser-reader">
               <div className="pore-browser-reader-meta">
@@ -2170,6 +2309,23 @@ export function BrowserPage({
             />
           )}
         </div>
+
+        {!activeDrawer && notesPanelOpen && notesBridge && currentUrl && (
+          <PageNotesPanel
+            bridge={notesBridge}
+            pageTitle={activeTab?.title || effectiveCachedTitle || currentUrl}
+            pageNotes={pageNotes}
+            highlights={pageHighlights}
+            isNative={isNativeWv2}
+            isQueuedToRead={isQueuedToRead}
+            onCreatePageNote={handleCreatePageNote}
+            onReadLater={() =>
+              addToReadLater(currentUrl, activeTab?.title || effectiveCachedTitle || currentUrl)
+            }
+            onRemoveHighlight={removeHighlight}
+            onClose={() => setNotesPanelOpen(false)}
+          />
+        )}
 
         {activeDrawer && (
           <BrowserDrawers

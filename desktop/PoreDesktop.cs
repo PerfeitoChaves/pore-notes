@@ -1086,6 +1086,7 @@ namespace PoreDesktop
                     }
                 };
                 view.CoreWebView2.NewWindowRequested += (s, ev) => Tab_NewWindowRequested(capturedId, ev);
+                view.CoreWebView2.ContextMenuRequested += (s, ev) => Tab_ContextMenuRequested(capturedId, view, ev);
 
                 tabViews[tabId] = view;
                 tabLoadingStates[tabId] = false;
@@ -1621,6 +1622,12 @@ namespace PoreDesktop
                 }
                 return;
             }
+            if (type == "wv2-apply-highlights")
+            {
+                await ApplyHighlightsAsync(targetTabId, msg);
+                return;
+            }
+
             if (type == "wv2-extract")
             {
                 string requestId = msg.ContainsKey("requestId") ? Convert.ToString(msg["requestId"]) : "";
@@ -2078,6 +2085,142 @@ namespace PoreDesktop
             {
                 string destSub = Path.Combine(targetDir, Path.GetFileName(dir));
                 CopyDirectoryRecursive(dir, destSub);
+            }
+        }
+
+        // ───────────── Navegador ↔ notas: menu do botão direito e destaques ─────────────
+
+        private void Tab_ContextMenuRequested(string tabId, WebView2 view, CoreWebView2ContextMenuRequestedEventArgs e)
+        {
+            try
+            {
+                if (view.CoreWebView2 == null || sharedEnv == null) return;
+                string pageUrl = view.CoreWebView2.Source ?? "";
+                if (!Program.IsSafeExternalHttpUrl(pageUrl)) return;
+                string pageTitle = view.CoreWebView2.DocumentTitle ?? "";
+                CoreWebView2ContextMenuTarget target = e.ContextMenuTarget;
+                List<CoreWebView2ContextMenuItem> added = new List<CoreWebView2ContextMenuItem>();
+
+                bool hasSelection = target.HasSelection && !string.IsNullOrWhiteSpace(target.SelectionText);
+                bool hasLink = target.HasLinkUri && Program.IsSafeExternalHttpUrl(target.LinkUri);
+
+                if (hasSelection)
+                {
+                    string sel = target.SelectionText;
+                    added.Add(MakePoreMenuItem("Enviar para a nota da página (pore.)", tabId, "clip", sel, pageUrl, pageTitle, ""));
+                    added.Add(MakePoreMenuItem("Destacar no pore.", tabId, "highlight", sel, pageUrl, pageTitle, ""));
+                }
+                if (hasLink)
+                {
+                    added.Add(MakePoreMenuItem("Salvar link em Ler depois (pore.)", tabId, "read-later-link", target.LinkText ?? "", pageUrl, pageTitle, target.LinkUri));
+                }
+                if (!hasSelection && !hasLink)
+                {
+                    added.Add(MakePoreMenuItem("Ler depois (pore.)", tabId, "read-later", "", pageUrl, pageTitle, ""));
+                    added.Add(MakePoreMenuItem("Notas desta página (pore.)", tabId, "open-notes", "", pageUrl, pageTitle, ""));
+                }
+                if (added.Count == 0) return;
+
+                IList<CoreWebView2ContextMenuItem> items = e.MenuItems;
+                int index = 0;
+                foreach (CoreWebView2ContextMenuItem item in added)
+                {
+                    items.Insert(index, item);
+                    index++;
+                }
+                items.Insert(index, sharedEnv.CreateContextMenuItem("", null, CoreWebView2ContextMenuItemKind.Separator));
+            }
+            catch
+            {
+                // nunca quebrar o menu nativo por causa dos itens extras
+            }
+        }
+
+        private CoreWebView2ContextMenuItem MakePoreMenuItem(string label, string tabId, string action, string text, string url, string title, string linkUrl)
+        {
+            CoreWebView2ContextMenuItem item = sharedEnv.CreateContextMenuItem(label, null, CoreWebView2ContextMenuItemKind.Command);
+            item.CustomItemSelected += (s, a) =>
+            {
+                Dictionary<string, object> payload = new Dictionary<string, object>();
+                payload["type"] = "wv2-context-action";
+                payload["tabId"] = tabId;
+                payload["action"] = action;
+                payload["text"] = text.Length > 20000 ? text.Substring(0, 20000) : text;
+                payload["url"] = url;
+                payload["title"] = title;
+                payload["linkUrl"] = linkUrl;
+                PostToUi(payload);
+            };
+            return item;
+        }
+
+        // Script injetado no site para pintar os destaques salvos. Só recebe texto
+        // (serializado em JSON) e só mexe em <mark data-pore-hl>.
+        private const string HighlightScript =
+            "(function(texts){" +
+            "var ATTR='data-pore-hl';" +
+            "function clear(){var olds=document.querySelectorAll('mark['+ATTR+']');" +
+            "for(var i=0;i<olds.length;i++){var m=olds[i];var p=m.parentNode;if(!p)continue;" +
+            "while(m.firstChild)p.insertBefore(m.firstChild,m);p.removeChild(m);p.normalize();}}" +
+            // Compara sem espaços: quebras de linha/blocos viram espaços de jeitos
+            // diferentes no texto selecionado e no DOM.
+            "function norm(s){return String(s).replace(/\\s+/g,'');}" +
+            "function apply(){" +
+            "clear();if(!texts.length||!document.body)return 0;" +
+            "var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,TEXTAREA:1,INPUT:1};" +
+            "var w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT,{acceptNode:function(n){" +
+            "var p=n.parentNode;return(!p||skip[p.nodeName])?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;}});" +
+            "var nodes=[],full='',mapN=[],mapO=[],n;" +
+            "while((n=w.nextNode())){var t=n.nodeValue,idx=nodes.length;nodes.push(n);" +
+            "for(var i=0;i<t.length;i++){var c=t.charAt(i);if(/\\s/.test(c))continue;" +
+            "full+=c;mapN.push(idx);mapO.push(i);}}" +
+            "var segs={},found=0;" +
+            "for(var k=0;k<texts.length;k++){var q=norm(texts[k]);if(q.length<2)continue;" +
+            "var at=full.indexOf(q);if(at<0)continue;found++;var end=at+q.length-1;" +
+            "for(var j=at;j<=end;j++){var ni=mapN[j];var o=mapO[j];var s=segs[ni]||(segs[ni]=[]);" +
+            "var last=s[s.length-1];if(last&&last.k===k){last.e=o+1;}else{s.push({k:k,s:o,e:o+1});}}}" +
+            "for(var key in segs){var node=nodes[key];var list=segs[key].sort(function(a,b){return b.s-a.s;});var minS=Infinity;" +
+            "for(var x=0;x<list.length;x++){var g=list[x];if(g.e>minS)continue;" +
+            "if(!/\\S/.test(node.nodeValue.slice(g.s,g.e)))continue;" +
+            "try{var r=document.createRange();r.setStart(node,g.s);r.setEnd(node,g.e);" +
+            "var mk=document.createElement('mark');mk.setAttribute(ATTR,'1');" +
+            "mk.style.cssText='background:#fde68a;color:inherit;border-radius:2px;padding:0;box-shadow:none';" +
+            "r.surroundContents(mk);minS=g.s;}catch(err){}}}" +
+            "return found;}" +
+            "var got=apply();" +
+            "if(got<texts.length){setTimeout(function(){if(apply()<texts.length)setTimeout(apply,3000);},1500);}" +
+            "})(__TEXTS__);";
+
+        private async Task ApplyHighlightsAsync(string tabId, Dictionary<string, object> msg)
+        {
+            WebView2 view;
+            if (!tabViews.TryGetValue(tabId, out view) || view.CoreWebView2 == null) return;
+            if (!Program.IsSafeExternalHttpUrl(view.CoreWebView2.Source)) return;
+
+            List<string> texts = new List<string>();
+            object raw;
+            if (msg.TryGetValue("texts", out raw) && raw != null && !(raw is string))
+            {
+                System.Collections.IEnumerable list = raw as System.Collections.IEnumerable;
+                if (list != null)
+                {
+                    foreach (object o in list)
+                    {
+                        string t = Convert.ToString(o);
+                        if (!string.IsNullOrEmpty(t) && t.Length <= 2000) texts.Add(t);
+                        if (texts.Count >= 200) break;
+                    }
+                }
+            }
+
+            try
+            {
+                string script = HighlightScript.Replace("__TEXTS__", json.Serialize(texts));
+                await view.CoreWebView2.ExecuteScriptAsync(script);
+            }
+            catch
+            {
+                // a página pode ter navegado no meio do caminho
             }
         }
 
