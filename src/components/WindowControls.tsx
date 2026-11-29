@@ -35,6 +35,30 @@ export function markDesktopFrame(): void {
   if (typeof document === 'undefined' || !hasNativeWebViewBridge()) return;
   document.documentElement.classList.add('is-desktop-frame');
   startListening();
+  syncHostBackground();
+}
+
+/**
+ * Conta pra janela nativa qual é a cor de fundo do app (tema claro/escuro),
+ * pra ela abrir já com essa cor e não piscar escuro antes do app carregar.
+ */
+function syncHostBackground(): void {
+  let last = '';
+  const send = () => {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    if (!bg || bg === last || bg === 'rgba(0, 0, 0, 0)') return;
+    last = bg;
+    sendNativeWebViewMessage({ type: 'win-bg', color: bg });
+  };
+  const start = () => {
+    send();
+    // Tema muda por classe/atributo no <html> ou <body>.
+    const mo = new MutationObserver(() => window.requestAnimationFrame(send));
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+    mo.observe(document.body, { attributes: true, attributeFilter: ['class', 'data-theme', 'style'] });
+  };
+  if (document.body) start();
+  else window.addEventListener('DOMContentLoaded', start, { once: true });
 }
 
 export function WindowControls() {

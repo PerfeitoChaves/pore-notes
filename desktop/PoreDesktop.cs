@@ -769,6 +769,14 @@ namespace PoreDesktop
         private static extern int GetSystemMetrics(int nIndex);
 
         [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private const int WM_SYSCOMMAND = 0x0112;
+        private const int SC_MINIMIZE = 0xF020;
+        private const int SC_MAXIMIZE = 0xF030;
+        private const int SC_RESTORE = 0xF120;
+
+        [DllImport("user32.dll")]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
 
         protected override void OnHandleCreated(EventArgs e)
@@ -788,6 +796,11 @@ namespace PoreDesktop
 
         protected override void WndProc(ref Message m)
         {
+            // WM_SIZE, WM_WINDOWPOSCHANGED, WM_SYSCOMMAND, WM_SHOWWINDOW
+            if (m.Msg == 0x0005 || m.Msg == 0x0047 || m.Msg == WM_SYSCOMMAND || m.Msg == 0x0018)
+            {
+                ClearWinFormsRestoreBounds();
+            }
             if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
                 NCCALCSIZE_PARAMS before = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
@@ -807,6 +820,189 @@ namespace PoreDesktop
                 return;
             }
             base.WndProc(ref m);
+        }
+
+        // ───────────── Tamanho/posição da janela (lembrados entre aberturas) ─────────────
+
+        private sealed class WindowPlacement
+        {
+            public int X = int.MinValue;
+            public int Y = int.MinValue;
+            public int W;
+            public int H;
+            public bool Maximized;
+            public int BgArgb;
+        }
+
+        private WindowPlacement savedPlacement = new WindowPlacement();
+
+        private static string PlacementFile
+        {
+            get
+            {
+                return Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "PoreNotes",
+                    "window.json");
+            }
+        }
+
+        private static float GetSystemScale()
+        {
+            try
+            {
+                using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+                {
+                    return Math.Max(1f, g.DpiX / 96f);
+                }
+            }
+            catch
+            {
+                return 1f;
+            }
+        }
+
+        private WindowPlacement LoadWindowPlacement()
+        {
+            try
+            {
+                if (File.Exists(PlacementFile))
+                {
+                    WindowPlacement wp = json.Deserialize<WindowPlacement>(File.ReadAllText(PlacementFile));
+                    if (wp != null) return wp;
+                }
+            }
+            catch
+            {
+                // arquivo corrompido: usa o padrão
+            }
+            return new WindowPlacement();
+        }
+
+        private void SaveWindowPlacement()
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(PlacementFile));
+                File.WriteAllText(PlacementFile, json.Serialize(savedPlacement));
+            }
+            catch
+            {
+                // sem permissão de escrita: só não lembra
+            }
+        }
+
+        private void ApplyInitialPlacement(float scale)
+        {
+            Rectangle work = Screen.PrimaryScreen.WorkingArea;
+            Rectangle wanted = Rectangle.Empty;
+            if (savedPlacement.W >= 300 && savedPlacement.H >= 200 && savedPlacement.X != int.MinValue)
+            {
+                Rectangle candidate = new Rectangle(savedPlacement.X, savedPlacement.Y, savedPlacement.W, savedPlacement.H);
+                // Só reaproveita se a janela ainda cair numa tela que existe.
+                foreach (Screen sc in Screen.AllScreens)
+                {
+                    Rectangle inter = Rectangle.Intersect(sc.WorkingArea, candidate);
+                    if (inter.Width >= 200 && inter.Height >= 120)
+                    {
+                        wanted = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (wanted == Rectangle.Empty)
+            {
+                // Primeira vez: 1360x880 "de verdade" (multiplicado pela escala do Windows),
+                // sem passar de 92% da área útil da tela.
+                int w = Math.Min((int)(1360 * scale), (int)(work.Width * 0.92));
+                int h = Math.Min((int)(880 * scale), (int)(work.Height * 0.92));
+                wanted = new Rectangle(work.Left + (work.Width - w) / 2, work.Top + (work.Height - h) / 2, w, h);
+            }
+
+            StartPosition = FormStartPosition.Manual;
+            Bounds = wanted;
+            lastNormalBounds = wanted;
+            if (savedPlacement.Maximized)
+            {
+                WindowState = FormWindowState.Maximized;
+            }
+        }
+
+        // Tamanho/posição "normal" (não maximizada) mais recente, para lembrar ao fechar.
+        private Rectangle lastNormalBounds = Rectangle.Empty;
+
+        private void KeepNormalBounds()
+        {
+            if (WindowState == FormWindowState.Normal)
+            {
+                lastNormalBounds = Bounds;
+            }
+        }
+
+        // O WinForms guarda um tamanho "para restaurar" calculado como se a janela
+        // tivesse barra de título e o reaplica ao sair de maximizada/minimizada: sem
+        // a barra, a janela crescia ~30 px a cada vez. Zerar esse campo faz o Windows
+        // restaurar o tamanho certo, que ele mesmo guarda.
+        private static readonly System.Reflection.FieldInfo RestoredBoundsSpecifiedField =
+            typeof(Form).GetField("restoredWindowBoundsSpecified",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
+        private void ClearWinFormsRestoreBounds()
+        {
+            try
+            {
+                if (RestoredBoundsSpecifiedField != null)
+                {
+                    RestoredBoundsSpecifiedField.SetValue(this, BoundsSpecified.None);
+                }
+            }
+            catch
+            {
+                // outra versão do .NET: segue sem a correção
+            }
+        }
+
+        private void RememberPlacement()
+        {
+            if (WindowState == FormWindowState.Minimized) return;
+            Rectangle r = WindowState == FormWindowState.Normal || lastNormalBounds == Rectangle.Empty
+                ? Bounds
+                : lastNormalBounds;
+            if (r.Width < 300 || r.Height < 200) return;
+            savedPlacement.X = r.X;
+            savedPlacement.Y = r.Y;
+            savedPlacement.W = r.Width;
+            savedPlacement.H = r.Height;
+            savedPlacement.Maximized = WindowState == FormWindowState.Maximized;
+            SaveWindowPlacement();
+        }
+
+        private static bool TryParseCssRgb(string css, out Color color)
+        {
+            color = Color.Empty;
+            if (string.IsNullOrEmpty(css)) return false;
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(
+                css, @"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})");
+            if (!m.Success) return false;
+            int r = Math.Min(255, int.Parse(m.Groups[1].Value));
+            int g = Math.Min(255, int.Parse(m.Groups[2].Value));
+            int b = Math.Min(255, int.Parse(m.Groups[3].Value));
+            color = Color.FromArgb(r, g, b);
+            return true;
+        }
+
+        private void ApplyAppBackground(Color bg)
+        {
+            BackColor = bg;
+            try
+            {
+                uiWebView.DefaultBackgroundColor = bg;
+            }
+            catch
+            {
+                // WebView ainda não pronto
+            }
         }
 
         private void PostWindowState()
@@ -859,11 +1055,12 @@ namespace PoreDesktop
             this.tabOrder = new List<string>();
 
             Text = "pore. — Notas e Navegador";
-            Width = 1360;
-            Height = 880;
-            MinimumSize = new Size(840, 540);
-            StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(14, 14, 14);
+            savedPlacement = LoadWindowPlacement();
+            float scale = GetSystemScale();
+            MinimumSize = new Size((int)(760 * scale), (int)(500 * scale));
+            ApplyInitialPlacement(scale);
+            Color startBg = savedPlacement.BgArgb != 0 ? Color.FromArgb(savedPlacement.BgArgb) : Color.FromArgb(250, 250, 250);
+            BackColor = startBg;
             ForeColor = Color.FromArgb(245, 245, 245);
 
             try
@@ -879,11 +1076,15 @@ namespace PoreDesktop
 
             uiWebView = new WebView2();
             uiWebView.Dock = DockStyle.Fill;
-            uiWebView.DefaultBackgroundColor = Color.FromArgb(14, 14, 14);
+            uiWebView.DefaultBackgroundColor = startBg;
             Controls.Add(uiWebView);
 
             Load += (s, e) => InitializeWebViewsAsync();
-            SizeChanged += (s, e) => PostWindowState();
+            SizeChanged += (s, e) => { KeepNormalBounds(); PostWindowState(); };
+            LocationChanged += (s, e) => KeepNormalBounds();
+            ResizeEnd += (s, e) => RememberPlacement();
+            VisibleChanged += (s, e) => { if (!Visible) RememberPlacement(); };
+            FormClosing += (s, e) => RememberPlacement();
             FormClosing += HandleFormClosing;
         }
 
@@ -1514,6 +1715,46 @@ namespace PoreDesktop
             string type = Convert.ToString(msg["type"]);
             string targetTabId = msg.ContainsKey("tabId") ? NormalizeTabId(Convert.ToString(msg["tabId"])) : activeTabId;
 
+            // Mesmo caminho do Windows (duplo clique na barra, Win+↑): WM_SYSCOMMAND.
+            // O setter WindowState do WinForms "restaura" um tamanho calculado como se
+            // a janela tivesse barra de título e ela crescia a cada vez.
+            if (type == "win-minimize")
+            {
+                SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)SC_MINIMIZE, IntPtr.Zero);
+                return;
+            }
+
+            if (type == "win-toggle-maximize")
+            {
+                int cmd = WindowState == FormWindowState.Maximized ? SC_RESTORE : SC_MAXIMIZE;
+                SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)cmd, IntPtr.Zero);
+                return;
+            }
+
+            if (type == "win-close")
+            {
+                Close();
+                return;
+            }
+
+            if (type == "win-query")
+            {
+                PostWindowState();
+                return;
+            }
+
+            if (type == "win-bg")
+            {
+                Color bg;
+                if (TryParseCssRgb(msg.ContainsKey("color") ? Convert.ToString(msg["color"]) : "", out bg))
+                {
+                    ApplyAppBackground(bg);
+                    savedPlacement.BgArgb = bg.ToArgb();
+                    SaveWindowPlacement();
+                }
+                return;
+            }
+
             if (type == "wv2-ping")
             {
                 Dictionary<string, object> payload = new Dictionary<string, object>();
@@ -1743,32 +1984,6 @@ namespace PoreDesktop
                 }
                 return;
             }
-            if (type == "win-minimize")
-            {
-                WindowState = FormWindowState.Minimized;
-                return;
-            }
-
-            if (type == "win-toggle-maximize")
-            {
-                WindowState = WindowState == FormWindowState.Maximized
-                    ? FormWindowState.Normal
-                    : FormWindowState.Maximized;
-                return;
-            }
-
-            if (type == "win-close")
-            {
-                Close();
-                return;
-            }
-
-            if (type == "win-query")
-            {
-                PostWindowState();
-                return;
-            }
-
             if (type == "wv2-media")
             {
                 string mediaAction = msg.ContainsKey("action") ? Convert.ToString(msg["action"]) : "info";
