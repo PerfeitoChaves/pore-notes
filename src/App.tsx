@@ -891,6 +891,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         token: (prev?.token ?? 0) + 1,
         action: cmd.action,
         tabId: cmd.tabId,
+        url: cmd.url,
         x: cmd.x,
         y: cmd.y,
       }));
@@ -2390,6 +2391,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const workspaceClass = [
     'workspace',
+    webHubOpen ? 'workspace--hub' : '',
     isTyping && !focusMode && prefs.dimChromeWhenTyping ? 'workspace--typing' : '',
     focusMode ? 'workspace--focus' : '',
     isEditLocked ? 'workspace--edit-locked' : '',
@@ -2428,6 +2430,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         activeFolderId={activeFolderId}
         webHubOpen={webHubOpen}
         onWebTabCommand={handleSidebarWebTab}
+        openNotes={openTabs}
+        onCloseNoteTab={handleCloseTab}
         myDayOpen={myDayOpen}
         myDayPendingCount={myDayPendingCount}
         showExcerpts={prefs.showSidebarExcerpts}

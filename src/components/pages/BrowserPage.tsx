@@ -133,6 +133,7 @@ export interface BrowserPendingCommand {
   action: string;
   index?: number;
   tabId?: string;
+  url?: string;
   x?: number;
   y?: number;
 }
@@ -1197,10 +1198,16 @@ export function BrowserPage({
       }
       const rect = el.getBoundingClientRect();
       // Cor da moldura em volta do site: os cantos arredondados são pintados nela.
-      const cornerColor = viewportRef.current
-        ? getComputedStyle(viewportRef.current).backgroundColor
-        : '';
-      const key = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${window.devicePixelRatio}|${cornerColor}`;
+      // pore. flow: o site é o fundo do cartão; só os cantos de baixo são
+      // arredondados, na cor do fundo do app (fora do cartão).
+      const flow = isPrimaryHub;
+      const colorSource = flow
+        ? document.querySelector<HTMLElement>('.app-shell') ?? document.body
+        : viewportRef.current;
+      const cornerColor = colorSource ? getComputedStyle(colorSource).backgroundColor : '';
+      const cornerMask = flow ? (activeDrawer ? '0010' : '0011') : '1111';
+      const radius = flow ? 14 : 10;
+      const key = `${rect.left}|${rect.top}|${rect.width}|${rect.height}|${window.devicePixelRatio}|${cornerColor}|${cornerMask}`;
       if (key === lastSentKey) return;
       lastSentKey = key;
       sendNativeWebViewMessage({
@@ -1214,8 +1221,9 @@ export function BrowserPage({
         viewportH: window.innerHeight,
         dpr: window.devicePixelRatio,
         // Cantos arredondados do site (como no Edge), em px da página.
-        radius: 10,
+        radius,
         cornerColor,
+        cornerMask,
       });
     };
 
@@ -1788,6 +1796,10 @@ export function BrowserPage({
 
   shortcutHandlerRef.current = (action: string, index?: number, cmd?: BrowserPendingCommand) => {
     // Comandos vindos das abas na barra lateral do app.
+    if (action === 'open-url' && cmd?.url) {
+      handleNewTab(cmd.url);
+      return;
+    }
     if (action === 'select-tab' && cmd?.tabId) {
       handleSelectTab(cmd.tabId);
       return;
@@ -1866,9 +1878,11 @@ export function BrowserPage({
     : null;
   const contextTabRt = contextTab ? tabStates[contextTab.id] : undefined;
 
+  // pore. flow: os favoritos moram em "Fixados" na barra lateral; a linha fixa
+  // só aparece se a pessoa escolher "Mostrar sempre".
   const showBookmarksBar =
     store.settings.bookmarksBarMode === 'always' ||
-    (store.settings.bookmarksBarMode === 'newtab' && !currentUrl);
+    (!isPrimaryHub && store.settings.bookmarksBarMode === 'newtab' && !currentUrl);
 
   const enabledExtensionsCount = useMemo(
     () => installedExtensions.filter((e) => e.isEnabled).length,
@@ -1876,7 +1890,13 @@ export function BrowserPage({
   );
 
   return (
-    <div className={`pore-browser-page${compact ? ' pore-browser-page--compact' : ''}`}>
+    <div
+      className={`pore-browser-page${compact ? ' pore-browser-page--compact' : ''}${
+        isPrimaryHub ? ' pore-browser-page--flow' : ''
+      }${currentUrl ? '' : ' is-blank'}`}
+    >
+      {/* Cartão principal: barra + site. A nota da página vira um 2º cartão ao lado. */}
+      <div className="pore-browser-main">
       {/* Faixa de abas: no Início & Web só quando as abas não estão na barra lateral */}
       {(isPrimaryHub ? !tabsInSidebar : tabs.length > 1) && (
         <div className="pore-browser-tabs-strip" role="tablist" aria-label="Abas do navegador">
@@ -2529,6 +2549,7 @@ export function BrowserPage({
               notes={notesBridge?.notes ?? (isPrimaryHub ? displayRecentNotes : [])}
               sites={topSites}
               readLater={readLaterItems}
+              history={store.history}
               closedTabTitle={store.closedTabs[0]?.title}
               onReopenClosedTab={() => handleReopenClosedTab()}
               onOpenUrl={(url) => navigateToUrl(url, true, 'browse')}
@@ -2606,23 +2627,6 @@ export function BrowserPage({
           )}
         </div>
 
-        {!activeDrawer && notesPanelOpen && notesBridge && currentUrl && (
-          <PageNotesPanel
-            bridge={notesBridge}
-            pageTitle={activeTab?.title || effectiveCachedTitle || currentUrl}
-            pageNotes={pageNotes}
-            highlights={pageHighlights}
-            isNative={isNativeWv2}
-            isQueuedToRead={isQueuedToRead}
-            onCreatePageNote={handleCreatePageNote}
-            onReadLater={() =>
-              addToReadLater(currentUrl, activeTab?.title || effectiveCachedTitle || currentUrl)
-            }
-            onRemoveHighlight={removeHighlight}
-            onClose={() => setNotesPanelOpen(false)}
-          />
-        )}
-
         {activeDrawer && (
           <BrowserDrawers
             activeDrawer={activeDrawer}
@@ -2669,6 +2673,24 @@ export function BrowserPage({
           />
         )}
       </div>
+      </div>
+
+      {!activeDrawer && notesPanelOpen && notesBridge && currentUrl && (
+        <PageNotesPanel
+          bridge={notesBridge}
+          pageTitle={activeTab?.title || effectiveCachedTitle || currentUrl}
+          pageNotes={pageNotes}
+          highlights={pageHighlights}
+          isNative={isNativeWv2}
+          isQueuedToRead={isQueuedToRead}
+          onCreatePageNote={handleCreatePageNote}
+          onReadLater={() =>
+            addToReadLater(currentUrl, activeTab?.title || effectiveCachedTitle || currentUrl)
+          }
+          onRemoveHighlight={removeHighlight}
+          onClose={() => setNotesPanelOpen(false)}
+        />
+      )}
 
       {contextTab && tabContextMenu && createPortal(
         <div

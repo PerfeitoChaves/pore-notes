@@ -1023,6 +1023,8 @@ namespace PoreDesktop
         // moldura, com borda suavizada.
         private int stageRadiusPx = 0;
         private Color stageCornerColor = Color.Empty;
+        // Quais cantos arredondar: "1111" = todos; ordem cima-esq, cima-dir, baixo-esq, baixo-dir.
+        private string stageCornerMask = "1111";
         private CornerMask[] cornerMasks;
 
         private void ApplySiteCorners(WebView2 view)
@@ -1077,6 +1079,11 @@ namespace PoreDesktop
             for (int i = 0; i < 4; i++)
             {
                 CornerMask m = cornerMasks[i];
+                if (stageCornerMask.Length == 4 && stageCornerMask[i] != '1')
+                {
+                    if (m.Visible) m.Visible = false;
+                    continue;
+                }
                 m.Render(rad, stageCornerColor);
                 if (m.Location != spots[i]) m.Location = spots[i];
                 if (!m.Visible) m.Visible = true;
@@ -1107,6 +1114,132 @@ namespace PoreDesktop
             {
                 view.Bounds = r;
             }
+        }
+
+        // ───────────── Pílula de seleção (Citar · Destacar · Ler depois) ─────────────
+        private const string SelectionWatchScript =
+            "(function(){if(window.__poreSelWatch)return;window.__poreSelWatch=1;window.__poreDown=0;" +
+            "addEventListener('mousedown',function(){window.__poreDown=1;},true);" +
+            "addEventListener('mouseup',function(){window.__poreDown=0;},true);})();";
+
+        private const string SelectionProbeScript =
+            "(function(){if(window.__poreDown)return null;var s=window.getSelection&&window.getSelection();" +
+            "if(!s||s.isCollapsed||!s.rangeCount)return null;var t=String(s).trim();if(t.length<2)return null;" +
+            "var a=document.activeElement;if(a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable))return null;" +
+            "var r=s.getRangeAt(0).getBoundingClientRect();if(!r||(r.width<1&&r.height<1))return null;" +
+            "return{t:t.slice(0,20000),x:r.left,y:r.top,w:r.width,h:r.height,b:r.bottom,dpr:window.devicePixelRatio||1," +
+            "vh:window.innerHeight,url:location.href,title:document.title||''};})()";
+
+        private System.Windows.Forms.Timer selectionTimer;
+        private SelectionPill selectionPill;
+        private bool selectionProbeBusy;
+        private string pillText = "";
+        private string pillUrl = "";
+        private string pillTitle = "";
+
+        private void EnsureSelectionWatcher()
+        {
+            if (selectionTimer != null) return;
+            selectionTimer = new System.Windows.Forms.Timer();
+            selectionTimer.Interval = 350;
+            selectionTimer.Tick += async (s, e) => await ProbeSelectionAsync();
+            selectionTimer.Start();
+        }
+
+        private void HideSelectionPill()
+        {
+            if (selectionPill != null && selectionPill.Visible) selectionPill.Visible = false;
+        }
+
+        private async Task ProbeSelectionAsync()
+        {
+            if (selectionProbeBusy) return;
+            WebView2 view;
+            if (!lastStageVisible || !ContainsFocus && Form.ActiveForm != this ||
+                !tabViews.TryGetValue(activeTabId, out view) || view.CoreWebView2 == null || !view.Visible ||
+                view.CoreWebView2.ContainsFullScreenElement)
+            {
+                HideSelectionPill();
+                return;
+            }
+            selectionProbeBusy = true;
+            string raw = "null";
+            try
+            {
+                raw = await view.CoreWebView2.ExecuteScriptAsync(SelectionProbeScript);
+            }
+            catch
+            {
+                raw = "null";
+            }
+            finally
+            {
+                selectionProbeBusy = false;
+            }
+
+            Dictionary<string, object> sel = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(raw) && raw != "null") sel = json.Deserialize<Dictionary<string, object>>(raw);
+            }
+            catch
+            {
+                sel = null;
+            }
+            if (sel == null || !lastStageVisible || !view.Visible)
+            {
+                HideSelectionPill();
+                return;
+            }
+
+            double dpr = Convert.ToDouble(sel["dpr"]);
+            double x = Convert.ToDouble(sel["x"]) * dpr;
+            double y = Convert.ToDouble(sel["y"]) * dpr;
+            double w = Convert.ToDouble(sel["w"]) * dpr;
+            double bottom = Convert.ToDouble(sel["b"]) * dpr;
+            pillText = Convert.ToString(sel["t"]);
+            pillUrl = Convert.ToString(sel["url"]);
+            pillTitle = Convert.ToString(sel["title"]);
+            if (!Program.IsSafeExternalHttpUrl(pillUrl))
+            {
+                HideSelectionPill();
+                return;
+            }
+
+            if (selectionPill == null)
+            {
+                selectionPill = new SelectionPill();
+                selectionPill.Visible = false;
+                selectionPill.ActionClicked += OnSelectionPillAction;
+                Controls.Add(selectionPill);
+            }
+            selectionPill.EnsureRendered();
+            Rectangle vb = view.Bounds;
+            Size ps = selectionPill.Size;
+            int left = vb.Left + (int)Math.Round(x + w / 2) - ps.Width / 2;
+            int top = vb.Top + (int)Math.Round(y) - ps.Height - (int)(8 * dpr);
+            if (top < vb.Top + 4) top = vb.Top + (int)Math.Round(bottom) + (int)(8 * dpr); // sem espaço em cima: vai embaixo
+            left = Math.Max(vb.Left + 4, Math.Min(left, vb.Right - ps.Width - 4));
+            top = Math.Max(vb.Top + 4, Math.Min(top, vb.Bottom - ps.Height - 4));
+            Point at = new Point(left, top);
+            if (selectionPill.Location != at) selectionPill.Location = at;
+            if (!selectionPill.Visible) selectionPill.Visible = true;
+            selectionPill.BringToFront();
+        }
+
+        private void OnSelectionPillAction(string action)
+        {
+            HideSelectionPill();
+            if (string.IsNullOrEmpty(pillText) && action != "read-later") return;
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "wv2-context-action";
+            payload["tabId"] = activeTabId;
+            payload["action"] = action;
+            payload["text"] = pillText;
+            payload["url"] = pillUrl;
+            payload["title"] = pillTitle;
+            payload["linkUrl"] = "";
+            PostToUi(payload);
         }
 
         private void PostWindowState()
@@ -1388,6 +1521,7 @@ namespace PoreDesktop
         private void HideAllTabViews()
         {
             HideCornerMasks();
+            HideSelectionPill();
             foreach (KeyValuePair<string, WebView2> kv in tabViews)
             {
                 if (kv.Value.Visible) kv.Value.Visible = false;
@@ -1503,6 +1637,14 @@ namespace PoreDesktop
                 };
                 view.CoreWebView2.NewWindowRequested += (s, ev) => Tab_NewWindowRequested(capturedId, ev);
                 view.CoreWebView2.ContextMenuRequested += (s, ev) => Tab_ContextMenuRequested(capturedId, view, ev);
+                try
+                {
+                    await view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(SelectionWatchScript);
+                }
+                catch
+                {
+                    // sem o script a pílula só aparece depois de soltar o mouse do mesmo jeito
+                }
                 view.SizeChanged += (s, ev) => ApplySiteCorners(view);
                 view.LocationChanged += (s, ev) => ApplySiteCorners(view);
                 view.VisibleChanged += (s, ev) => ApplySiteCorners(view);
@@ -2883,6 +3025,8 @@ namespace PoreDesktop
             double scaleY = dpr > 0.2 ? dpr : (double)client.Height / vh;
             double radiusCss = msg.ContainsKey("radius") ? Convert.ToDouble(msg["radius"]) : 0;
             stageRadiusPx = Math.Max(0, Math.Min(40, (int)Math.Round(radiusCss * scaleX)));
+            string maskSpec = msg.ContainsKey("cornerMask") ? Convert.ToString(msg["cornerMask"]) : "1111";
+            stageCornerMask = System.Text.RegularExpressions.Regex.IsMatch(maskSpec ?? "", "^[01]{4}$") ? maskSpec : "1111";
             Color cornerColor;
             if (TryParseCssRgb(msg.ContainsKey("cornerColor") ? Convert.ToString(msg["cornerColor"]) : "", out cornerColor))
             {
@@ -2897,8 +3041,10 @@ namespace PoreDesktop
             if (pxX + pxW > client.Width) pxW = Math.Max(24, client.Width - pxX);
             if (pxY + pxH > client.Height) pxH = Math.Max(24, client.Height - pxY);
 
+            if (lastStageRect != new Rectangle(pxX, pxY, pxW, pxH)) HideSelectionPill();
             lastStageRect = new Rectangle(pxX, pxY, pxW, pxH);
             lastStageVisible = true;
+            EnsureSelectionWatcher();
             lastStageClient = client;
 
             foreach (KeyValuePair<string, WebView2> kv in tabViews)
@@ -2977,6 +3123,161 @@ namespace PoreDesktop
     /// pixel: opaco fora da curva, transparente dentro, borda suavizada.
     /// Pixels transparentes deixam o clique passar pro site.
     /// </summary>
+    /// <summary>
+    /// Pílula escura com 3 ações, desenhada com alfa por pixel. Fica por cima
+    /// do site (janela nativa), perto do texto selecionado.
+    /// </summary>
+    internal sealed class SelectionPill : Control
+    {
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private static readonly string[] Labels = new string[] { "Citar na nota", "Destacar", "Ler depois" };
+        private static readonly string[] Actions = new string[] { "clip", "highlight", "read-later" };
+        private Rectangle[] segments = new Rectangle[0];
+        private int hover = -1;
+        private bool rendered;
+        public event Action<string> ActionClicked;
+
+        public SelectionPill()
+        {
+            TabStop = false;
+            SetStyle(ControlStyles.Selectable, false);
+            Cursor = Cursors.Hand;
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_LAYERED | WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        public void EnsureRendered()
+        {
+            if (!rendered || !IsHandleCreated) Render();
+        }
+
+        private void Render()
+        {
+            if (!IsHandleCreated) CreateControl();
+            float scale;
+            using (Graphics sg = Graphics.FromHwnd(IntPtr.Zero)) scale = Math.Max(1f, sg.DpiX / 96f);
+            using (Font font = new Font("Segoe UI", 12.5f * scale, FontStyle.Regular, GraphicsUnit.Pixel))
+            {
+                int padX = (int)(11 * scale), gap = (int)(2 * scale), padY = (int)(4 * scale);
+                int segH = (int)(30 * scale);
+                int[] widths = new int[Labels.Length];
+                int total = padY;
+                using (Bitmap probe = new Bitmap(1, 1))
+                using (Graphics pg = Graphics.FromImage(probe))
+                {
+                    for (int i = 0; i < Labels.Length; i++)
+                    {
+                        widths[i] = (int)Math.Ceiling(pg.MeasureString(Labels[i], font).Width) + padX * 2;
+                        total += widths[i] + gap;
+                    }
+                }
+                total += padY - gap;
+                int height = segH + padY * 2;
+                Size = new Size(total, height);
+                segments = new Rectangle[Labels.Length];
+                int cx = padY;
+                for (int i = 0; i < Labels.Length; i++)
+                {
+                    segments[i] = new Rectangle(cx, padY, widths[i], segH);
+                    cx += widths[i] + gap;
+                }
+
+                using (Bitmap bmp = new Bitmap(total, height, System.Drawing.Imaging.PixelFormat.Format32bppArgb))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.Transparent);
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        int radius = height / 2;
+                        using (System.Drawing.Drawing2D.GraphicsPath bg = Rounded(new Rectangle(0, 0, total - 1, height - 1), radius))
+                        using (SolidBrush b = new SolidBrush(Color.FromArgb(240, 27, 26, 24)))
+                        {
+                            g.FillPath(b, bg);
+                        }
+                        for (int i = 0; i < segments.Length; i++)
+                        {
+                            if (i == hover)
+                            {
+                                using (System.Drawing.Drawing2D.GraphicsPath hp = Rounded(segments[i], segH / 2))
+                                using (SolidBrush hb = new SolidBrush(Color.FromArgb(46, 255, 255, 255)))
+                                {
+                                    g.FillPath(hb, hp);
+                                }
+                            }
+                            using (StringFormat sf = new StringFormat())
+                            {
+                                sf.Alignment = StringAlignment.Center;
+                                sf.LineAlignment = StringAlignment.Center;
+                                g.DrawString(Labels[i], font, Brushes.White, segments[i], sf);
+                            }
+                        }
+                    }
+                    CornerMask.PushLayered(Handle, bmp);
+                }
+            }
+            rendered = true;
+        }
+
+        private static System.Drawing.Drawing2D.GraphicsPath Rounded(Rectangle r, int radius)
+        {
+            System.Drawing.Drawing2D.GraphicsPath path = new System.Drawing.Drawing2D.GraphicsPath();
+            int d = Math.Max(2, radius * 2);
+            path.AddArc(r.Left, r.Top, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        private int HitSegment(Point p)
+        {
+            for (int i = 0; i < segments.Length; i++)
+            {
+                if (segments[i].Contains(p)) return i;
+            }
+            return -1;
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int h = HitSegment(e.Location);
+            if (h != hover)
+            {
+                hover = h;
+                Render();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1)
+            {
+                hover = -1;
+                Render();
+            }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int h = HitSegment(e.Location);
+            if (h >= 0 && ActionClicked != null) ActionClicked(Actions[h]);
+        }
+    }
+
     internal sealed class CornerMask : Control
     {
         private const int WS_EX_LAYERED = 0x00080000;
@@ -3073,6 +3374,11 @@ namespace PoreDesktop
 
         private void Push(Bitmap bmp)
         {
+            PushLayered(Handle, bmp);
+        }
+
+        internal static void PushLayered(IntPtr hwnd, Bitmap bmp)
+        {
             IntPtr screenDc = GetDC(IntPtr.Zero);
             IntPtr memDc = CreateCompatibleDC(screenDc);
             IntPtr hBitmap = IntPtr.Zero;
@@ -3089,7 +3395,7 @@ namespace PoreDesktop
                 blend.BlendOp = 0;            // AC_SRC_OVER
                 blend.SourceConstantAlpha = 255;
                 blend.AlphaFormat = 1;        // AC_SRC_ALPHA
-                UpdateLayeredWindow(Handle, screenDc, IntPtr.Zero, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
+                UpdateLayeredWindow(hwnd, screenDc, IntPtr.Zero, ref size, memDc, ref src, 0, ref blend, ULW_ALPHA);
             }
             finally
             {

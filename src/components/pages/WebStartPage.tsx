@@ -117,6 +117,7 @@ interface WebStartPageProps {
   notes: Note[];
   sites: StartSite[];
   readLater: ReadLaterItem[];
+  history?: GlobalBrowserHistoryEntry[];
   closedTabTitle?: string;
   onReopenClosedTab: () => void;
   onOpenUrl: (url: string) => void;
@@ -128,6 +129,26 @@ interface WebStartPageProps {
 
 const MAX_NOTE_HITS = 5;
 
+type CmdRow =
+  | { kind: 'note'; note: Note }
+  | { kind: 'web' }
+  | { kind: 'url' }
+  | { kind: 'capture' };
+
+function greeting(): string {
+  const h = new Date().getHours();
+  if (h < 5) return 'Boa noite';
+  if (h < 12) return 'Bom dia';
+  if (h < 18) return 'Boa tarde';
+  return 'Boa noite';
+}
+
+/**
+ * pore. flow — nova aba = barra de comando.
+ * Uma caixa só: Enter abre a linha marcada (a 1ª nota, se houver),
+ * Ctrl+Enter pesquisa na web, Shift+Enter anota na Inbox.
+ * Embaixo, cartões de "continuar".
+ */
 export function WebStartPage({
   inputRef,
   query,
@@ -137,16 +158,14 @@ export function WebStartPage({
   notes,
   sites,
   readLater,
+  history = [],
   closedTabTitle,
   onReopenClosedTab,
   onOpenUrl,
   onOpenNote,
-  onOpenBeside,
   onQuickCapture,
-  onReadLaterDone,
 }: WebStartPageProps) {
-  const [activeHit, setActiveHit] = useState(-1);
-  const [capture, setCapture] = useState('');
+  const [active, setActive] = useState(0);
 
   const usableNotes = useMemo(
     () => notes.filter((n) => !n.lock && (n.pageType ?? 'note') !== 'browser' && !n.trashedAt),
@@ -154,67 +173,95 @@ export function WebStartPage({
   );
 
   const trimmed = query.trim();
-  const searchingNotes = Boolean(onOpenNote) && trimmed.length >= 2 && !isDirectUrlInput(trimmed);
+  const looksLikeUrl = isDirectUrlInput(trimmed);
 
   const noteHits = useMemo(() => {
-    if (!searchingNotes) return [];
+    if (!onOpenNote || trimmed.length < 2 || looksLikeUrl) return [];
     return usableNotes
       .filter((n) =>
         matchesSearch(isTextNote(n) ? `${n.title}\n${n.content}` : n.title, trimmed),
       )
       .slice(0, MAX_NOTE_HITS);
-  }, [searchingNotes, trimmed, usableNotes]);
+  }, [looksLikeUrl, onOpenNote, trimmed, usableNotes]);
 
-  const recentNotes = useMemo(() => {
-    const pinned = usableNotes.filter((n) => n.pinned);
-    const rest = usableNotes
-      .filter((n) => !n.pinned)
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-    return [...pinned, ...rest].slice(0, 6);
-  }, [usableNotes]);
+  const rows: CmdRow[] = useMemo(() => {
+    if (!trimmed) return [];
+    const list: CmdRow[] = noteHits.map((note) => ({ kind: 'note' as const, note }));
+    list.push(looksLikeUrl ? { kind: 'url' } : { kind: 'web' });
+    if (onQuickCapture && !looksLikeUrl) list.push({ kind: 'capture' });
+    return list;
+  }, [looksLikeUrl, noteHits, onQuickCapture, trimmed]);
 
-  const pendingReadLater = readLater.filter((i) => !i.done).slice(0, 5);
+  const activeIdx = Math.min(active, Math.max(0, rows.length - 1));
+
+  const inbox = useMemo(
+    () => usableNotes.find((n) => n.title.trim().toLowerCase() === 'inbox'),
+    [usableNotes],
+  );
+  const inboxCount = inbox ? inbox.content.split('\n').filter((l) => /^\s*-\s+\S/.test(l)).length : 0;
+  const pendingReadLater = readLater.filter((i) => !i.done);
+
+  const recentNote = useMemo(
+    () =>
+      [...usableNotes]
+        .filter((n) => n.id !== inbox?.id)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0],
+    [inbox?.id, usableNotes],
+  );
+  const lastVisit = history[0];
+
+  const runRow = (row: CmdRow | undefined, e?: FormEvent) => {
+    if (!row) return;
+    if (row.kind === 'note') {
+      onOpenNote?.(row.note.id);
+    } else if (row.kind === 'capture') {
+      onQuickCapture?.(trimmed);
+      onQueryChange('');
+    } else if (e) {
+      onSubmitWeb(e);
+    }
+  };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (noteHits.length === 0) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActiveHit((i) => Math.min(noteHits.length - 1, i + 1));
+      setActive((i) => Math.min(rows.length - 1, i + 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setActiveHit((i) => Math.max(-1, i - 1));
+      setActive((i) => Math.max(0, i - 1));
+    } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      onSubmitWeb(e as unknown as FormEvent);
+    } else if (e.key === 'Enter' && e.shiftKey && onQuickCapture && trimmed) {
+      e.preventDefault();
+      onQuickCapture(trimmed);
+      onQueryChange('');
     }
   };
 
   const handleSubmit = (e: FormEvent) => {
-    const hit = activeHit >= 0 ? noteHits[activeHit] : undefined;
-    if (hit && onOpenNote) {
-      e.preventDefault();
-      onOpenNote(hit.id);
-      return;
-    }
-    onSubmitWeb(e);
+    e.preventDefault();
+    if (!trimmed) return;
+    runRow(rows[activeIdx], e);
   };
 
-  const submitCapture = (e: FormEvent) => {
-    e.preventDefault();
-    const text = capture.trim();
-    if (!text || !onQuickCapture) return;
-    onQuickCapture(text);
-    setCapture('');
-  };
+  const notesGroup = rows.filter((r) => r.kind === 'note');
+  const indexOf = (row: CmdRow) => rows.indexOf(row);
+
+  const rowClass = (row: CmdRow) => `pf-cmd-row${indexOf(row) === activeIdx ? ' is-active' : ''}`;
 
   return (
-    <div className="pore-startpage">
-      <div className="pore-startpage-center">
-        <div className="pore-startpage-brand">
-          <span className="pore-startpage-dot" />
-          <span className="pore-startpage-wordmark">pore.</span>
+    <div className="pore-startpage pf-start">
+      <div className="pf-start-center">
+        <div className="pf-start-hello">
+          {greeting()}
+          {inboxCount > 0 && ` · ${inboxCount} ${inboxCount === 1 ? 'item' : 'itens'} na Inbox`}
+          {pendingReadLater.length > 0 && ` · ${pendingReadLater.length} em Ler depois`}
         </div>
 
-        <div className="pore-startpage-searchwrap">
-          <form className="pore-startpage-search" onSubmit={handleSubmit}>
-            <SearchIcon size={16} />
+        <form className={`pf-cmd${trimmed ? ' has-query' : ''}`} onSubmit={handleSubmit}>
+          <div className="pf-cmd-input">
+            <SearchIcon size={17} />
             <input
               ref={inputRef}
               type="text"
@@ -222,142 +269,140 @@ export function WebStartPage({
               value={query}
               onChange={(e) => {
                 onQueryChange(e.target.value);
-                setActiveHit(-1);
+                setActive(0);
               }}
               onKeyDown={handleKeyDown}
-              placeholder={
-                onOpenNote ? 'Buscar nas notas ou na web…' : `Pesquisar no ${engineLabel}…`
-              }
-              aria-label="Buscar nas notas ou na web"
+              placeholder="Pesquisar, abrir ou anotar…"
+              aria-label="Pesquisar nas notas, na web ou anotar"
               autoFocus
             />
-            <button type="submit" className="pore-startpage-submit" aria-label="Buscar">
-              <ArrowRightIcon size={15} />
-            </button>
-          </form>
+            {!trimmed && <kbd>Ctrl K</kbd>}
+          </div>
 
-          {searchingNotes && (
-            <div className="pore-startpage-hits" role="listbox" aria-label="Resultados nas notas">
-              {noteHits.map((n, idx) => {
-                const snip = isTextNote(n) ? getSearchSnippet(n.content, trimmed, 36) : null;
+          {trimmed && (
+            <div className="pf-cmd-results" role="listbox" aria-label="Resultados">
+              {notesGroup.length > 0 && <div className="pf-cmd-group">Suas notas</div>}
+              {notesGroup.map((row) => {
+                if (row.kind !== 'note') return null;
+                const n = row.note;
+                const snip = isTextNote(n) ? getSearchSnippet(n.content, trimmed, 34) : null;
                 return (
                   <button
                     key={n.id}
                     type="button"
                     role="option"
-                    aria-selected={idx === activeHit}
-                    className={`pore-startpage-hit${idx === activeHit ? ' is-active' : ''}`}
-                    onMouseEnter={() => setActiveHit(idx)}
-                    onClick={() => onOpenNote?.(n.id)}
+                    aria-selected={indexOf(row) === activeIdx}
+                    className={rowClass(row)}
+                    onMouseEnter={() => setActive(indexOf(row))}
+                    onClick={() => runRow(row)}
                   >
-                    <span className="pore-startpage-hit-icon">{n.icon || '📄'}</span>
-                    <span className="pore-startpage-hit-text">
+                    <span className="pf-cmd-icon">{n.icon || '📄'}</span>
+                    <span className="pf-cmd-text">
                       <strong>{n.title.trim() || 'Sem título'}</strong>
-                      {snip && (
+                      {snip ? (
                         <small>
                           {snip.before}
                           <mark>{snip.match}</mark>
                           {snip.after}
                         </small>
+                      ) : (
+                        <small>{noteSubtitle(n)}</small>
                       )}
                     </span>
+                    {indexOf(row) === activeIdx && <kbd>Enter</kbd>}
                   </button>
                 );
               })}
-              <button
-                type="button"
-                className={`pore-startpage-hit pore-startpage-hit--web${activeHit === -1 ? ' is-active' : ''}`}
-                onMouseEnter={() => setActiveHit(-1)}
-                onClick={(e) => onSubmitWeb(e as unknown as FormEvent)}
-              >
-                <span className="pore-startpage-hit-icon">
-                  <SearchIcon size={13} />
-                </span>
-                <span className="pore-startpage-hit-text">
-                  <strong>Pesquisar “{trimmed}” no {engineLabel}</strong>
-                  {noteHits.length === 0 && <small>Nenhuma nota com esse texto</small>}
-                </span>
-                <kbd>Enter</kbd>
-              </button>
+
+              {rows
+                .filter((r) => r.kind === 'web' || r.kind === 'url')
+                .map((row) => (
+                  <div key="web">
+                    <div className="pf-cmd-group">Web</div>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={indexOf(row) === activeIdx}
+                      className={rowClass(row)}
+                      onMouseEnter={() => setActive(indexOf(row))}
+                      onClick={(e) => onSubmitWeb(e as unknown as FormEvent)}
+                    >
+                      <span className="pf-cmd-icon">
+                        {row.kind === 'url' ? <ArrowRightIcon size={13} /> : <SearchIcon size={13} />}
+                      </span>
+                      <span className="pf-cmd-text">
+                        <strong>
+                          {row.kind === 'url' ? `Abrir ${trimmed}` : `Pesquisar “${trimmed}” no ${engineLabel}`}
+                        </strong>
+                      </span>
+                      <kbd>{indexOf(row) === activeIdx ? 'Enter' : 'Ctrl Enter'}</kbd>
+                    </button>
+                  </div>
+                ))}
+
+              {rows
+                .filter((r) => r.kind === 'capture')
+                .map((row) => (
+                  <div key="capture">
+                    <div className="pf-cmd-group">Fazer</div>
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={indexOf(row) === activeIdx}
+                      className={rowClass(row)}
+                      onMouseEnter={() => setActive(indexOf(row))}
+                      onClick={() => runRow(row)}
+                    >
+                      <span className="pf-cmd-icon">＋</span>
+                      <span className="pf-cmd-text">
+                        <strong>Anotar “{trimmed}” na Inbox</strong>
+                      </span>
+                      <kbd>Shift Enter</kbd>
+                    </button>
+                  </div>
+                ))}
             </div>
           )}
-        </div>
+        </form>
 
-        {onQuickCapture && !searchingNotes && (
-          <form className="pore-startpage-capture" onSubmit={submitCapture}>
-            <span aria-hidden="true">+</span>
-            <input
-              type="text"
-              value={capture}
-              onChange={(e) => setCapture(e.target.value)}
-              placeholder="Anotar algo rápido… (vai pra Inbox)"
-              aria-label="Anotação rápida para a Inbox"
-            />
-            {capture.trim() && <kbd>Enter</kbd>}
-          </form>
+        {!trimmed && (
+          <div className="pf-tiles">
+            {lastVisit && (
+              <button type="button" className="pf-tile" onClick={() => onOpenUrl(lastVisit.url)}>
+                <span>Continuar lendo</span>
+                <strong>{lastVisit.title}</strong>
+              </button>
+            )}
+            {recentNote && onOpenNote && (
+              <button type="button" className="pf-tile" onClick={() => onOpenNote(recentNote.id)}>
+                <span>Nota recente</span>
+                <strong>
+                  {recentNote.icon || '📄'} {recentNote.title.trim() || 'Sem título'}
+                </strong>
+              </button>
+            )}
+            {pendingReadLater[0] && (
+              <button
+                type="button"
+                className="pf-tile"
+                onClick={() => onOpenUrl(pendingReadLater[0].url)}
+              >
+                <span>Ler depois · {pendingReadLater.length}</span>
+                <strong>{pendingReadLater[0].title}</strong>
+              </button>
+            )}
+            {inbox && onOpenNote && (
+              <button type="button" className="pf-tile" onClick={() => onOpenNote(inbox.id)}>
+                <span>Inbox</span>
+                <strong>
+                  {inboxCount} {inboxCount === 1 ? 'anotação' : 'anotações'}
+                </strong>
+              </button>
+            )}
+          </div>
         )}
 
-        {!searchingNotes && onOpenNote && recentNotes.length > 0 && (
-          <section className="pore-startpage-section" aria-label="Suas notas">
-            <h3>Suas notas</h3>
-            <div className="pore-startpage-notes-grid">
-              {recentNotes.map((n) => (
-                <div key={n.id} className="pore-startpage-note-card">
-                  <button
-                    type="button"
-                    className="pore-startpage-note-main"
-                    onClick={() => onOpenNote(n.id)}
-                  >
-                    <span className="pore-startpage-note-icon">{n.icon || '📄'}</span>
-                    <span className="pore-startpage-note-text">
-                      <strong>{n.title.trim() || 'Sem título'}</strong>
-                      <small>{noteSubtitle(n)}</small>
-                    </span>
-                  </button>
-                  {onOpenBeside && (
-                    <button
-                      type="button"
-                      className="pore-startpage-note-side"
-                      onClick={() => onOpenBeside(n.id)}
-                      title="Abrir ao lado do navegador"
-                      aria-label={`Abrir ${n.title || 'nota'} ao lado`}
-                    >
-                      ⇥
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {!searchingNotes && pendingReadLater.length > 0 && (
-          <section className="pore-startpage-section" aria-label="Ler depois">
-            <h3>Ler depois</h3>
-            <ul className="pore-startpage-readlater">
-              {pendingReadLater.map((item) => (
-                <li key={item.url}>
-                  <button type="button" onClick={() => onOpenUrl(item.url)} title={item.url}>
-                    {item.title}
-                  </button>
-                  {onReadLaterDone && (
-                    <button
-                      type="button"
-                      className="pore-startpage-readlater-done"
-                      onClick={() => onReadLaterDone(item.url)}
-                      title="Marcar como lido"
-                      aria-label={`Marcar ${item.title} como lido`}
-                    >
-                      ✓
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {!searchingNotes && (
+        {!trimmed && (
           <div className="pore-startpage-sites" aria-label="Sites">
             {closedTabTitle && (
               <button
@@ -379,11 +424,7 @@ export function WebStartPage({
                 title={site.url}
               >
                 <span className="pore-startpage-site-icon">
-                  {site.faviconUrl ? (
-                    <img src={site.faviconUrl} alt="" />
-                  ) : (
-                    site.label.charAt(0)
-                  )}
+                  {site.faviconUrl ? <img src={site.faviconUrl} alt="" /> : site.label.charAt(0)}
                 </span>
                 <span>{site.label}</span>
               </button>

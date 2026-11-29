@@ -52,6 +52,7 @@ import {
 } from './Icons';
 import { PageTypeIcon } from './PageTypeIcon';
 import { SidebarMediaPlayer } from './SidebarMediaPlayer';
+import { SidebarPinned } from './SidebarPinned';
 import { SidebarWebTabs, type SidebarWebTabCommand } from './SidebarWebTabs';
 
 interface SidebarProps {
@@ -79,6 +80,9 @@ interface SidebarProps {
   onOpenWebHub?: () => void;
   /** Abas do navegador listadas na barra lateral. */
   onWebTabCommand?: (cmd: SidebarWebTabCommand) => void;
+  /** Notas abertas (abas de nota) para a seção "Agora". */
+  openNotes?: Note[];
+  onCloseNoteTab?: (id: string) => void;
   onOpenMyDay: () => void;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
@@ -173,6 +177,8 @@ export function Sidebar({
   createPromptTrigger,
   onOpenWebHub,
   onWebTabCommand,
+  openNotes,
+  onCloseNoteTab,
   onOpenMyDay,
   onOpenTemplates,
   onOpenAppSettings,
@@ -1485,6 +1491,8 @@ export function Sidebar({
             </Collapsible>
           )}
 
+          <div className="pf-side-sec">Agora</div>
+
           {onOpenWebHub && (
             <button
               type="button"
@@ -1502,8 +1510,18 @@ export function Sidebar({
           )}
 
           {onWebTabCommand && (
-            <SidebarWebTabs open={open} webHubOpen={webHubOpen} onCommand={onWebTabCommand} />
+            <SidebarWebTabs
+              open={open}
+              webHubOpen={webHubOpen}
+              onCommand={onWebTabCommand}
+              openNotes={openNotes}
+              activeNoteId={activeNoteId}
+              onSelectNote={onSelectNote}
+              onCloseNote={onCloseNoteTab}
+            />
           )}
+
+          <div className="pf-side-sec">Fixados</div>
 
           <button
             type="button"
@@ -1520,6 +1538,16 @@ export function Sidebar({
               <span className="ws-tree-count">{myDayPendingCount}</span>
             )}
           </button>
+
+          <SidebarPinned
+            open={open}
+            notes={allNotes}
+            activeNoteId={webHubOpen ? null : activeNoteId}
+            onSelectNote={onSelectNote}
+            onOpenUrl={onWebTabCommand ? (url) => onWebTabCommand({ action: 'open-url', url }) : undefined}
+          />
+
+          <div className="pf-side-sec">Espaços</div>
 
           {selectedTag && (
             <div className="sidebar-active-tag">
