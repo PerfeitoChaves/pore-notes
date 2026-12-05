@@ -21,12 +21,24 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   CloseIcon,
+  CopyIcon,
+  DownloadIcon,
   ExitFocusIcon,
+  FilePlusIcon,
+  FolderIcon,
+  LayersIcon,
   LockIcon,
+  PinIcon,
   PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  SplitPaneIcon,
+  SunHorizonIcon,
   TrashIcon,
   UnlockIcon,
 } from './components/Icons';
+import { copyText, useFallbackContextMenu, type MenuEntry } from './components/ContextMenu';
+import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
@@ -45,8 +57,11 @@ import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
 import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
 import type { NoteTemplate } from './data/noteTemplates';
+import { useCalendarReminders } from './hooks/useCalendarReminders';
 import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
+import { useDriveSync } from './hooks/useDriveSync';
+import type { SyncAdapter } from './lib/driveSync';
 import { usePrefs } from './hooks/usePrefs';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import {
@@ -77,6 +92,7 @@ import {
   exportPageToMarkdown,
   getNotePageType,
   getPageTypeMeta,
+  PAGE_TYPE_LIST,
 } from './lib/pageTypes';
 import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
@@ -86,6 +102,9 @@ import {
   getFolderPath,
   getNoteAncestors,
   markBackupExported,
+  normalizeNote,
+  normalizeWorkspaceStructure,
+  formatRelativeTime,
 } from './lib/storage';
 import { onWorkspaceUpdated } from './lib/tabLock';
 import {
@@ -97,6 +116,9 @@ import { runThemeTransition } from './lib/viewTransition';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SurfaceTone } from './types/note';
 
+const CalendarPage = lazy(() =>
+  import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+);
 const AgendaPage = lazy(() =>
   import('./components/pages/AgendaPage').then((m) => ({ default: m.AgendaPage })),
 );
@@ -117,9 +139,6 @@ const StreamPage = lazy(() =>
 );
 const CanvasPage = lazy(() =>
   import('./components/pages/CanvasPage').then((m) => ({ default: m.CanvasPage })),
-);
-const BrowserPage = lazy(() =>
-  import('./components/pages/BrowserPage').then((m) => ({ default: m.BrowserPage })),
 );
 const MyDayView = lazy(() =>
   import('./components/MyDayView').then((m) => ({ default: m.MyDayView })),
@@ -196,17 +215,6 @@ type PageCreateTarget =
   | { kind: 'folder'; folderId: string }
   | { kind: 'category'; categoryId: string; folderId: string | null };
 
-const WEB_HUB_NOTE: Note = {
-  id: '__web_hub__',
-  title: 'Início & Web',
-  content: '',
-  pageType: 'browser',
-  pinned: false,
-  parentId: null,
-  createdAt: 0,
-  updatedAt: 0,
-};
-
 export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const {
     notes,
@@ -274,6 +282,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     getBackupSnapshot,
     restoreWorkspaceBackup,
     reloadFromStorage,
+    applyRemoteChanges,
   } = useNotes({ readOnly });
 
   const {
@@ -303,18 +312,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [myDayOpen, setMyDayOpen] = useState(false);
-  const [webHubOpen, setWebHubOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('pore_start_in_web') !== '0';
-    } catch {
-      return true;
-    }
-  });
-  const [webCommand, setWebCommand] = useState<{
-    token: number;
-    action: string;
-    index?: number;
-  } | null>(null);
   const [backupModal, setBackupModal] = useState<BackupModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
@@ -444,11 +441,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     if (didInitStartupRef.current) return;
     didInitStartupRef.current = true;
-    try {
-      if (window.localStorage.getItem('pore_start_in_web') !== '0') return;
-    } catch {
-      return;
-    }
     if (prefs.startupView === 'myday') {
       setMyDayOpen(true);
     } else if (prefs.startupView === 'new' && !readOnly) {
@@ -557,7 +549,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     return () => window.clearTimeout(timer);
   }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
 
-  // Keep managed Windows desktop server aware of active window lifecycle
+  // Keep the managed desktop server aware of the active window lifecycle
   useEffect(() => {
     if (!isManagedDesktopServerSession()) return;
     const ping = () => {
@@ -633,7 +625,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }, 2600);
   }, [dismissArchived]);
 
-  // Drain pending quick captures created from Windows system tray / --capture hotkey
+  // Drain pending quick captures queued by the desktop server (tray / --capture hotkey)
   useEffect(() => {
     if (readOnly) return;
     let disposed = false;
@@ -858,18 +850,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeNotes, unlockedIds],
   );
 
-  const handleOpenWebHub = useCallback(() => {
-    setActiveFolderId(null);
-    setMyDayOpen(false);
-    setWebHubOpen(true);
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      setSidebarOpen(false);
-    }
-  }, [setSidebarOpen]);
-
   const handleOpenMyDay = useCallback(() => {
     setActiveFolderId(null);
-    setWebHubOpen(false);
     setMyDayOpen(true);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
@@ -967,7 +949,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       applyPrefs(parsed.prefs);
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       setBackupModal(null);
       showFeedback('Backup restaurado com sucesso');
     },
@@ -1051,7 +1032,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       if (pageType === 'note' && prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -1077,7 +1057,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       if (prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -1101,7 +1080,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       if (pageType === 'note' && prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -1141,7 +1119,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       if (prefs.viewMode === 'read') {
         setViewMode('blocks');
       }
@@ -1169,7 +1146,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const handleSelectNote = useCallback(
     (id: string) => {
       setMyDayOpen(false);
-      setWebHubOpen(false);
       setActiveFolderId(null);
       setActiveNoteId(id);
       setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-11), id]));
@@ -1179,6 +1155,52 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     },
     [setActiveNoteId, setSidebarOpen],
   );
+
+  const [calendarFocus, setCalendarFocus] = useState<{
+    noteId: string;
+    itemId: string;
+    date: string;
+    token: number;
+  } | null>(null);
+
+  const handleOpenCalendarItem = useCallback(
+    (noteId: string, itemId: string, date: string) => {
+      handleSelectNote(noteId);
+      setCalendarFocus({ noteId, itemId, date, token: Date.now() });
+    },
+    [handleSelectNote],
+  );
+
+  useCalendarReminders(notes, unlockedIds, handleOpenCalendarItem, showFeedback);
+
+  const driveAdapter = useMemo<SyncAdapter>(
+    () => ({
+      getSnapshot: getBackupSnapshot,
+      apply: applyRemoteChanges,
+      keepConflictCopy: async (note) => {
+        await saveNoteVersionSnapshot(note, 'pre-restore');
+      },
+      normalize: normalizeNote,
+      normalizeStructure: normalizeWorkspaceStructure,
+    }),
+    [getBackupSnapshot, applyRemoteChanges],
+  );
+  const { status: driveStatus, syncNow: driveSyncNow, refresh: refreshDrive } = useDriveSync(
+    driveAdapter,
+    notes,
+    folders,
+    categories,
+    readOnly,
+  );
+
+  /** Opens the first calendar page, creating one when none exists. */
+  const handleOpenCalendar = useCallback(() => {
+    const existing = notes.find(
+      (n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'calendar',
+    );
+    if (existing) handleSelectNote(existing.id);
+    else handleCreatePageOfType('calendar');
+  }, [notes, handleSelectNote, handleCreatePageOfType]);
 
   // Sync open tabs and navigation history whenever activeNoteId changes
   useEffect(() => {
@@ -1249,7 +1271,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     isNavJumpRef.current = true;
     setNavHistory((prev) => ({ ...prev, index: validBackIndex }));
     setMyDayOpen(false);
-    setWebHubOpen(false);
     setActiveFolderId(null);
     setActiveNoteId(targetId);
   }, [navHistory.stack, setActiveNoteId, validBackIndex]);
@@ -1261,7 +1282,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     isNavJumpRef.current = true;
     setNavHistory((prev) => ({ ...prev, index: validForwardIndex }));
     setMyDayOpen(false);
-    setWebHubOpen(false);
     setActiveFolderId(null);
     setActiveNoteId(targetId);
   }, [navHistory.stack, setActiveNoteId, validForwardIndex]);
@@ -1342,7 +1362,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const handleSelectFolder = useCallback(
     (id: string) => {
       setMyDayOpen(false);
-      setWebHubOpen(false);
       setActiveFolderId(id);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
@@ -1430,7 +1449,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         importNote(file.name, raw);
         setActiveFolderId(null);
         setMyDayOpen(false);
-        setWebHubOpen(false);
         if (prefs.viewMode === 'read') {
           setViewMode('blocks');
         }
@@ -1555,7 +1573,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       createNewNote({ title: newTitle, content: newContent });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      setWebHubOpen(false);
       setViewMode('blocks');
       showFeedback(`Nota "${newTitle || 'Sem título'}" criada`);
     },
@@ -1635,63 +1652,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback('Nada desfeito para voltar');
   }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
 
-  // Global keyboard shortcuts
-  const triggerWebShortcut = useCallback(
-    (action: string, index?: number) => {
-      const inStandaloneBrowser =
-        !webHubOpen &&
-        !myDayOpen &&
-        !activeFolderId &&
-        getNotePageType(activeNote) === 'browser';
-      if (!inStandaloneBrowser) {
-        setWebHubOpen(true);
-        setMyDayOpen(false);
-        setActiveFolderId(null);
-      }
-      setWebCommand((prev) => ({
-        token: (prev?.token ?? 0) + 1,
-        action,
-        index,
-      }));
-    },
-    [activeFolderId, activeNote, myDayOpen, webHubOpen],
-  );
-
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
-
-      if (mod && !e.altKey && !e.shiftKey && key === 't') {
-        e.preventDefault();
-        triggerWebShortcut('new-tab');
-        return;
-      }
-
-      if (mod && !e.altKey && e.shiftKey && key === 't') {
-        e.preventDefault();
-        triggerWebShortcut('reopen-closed-tab');
-        return;
-      }
-
-      if (mod && !e.altKey && e.shiftKey && key === 'a') {
-        e.preventDefault();
-        triggerWebShortcut('toggle-tab-manager');
-        return;
-      }
-
-      if (
-        mod &&
-        !e.altKey &&
-        !e.shiftKey &&
-        key === 'w' &&
-        (webHubOpen ||
-          (!myDayOpen && !activeFolderId && getNotePageType(activeNote) === 'browser'))
-      ) {
-        e.preventDefault();
-        triggerWebShortcut('close-tab');
-        return;
-      }
 
       if (mod && !e.altKey && !e.shiftKey && key === 'k') {
         e.preventDefault();
@@ -1712,13 +1676,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         return;
       }
 
+      if (e.altKey && !mod && !e.shiftKey && key === 'c') {
+        e.preventDefault();
+        handleOpenCalendar();
+        return;
+      }
+
       if (e.altKey && !mod && !e.shiftKey && key === 'h') {
         e.preventDefault();
         setMyDayOpen((prev) => {
           const next = !prev;
           if (next) {
             setActiveFolderId(null);
-            setWebHubOpen(false);
           }
           return next;
         });
@@ -1952,6 +1921,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     mediaModalKind,
     focusMode,
     readOnly,
+    handleOpenCalendar,
     handleCloseTab,
     handleCreateNote,
     handleGlobalRedo,
@@ -1963,8 +1933,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleFocusMode,
     handleThemeToggle,
     setFocusMode,
-    triggerWebShortcut,
-    webHubOpen,
   ]);
 
   const activeFolder = useMemo(
@@ -2005,17 +1973,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const effectiveNoteFont = activeNote?.pageFont ?? prefs.font;
   const effectivePageThemeOverride =
-    !webHubOpen && !myDayOpen && !activeFolder && activeNote ? activeNote.pageTheme : undefined;
+    !myDayOpen && !activeFolder && activeNote ? activeNote.pageTheme : undefined;
   const effectiveCanvasTheme = resolveEffectiveThemePolarity(
     effectivePageThemeOverride,
     prefs.theme,
   );
   const effectivePageWidth =
-    !webHubOpen && !myDayOpen && !activeFolder && activeNote && !activeLocked
+    !myDayOpen && !activeFolder && activeNote && !activeLocked
       ? activeNote.pageWidth ?? prefs.defaultPageWidth
       : undefined;
   const effectivePageSheet =
-    !webHubOpen &&
     !myDayOpen &&
     !activeFolder &&
     activeNote &&
@@ -2055,7 +2022,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       !myDayOpen &&
       !activeFolder &&
       secondaryNote &&
-      (webHubOpen || (activeNote && secondaryNote.id !== activeNote.id)),
+      activeNote &&
+      secondaryNote.id !== activeNote.id,
   );
   const effectiveViewMode = readOnly
     ? 'read'
@@ -2296,17 +2264,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ? getDescendantIds(notes, pinModal.noteId).length
     : 0;
 
-  const stageMotionKey = webHubOpen
-    ? 'stage:webhub'
-    : myDayOpen
-      ? 'stage:myday'
-      : activeFolder
-        ? `stage:folder:${activeFolder.id}`
-        : !activeNote
-          ? 'stage:empty'
-          : activeLocked
-            ? `stage:locked:${activeNote.id}`
-            : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
+  const stageMotionKey = myDayOpen
+    ? 'stage:myday'
+    : activeFolder
+      ? `stage:folder:${activeFolder.id}`
+      : !activeNote
+        ? 'stage:empty'
+        : activeLocked
+          ? `stage:locked:${activeNote.id}`
+          : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
 
   const stageFallback = (
     <div className="stage-loading" aria-busy="true">
@@ -2338,6 +2304,234 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     Boolean(secondaryNote?.lock) && prefs.blockExtensionsOnLockedNotes;
   const effectiveSecondarySpellCheck = prefs.spellCheck && !secondaryNoteDisableExtensions;
 
+  /* ───────────── Right-click menus (Discord-style) ───────────── */
+
+  const buildMoveToMenu = (note: Note): MenuEntry[] => {
+    const here = (folderId: string | null, categoryId: string | null) =>
+      (note.folderId ?? null) === folderId && (note.categoryId ?? null) === categoryId;
+    const entries: MenuEntry[] = [
+      {
+        label: 'Páginas (sem pasta)',
+        checked: here(null, null) && !note.parentId,
+        disabled: here(null, null) && !note.parentId,
+        onSelect: () => {
+          moveNoteToContainer(note.id, null, null);
+          showFeedback('Página movida para Páginas');
+        },
+      },
+    ];
+    for (const folder of activeFolders) {
+      entries.push({
+        label: folder.name,
+        icon: <FolderIcon size={13} />,
+        checked: here(folder.id, null),
+        disabled: here(folder.id, null),
+        onSelect: () => {
+          moveNoteToContainer(note.id, folder.id, null);
+          showFeedback(`Página movida para ${folder.name}`);
+        },
+      });
+      for (const cat of categories.filter((c) => c.folderId === folder.id)) {
+        entries.push({
+          label: `${folder.name} › ${cat.name}`,
+          icon: <LayersIcon size={13} />,
+          checked: here(folder.id, cat.id),
+          disabled: here(folder.id, cat.id),
+          onSelect: () => {
+            moveNoteToContainer(note.id, folder.id, cat.id);
+            showFeedback(`Página movida para ${cat.name}`);
+          },
+        });
+      }
+    }
+    for (const cat of categories.filter((c) => !c.folderId)) {
+      entries.push({
+        label: cat.name,
+        icon: <LayersIcon size={13} />,
+        checked: here(null, cat.id),
+        disabled: here(null, cat.id),
+        onSelect: () => {
+          moveNoteToContainer(note.id, null, cat.id);
+          showFeedback(`Página movida para ${cat.name}`);
+        },
+      });
+    }
+    return entries;
+  };
+
+  /** Everything you can do to a page; reused by the sidebar, tabs and blank areas. */
+  const buildNoteMenu = (
+    noteId: string,
+    opts: { includeOpen?: boolean } = {},
+  ): MenuEntry[] => {
+    const note = notes.find((n) => n.id === noteId);
+    if (!note) return [];
+    if (note.trashedAt) {
+      return [
+        { kind: 'label', label: 'Na lixeira' },
+        { label: 'Restaurar', icon: <ArchiveRestoreIcon size={13} />, onSelect: () => {
+            restoreNoteFromTrash(note.id);
+            showFeedback('Página restaurada da lixeira');
+          } },
+      ];
+    }
+    const isLocked = Boolean(note.lock) && !unlockedIds.has(note.id);
+    const title = isLocked && note.lock?.hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
+    const isOpenHere = activeNoteId === note.id && !activeFolderId && !myDayOpen;
+    const editable = !readOnly;
+    return [
+      opts.includeOpen !== false && {
+        label: 'Abrir',
+        disabled: isOpenHere,
+        onSelect: () => handleSelectNote(note.id),
+      },
+      opts.includeOpen !== false && {
+        label: secondaryNoteId === note.id ? 'Fechar painel lateral' : 'Abrir ao lado',
+        icon: <SplitPaneIcon size={13} />,
+        onSelect: () => handleToggleSideBySide(note.id),
+      },
+      { kind: 'separator' },
+      editable && {
+        label: 'Nova subpágina',
+        icon: <PlusIcon size={13} />,
+        onSelect: () => handleCreateSubpage(note.id),
+      },
+      editable && {
+        label: note.pinned ? 'Desafixar' : 'Fixar no topo',
+        icon: <PinIcon size={13} />,
+        onSelect: () => togglePin(note.id),
+      },
+      editable && !isLocked && {
+        label: 'Alterar ícone…',
+        onSelect: () =>
+          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'static', targetNoteId: note.id }),
+      },
+      editable && {
+        label: 'Mover para',
+        submenu: buildMoveToMenu(note),
+      },
+      { kind: 'separator' },
+      !isLocked && {
+        label: 'Copiar link interno',
+        shortcut: '[[ ]]',
+        onSelect: () =>
+          void copyText(`[[${title}]]`).then((ok) =>
+            showFeedback(ok ? 'Link [[…]] copiado' : 'Não foi possível copiar'),
+          ),
+      },
+      editable && !isLocked && {
+        label: 'Duplicar',
+        icon: <CopyIcon size={13} />,
+        onSelect: () => {
+          setActiveFolderId(null);
+          setMyDayOpen(false);
+          duplicateNote(note.id);
+        },
+      },
+      !isLocked && {
+        label: 'Exportar .md',
+        icon: <DownloadIcon size={13} />,
+        onSelect: () => {
+          exportNoteAsMarkdown(note);
+          showFeedback('Arquivo .md exportado');
+        },
+      },
+      !isLocked && {
+        label: 'Histórico de versões',
+        onSelect: () => {
+          setHistoryTargetId(note.id);
+          setHistoryOpen(true);
+        },
+      },
+      { kind: 'separator' },
+      editable &&
+        (note.lock
+          ? isLocked
+            ? false
+            : { label: 'Trancar agora', icon: <LockIcon size={13} />, onSelect: () => handleLockNoteWithFeedback(note.id) }
+          : {
+              label: 'Proteger com PIN…',
+              icon: <LockIcon size={13} />,
+              onSelect: () => setPinModal({ noteId: note.id, mode: 'set' }),
+            }),
+      { kind: 'separator' },
+      editable &&
+        (note.archived
+          ? { label: 'Desarquivar', icon: <ArchiveRestoreIcon size={13} />, onSelect: () => handleUnarchiveNote(note.id) }
+          : { label: 'Arquivar', icon: <ArchiveIcon size={13} />, onSelect: () => handleArchiveNoteWithUndo(note.id) }),
+      editable && {
+        label: 'Mover para a lixeira',
+        icon: <TrashIcon size={13} />,
+        danger: true,
+        onSelect: () => deleteNote(note.id),
+      },
+    ].filter(Boolean) as MenuEntry[];
+  };
+
+  const buildTabMenu = (noteId: string): MenuEntry[] => {
+    const idx = openTabIds.indexOf(noteId);
+    return [
+      { label: 'Fechar aba', shortcut: 'Ctrl+W', onSelect: () => handleCloseTab(noteId) },
+      {
+        label: 'Fechar outras abas',
+        disabled: openTabIds.length <= 1,
+        onSelect: () => {
+          setOpenTabIds([noteId]);
+          if (secondaryNoteId && secondaryNoteId !== noteId) setSecondaryNoteId(null);
+          if (activeNoteId !== noteId) handleSelectNote(noteId);
+        },
+      },
+      {
+        label: 'Fechar abas à direita',
+        disabled: idx < 0 || idx >= openTabIds.length - 1,
+        onSelect: () => {
+          const keep = openTabIds.slice(0, idx + 1);
+          setOpenTabIds(keep);
+          if (secondaryNoteId && !keep.includes(secondaryNoteId)) setSecondaryNoteId(null);
+          if (activeNoteId && !keep.includes(activeNoteId)) handleSelectNote(noteId);
+        },
+      },
+      { kind: 'separator' },
+      ...buildNoteMenu(noteId),
+    ];
+  };
+
+  useFallbackContextMenu((target) => {
+    if (target.closest('.ctx-menu, .modal, [role="dialog"]')) return [];
+    const pageItems =
+      activeNote && !activeFolderId && !myDayOpen ? buildNoteMenu(activeNote.id, { includeOpen: false }) : [];
+    return [
+      !readOnly && {
+        label: 'Nova nota',
+        icon: <FilePlusIcon size={13} />,
+        shortcut: 'Alt+N',
+        onSelect: () => handleCreateNote(),
+      },
+      !readOnly && {
+        label: 'Nova página',
+        submenu: PAGE_TYPE_LIST.map((meta) => ({
+          label: meta.label,
+          icon: <PageTypeIcon type={meta.type} size={13} />,
+          onSelect: () => handleCreatePageOfType(meta.type),
+        })),
+      },
+      { label: 'Buscar e comandos', icon: <SearchIcon size={13} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
+      { label: 'Meu Dia', icon: <SunHorizonIcon size={13} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      pageItems.length > 0 && { kind: 'separator' },
+      pageItems.length > 0 && { label: 'Esta página', submenu: pageItems },
+      { kind: 'separator' },
+      {
+        label: effectiveSidebarOpen ? 'Esconder barra lateral' : 'Mostrar barra lateral',
+        shortcut: 'Ctrl+\\',
+        onSelect: handleToggleSidebar,
+      },
+      { label: focusMode ? 'Sair do modo foco' : 'Modo foco', onSelect: toggleFocusMode },
+      { label: 'Alternar tema claro/escuro', onSelect: handleThemeToggle },
+      { kind: 'separator' },
+      { label: 'Configurações', icon: <SettingsIcon size={13} />, shortcut: 'Ctrl+,', onSelect: () => setAppSettingsOpen(true) },
+    ].filter(Boolean) as MenuEntry[];
+  });
+
   return (
     <div className="app-shell" lang={resolvedSpellLang} spellCheck={prefs.spellCheck}>
       <Sidebar
@@ -2352,18 +2546,30 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         categories={categories}
         activeNoteId={activeNoteId}
         activeFolderId={activeFolderId}
-        webHubOpen={webHubOpen}
         myDayOpen={myDayOpen}
         myDayPendingCount={myDayPendingCount}
-        showExcerpts={prefs.showSidebarExcerpts}
         unlockedProtectedCount={unlockedProtectedCount}
         unlockedIds={unlockedIds}
         searchQuery={searchQuery}
         selectedTag={selectedTag}
         allTags={allTags}
         createPromptTrigger={sidebarCreatePrompt}
-        onOpenWebHub={handleOpenWebHub}
         onOpenMyDay={handleOpenMyDay}
+        onOpenCalendar={handleOpenCalendar}
+        calendarActive={!myDayOpen && getNotePageType(activeNote) === 'calendar'}
+        cloudPhase={driveStatus.phase}
+        cloudTitle={
+          driveStatus.phase === 'syncing'
+            ? 'Sincronizando com o Google Drive…'
+            : driveStatus.phase === 'needs-auth'
+              ? 'Google Drive: clique para reconectar'
+              : driveStatus.phase === 'error'
+                ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
+                : driveStatus.lastSyncAt
+                  ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+                  : 'Google Drive'
+        }
+        onOpenSync={() => setDesktopSyncOpen(true)}
         onOpenTemplates={() => {
           setPageCreateTab('templates');
           setPageCreateTarget({ kind: 'root' });
@@ -2426,6 +2632,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDeleteCategory={handleDeleteWorkspaceCategory}
         onMoveNote={moveNoteToContainer}
         onCloseMobile={() => setSidebarOpen(false)}
+        buildNoteMenu={buildNoteMenu}
       />
 
       <main
@@ -2465,7 +2672,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           folderPath={folderPath}
           category={activeCategory}
           activeFolder={activeFolder}
-          webHubOpen={webHubOpen}
           myDayOpen={myDayOpen}
           unlockedProtectedCount={unlockedProtectedCount}
           isPinned={Boolean(activeNote?.pinned)}
@@ -2508,7 +2714,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
         {prefs.showTabsBar &&
           !focusMode &&
-          !webHubOpen &&
           !myDayOpen &&
           !activeFolder &&
           openTabs.length > 0 && (
@@ -2521,6 +2726,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               onCloseTab={handleCloseTab}
               onOpenSideBySide={handleToggleSideBySide}
               onCreateNote={readOnly ? undefined : handleCreateNote}
+              buildTabMenu={buildTabMenu}
             />
           )}
 
@@ -2543,7 +2749,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           </div>
         )}
 
-        {!readOnly && !webHubOpen && !myDayOpen && !activeFolder && activeNote && activeTrashed && (
+        {!readOnly && !myDayOpen && !activeFolder && activeNote && activeTrashed && (
           <div className="archived-banner trashed-banner" role="status">
             <span className="archived-banner-text">
               <TrashIcon size={14} />
@@ -2579,7 +2785,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           </div>
         )}
 
-        {!readOnly && !webHubOpen && !myDayOpen && !activeFolder && activeNote && activeArchived && !activeTrashed && (
+        {!readOnly && !myDayOpen && !activeFolder && activeNote && activeArchived && !activeTrashed && (
           <div className="archived-banner" role="status">
             <span className="archived-banner-text">
               <ArchiveIcon size={14} />
@@ -2607,7 +2813,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         )}
 
         {!readOnly &&
-          !webHubOpen &&
           !myDayOpen &&
           !activeFolder &&
           activeNote &&
@@ -2635,7 +2840,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           )}
 
         {!readOnly &&
-          !webHubOpen &&
           !myDayOpen &&
           !activeFolder &&
           activeNote &&
@@ -2657,8 +2861,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             />
           )}
 
-        {!webHubOpen &&
-          !myDayOpen &&
+        {          !myDayOpen &&
           !activeFolder &&
           activeNote &&
           !activeLocked &&
@@ -2681,20 +2884,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         <div className={`workspace-stage-split${showSecondaryPane ? ' has-secondary' : ''}`}>
           <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
           <Suspense fallback={stageFallback}>
-            {webHubOpen ? (
-              <BrowserPage
-                note={WEB_HUB_NOTE}
-                isPrimaryHub
-                pendingCommand={webCommand}
-                recentNotes={activeNotes}
-                onOpenNote={handleSelectNote}
-                onOpenSideBySide={handleToggleSideBySide}
-                onUpdateTitle={() => {}}
-                onUpdateContent={() => {}}
-                onOpenAsNewNote={handleOpenAsNewNote}
-                onNotify={showFeedback}
-              />
-            ) : myDayOpen ? (
+            {myDayOpen ? (
               <MyDayView
                 notes={activeNotes}
                 unlockedIds={unlockedIds}
@@ -2702,6 +2892,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateNoteContent={(id, content) => updateNote(id, { content })}
                 onCreateQuickNote={handleCreateNote}
                 onOpenPalette={() => setPaletteOpen(true)}
+                onOpenCalendar={handleOpenCalendar}
                 onNotify={showFeedback}
               />
             ) : activeFolder ? (
@@ -2756,6 +2947,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 lockMode={activeNote.lock?.mode}
                 hideTitle={Boolean(activeNote.lock?.hideTitle)}
                 onUnlock={(pin) => unlockNote(activeNote.id, pin)}
+              />
+            ) : activePageType === 'calendar' ? (
+              <CalendarPage
+                note={activeNote}
+                allNotes={notes}
+                unlockedIds={unlockedIds}
+                readOnly={isEditLocked}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onUpdateNoteContent={(id, content) => !isEditLocked && updateNote(id, { content })}
+                onSelectNote={handleSelectNote}
+                focusRequest={calendarFocus?.noteId === activeNote.id ? calendarFocus : null}
               />
             ) : activePageType === 'agenda' ? (
               <AgendaPage
@@ -2819,18 +3022,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
                 onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
-              />
-            ) : activePageType === 'browser' ? (
-              <BrowserPage
-                note={activeNote}
-                pendingCommand={webCommand}
-                recentNotes={activeNotes}
-                onOpenNote={handleSelectNote}
-                onOpenSideBySide={handleToggleSideBySide}
-                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
-                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
-                onOpenAsNewNote={handleOpenAsNewNote}
-                onNotify={showFeedback}
               />
             ) : (
               <>
@@ -3037,16 +3228,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onSelectNote={handleSelectNote}
                 onCreateLinkedNote={handleCreateLinkedNote}
                 onOpenNewNote={handleOpenAsNewNote}
-                onAppendToPrimary={
-                  activeNote && !activeLocked && !isEditLocked && activePageType === 'note'
-                    ? (snippet) =>
-                        updateNote(activeNote.id, {
-                          content: activeNote.content.trimEnd()
-                            ? `${activeNote.content.trimEnd()}\n${snippet}`
-                            : snippet.trimStart(),
-                        })
-                    : undefined
-                }
                 onNotify={showFeedback}
               />
             </Suspense>
@@ -3094,13 +3275,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          setWebHubOpen(false);
           duplicateNote(id);
         }}
         onExportNote={handleExportNote}
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
+        onOpenCalendarItem={handleOpenCalendarItem}
         onCreateFromTemplate={(tpl) => handleCreateFromTemplate(tpl)}
         onOpenFind={() => setFindBar({ open: true, replace: false })}
         onToggleOutline={() => setOutlineOpen((prev) => !prev)}
@@ -3403,6 +3584,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onSyncNow={handleSyncDirectoryNow}
             onFolderChanged={() => void refreshMirrorConnection()}
             onClose={() => setDesktopSyncOpen(false)}
+            driveStatus={driveStatus}
+            onDriveSyncNow={driveSyncNow}
+            onDriveChanged={refreshDrive}
           />
         </Suspense>
       )}
@@ -3421,7 +3605,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          setWebHubOpen(false);
           duplicateNote(id);
         }}
         onLockNote={handleLockNoteWithFeedback}
@@ -3455,7 +3638,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          setWebHubOpen(false);
           duplicateNote(id);
         }}
         onPickIcon={(targetNoteId) => {

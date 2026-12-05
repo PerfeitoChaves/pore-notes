@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react';
 import { toggleChecklistLine } from '../lib/markdown';
 import { getNotePageType } from '../lib/pageTypes';
 import type { EditorFont, Note } from '../types/note';
@@ -6,10 +5,6 @@ import { EditorPane } from './EditorPane';
 import { CloseIcon, ColumnsWidthIcon } from './Icons';
 import { MarkdownPreview } from './MarkdownPreview';
 import { PageTypeIcon } from './PageTypeIcon';
-
-const BrowserPage = lazy(() =>
-  import('./pages/BrowserPage').then((m) => ({ default: m.BrowserPage })),
-);
 
 interface SecondaryNotePaneProps {
   note: Note;
@@ -32,7 +27,6 @@ interface SecondaryNotePaneProps {
   onSelectNote: (id: string) => void;
   onCreateLinkedNote: (title: string) => void;
   onOpenNewNote: (title: string, content: string) => void;
-  onAppendToPrimary?: (markdown: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -60,7 +54,6 @@ export function SecondaryNotePane({
   onSelectNote,
   onCreateLinkedNote,
   onOpenNewNote,
-  onAppendToPrimary,
   onNotify,
 }: SecondaryNotePaneProps) {
   const pageType = getNotePageType(note);
@@ -123,19 +116,7 @@ export function SecondaryNotePane({
       </div>
 
       <div className="secondary-pane-scroll">
-        {pageType === 'browser' ? (
-          <Suspense fallback={null}>
-            <BrowserPage
-              note={note}
-              compact
-              onUpdateTitle={(nextTitle) => onUpdateTitle(note.id, nextTitle)}
-              onUpdateContent={(nextContent) => onUpdateContent(note.id, nextContent)}
-              onOpenAsNewNote={onOpenNewNote}
-              onAppendToPrimary={onAppendToPrimary}
-              onNotify={onNotify}
-            />
-          </Suspense>
-        ) : effectiveMode === 'edit' ? (
+        {effectiveMode === 'edit' ? (
           <EditorPane
             note={note}
             font={effectiveFont}

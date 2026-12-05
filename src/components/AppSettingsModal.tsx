@@ -14,7 +14,6 @@ import {
   type MediaDiagnosticsReport,
 } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
-import { openBrowserExtensionsStore } from '../lib/persistence';
 import type {
   EditorFont,
   EditorLineHeight,
@@ -99,13 +98,21 @@ interface AppSettingsModalProps {
 
 const SECTIONS: { id: AppSettingsSection; label: string }[] = [
   { id: 'appearance', label: 'Aparência' },
-  { id: 'editor', label: 'Editor & Escrita' },
-  { id: 'motion', label: 'Movimento & Cursor' },
-  { id: 'sidebar', label: 'Barra Lateral' },
-  { id: 'privacy', label: 'Privacidade & Cofre' },
-  { id: 'media', label: 'Mídias & Espaço' },
-  { id: 'data', label: 'Dados & Atalhos' },
+  { id: 'editor', label: 'Escrita' },
+  { id: 'privacy', label: 'Privacidade' },
+  { id: 'data', label: 'Dados & nuvem' },
 ];
+
+/** Older section ids now live inside a broader tab. */
+const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
+  appearance: 'appearance',
+  motion: 'appearance',
+  editor: 'editor',
+  sidebar: 'editor',
+  privacy: 'privacy',
+  media: 'data',
+  data: 'data',
+};
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
@@ -179,7 +186,8 @@ export function AppSettingsModal({
   onNotify,
 }: AppSettingsModalProps) {
   const { mounted, stage } = usePresence(open, 190);
-  const [section, setSection] = useState<AppSettingsSection>(initialSection);
+  const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
+  const section = TAB_OF[rawSection];
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -194,7 +202,7 @@ export function AppSettingsModal({
   }, [allNotes, unlockedIds]);
 
   useEffect(() => {
-    if (open && section === 'media') {
+    if (open && section === 'data') {
       void loadMediaDiagnostics();
     }
   }, [loadMediaDiagnostics, open, section]);
@@ -656,35 +664,6 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row page-settings-row--stacked">
-                    <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">
-                        Extensões de escrita (QuillBot, LanguageTool, Grammarly)
-                      </span>
-                      <span className="page-settings-row-sub">
-                        No app desktop (Pore.exe), abre uma janela com barra de extensões no mesmo
-                        perfil do pore. Basta clicar em &quot;Usar no Chrome&quot; uma vez. Dica:
-                        use o modo Markdown no topo para revisar a página inteira de uma só vez.
-                      </span>
-                    </div>
-                    <div className="page-settings-btn-row">
-                      <button
-                        type="button"
-                        className="spec-ghost-btn"
-                        onClick={() => void openBrowserExtensionsStore('quillbot')}
-                      >
-                        <span>Instalar QuillBot (Chrome Web Store)</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="spec-ghost-btn"
-                        onClick={() => void openBrowserExtensionsStore('store')}
-                      >
-                        <span>Abrir Chrome Web Store</span>
-                      </button>
-                    </div>
-                  </div>
-
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Barra de formatação</span>
@@ -749,8 +728,9 @@ export function AppSettingsModal({
               </div>
             )}
 
-            {section === 'motion' && (
+            {section === 'appearance' && (
               <div className="page-settings-body">
+                <h4 className="app-settings-subhead">Movimento e cursor</h4>
                 <div className="page-settings-card">
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
@@ -823,8 +803,9 @@ export function AppSettingsModal({
               </div>
             )}
 
-            {section === 'sidebar' && (
+            {section === 'editor' && (
               <div className="page-settings-body">
+                <h4 className="app-settings-subhead">Barra lateral</h4>
                 <div className="page-settings-card">
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
@@ -873,27 +854,6 @@ export function AppSettingsModal({
                       />
                       <span className="app-settings-readout">{prefs.sidebarWidth}px</span>
                     </div>
-                  </div>
-
-                  <div className="page-settings-row">
-                    <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Prévia das notas na lista</span>
-                      <span className="page-settings-row-sub">
-                        Exibe trecho do conteúdo abaixo do título
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={prefs.showSidebarExcerpts}
-                      aria-label="Mostrar prévia nas notas da barra lateral"
-                      className={`pore-switch${prefs.showSidebarExcerpts ? ' is-on' : ''}`}
-                      onClick={() =>
-                        onUpdatePrefs({ showSidebarExcerpts: !prefs.showSidebarExcerpts })
-                      }
-                    >
-                      <span className="pore-switch-thumb" />
-                    </button>
                   </div>
                 </div>
               </div>
@@ -978,8 +938,141 @@ export function AppSettingsModal({
               </div>
             )}
 
-            {section === 'media' && (
+            {section === 'data' && (
               <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="app-settings-stats-grid">
+                    <div className="app-settings-stat">
+                      <strong>{stats.activeCount}</strong>
+                      <span>Páginas ativas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.folderCount}</strong>
+                      <span>Pastas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.archivedCount}</strong>
+                      <span>Arquivadas</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{stats.trashedCount}</strong>
+                      <span>Na lixeira</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="page-settings-card">
+                  <button
+                    type="button"
+                    className="cascade-item"
+                    onClick={() => {
+                      onClose();
+                      onExportBackup();
+                    }}
+                  >
+                    <DownloadIcon size={13} />
+                    <span>Exportar backup completo (.zip / .pore / .json)</span>
+                  </button>
+
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onImportBackup();
+                      }}
+                    >
+                      <UploadIcon size={13} />
+                      <span>Importar backup (.json / .zip / .pore)</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className="cascade-item"
+                    onClick={() => {
+                      onClose();
+                      onOpenDesktopSync();
+                    }}
+                  >
+                    <MonitorIcon size={13} />
+                    <span>Sincronização (Google Drive e pasta local)</span>
+                  </button>
+
+                  {pwaCanInstall ? (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onInstallPwa();
+                      }}
+                    >
+                      <SmartphoneIcon size={13} />
+                      <span>Instalar pore. como aplicativo (PWA)</span>
+                    </button>
+                  ) : (
+                    <div className="sidebar-pwa-status">
+                      <SmartphoneIcon size={12} />
+                      <span>
+                        {pwaInstalled
+                          ? 'Instalado como aplicativo'
+                          : 'Pronto para uso offline no desktop e navegador'}
+                      </span>
+                    </div>
+                  )}
+
+                  {!readOnly && stats.trashedCount > 0 && (
+                    <button
+                      type="button"
+                      className="cascade-item cascade-item--danger"
+                      onClick={onEmptyTrash}
+                    >
+                      <TrashIcon size={13} />
+                      <span>Esvaziar lixeira ({stats.trashedCount})</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="cascade-section-label">Atalhos de teclado</div>
+                  <div className="app-settings-shortcuts">
+                    {SHORTCUTS_LIST.map((s) => (
+                      <div key={s.keys} className="app-settings-shortcut-row">
+                        <span>{s.desc}</span>
+                        <kbd>{s.keys}</kbd>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Restaurar padrões</span>
+                      <span className="page-settings-row-sub">
+                        Reinicia apenas preferências visuais; suas notas continuam intactas
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={() => {
+                        onResetPrefs();
+                        onNotify('Preferências padrão restauradas');
+                      }}
+                    >
+                      <span>Restaurar</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'data' && (
+              <div className="page-settings-body">
+                <h4 className="app-settings-subhead">Mídias e espaço</h4>
                 <div className="page-settings-card">
                   <div className="app-settings-stats-grid">
                     <div className="app-settings-stat">
@@ -1134,138 +1227,6 @@ export function AppSettingsModal({
                       )}
                     </div>
                   )}
-                </div>
-              </div>
-            )}
-
-            {section === 'data' && (
-              <div className="page-settings-body">
-                <div className="page-settings-card">
-                  <div className="app-settings-stats-grid">
-                    <div className="app-settings-stat">
-                      <strong>{stats.activeCount}</strong>
-                      <span>Páginas ativas</span>
-                    </div>
-                    <div className="app-settings-stat">
-                      <strong>{stats.folderCount}</strong>
-                      <span>Pastas</span>
-                    </div>
-                    <div className="app-settings-stat">
-                      <strong>{stats.archivedCount}</strong>
-                      <span>Arquivadas</span>
-                    </div>
-                    <div className="app-settings-stat">
-                      <strong>{stats.trashedCount}</strong>
-                      <span>Na lixeira</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="page-settings-card">
-                  <button
-                    type="button"
-                    className="cascade-item"
-                    onClick={() => {
-                      onClose();
-                      onExportBackup();
-                    }}
-                  >
-                    <DownloadIcon size={13} />
-                    <span>Exportar backup completo (.zip / .pore / .json)</span>
-                  </button>
-
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      className="cascade-item"
-                      onClick={() => {
-                        onClose();
-                        onImportBackup();
-                      }}
-                    >
-                      <UploadIcon size={13} />
-                      <span>Importar backup (.json / .zip / .pore)</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    className="cascade-item"
-                    onClick={() => {
-                      onClose();
-                      onOpenDesktopSync();
-                    }}
-                  >
-                    <MonitorIcon size={13} />
-                    <span>App Desktop &amp; Sincronizar Pasta Local</span>
-                  </button>
-
-                  {pwaCanInstall ? (
-                    <button
-                      type="button"
-                      className="cascade-item"
-                      onClick={() => {
-                        onClose();
-                        onInstallPwa();
-                      }}
-                    >
-                      <SmartphoneIcon size={13} />
-                      <span>Instalar pore. como aplicativo (PWA)</span>
-                    </button>
-                  ) : (
-                    <div className="sidebar-pwa-status">
-                      <SmartphoneIcon size={12} />
-                      <span>
-                        {pwaInstalled
-                          ? 'Instalado como aplicativo'
-                          : 'Pronto para uso offline no desktop e navegador'}
-                      </span>
-                    </div>
-                  )}
-
-                  {!readOnly && stats.trashedCount > 0 && (
-                    <button
-                      type="button"
-                      className="cascade-item cascade-item--danger"
-                      onClick={onEmptyTrash}
-                    >
-                      <TrashIcon size={13} />
-                      <span>Esvaziar lixeira ({stats.trashedCount})</span>
-                    </button>
-                  )}
-                </div>
-
-                <div className="page-settings-card">
-                  <div className="cascade-section-label">Atalhos de teclado</div>
-                  <div className="app-settings-shortcuts">
-                    {SHORTCUTS_LIST.map((s) => (
-                      <div key={s.keys} className="app-settings-shortcut-row">
-                        <span>{s.desc}</span>
-                        <kbd>{s.keys}</kbd>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="page-settings-card">
-                  <div className="page-settings-row">
-                    <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Restaurar padrões</span>
-                      <span className="page-settings-row-sub">
-                        Reinicia apenas preferências visuais; suas notas continuam intactas
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="spec-ghost-btn"
-                      onClick={() => {
-                        onResetPrefs();
-                        onNotify('Preferências padrão restauradas');
-                      }}
-                    >
-                      <span>Restaurar</span>
-                    </button>
-                  </div>
                 </div>
               </div>
             )}

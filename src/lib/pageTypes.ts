@@ -1,4 +1,13 @@
 import type { Note, PageType, PostitColor } from '../types/note';
+import {
+  addDays as calAddDays,
+  collectCalendarPageItems,
+  createDefaultCalendarData,
+  exportCalendarToMarkdown,
+  getCalendarExcerpt,
+  getCalendarSearchText,
+  serializeCalendarData,
+} from './calendar';
 import { getPlainExcerpt } from './plainExcerpt';
 
 export interface PageTypeMeta {
@@ -16,6 +25,13 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Nota',
     description: 'Documento livre com blocos, tabelas e mídia',
     defaultTitle: '',
+  },
+  {
+    type: 'calendar',
+    label: 'Calendário',
+    shortLabel: 'Calendário',
+    description: 'Dia, semana, mês e ano com eventos, tarefas e rotinas de todas as agendas',
+    defaultTitle: 'Calendário',
   },
   {
     type: 'agenda',
@@ -65,13 +81,6 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Canvas',
     description: 'Canvas 2D infinito com post-its, conectores e caneta',
     defaultTitle: 'Quadro Infinito',
-  },
-  {
-    type: 'browser',
-    label: 'Navegador Web',
-    shortLabel: 'Web',
-    description: 'Navegue em sites, leia sem distrações e salve como nota',
-    defaultTitle: 'Navegador Web',
   },
 ];
 
@@ -1225,156 +1234,6 @@ export function parseRoutineData(raw: string): RoutineData {
   return createDefaultRoutineData();
 }
 
-/* ─────────────────────────── Browser ─────────────────────────── */
-
-export interface BrowserBookmark {
-  id: string;
-  title: string;
-  url: string;
-}
-
-export interface BrowserHistoryEntry {
-  url: string;
-  title: string;
-  visitedAt: number;
-}
-
-export type BrowserSearchEngine =
-  | 'integrated'
-  | 'wikipedia'
-  | 'academic'
-  | 'dev'
-  | 'google'
-  | 'bing'
-  | 'brave'
-  | 'startpage'
-  | 'ecosia'
-  | 'duckduckgo';
-
-const VALID_BROWSER_ENGINES = new Set<BrowserSearchEngine>([
-  'integrated',
-  'wikipedia',
-  'academic',
-  'dev',
-  'google',
-  'bing',
-  'brave',
-  'startpage',
-  'ecosia',
-  'duckduckgo',
-]);
-
-export interface BrowserTabItem {
-  id: string;
-  title: string;
-  url: string;
-  faviconUrl?: string;
-  pinned?: boolean;
-  groupColor?: 'none' | 'blue' | 'violet' | 'emerald' | 'amber' | 'rose';
-}
-
-export interface BrowserData {
-  currentUrl: string;
-  viewMode: 'browse' | 'reader';
-  searchEngine?: BrowserSearchEngine;
-  bookmarks: BrowserBookmark[];
-  history: BrowserHistoryEntry[];
-  tabs?: BrowserTabItem[];
-  activeTabId?: string;
-  cachedTitle?: string;
-  cachedSiteName?: string;
-  cachedMarkdown?: string;
-  scratchpad?: string;
-}
-
-export function createDefaultBrowserData(): BrowserData {
-  return {
-    currentUrl: '',
-    viewMode: 'browse',
-    searchEngine: 'duckduckgo',
-    bookmarks: [],
-    history: [],
-  };
-}
-
-export function parseBrowserData(raw: string): BrowserData {
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed && typeof parsed === 'object') {
-      const bookmarks: BrowserBookmark[] = [];
-      if (Array.isArray(parsed.bookmarks)) {
-        for (const item of parsed.bookmarks) {
-          if (!item || typeof item !== 'object') continue;
-          const b = item as Record<string, unknown>;
-          if (typeof b.url !== 'string' || !b.url.trim()) continue;
-          bookmarks.push({
-            id: typeof b.id === 'string' ? b.id : makePageItemId('bm'),
-            title: typeof b.title === 'string' && b.title.trim() ? b.title.trim() : b.url,
-            url: b.url.trim(),
-          });
-        }
-      }
-
-      const history: BrowserHistoryEntry[] = [];
-      if (Array.isArray(parsed.history)) {
-        for (const item of parsed.history) {
-          if (!item || typeof item !== 'object') continue;
-          const h = item as Record<string, unknown>;
-          if (typeof h.url !== 'string' || !h.url.trim()) continue;
-          history.push({
-            url: h.url.trim(),
-            title: typeof h.title === 'string' && h.title.trim() ? h.title.trim() : h.url,
-            visitedAt: typeof h.visitedAt === 'number' ? h.visitedAt : Date.now(),
-          });
-        }
-      }
-
-      const tabs: BrowserTabItem[] = [];
-      if (Array.isArray(parsed.tabs)) {
-        for (const item of parsed.tabs) {
-          if (!item || typeof item !== 'object') continue;
-          const t = item as Record<string, unknown>;
-          if (typeof t.id !== 'string' || !t.id.trim()) continue;
-          tabs.push({
-            id: t.id.trim(),
-            title: typeof t.title === 'string' && t.title.trim() ? t.title.trim() : 'Nova aba',
-            url: typeof t.url === 'string' ? t.url : '',
-            faviconUrl: typeof t.faviconUrl === 'string' ? t.faviconUrl : undefined,
-            pinned: Boolean(t.pinned),
-            groupColor:
-              typeof t.groupColor === 'string'
-                ? (t.groupColor as BrowserTabItem['groupColor'])
-                : undefined,
-          });
-        }
-      }
-
-      return {
-        currentUrl: typeof parsed.currentUrl === 'string' ? parsed.currentUrl : '',
-        viewMode: parsed.viewMode === 'reader' ? 'reader' : 'browse',
-        searchEngine:
-          typeof parsed.searchEngine === 'string' &&
-          VALID_BROWSER_ENGINES.has(parsed.searchEngine as BrowserSearchEngine)
-            ? (parsed.searchEngine as BrowserSearchEngine)
-            : 'duckduckgo',
-        bookmarks: bookmarks.slice(0, 40),
-        history: history.slice(0, 20),
-        tabs: tabs.length > 0 ? tabs.slice(0, 12) : undefined,
-        activeTabId: typeof parsed.activeTabId === 'string' ? parsed.activeTabId : undefined,
-        cachedTitle: typeof parsed.cachedTitle === 'string' ? parsed.cachedTitle : undefined,
-        cachedSiteName:
-          typeof parsed.cachedSiteName === 'string' ? parsed.cachedSiteName : undefined,
-        cachedMarkdown:
-          typeof parsed.cachedMarkdown === 'string' ? parsed.cachedMarkdown : undefined,
-        scratchpad: typeof parsed.scratchpad === 'string' ? parsed.scratchpad : undefined,
-      };
-    }
-  } catch {
-    // Fallback to empty browser
-  }
-  return createDefaultBrowserData();
-}
-
 /* ─────────────────────────── Factories & Excerpts ─────────────────────────── */
 
 export function createDefaultPageContent(pageType: PageType): string {
@@ -1389,12 +1248,12 @@ export function createDefaultPageContent(pageType: PageType): string {
       return JSON.stringify(createDefaultChecklistData());
     case 'routine':
       return JSON.stringify(createDefaultRoutineData());
+    case 'calendar':
+      return serializeCalendarData(createDefaultCalendarData());
     case 'stream':
       return JSON.stringify(createDefaultStreamData());
     case 'canvas':
       return JSON.stringify(createDefaultCanvasData());
-    case 'browser':
-      return JSON.stringify(createDefaultBrowserData());
     case 'note':
     default:
       return '';
@@ -1405,6 +1264,10 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') {
     return getPlainExcerpt(note.content, maxLen);
+  }
+
+  if (pageType === 'calendar') {
+    return getCalendarExcerpt(note.content);
   }
 
   if (pageType === 'agenda') {
@@ -1481,23 +1344,13 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
     return `${itemsLabel} no quadro`;
   }
 
-  if (pageType === 'browser') {
-    const data = parseBrowserData(note.content);
-    if (!data.currentUrl) return 'Nova aba web';
-    if (data.cachedTitle?.trim()) return data.cachedTitle.trim();
-    try {
-      return new URL(data.currentUrl).hostname.replace(/^www\./, '');
-    } catch {
-      return data.currentUrl;
-    }
-  }
-
   return '';
 }
 
 export function getNoteSearchableText(note: Note): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') return note.content;
+  if (pageType === 'calendar') return getCalendarSearchText(note.content);
 
   if (pageType === 'agenda') {
     const data = parseAgendaData(note.content);
@@ -1568,17 +1421,6 @@ export function getNoteSearchableText(note: Note): string {
       .join('\n');
   }
 
-  if (pageType === 'browser') {
-    const data = parseBrowserData(note.content);
-    return [
-      data.currentUrl,
-      data.cachedTitle ?? '',
-      data.cachedSiteName ?? '',
-      data.cachedMarkdown ?? '',
-      data.bookmarks.map((b) => `${b.title} ${b.url}`).join('\n'),
-    ].join('\n');
-  }
-
   return '';
 }
 
@@ -1586,6 +1428,10 @@ export function exportPageToMarkdown(note: Note): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') {
     return note.content;
+  }
+
+  if (pageType === 'calendar') {
+    return exportCalendarToMarkdown(note.content);
   }
 
   if (pageType === 'agenda') {
@@ -1758,13 +1604,6 @@ export function exportPageToMarkdown(note: Note): string {
       .join('\n\n');
   }
 
-  if (pageType === 'browser') {
-    const data = parseBrowserData(note.content);
-    if (!data.currentUrl && !data.cachedMarkdown) return '_Navegador vazio._';
-    const header = data.currentUrl ? `> Fonte: ${data.currentUrl}\n\n` : '';
-    return `${header}${data.cachedMarkdown || ''}`.trim();
-  }
-
   return note.content;
 }
 
@@ -1803,6 +1642,11 @@ export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>):
       }
     }
   }
+
+  // Calendar pages: tasks due today or overdue (last 30 days) that are still open.
+  pending += collectCalendarPageItems(notes, unlockedIds, calAddDays(todayIso, -30), todayIso).filter(
+    (it) => it.kind === 'task' && !it.done,
+  ).length;
 
   return pending;
 }

@@ -1,0 +1,1576 @@
+/**
+ * Google Drive sync: one file per note in the app's hidden folder (drive.appdata scope),
+ * plus workspace.json (folders/categories) and one file per media item.
+ *
+ * Auth supports two modes:
+ *  - Persistent PKCE + refresh_token via local pore server (`/__pore_google/*`),
+ *    keeping desktop (`Pore.exe`) and local dev sessions connected indefinitely.
+ *  - Pure browser GIS Token Model fallback when hosted without a local Node backend.
+ *
+ * Sync uses Google Drive's incremental Changes API (`changes.list?spaces=appDataFolder`)
+ * for near-real-time updates, with periodic full reconciliation and optional E2EE (PBKDF2 + AES-GCM).
+ */
+import { Capacitor, registerPlugin } from '@capacitor/core';
+import type { Note, WorkspaceStructure } from '../types/note';
+import {
+  listAllRawMediaRecords,
+  putRawMediaRecords,
+  extractAllMediaIdsFromText,
+  type StoredMediaRecord,
+} from './mediaStore';
+
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const API = 'https://www.googleapis.com/drive/v3';
+const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
+const CLIENT_KEY = 'pore.drive.clientId.v1';
+const TOKEN_KEY = 'pore.drive.token.v1';
+const STATE_KEY = 'pore.drive.state.v1';
+const META_NAME = 'pore-sync.json';
+const KDF_ITERATIONS = 600_000;
+const TOKEN_VALID_MARGIN_MS = 90_000;
+const FULL_SYNC_INTERVAL_MS = 15 * 60_000;
+
+/* ───────────────────────── settings & state ───────────────────────── */
+
+export function getDriveClientId(): string {
+  const stored = localStorage.getItem(CLIENT_KEY)?.trim();
+  if (stored) return stored;
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GOOGLE_CLIENT_ID;
+  return env?.trim() ?? '';
+}
+
+export function setDriveClientId(id: string): void {
+  if (id.trim()) localStorage.setItem(CLIENT_KEY, id.trim());
+  else localStorage.removeItem(CLIENT_KEY);
+}
+
+export function isValidClientId(id: string): boolean {
+  return /^[\w-]+\.apps\.googleusercontent\.com$/.test(id.trim());
+}
+
+export interface DriveSyncState {
+  enabled: boolean;
+  encrypted: boolean;
+  authMode?: 'android' | 'backend' | 'gis';
+  accountEmail?: string;
+  lastSyncAt?: number;
+  lastFullSyncAt?: number;
+  lastError?: string;
+  changePageToken?: string;
+  metaFileId?: string;
+  /** id → hash of the note as last agreed with Drive, and its Drive file id. */
+  notes: Record<string, { h: string; f: string }>;
+  structure?: { h: string; f: string };
+  /** mediaId → Drive file id confirmed present both locally and remotely. */
+  media: Record<string, string>;
+  /** mediaId → Drive file id known to exist on Drive (even before local download). */
+  remoteMedia?: Record<string, string>;
+}
+
+export function loadDriveState(): DriveSyncState {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STATE_KEY) ?? 'null') as Partial<DriveSyncState> | null;
+    if (raw && typeof raw === 'object') {
+      return {
+        enabled: Boolean(raw.enabled),
+        encrypted: Boolean(raw.encrypted),
+        authMode:
+          raw.authMode === 'android' || raw.authMode === 'backend' || raw.authMode === 'gis'
+            ? raw.authMode
+            : undefined,
+        accountEmail: typeof raw.accountEmail === 'string' && raw.accountEmail ? raw.accountEmail : undefined,
+        lastSyncAt: typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : undefined,
+        lastFullSyncAt: typeof raw.lastFullSyncAt === 'number' ? raw.lastFullSyncAt : undefined,
+        lastError: typeof raw.lastError === 'string' ? raw.lastError : undefined,
+        changePageToken: typeof raw.changePageToken === 'string' && raw.changePageToken ? raw.changePageToken : undefined,
+        metaFileId: typeof raw.metaFileId === 'string' && raw.metaFileId ? raw.metaFileId : undefined,
+        notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
+        structure: raw.structure,
+        media: raw.media && typeof raw.media === 'object' ? raw.media : {},
+        remoteMedia: raw.remoteMedia && typeof raw.remoteMedia === 'object' ? raw.remoteMedia : undefined,
+      };
+    }
+  } catch {
+    /* fall through */
+  }
+  return { enabled: false, encrypted: false, notes: {}, media: {} };
+}
+
+function saveDriveState(state: DriveSyncState): void {
+  localStorage.setItem(STATE_KEY, JSON.stringify(state));
+}
+
+/* ───────────────────────── token cache & local backend auth ───────────────────────── */
+
+interface CachedTokenRecord {
+  token: string;
+  exp: number;
+  mode?: 'android' | 'backend' | 'gis';
+  email?: string;
+}
+
+interface PoreGoogleAuthPlugin {
+  getAppInfo(): Promise<{
+    available: boolean;
+    packageName: string;
+    sha1: string;
+    connected: boolean;
+    accountEmail: string | null;
+  }>;
+  connect(): Promise<{
+    ok: boolean;
+    accessToken: string;
+    expiresAt: number;
+    accountEmail: string | null;
+  }>;
+  getToken(opts: { forceRefresh?: boolean }): Promise<{
+    ok: boolean;
+    accessToken?: string;
+    expiresAt?: number;
+    accountEmail?: string | null;
+    needsAuth?: boolean;
+    error?: string;
+  }>;
+  disconnect(): Promise<{ ok: boolean }>;
+}
+
+const PoreGoogleAuth = registerPlugin<PoreGoogleAuthPlugin>('PoreGoogleAuth');
+
+export interface AndroidGoogleStatus {
+  available: boolean;
+  packageName: string;
+  sha1: string;
+  connected: boolean;
+  accountEmail: string | null;
+}
+
+const UNAVAILABLE_ANDROID: AndroidGoogleStatus = {
+  available: false,
+  packageName: '',
+  sha1: '',
+  connected: false,
+  accountEmail: null,
+};
+
+export function isAndroidDriveRuntime(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export async function getAndroidGoogleStatus(): Promise<AndroidGoogleStatus> {
+  if (!isAndroidDriveRuntime()) return UNAVAILABLE_ANDROID;
+  try {
+    const info = await PoreGoogleAuth.getAppInfo();
+    return {
+      available: Boolean(info?.available),
+      packageName: typeof info?.packageName === 'string' ? info.packageName : 'app.pore.notes',
+      sha1: typeof info?.sha1 === 'string' ? info.sha1 : '',
+      connected: Boolean(info?.connected),
+      accountEmail: typeof info?.accountEmail === 'string' && info.accountEmail ? info.accountEmail : null,
+    };
+  } catch {
+    return UNAVAILABLE_ANDROID;
+  }
+}
+
+export async function connectGoogleAndroid(): Promise<{ accountEmail?: string }> {
+  if (!isAndroidDriveRuntime()) throw new Error('Autenticação nativa Android indisponível neste ambiente.');
+  const res = await PoreGoogleAuth.connect();
+  if (!res?.accessToken) {
+    throw new Error('O Google não retornou um token de acesso no Android.');
+  }
+  const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 50 * 60 * 1000;
+  const email = typeof res.accountEmail === 'string' && res.accountEmail ? res.accountEmail : undefined;
+  writeTokenRecord({ token: res.accessToken, exp, mode: 'android', email });
+  const prev = loadDriveState();
+  saveDriveState({ ...prev, authMode: 'android', accountEmail: email ?? prev.accountEmail });
+  return { accountEmail: email };
+}
+
+async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
+  if (!forceRefresh) {
+    const cached = readTokenRecord();
+    if (cached) return cached.token;
+  }
+  if (tokenRefreshInFlight) return tokenRefreshInFlight;
+
+  const task = (async () => {
+    const res = await PoreGoogleAuth.getToken({ forceRefresh });
+    if (res?.ok && typeof res.accessToken === 'string' && res.accessToken) {
+      const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 50 * 60 * 1000;
+      const email = typeof res.accountEmail === 'string' && res.accountEmail ? res.accountEmail : undefined;
+      writeTokenRecord({ token: res.accessToken, exp, mode: 'android', email });
+      const prev = loadDriveState();
+      if (prev.authMode !== 'android' || (email && prev.accountEmail !== email)) {
+        saveDriveState({ ...prev, authMode: 'android', accountEmail: email ?? prev.accountEmail });
+      }
+      return res.accessToken;
+    }
+    if (res?.needsAuth) {
+      localStorage.removeItem(TOKEN_KEY);
+      throw new DriveAuthError(res.error || 'Sessão do Google desconectada no Android.');
+    }
+    throw new Error(res?.error || 'Falha temporária ao renovar sessão do Google no Android.');
+  })().finally(() => {
+    tokenRefreshInFlight = null;
+  });
+
+  tokenRefreshInFlight = task;
+  return task;
+}
+
+export interface BackendGoogleStatus {
+  available: boolean;
+  configured: boolean;
+  connected: boolean;
+  clientId: string;
+  hasClientSecret: boolean;
+  accountEmail: string | null;
+  expiresAt?: number | null;
+  flow: {
+    flowId: string;
+    status: string;
+    error: string | null;
+    authUrl: string;
+  } | null;
+}
+
+const UNAVAILABLE_BACKEND: BackendGoogleStatus = {
+  available: false,
+  configured: false,
+  connected: false,
+  clientId: '',
+  hasClientSecret: false,
+  accountEmail: null,
+  expiresAt: null,
+  flow: null,
+};
+
+let backendAvailableHint: boolean | null = null;
+let tokenRefreshInFlight: Promise<string> | null = null;
+
+function canUseBackendOrigin(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (Capacitor.isNativePlatform()) return false;
+  return window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
+}
+
+function readTokenRecord(): CachedTokenRecord | null {
+  try {
+    const t = JSON.parse(localStorage.getItem(TOKEN_KEY) ?? 'null') as CachedTokenRecord | null;
+    if (t && typeof t.token === 'string' && typeof t.exp === 'number' && t.exp > Date.now() + TOKEN_VALID_MARGIN_MS) {
+      return t;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+function writeTokenRecord(rec: CachedTokenRecord): void {
+  localStorage.setItem(TOKEN_KEY, JSON.stringify(rec));
+}
+
+function readToken(): string | null {
+  return readTokenRecord()?.token ?? null;
+}
+
+export function hasValidDriveToken(): boolean {
+  return readToken() !== null;
+}
+
+async function backendFetch(
+  path: string,
+  init: RequestInit & { timeoutMs?: number } = {},
+): Promise<Response> {
+  const { timeoutMs, ...rest } = init;
+  const controller = timeoutMs && !rest.signal ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const headers: Record<string, string> = {
+      'X-Pore-Client': '1',
+      ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
+      ...((rest.headers as Record<string, string> | undefined) ?? {}),
+    };
+    return await fetch(path, {
+      ...rest,
+      cache: 'no-store',
+      headers,
+      signal: rest.signal ?? controller?.signal,
+    });
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+export async function getBackendGoogleStatus(): Promise<BackendGoogleStatus> {
+  if (!canUseBackendOrigin()) {
+    backendAvailableHint = false;
+    return UNAVAILABLE_BACKEND;
+  }
+  try {
+    const res = await backendFetch('/__pore_google/status', { method: 'GET', timeoutMs: 2500 });
+    if (!res.ok) {
+      backendAvailableHint = false;
+      return UNAVAILABLE_BACKEND;
+    }
+    const body = (await res.json()) as Partial<BackendGoogleStatus> & { ok?: boolean };
+    if (!body?.ok || !body.available) {
+      backendAvailableHint = false;
+      return UNAVAILABLE_BACKEND;
+    }
+    backendAvailableHint = true;
+    return {
+      available: true,
+      configured: Boolean(body.configured),
+      connected: Boolean(body.connected),
+      clientId: typeof body.clientId === 'string' ? body.clientId : '',
+      hasClientSecret: Boolean(body.hasClientSecret),
+      accountEmail: typeof body.accountEmail === 'string' ? body.accountEmail : null,
+      expiresAt: typeof body.expiresAt === 'number' ? body.expiresAt : null,
+      flow: body.flow ?? null,
+    };
+  } catch {
+    backendAvailableHint = false;
+    return UNAVAILABLE_BACKEND;
+  }
+}
+
+export async function configureBackendGoogle(input: {
+  clientId?: string;
+  clientSecret?: string;
+  credentialsJson?: string;
+}): Promise<BackendGoogleStatus> {
+  const res = await backendFetch('/__pore_google/configure', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => null)) as (Partial<BackendGoogleStatus> & { ok?: boolean; error?: string }) | null;
+  if (!res.ok || !body?.ok) {
+    throw new Error(body?.error || 'Não foi possível salvar as credenciais do Google.');
+  }
+  backendAvailableHint = true;
+  if (body.clientId) setDriveClientId(body.clientId);
+  return {
+    available: true,
+    configured: Boolean(body.configured),
+    connected: Boolean(body.connected),
+    clientId: body.clientId || '',
+    hasClientSecret: Boolean(body.hasClientSecret),
+    accountEmail: body.accountEmail ?? null,
+    expiresAt: body.expiresAt ?? null,
+    flow: body.flow ?? null,
+  };
+}
+
+export async function cancelGoogleBackendConnect(): Promise<void> {
+  if (!canUseBackendOrigin()) return;
+  try {
+    await backendFetch('/__pore_google/cancel', { method: 'POST', timeoutMs: 2000 });
+  } catch {
+    /* ignore */
+  }
+}
+
+async function requestBackendToken(forceRefresh: boolean): Promise<string> {
+  if (!forceRefresh) {
+    const cached = readTokenRecord();
+    if (cached) return cached.token;
+  }
+  if (tokenRefreshInFlight) return tokenRefreshInFlight;
+
+  const task = (async () => {
+    let res: Response;
+    try {
+      res = await backendFetch('/__pore_google/token', {
+        method: 'POST',
+        body: JSON.stringify({ forceRefresh }),
+      });
+    } catch {
+      throw new Error('Servidor local do pore. indisponível para renovar a sessão do Google.');
+    }
+
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      accessToken?: string;
+      expiresAt?: number;
+      accountEmail?: string | null;
+      needsAuth?: boolean;
+      error?: string;
+    } | null;
+
+    if (res.ok && body?.ok && typeof body.accessToken === 'string') {
+      const exp = typeof body.expiresAt === 'number' ? body.expiresAt : Date.now() + 3600 * 1000;
+      const email = typeof body.accountEmail === 'string' && body.accountEmail ? body.accountEmail : undefined;
+      writeTokenRecord({ token: body.accessToken, exp, mode: 'backend', email });
+      const prev = loadDriveState();
+      if (prev.authMode !== 'backend' || (email && prev.accountEmail !== email)) {
+        saveDriveState({ ...prev, authMode: 'backend', accountEmail: email ?? prev.accountEmail });
+      }
+      return body.accessToken;
+    }
+
+    if (body?.needsAuth === true || res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      throw new DriveAuthError(body?.error || 'Sessão do Google desconectada. Clique em Reconectar.');
+    }
+
+    throw new Error(body?.error || 'Falha temporária ao renovar sessão do Google.');
+  })().finally(() => {
+    tokenRefreshInFlight = null;
+  });
+
+  tokenRefreshInFlight = task;
+  return task;
+}
+
+export async function connectGoogleBackend(opts: {
+  clientId?: string;
+  clientSecret?: string;
+  credentialsJson?: string;
+  onAuthUrl?: (url: string) => void;
+  signal?: AbortSignal;
+} = {}): Promise<{ accountEmail?: string }> {
+  const payload: Record<string, string> = {};
+  if (opts.credentialsJson) payload.credentialsJson = opts.credentialsJson;
+  if (opts.clientId) payload.clientId = opts.clientId;
+  if (opts.clientSecret) payload.clientSecret = opts.clientSecret;
+
+  const startRes = await backendFetch('/__pore_google/connect', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+    signal: opts.signal,
+  });
+  const startBody = (await startRes.json().catch(() => null)) as {
+    ok?: boolean;
+    flowId?: string;
+    authUrl?: string;
+    error?: string;
+  } | null;
+  if (!startRes.ok || !startBody?.ok || !startBody.flowId || !startBody.authUrl) {
+    throw new Error(startBody?.error || 'Não foi possível iniciar o login com o Google.');
+  }
+
+  backendAvailableHint = true;
+  opts.onAuthUrl?.(startBody.authUrl);
+
+  const flowId = startBody.flowId;
+  const deadline = Date.now() + 3 * 60 * 1000 + 15_000;
+
+  while (Date.now() < deadline) {
+    if (opts.signal?.aborted) {
+      await cancelGoogleBackendConnect();
+      throw new Error('Login cancelado.');
+    }
+
+    let waitRes: Response;
+    try {
+      waitRes = await backendFetch(`/__pore_google/wait?flowId=${encodeURIComponent(flowId)}`, {
+        method: 'GET',
+        signal: opts.signal,
+      });
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        await cancelGoogleBackendConnect();
+        throw new Error('Login cancelado.');
+      }
+      throw err instanceof Error ? err : new Error('Conexão interrompida durante o login.');
+    }
+
+    const waitBody = (await waitRes.json().catch(() => null)) as {
+      ok?: boolean;
+      status?: string;
+      error?: string | null;
+      connected?: boolean;
+      accountEmail?: string | null;
+    } | null;
+
+    if (!waitRes.ok || !waitBody?.ok) {
+      throw new Error(waitBody?.error || 'Erro ao aguardar confirmação do Google.');
+    }
+
+    if (waitBody.status === 'done') {
+      await requestBackendToken(false);
+      const email = typeof waitBody.accountEmail === 'string' && waitBody.accountEmail ? waitBody.accountEmail : undefined;
+      const prev = loadDriveState();
+      saveDriveState({ ...prev, authMode: 'backend', accountEmail: email ?? prev.accountEmail });
+      return { accountEmail: email };
+    }
+
+    if (waitBody.status === 'error' || waitBody.status === 'cancelled') {
+      throw new Error(waitBody.error || 'Login com o Google não foi concluído.');
+    }
+  }
+
+  await cancelGoogleBackendConnect();
+  throw new Error('Tempo limite de login esgotado. Tente novamente.');
+}
+
+export async function ensureDriveAccessToken(opts?: { forceRefresh?: boolean }): Promise<string> {
+  if (!opts?.forceRefresh) {
+    const cached = readToken();
+    if (cached) return cached;
+  }
+
+  if (isAndroidDriveRuntime()) {
+    return requestAndroidToken(Boolean(opts?.forceRefresh));
+  }
+
+  if (canUseBackendOrigin()) {
+    const state = loadDriveState();
+    let shouldTryBackend = state.authMode === 'backend' || backendAvailableHint === true;
+    if (!shouldTryBackend && backendAvailableHint === null) {
+      const status = await getBackendGoogleStatus();
+      shouldTryBackend = status.available && status.connected;
+    }
+    if (shouldTryBackend) {
+      return requestBackendToken(Boolean(opts?.forceRefresh));
+    }
+  }
+
+  throw new DriveAuthError('Conexão com o Google expirou.');
+}
+
+export async function checkDriveAuthReady(): Promise<{
+  ready: boolean;
+  backendAvailable: boolean;
+  androidAvailable: boolean;
+  backendConnected: boolean;
+  accountEmail?: string;
+}> {
+  const state = loadDriveState();
+
+  if (isAndroidDriveRuntime()) {
+    const info = await getAndroidGoogleStatus();
+    const email = info.accountEmail || state.accountEmail;
+    if (info.available && info.connected) {
+      if (readToken()) {
+        return { ready: true, backendAvailable: false, androidAvailable: true, backendConnected: true, accountEmail: email };
+      }
+      try {
+        await requestAndroidToken(false);
+        return { ready: true, backendAvailable: false, androidAvailable: true, backendConnected: true, accountEmail: email };
+      } catch (err) {
+        if (err instanceof DriveAuthError) {
+          return { ready: false, backendAvailable: false, androidAvailable: true, backendConnected: false, accountEmail: email };
+        }
+        return { ready: true, backendAvailable: false, androidAvailable: true, backendConnected: true, accountEmail: email };
+      }
+    }
+    return {
+      ready: hasValidDriveToken(),
+      backendAvailable: false,
+      androidAvailable: info.available,
+      backendConnected: false,
+      accountEmail: email,
+    };
+  }
+
+  const status = await getBackendGoogleStatus();
+
+  if (status.available && status.connected) {
+    const email = status.accountEmail || state.accountEmail;
+    if (readToken()) {
+      return { ready: true, backendAvailable: true, androidAvailable: false, backendConnected: true, accountEmail: email };
+    }
+    try {
+      await requestBackendToken(false);
+      return { ready: true, backendAvailable: true, androidAvailable: false, backendConnected: true, accountEmail: email };
+    } catch (err) {
+      if (err instanceof DriveAuthError) {
+        return { ready: false, backendAvailable: true, androidAvailable: false, backendConnected: false, accountEmail: email };
+      }
+      // Transient network error: keep ready=true so sync enters retryable 'error' instead of 'needs-auth'.
+      return { ready: true, backendAvailable: true, androidAvailable: false, backendConnected: true, accountEmail: email };
+    }
+  }
+
+  return {
+    ready: hasValidDriveToken(),
+    backendAvailable: status.available,
+    androidAvailable: false,
+    backendConnected: false,
+    accountEmail: state.accountEmail,
+  };
+}
+
+/* ───────────────────────── browser GIS fallback auth ───────────────────────── */
+
+interface TokenResponse {
+  access_token?: string;
+  expires_in?: number;
+  error?: string;
+  error_description?: string;
+}
+interface GisTokenClient {
+  requestAccessToken: (opts?: { prompt?: string }) => void;
+}
+interface GisWindow {
+  google?: {
+    accounts?: {
+      oauth2?: {
+        initTokenClient: (cfg: {
+          client_id: string;
+          scope: string;
+          callback: (r: TokenResponse) => void;
+          error_callback?: (e: { type?: string; message?: string }) => void;
+        }) => GisTokenClient;
+        revoke?: (token: string, done?: () => void) => void;
+      };
+    };
+  };
+}
+
+let gisPromise: Promise<void> | null = null;
+function loadGis(): Promise<void> {
+  if ((window as GisWindow).google?.accounts?.oauth2) return Promise.resolve();
+  if (gisPromise) return gisPromise;
+  gisPromise = new Promise<void>((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.async = true;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      gisPromise = null;
+      reject(new Error('Não foi possível carregar o login do Google. Verifique a internet.'));
+    };
+    document.head.appendChild(s);
+  });
+  return gisPromise;
+}
+
+/** Opens Google's consent popup (browser-only fallback). Must run from a click. */
+export async function connectGoogle(): Promise<void> {
+  const clientId = getDriveClientId();
+  if (!isValidClientId(clientId)) throw new Error('Cole o ID do cliente do Google primeiro.');
+  await loadGis();
+  const oauth2 = (window as GisWindow).google?.accounts?.oauth2;
+  if (!oauth2) throw new Error('Login do Google indisponível.');
+  await new Promise<void>((resolve, reject) => {
+    const client = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: SCOPE,
+      callback: (r) => {
+        if (r.error || !r.access_token) {
+          reject(new Error(r.error_description || 'O Google recusou o acesso.'));
+          return;
+        }
+        writeTokenRecord({
+          token: r.access_token,
+          exp: Date.now() + (r.expires_in ?? 3600) * 1000,
+          mode: 'gis',
+        });
+        const prev = loadDriveState();
+        saveDriveState({ ...prev, authMode: 'gis' });
+        resolve();
+      },
+      error_callback: (e) =>
+        reject(
+          new Error(
+            e?.type === 'popup_closed'
+              ? 'Janela do Google fechada antes de terminar.'
+              : e?.message || 'Falha no login do Google.',
+          ),
+        ),
+    });
+    client.requestAccessToken({ prompt: '' });
+  });
+}
+
+export function forgetDriveToken(): void {
+  const token = readToken();
+  localStorage.removeItem(TOKEN_KEY);
+  if (token) (window as GisWindow).google?.accounts?.oauth2?.revoke?.(token);
+}
+
+/* ───────────────────────── Drive REST & Changes API ───────────────────────── */
+
+export class DriveAuthError extends Error {}
+
+interface DriveFile {
+  id: string;
+  name: string;
+  trashed?: boolean;
+  appProperties?: Record<string, string>;
+}
+
+interface DriveChangeItem {
+  fileId: string;
+  removed?: boolean;
+  file?: DriveFile;
+}
+
+async function driveFetch(
+  url: string,
+  init: RequestInit = {},
+  allowStatuses: number[] = [404],
+): Promise<Response> {
+  let token = await ensureDriveAccessToken();
+  let res = await fetch(url, {
+    ...init,
+    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+  });
+
+  if (res.status === 401) {
+    localStorage.removeItem(TOKEN_KEY);
+    token = await ensureDriveAccessToken({ forceRefresh: true });
+    res = await fetch(url, {
+      ...init,
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+    });
+    if (res.status === 401) {
+      localStorage.removeItem(TOKEN_KEY);
+      throw new DriveAuthError('Conexão com o Google expirou.');
+    }
+  }
+
+  if (!res.ok && !allowStatuses.includes(res.status)) {
+    let detail = '';
+    try {
+      detail = ((await res.json()) as { error?: { message?: string } }).error?.message ?? '';
+    } catch {
+      /* ignore */
+    }
+    if (res.status === 403 && /quota|storage/i.test(detail)) throw new Error('Seu Google Drive está sem espaço.');
+    throw new Error(`Google Drive respondeu ${res.status}${detail ? `: ${detail}` : ''}`);
+  }
+  return res;
+}
+
+async function listFiles(): Promise<DriveFile[]> {
+  const out: DriveFile[] = [];
+  let pageToken = '';
+  do {
+    const q = new URLSearchParams({
+      spaces: 'appDataFolder',
+      pageSize: '1000',
+      fields: 'nextPageToken,files(id,name,trashed,appProperties)',
+    });
+    if (pageToken) q.set('pageToken', pageToken);
+    const res = await driveFetch(`${API}/files?${q}`);
+    const body = (await res.json()) as { files?: DriveFile[]; nextPageToken?: string };
+    out.push(...(body.files ?? []));
+    pageToken = body.nextPageToken ?? '';
+  } while (pageToken);
+  return out;
+}
+
+async function getStartPageToken(): Promise<string> {
+  const res = await driveFetch(`${API}/changes/startPageToken`);
+  const body = (await res.json()) as { startPageToken?: string };
+  if (!body.startPageToken) throw new Error('Google Drive não retornou startPageToken.');
+  return body.startPageToken;
+}
+
+async function listChanges(
+  startToken: string,
+): Promise<{ newStartPageToken: string; changes: DriveChangeItem[] } | null> {
+  const changes: DriveChangeItem[] = [];
+  let pageToken: string | undefined = startToken;
+  let newStartPageToken = startToken;
+
+  while (pageToken) {
+    const q = new URLSearchParams({
+      pageToken,
+      spaces: 'appDataFolder',
+      pageSize: '1000',
+      fields: 'newStartPageToken,nextPageToken,changes(fileId,removed,file(id,name,trashed,appProperties))',
+    });
+    const res = await driveFetch(`${API}/changes?${q}`, {}, [400, 404, 410]);
+    if (res.status === 400 || res.status === 404 || res.status === 410) {
+      return null;
+    }
+    const body = (await res.json()) as {
+      changes?: DriveChangeItem[];
+      nextPageToken?: string;
+      newStartPageToken?: string;
+    };
+    if (body.changes?.length) changes.push(...body.changes);
+    if (body.newStartPageToken) newStartPageToken = body.newStartPageToken;
+    pageToken = body.nextPageToken;
+  }
+
+  return { newStartPageToken, changes };
+}
+
+async function downloadFile(fileId: string): Promise<ArrayBuffer | null> {
+  const res = await driveFetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media`);
+  if (res.status === 404) return null;
+  return res.arrayBuffer();
+}
+
+async function uploadFile(
+  name: string,
+  appProperties: Record<string, string>,
+  bytes: ArrayBuffer | Bytes,
+  fileId?: string,
+): Promise<string> {
+  const boundary = `pore${Math.random().toString(36).slice(2)}`;
+  const meta = fileId ? { appProperties } : { name, parents: ['appDataFolder'], appProperties };
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
+    `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
+    bytes,
+    `\r\n--${boundary}--`,
+  ]);
+  const url = fileId
+    ? `${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id`
+    : `${UPLOAD}/files?uploadType=multipart&fields=id`;
+  const res = await driveFetch(url, {
+    method: fileId ? 'PATCH' : 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  if (res.status === 404 && fileId) return uploadFile(name, appProperties, bytes);
+  return ((await res.json()) as { id: string }).id;
+}
+
+async function deleteFile(fileId: string): Promise<void> {
+  await driveFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
+}
+
+/* ───────────────────────── encryption ───────────────────────── */
+
+type Bytes = Uint8Array<ArrayBuffer>;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+function b64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function unb64(s: string): Bytes {
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+const KEY_DB = 'pore-drive-key';
+function keyDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(KEY_DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function keyStore(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest | void): Promise<unknown> {
+  const db = await keyDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('kv', mode);
+    const req = fn(tx.objectStore('kv'));
+    tx.oncomplete = () => resolve(req ? req.result : undefined);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+let cachedKey: CryptoKey | null | undefined;
+async function getStoredKey(): Promise<CryptoKey | null> {
+  if (cachedKey !== undefined) return cachedKey;
+  try {
+    cachedKey = ((await keyStore('readonly', (s) => s.get('key'))) as CryptoKey | undefined) ?? null;
+  } catch {
+    cachedKey = null;
+  }
+  return cachedKey;
+}
+async function storeKey(key: CryptoKey | null): Promise<void> {
+  cachedKey = key;
+  await keyStore('readwrite', (s) => (key ? s.put(key, 'key') : s.delete('key')));
+}
+
+async function deriveKey(passphrase: string, salt: Bytes): Promise<CryptoKey> {
+  const base = await crypto.subtle.importKey('raw', enc.encode(passphrase.normalize('NFKC')), 'PBKDF2', false, [
+    'deriveKey',
+  ]);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: KDF_ITERATIONS, hash: 'SHA-256' },
+    base,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['encrypt', 'decrypt'],
+  );
+}
+
+async function seal(key: CryptoKey, plain: Bytes): Promise<Bytes> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  const out = new Uint8Array(4 + 12 + ct.length);
+  out.set(enc.encode('PEK1'), 0);
+  out.set(iv, 4);
+  out.set(ct, 16);
+  return out;
+}
+async function open(key: CryptoKey | null, data: Bytes): Promise<Bytes> {
+  if (dec.decode(data.subarray(0, 4)) !== 'PEK1') return data;
+  if (!key) throw new Error('Os dados no Drive estão criptografados: digite a frase-senha da sincronização.');
+  try {
+    return new Uint8Array(
+      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(4, 16) }, key, data.subarray(16)),
+    );
+  } catch {
+    throw new Error('Frase-senha incorreta para os dados do Drive.');
+  }
+}
+
+/* ───────────────────────── setup (first device vs. joining) ───────────────────────── */
+
+interface RemoteMeta {
+  v: 1;
+  encrypted: boolean;
+  salt?: string;
+  check?: string;
+  createdAt: number;
+}
+
+async function readRemoteMeta(files: DriveFile[]): Promise<{ file: DriveFile; meta: RemoteMeta } | null> {
+  const f = files.find((x) => x.name === META_NAME && !x.trashed);
+  if (!f) return null;
+  const bytes = await downloadFile(f.id);
+  if (!bytes) return null;
+  try {
+    return { file: f, meta: JSON.parse(dec.decode(bytes)) as RemoteMeta };
+  } catch {
+    return null;
+  }
+}
+
+export interface DriveSetupInfo {
+  /** Drive already has pore. data (another device set it up). */
+  existing: boolean;
+  encrypted: boolean;
+  noteCount: number;
+}
+
+/** Looks at what the Drive folder holds, to decide which setup screen to show. */
+export async function inspectDrive(): Promise<DriveSetupInfo> {
+  const files = await listFiles();
+  const found = await readRemoteMeta(files);
+  return {
+    existing: Boolean(found),
+    encrypted: Boolean(found?.meta.encrypted),
+    noteCount: files.filter((f) => !f.trashed && f.appProperties?.k === 'note').length,
+  };
+}
+
+/**
+ * Turns sync on. On the first device it creates the folder settings (with or without a passphrase);
+ * on later devices it checks the passphrase against the stored verifier.
+ */
+export async function enableDriveSync(passphrase: string | null): Promise<void> {
+  const files = await listFiles();
+  const found = await readRemoteMeta(files);
+  let meta = found?.meta ?? null;
+  let metaFileId = found?.file.id;
+  let key: CryptoKey | null = null;
+
+  if (!meta) {
+    meta = { v: 1, encrypted: Boolean(passphrase), createdAt: Date.now() };
+    if (passphrase) {
+      const salt = crypto.getRandomValues(new Uint8Array(16));
+      key = await deriveKey(passphrase, salt);
+      meta.salt = b64(salt);
+      meta.check = b64(await seal(key, enc.encode('pore-ok')));
+    }
+    metaFileId = await uploadFile(META_NAME, { k: 'meta' }, enc.encode(JSON.stringify(meta)));
+  } else if (meta.encrypted) {
+    if (!passphrase || !meta.salt || !meta.check) throw new Error('Digite a frase-senha usada no outro aparelho.');
+    key = await deriveKey(passphrase, unb64(meta.salt));
+    const ok = await open(key, unb64(meta.check))
+      .then((b) => dec.decode(b) === 'pore-ok')
+      .catch(() => false);
+    if (!ok) throw new Error('Frase-senha incorreta.');
+  }
+
+  await storeKey(key);
+  const prev = loadDriveState();
+  saveDriveState({
+    ...prev,
+    enabled: true,
+    encrypted: meta.encrypted,
+    metaFileId,
+    changePageToken: undefined,
+    lastFullSyncAt: undefined,
+    lastError: undefined,
+    notes: {},
+    structure: undefined,
+    media: {},
+    remoteMedia: undefined,
+  });
+}
+
+export async function disableDriveSync(): Promise<void> {
+  await storeKey(null);
+  forgetDriveToken();
+  if (isAndroidDriveRuntime()) {
+    try {
+      await PoreGoogleAuth.disconnect();
+    } catch {
+      /* ignore */
+    }
+  } else if (canUseBackendOrigin()) {
+    try {
+      await backendFetch('/__pore_google/disconnect', { method: 'POST', timeoutMs: 2500 });
+    } catch {
+      /* ignore */
+    }
+  }
+  saveDriveState({ enabled: false, encrypted: false, notes: {}, media: {} });
+}
+
+/* ───────────────────────── sync engine ───────────────────────── */
+
+/** Short stable hash (FNV-1a, 53-bit) of a string. */
+export function hashText(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
+  }
+  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 14);
+}
+
+/** JSON with sorted keys and no undefined/false-y defaults, so equal notes hash equally on every device. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && v !== null && v !== false && v !== '')
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function noteHash(raw: Note, normalize: SyncAdapter['normalize']): string {
+  const n = normalize(raw) ?? raw;
+  // Protected notes are re-encrypted with a fresh IV on every save, so their ciphertext
+  // changes without edits; updatedAt (inside the rest of the note) tracks real changes.
+  return hashText(canonical(n.lock ? { ...n, lock: { hideTitle: n.lock.hideTitle } } : n));
+}
+function structureHash(s: WorkspaceStructure): string {
+  const strip = (x: { collapsed?: boolean }) => ({ ...x, collapsed: undefined });
+  return hashText(canonical({ f: s.folders.map(strip), c: s.categories.map(strip) }));
+}
+
+export interface SyncAdapter {
+  getSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
+  apply: (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure }) => void;
+  /** Keeps the losing side of a conflict in the note's version history. */
+  keepConflictCopy: (note: Note) => Promise<void>;
+  normalize: (raw: unknown) => Note | null;
+  normalizeStructure: (raw: unknown) => WorkspaceStructure | null;
+}
+
+export interface SyncResult {
+  uploaded: number;
+  downloaded: number;
+  deletedLocal: number;
+  deletedRemote: number;
+  conflicts: number;
+}
+
+export interface SyncOptions {
+  forceFull?: boolean;
+}
+
+async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
+  let i = 0;
+  const run = async () => {
+    while (i < items.length) await fn(items[i++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, run));
+}
+
+function packMedia(rec: StoredMediaRecord, payload: Bytes): Bytes {
+  const header = enc.encode(
+    JSON.stringify({
+      id: rec.id,
+      name: rec.name,
+      mime: rec.mime,
+      size: rec.size,
+      createdAt: rec.createdAt,
+      ownerNoteId: rec.ownerNoteId,
+      encrypted: rec.encrypted ? { noteId: rec.encrypted.noteId, iv: rec.encrypted.iv } : undefined,
+    }),
+  );
+  const out = new Uint8Array(4 + header.length + payload.length);
+  new DataView(out.buffer).setUint32(0, header.length);
+  out.set(header, 4);
+  out.set(payload, 4 + header.length);
+  return out;
+}
+function unpackMedia(data: Bytes): StoredMediaRecord {
+  const len = new DataView(data.buffer, data.byteOffset).getUint32(0);
+  const head = JSON.parse(dec.decode(data.subarray(4, 4 + len))) as StoredMediaRecord & {
+    encrypted?: { noteId: string; iv: string };
+  };
+  const payload = data.slice(4 + len);
+  const rec: StoredMediaRecord = {
+    id: head.id,
+    name: head.name,
+    mime: head.mime,
+    size: head.size,
+    createdAt: head.createdAt,
+    ownerNoteId: head.ownerNoteId,
+  };
+  if (head.encrypted) rec.encrypted = { noteId: head.encrypted.noteId, iv: head.encrypted.iv, ciphertext: payload.buffer };
+  else rec.blob = new Blob([payload], { type: head.mime });
+  return rec;
+}
+
+interface InternalSyncOutcome {
+  result: SyncResult;
+  needsFollowUp: boolean;
+}
+
+interface QueuedSyncEntry {
+  adapter: SyncAdapter;
+  forceFull: boolean;
+  promise: Promise<SyncResult>;
+  resolve: (r: SyncResult) => void;
+  reject: (err: unknown) => void;
+}
+
+let activeSyncPromise: Promise<SyncResult> | null = null;
+let queuedSync: QueuedSyncEntry | null = null;
+
+function launchSyncChain(adapter: SyncAdapter, forceFull: boolean): Promise<SyncResult> {
+  const promise = (async (): Promise<SyncResult> => {
+    let outcome = await runSync(adapter, { forceFull });
+    let followUps = 0;
+    while (outcome.needsFollowUp && followUps < 2) {
+      followUps += 1;
+      const next = await runSync(adapter, { forceFull: false });
+      outcome = {
+        result: {
+          uploaded: outcome.result.uploaded + next.result.uploaded,
+          downloaded: outcome.result.downloaded + next.result.downloaded,
+          deletedLocal: outcome.result.deletedLocal + next.result.deletedLocal,
+          deletedRemote: outcome.result.deletedRemote + next.result.deletedRemote,
+          conflicts: outcome.result.conflicts + next.result.conflicts,
+        },
+        needsFollowUp: next.needsFollowUp,
+      };
+    }
+    return outcome.result;
+  })().finally(() => {
+    activeSyncPromise = null;
+    if (queuedSync) {
+      const next = queuedSync;
+      queuedSync = null;
+      launchSyncChain(next.adapter, next.forceFull).then(next.resolve, next.reject);
+    }
+  });
+
+  activeSyncPromise = promise;
+  return promise;
+}
+
+/**
+ * One two-way sync pass. Calls arriving while a pass is already in flight are coalesced
+ * into a guaranteed follow-up pass so edits made mid-sync are never dropped.
+ */
+export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise<SyncResult> {
+  const forceFull = Boolean(opts?.forceFull);
+  if (!activeSyncPromise) {
+    return launchSyncChain(adapter, forceFull);
+  }
+  if (!queuedSync) {
+    let resolve!: (r: SyncResult) => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<SyncResult>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    queuedSync = { adapter, forceFull, promise, resolve, reject };
+  } else {
+    queuedSync.adapter = adapter;
+    queuedSync.forceFull = queuedSync.forceFull || forceFull;
+  }
+  return queuedSync.promise;
+}
+
+async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<InternalSyncOutcome> {
+  const state = loadDriveState();
+  if (!state.enabled) throw new Error('Sincronização desligada.');
+  const key = state.encrypted ? await getStoredKey() : null;
+  if (state.encrypted && !key) throw new Error('Digite a frase-senha da sincronização de novo.');
+
+  const result: SyncResult = { uploaded: 0, downloaded: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0 };
+  let needsFollowUp = false;
+
+  try {
+    let useFull =
+      Boolean(opts?.forceFull) ||
+      !state.changePageToken ||
+      !state.metaFileId ||
+      !state.remoteMedia ||
+      Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
+
+    const remoteNotesFull = new Map<string, DriveFile>();
+    const changedRemoteNotes = new Map<string, DriveFile | 'removed'>();
+    let remoteStructureFull: DriveFile | undefined;
+    let changedRemoteStructure: DriveFile | 'removed' | undefined;
+    let remoteMediaMap = new Map<string, string>(Object.entries(state.remoteMedia ?? {}));
+    let nextPageToken = state.changePageToken ?? '';
+
+    if (!useFull) {
+      const delta = await listChanges(state.changePageToken!);
+      if (!delta) {
+        useFull = true;
+      } else {
+        const noteByFileId = new Map<string, string>();
+        for (const [noteId, entry] of Object.entries(state.notes)) {
+          noteByFileId.set(entry.f, noteId);
+        }
+        const mediaByFileId = new Map<string, string>();
+        for (const [mediaId, fileId] of remoteMediaMap.entries()) {
+          mediaByFileId.set(fileId, mediaId);
+        }
+        const structureFileId = state.structure?.f;
+
+        for (const change of delta.changes) {
+          const isRemoved = Boolean(change.removed || change.file?.trashed || !change.file);
+          if (
+            (change.fileId === state.metaFileId && isRemoved) ||
+            (!isRemoved && change.file?.name === META_NAME && change.file.id !== state.metaFileId)
+          ) {
+            useFull = true;
+            break;
+          }
+          if (!isRemoved && change.file) {
+            const p = change.file.appProperties ?? {};
+            if (p.k === 'note' && p.id) {
+              changedRemoteNotes.set(p.id, change.file);
+              noteByFileId.set(change.file.id, p.id);
+            } else if (p.k === 'ws') {
+              changedRemoteStructure = change.file;
+            } else if (p.k === 'media' && p.id) {
+              remoteMediaMap.set(p.id, change.file.id);
+              mediaByFileId.set(change.file.id, p.id);
+            }
+          } else {
+            const noteId = noteByFileId.get(change.fileId);
+            if (noteId) changedRemoteNotes.set(noteId, 'removed');
+            if (structureFileId && change.fileId === structureFileId) changedRemoteStructure = 'removed';
+            const mediaId = mediaByFileId.get(change.fileId);
+            if (mediaId) remoteMediaMap.delete(mediaId);
+          }
+        }
+        nextPageToken = delta.newStartPageToken;
+      }
+    }
+
+    if (useFull) {
+      // Capture startPageToken before listFiles so changes happening during listing are replayed next pass.
+      nextPageToken = await getStartPageToken();
+      const files = await listFiles();
+      const metaFile = files.find((f) => f.name === META_NAME && !f.trashed);
+      if (!metaFile) {
+        throw new Error('A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.');
+      }
+      state.metaFileId = metaFile.id;
+      remoteMediaMap = new Map<string, string>();
+      for (const f of files) {
+        if (f.trashed) continue;
+        const p = f.appProperties ?? {};
+        if (p.k === 'note' && p.id) remoteNotesFull.set(p.id, f);
+        else if (p.k === 'media' && p.id) remoteMediaMap.set(p.id, f.id);
+        else if (p.k === 'ws') remoteStructureFull = f;
+      }
+    }
+
+    const snap0 = await adapter.getSnapshot();
+    const { notes, structure } = snap0;
+    const local = new Map(notes.map((n) => [n.id, n]));
+    const ids = useFull
+      ? new Set([...local.keys(), ...remoteNotesFull.keys(), ...Object.keys(state.notes)])
+      : new Set([...local.keys(), ...changedRemoteNotes.keys(), ...Object.keys(state.notes)]);
+
+    const getRemoteNote = (id: string): DriveFile | undefined => {
+      if (useFull) return remoteNotesFull.get(id);
+      if (changedRemoteNotes.has(id)) {
+        const entry = changedRemoteNotes.get(id)!;
+        return entry === 'removed' ? undefined : entry;
+      }
+      const S = state.notes[id];
+      if (!S) return undefined;
+      return { id: S.f, name: `note-${id}.json`, appProperties: { k: 'note', id, h: S.h } };
+    };
+
+    const pendingUpserts: Array<{ note: Note; rh: string; fileId: string }> = [];
+    const pendingDeletes: string[] = [];
+
+    const encodeNote = async (n: Note) => {
+      const plain = enc.encode(JSON.stringify(n));
+      return key ? seal(key, plain) : plain;
+    };
+    const fetchNote = async (f: DriveFile): Promise<Note | null> => {
+      const bytes = await downloadFile(f.id);
+      if (!bytes) return null;
+      const plain = await open(key, new Uint8Array(bytes));
+      return adapter.normalize(JSON.parse(dec.decode(plain)));
+    };
+    const push = async (n: Note, h: string, fileId?: string) => {
+      const f = await uploadFile(
+        `note-${n.id}.json`,
+        { k: 'note', id: n.id, h, u: String(n.updatedAt) },
+        await encodeNote(n),
+        fileId,
+      );
+      state.notes[n.id] = { h, f };
+      result.uploaded += 1;
+    };
+
+    await pool([...ids], 4, async (id) => {
+      const L = local.get(id);
+      const R = getRemoteNote(id);
+      const S = state.notes[id];
+      const lh = L ? noteHash(L, adapter.normalize) : '';
+      const rh = R?.appProperties?.h ?? '';
+      const localChanged = !S || lh !== S.h;
+      const remoteChanged = !S || rh !== S.h;
+
+      if (L && R) {
+        if (lh === rh) {
+          state.notes[id] = { h: lh, f: R.id };
+        } else if (localChanged && !remoteChanged) {
+          await push(L, lh, R.id);
+        } else if (!localChanged && remoteChanged) {
+          const n = await fetchNote(R);
+          if (n) {
+            pendingUpserts.push({ note: n, rh, fileId: R.id });
+          }
+        } else {
+          // Both sides changed since last sync: newest wins, the other goes to version history.
+          const remote = await fetchNote(R);
+          if (S) result.conflicts += 1;
+          if (remote && (!S || remote.updatedAt > L.updatedAt)) {
+            if (S) await adapter.keepConflictCopy(L);
+            pendingUpserts.push({ note: remote, rh, fileId: R.id });
+          } else {
+            if (remote) await adapter.keepConflictCopy(remote);
+            await push(L, lh, R.id);
+          }
+        }
+      } else if (L && !R) {
+        if (S && !localChanged) {
+          pendingDeletes.push(id);
+        } else {
+          await push(L, lh);
+        }
+      } else if (!L && R) {
+        if (S && !remoteChanged) {
+          await deleteFile(R.id);
+          delete state.notes[id];
+          result.deletedRemote += 1;
+        } else {
+          const n = await fetchNote(R);
+          if (n) {
+            pendingUpserts.push({ note: n, rh, fileId: R.id });
+          }
+        }
+      } else {
+        delete state.notes[id];
+      }
+    });
+
+    // Folders and categories.
+    const remoteStructure: DriveFile | undefined = useFull
+      ? remoteStructureFull
+      : changedRemoteStructure !== undefined
+        ? changedRemoteStructure === 'removed'
+          ? undefined
+          : changedRemoteStructure
+        : state.structure
+          ? { id: state.structure.f, name: 'workspace.json', appProperties: { k: 'ws', h: state.structure.h } }
+          : undefined;
+
+    let pendingStructure: { value: WorkspaceStructure; h: string; f: string } | undefined;
+    const lsh = structureHash(adapter.normalizeStructure(structure) ?? structure);
+    const rsh = remoteStructure?.appProperties?.h ?? '';
+
+    const pushStructure = async (s: WorkspaceStructure, h: string) => {
+      const plain = enc.encode(JSON.stringify(s));
+      const f = await uploadFile(
+        'workspace.json',
+        { k: 'ws', h },
+        key ? await seal(key, plain) : plain,
+        remoteStructure?.id,
+      );
+      state.structure = { h, f };
+    };
+    const fetchStructure = async (): Promise<WorkspaceStructure | null> => {
+      if (!remoteStructure) return null;
+      const bytes = await downloadFile(remoteStructure.id);
+      if (!bytes) return null;
+      return adapter.normalizeStructure(JSON.parse(dec.decode(await open(key, new Uint8Array(bytes)))));
+    };
+
+    if (!remoteStructure) {
+      await pushStructure(structure, lsh);
+    } else if (lsh !== rsh) {
+      const localChanged = !state.structure || lsh !== state.structure.h;
+      const remoteChanged = !state.structure || rsh !== state.structure.h;
+      if (localChanged && !remoteChanged) {
+        await pushStructure(structure, lsh);
+      } else {
+        const remote = await fetchStructure();
+        if (remote) {
+          if (localChanged) {
+            const merge = <T extends { id: string }>(a: T[], b: T[]) => {
+              const ids2 = new Set(a.map((x) => x.id));
+              return [...a, ...b.filter((x) => !ids2.has(x.id))];
+            };
+            const merged = state.structure
+              ? {
+                  folders: merge(structure.folders, remote.folders),
+                  categories: merge(structure.categories, remote.categories),
+                }
+              : {
+                  folders: merge(remote.folders, structure.folders),
+                  categories: merge(remote.categories, structure.categories),
+                };
+            const mh = structureHash(adapter.normalizeStructure(merged) ?? merged);
+            await pushStructure(merged, mh);
+            pendingStructure = { value: merged, h: mh, f: state.structure!.f };
+          } else {
+            pendingStructure = { value: remote, h: rsh, f: remoteStructure.id };
+          }
+        }
+      }
+    } else {
+      state.structure = { h: lsh, f: remoteStructure.id };
+    }
+
+    // Mid-flight local edit guard: never clobber a note the user edited while Drive calls were in flight.
+    let finalUpserts: Note[] = [];
+    let finalDeletes: string[] = [];
+    let finalStructure: WorkspaceStructure | undefined;
+
+    if (pendingUpserts.length || pendingDeletes.length || pendingStructure) {
+      const snapNow = await adapter.getSnapshot();
+      const latestLocal = new Map(snapNow.notes.map((n) => [n.id, n]));
+
+      for (const item of pendingUpserts) {
+        const initialL = local.get(item.note.id);
+        const currentL = latestLocal.get(item.note.id);
+        const editedMidFlight =
+          (currentL && !initialL) ||
+          (currentL && initialL && currentL.updatedAt !== initialL.updatedAt);
+        if (editedMidFlight) {
+          needsFollowUp = true;
+          continue;
+        }
+        finalUpserts.push(item.note);
+        state.notes[item.note.id] = { h: item.rh, f: item.fileId };
+        result.downloaded += 1;
+      }
+
+      for (const id of pendingDeletes) {
+        const initialL = local.get(id);
+        const currentL = latestLocal.get(id);
+        if (currentL && initialL && currentL.updatedAt !== initialL.updatedAt) {
+          needsFollowUp = true;
+          continue;
+        }
+        finalDeletes.push(id);
+        delete state.notes[id];
+        result.deletedLocal += 1;
+      }
+
+      if (pendingStructure) {
+        const latestSh = structureHash(adapter.normalizeStructure(snapNow.structure) ?? snapNow.structure);
+        if (latestSh !== lsh) {
+          needsFollowUp = true;
+        } else {
+          finalStructure = pendingStructure.value;
+          state.structure = { h: pendingStructure.h, f: pendingStructure.f };
+        }
+      }
+    }
+
+    // Media sync BEFORE adapter.apply so incoming notes render images on first paint.
+    const finalNotes = new Map(local);
+    for (const id of finalDeletes) finalNotes.delete(id);
+    for (const n of finalUpserts) finalNotes.set(n.id, n);
+
+    const referenced = new Set<string>();
+    for (const n of finalNotes.values()) {
+      for (const m of extractAllMediaIdsFromText(`${n.content}\n${n.icon ?? ''}`)) referenced.add(m);
+    }
+
+    const mightNeedDownload = [...referenced].some((id) => !state.media[id] && remoteMediaMap.has(id));
+    const mightNeedUpload = [...referenced].some((id) => !remoteMediaMap.has(id));
+
+    if (useFull || mightNeedDownload || mightNeedUpload) {
+      const records = await listAllRawMediaRecords();
+      const localMedia = new Map(records.map((r) => [r.id, r]));
+
+      // Mark already-present local+remote media so future incremental passes skip IDB scans.
+      for (const r of records) {
+        const existingRemote = remoteMediaMap.get(r.id);
+        if (existingRemote) state.media[r.id] = existingRemote;
+      }
+
+      const toUpload = records.filter((r) => !remoteMediaMap.has(r.id) && (r.blob || r.encrypted));
+      await pool(toUpload, 3, async (r) => {
+        const payload = r.encrypted
+          ? new Uint8Array(r.encrypted.ciphertext)
+          : new Uint8Array(await r.blob!.arrayBuffer());
+        const packed = packMedia(r, payload);
+        const fid = await uploadFile(
+          `media-${r.id}.bin`,
+          { k: 'media', id: r.id },
+          key ? await seal(key, packed) : packed,
+        );
+        state.media[r.id] = fid;
+        remoteMediaMap.set(r.id, fid);
+      });
+
+      const toDownload = [...referenced].filter((id) => !localMedia.has(id) && remoteMediaMap.has(id));
+      const fetched: StoredMediaRecord[] = [];
+      await pool(toDownload, 3, async (id) => {
+        const fileId = remoteMediaMap.get(id)!;
+        const bytes = await downloadFile(fileId);
+        if (!bytes) return;
+        fetched.push(unpackMedia(await open(key, new Uint8Array(bytes))));
+        state.media[id] = fileId;
+      });
+      await putRawMediaRecords(fetched);
+    }
+
+    if (finalUpserts.length || finalDeletes.length || finalStructure) {
+      adapter.apply({ upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure });
+    }
+
+    state.remoteMedia = Object.fromEntries(remoteMediaMap.entries());
+    if (!needsFollowUp) {
+      state.changePageToken = nextPageToken || state.changePageToken;
+    }
+    if (useFull && !needsFollowUp) state.lastFullSyncAt = Date.now();
+    state.lastSyncAt = Date.now();
+    state.lastError = undefined;
+
+    const latest = loadDriveState();
+    saveDriveState({
+      ...latest,
+      ...state,
+      enabled: latest.enabled,
+      authMode: latest.authMode ?? state.authMode,
+      accountEmail: latest.accountEmail ?? state.accountEmail,
+    });
+
+    return { result, needsFollowUp };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao sincronizar.';
+    // Keep the last agreed state: a partial run is simply redone next time.
+    const latest = loadDriveState();
+    if (latest.enabled) saveDriveState({ ...latest, lastError: message });
+    throw err;
+  }
+}

@@ -15,6 +15,7 @@
  * IndexedDB holds the winner.
  */
 
+import { Capacitor } from '@capacitor/core';
 import { notifyWorkspaceUpdated } from './tabLock';
 
 const DB_NAME = 'pore.data.v1';
@@ -84,6 +85,7 @@ let nativeVaultInfo: NativeVaultInfo = {
 
 function canUseNativeVaultOrigin(): boolean {
   if (typeof window === 'undefined') return false;
+  if (Capacitor.isNativePlatform()) return false;
   return (
     window.location.hostname === '127.0.0.1' ||
     window.location.hostname === 'localhost'
@@ -189,44 +191,9 @@ export async function openNativeVaultFolder(): Promise<boolean> {
   }
 }
 
-export async function openBrowserExtensionsStore(
-  target: 'quillbot' | 'store' = 'quillbot',
-): Promise<void> {
-  const fallbackUrl =
-    target === 'quillbot'
-      ? 'https://chromewebstore.google.com/search/QuillBot'
-      : 'https://chromewebstore.google.com';
-  if (
-    typeof window !== 'undefined' &&
-    window.location.search.includes('desktop=1') &&
-    canUseNativeVaultOrigin()
-  ) {
-    try {
-      const res = await fetch('/__pore_extensions/open', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Pore-Client': '1',
-        },
-        body: JSON.stringify({ target }),
-      });
-      if (res.ok) {
-        const json = (await res.json()) as { ok?: boolean; launchedInProfile?: boolean };
-        if (json.ok && json.launchedInProfile) {
-          return;
-        }
-      }
-    } catch {
-      // Fallback to browser tab
-    }
-  }
-  if (typeof window !== 'undefined') {
-    window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
-  }
-}
-
 export async function drainQuickCaptures(): Promise<QuickCaptureItem[]> {
-  if (!canUseNativeVaultOrigin()) return [];
+  // Only the desktop server (which also serves the disk vault) has a capture queue.
+  if (!canUseNativeVaultOrigin() || !nativeVaultInfo.active) return [];
   try {
     const res = await fetch('/__pore_quick_capture/drain', {
       method: 'POST',

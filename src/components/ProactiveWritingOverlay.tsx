@@ -40,8 +40,6 @@ interface ActiveControlSummary {
 }
 
 const EXCLUDED_SELECTOR = [
-  '.pore-omnibox-input',
-  '.pore-browser-url-input',
   '.cmd-backdrop',
   '.note-find-bar',
   '.code-block-textarea',
@@ -63,7 +61,7 @@ function isEligibleTextControl(
   if (el instanceof HTMLInputElement) {
     if (el.readOnly || el.disabled) return false;
     if (!SUPPORTED_INPUT_TYPES.has((el.type || 'text').toLowerCase())) return false;
-    if (el.classList.contains('title-input') || el.classList.contains('pore-omnibox-input')) {
+    if (el.classList.contains('title-input')) {
       return false;
     }
     return el.classList.contains('block-line-input') || Boolean(el.closest('.editor-stage, .pore-postit-card, .pore-callout-card, .pore-toggle-card'));

@@ -1,10 +1,10 @@
 import type { PageType } from '../types/note';
 import {
+  CalendarGridIcon,
   CalendarIcon,
   CanvasBoardIcon,
   DumbbellIcon,
   FileDocIcon,
-  GlobeBrowserIcon,
   HashFeedIcon,
   KanbanIcon,
   ListChecksIcon,
@@ -20,6 +20,8 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
   switch (type) {
     case 'agenda':
       return <CalendarIcon size={size} />;
+    case 'calendar':
+      return <CalendarGridIcon size={size} />;
     case 'kanban':
       return <KanbanIcon size={size} />;
     case 'matrix':
@@ -32,8 +34,6 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
       return <CanvasBoardIcon size={size} />;
     case 'routine':
       return <DumbbellIcon size={size} />;
-    case 'browser':
-      return <GlobeBrowserIcon size={size} />;
     case 'note':
     default:
       return <FileDocIcon size={size} />;

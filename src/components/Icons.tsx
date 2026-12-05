@@ -531,6 +531,20 @@ export function CalendarIcon(props: IconProps) {
   );
 }
 
+export function CalendarGridIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4" width="18" height="17" rx="2" />
+      <line x1="8" y1="2" x2="8" y2="6" />
+      <line x1="16" y1="2" x2="16" y2="6" />
+      <line x1="3" y1="9.5" x2="21" y2="9.5" />
+      <rect x="7" y="12.5" width="3" height="3" rx="0.6" fill="currentColor" stroke="none" />
+      <line x1="13" y1="14" x2="17" y2="14" />
+      <line x1="7.5" y1="18" x2="16.5" y2="18" />
+    </SvgBase>
+  );
+}
+
 export function KanbanIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
@@ -1208,11 +1222,101 @@ export function BookOpenIcon(props: IconProps) {
   );
 }
 
+export function CloudIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M17.5 19H8a5 5 0 1 1 1.3-9.83A6 6 0 0 1 20.9 11.5 3.75 3.75 0 0 1 17.5 19Z" />
+    </SvgBase>
+  );
+}
+
 export function RefreshCwIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
       <polyline points="21 4 21 9 16 9" />
       <path d="M20.49 14A8.5 8.5 0 1 1 18.2 6.2L21 9" />
+    </SvgBase>
+  );
+}
+
+export function ClockIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <polyline points="12 7.5 12 12 15 14" />
+    </SvgBase>
+  );
+}
+
+export function MapPinIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z" />
+      <circle cx="12" cy="10" r="2.4" />
+    </SvgBase>
+  );
+}
+
+export function UsersIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <circle cx="9" cy="8.5" r="3.2" />
+      <path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
+      <path d="M15.5 5.6a3.1 3.1 0 0 1 0 5.8" />
+      <path d="M17.5 14.3c2.1.6 3.5 2.6 3.5 5.2" />
+    </SvgBase>
+  );
+}
+
+export function UserPlusIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <circle cx="9" cy="8.5" r="3.2" />
+      <path d="M3 19.5c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5" />
+      <line x1="18.5" y1="8" x2="18.5" y2="14" />
+      <line x1="15.5" y1="11" x2="21.5" y2="11" />
+    </SvgBase>
+  );
+}
+
+export function RepeatIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <polyline points="17 2.5 20.5 6 17 9.5" />
+      <path d="M3.5 11V9.5A3.5 3.5 0 0 1 7 6h13.5" />
+      <polyline points="7 21.5 3.5 18 7 14.5" />
+      <path d="M20.5 13v1.5A3.5 3.5 0 0 1 17 18H3.5" />
+    </SvgBase>
+  );
+}
+
+export function PaletteIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7h2.1a4.4 4.4 0 0 0 4.4-4.4C21 6.9 17 3.5 12 3.5z" />
+      <circle cx="7.5" cy="11.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="7.5" r="1.1" fill="currentColor" stroke="none" />
+    </SvgBase>
+  );
+}
+
+export function AlignLeftIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <line x1="4" y1="10.5" x2="16" y2="10.5" />
+      <line x1="4" y1="15" x2="20" y2="15" />
+      <line x1="4" y1="19.5" x2="13" y2="19.5" />
+    </SvgBase>
+  );
+}
+
+export function BellIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
     </SvgBase>
   );
 }

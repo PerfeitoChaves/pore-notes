@@ -31,23 +31,35 @@ export function useMediaUrl(
     }
 
     let cancelled = false;
-    setLoading(true);
-    setError(false);
+    const load = () => {
+      setLoading(true);
+      setError(false);
+      getMediaBlobUrl(mediaId, expectedMime ? { expectedMime } : undefined).then((resolved) => {
+        if (cancelled) return;
+        if (resolved) {
+          setUrl(resolved);
+          setError(false);
+        } else {
+          setUrl(null);
+          setError(true);
+        }
+        setLoading(false);
+      });
+    };
 
-    getMediaBlobUrl(mediaId, expectedMime ? { expectedMime } : undefined).then((resolved) => {
-      if (cancelled) return;
-      if (resolved) {
-        setUrl(resolved);
-        setError(false);
-      } else {
-        setUrl(null);
-        setError(true);
+    load();
+
+    const onMediaUpdated = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ ids?: string[] }>).detail;
+      if (!detail?.ids || detail.ids.includes(mediaId)) {
+        load();
       }
-      setLoading(false);
-    });
+    };
+    window.addEventListener('pore:media-updated', onMediaUpdated);
 
     return () => {
       cancelled = true;
+      window.removeEventListener('pore:media-updated', onMediaUpdated);
     };
   }, [src, mediaId, expectedMime]);
 

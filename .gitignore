@@ -6,8 +6,17 @@ dist/
 dist-ssr/
 Pore.exe
 Pore.next.exe
+Pore.apk
 desktop/.Pore.*.exe
 desktop/pore.ico
+*.keystore
+*.jks
+android/.gradle/
+android/build/
+android/app/build/
+android/app/release/
+android/local.properties
+android/app/src/main/assets/public/
 
 # Environment & local overrides
 .env

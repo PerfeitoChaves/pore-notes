@@ -1,17 +1,34 @@
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
-import { handleGrammarCheck, handleWebExtract, handleWebProxy, handleWebSearch } from './desktop/web-bridge.mjs';
+import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './desktop/web-bridge.mjs';
+import { handleGoogleAuthRoute, resolveVaultDir } from './desktop/google-auth.mjs';
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
-  "script-src 'self' chrome-extension: moz-extension:",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com chrome-extension: moz-extension:",
+  "script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:",
   "font-src 'self' https://fonts.gstatic.com data: chrome-extension: moz-extension:",
   "img-src 'self' blob: data: https: http: chrome-extension: moz-extension:",
   "media-src 'self' blob: data: https: http:",
-  "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com chrome-extension: moz-extension:",
+  "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:",
   "connect-src 'self' blob: data: https: chrome-extension: moz-extension:",
   "worker-src 'self'",
+  "manifest-src 'self'",
+  "object-src 'self' blob:",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ');
+
+const ANDROID_CSP = [
+  "default-src 'self' https://localhost http://localhost capacitor:",
+  "script-src 'self' https://localhost http://localhost capacitor: 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://localhost http://localhost https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' https://localhost http://localhost blob: data: https: http:",
+  "media-src 'self' https://localhost http://localhost blob: data: https: http:",
+  "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
+  "connect-src 'self' https://localhost http://localhost capacitor: blob: data: https:",
+  "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'self' blob:",
   "base-uri 'self'",
@@ -55,25 +72,51 @@ function sendDevJson(
 }
 
 function webBridgeDevPlugin(): Plugin {
+  const devVaultDir = resolveVaultDir(process.cwd());
+  const isLocalOrigin = (origin: string | undefined) =>
+    !origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
+
   return {
     name: 'pore-dev-web-bridge',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const urlObj = new URL(req.url || '/', 'http://127.0.0.1');
-        if (urlObj.pathname === '/__pore_web/extract' && req.method === 'POST') {
-          await handleWebExtract(req, res, readDevJsonBody, sendDevJson);
+        if (urlObj.pathname.startsWith('/__pore_google/')) {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          await handleGoogleAuthRoute(req, res, urlObj, readDevJsonBody, sendDevJson, devVaultDir);
           return;
         }
-        if (urlObj.pathname === '/__pore_web/proxy' && req.method === 'GET') {
-          await handleWebProxy(res, urlObj.searchParams.get('url') || '');
+        if (urlObj.pathname === '/__pore_web/preview' && req.method === 'GET') {
+          if (req.headers['x-pore-client'] !== '1') {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          await handleLinkPreview(res, urlObj.searchParams.get('url') || '', sendDevJson);
+          return;
+        }
+        if (urlObj.pathname === '/__pore_web/ics' && req.method === 'POST') {
+          if (req.headers['x-pore-client'] !== '1') {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          const body = await readDevJsonBody(req).catch(() => null);
+          await handleIcsFetch(res, body?.url || '', sendDevJson);
+          return;
+        }
+        if (urlObj.pathname === '/__pore_web/places' && req.method === 'GET') {
+          if (req.headers['x-pore-client'] !== '1') {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          const p = urlObj.searchParams;
+          await handlePlaceSearch(res, p.get('q') || '', Number(p.get('lat') ?? NaN), Number(p.get('lon') ?? NaN), sendDevJson);
           return;
         }
         if (urlObj.pathname === '/__pore_web/grammar' && req.method === 'POST') {
           await handleGrammarCheck(req, res, readDevJsonBody, sendDevJson);
-          return;
-        }
-        if (urlObj.pathname === '/__pore_web/search' && req.method === 'POST') {
-          await handleWebSearch(req, res, readDevJsonBody, sendDevJson);
           return;
         }
         next();
@@ -83,13 +126,14 @@ function webBridgeDevPlugin(): Plugin {
 }
 
 function productionCspPlugin(): Plugin {
+  const csp = process.env.PORE_TARGET === 'android' ? ANDROID_CSP : PRODUCTION_CSP;
   return {
     name: 'pore-production-csp',
     apply: 'build',
     transformIndexHtml(html) {
       return html.replace(
         '<meta charset="UTF-8" />',
-        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${PRODUCTION_CSP}" />`,
+        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${csp}" />`,
       );
     },
   };

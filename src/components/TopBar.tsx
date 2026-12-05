@@ -45,7 +45,6 @@ interface TopBarProps {
   folderPath: WorkspaceFolder[];
   category: WorkspaceCategory | null;
   activeFolder: WorkspaceFolder | null;
-  webHubOpen?: boolean;
   myDayOpen?: boolean;
   unlockedProtectedCount?: number;
   isPinned: boolean;
@@ -96,7 +95,6 @@ export function TopBar({
   folderPath,
   category,
   activeFolder,
-  webHubOpen = false,
   myDayOpen = false,
   unlockedProtectedCount = 0,
   isPinned,
@@ -148,15 +146,14 @@ export function TopBar({
   const cmdHint = isMac ? '⌘K' : 'Ctrl K';
   const activePageType = getNotePageType(activeNote);
   const activeTypeMeta = getPageTypeMeta(activePageType);
-  const showFolderCrumbs = !webHubOpen && !myDayOpen && Boolean(activeFolder);
+  const showFolderCrumbs = !myDayOpen && Boolean(activeFolder);
   const showNoteCrumbs =
-    !webHubOpen &&
     !myDayOpen &&
     !activeFolder &&
     Boolean(activeNote) &&
     (folderPath.length > 0 || Boolean(category) || ancestors.length > 0);
   const showNoteControls =
-    !readOnly && !webHubOpen && !myDayOpen && !activeFolder && hasActiveNote && !isLocked;
+    !readOnly && !myDayOpen && !activeFolder && hasActiveNote && !isLocked;
   const activeTitleDisplay =
     isLocked && activeNote?.lock?.hideTitle
       ? 'Página privada'
@@ -200,11 +197,7 @@ export function TopBar({
           </div>
         )}
 
-        {webHubOpen ? (
-          <nav className="breadcrumbs" aria-label="Visão atual">
-            <span className="breadcrumb-current">Início &amp; Web</span>
-          </nav>
-        ) : myDayOpen ? (
+        {myDayOpen ? (
           <nav className="breadcrumbs" aria-label="Visão atual">
             <span className="breadcrumb-current">Meu Dia</span>
           </nav>
@@ -284,7 +277,6 @@ export function TopBar({
           </>
         ) : (
           !readOnly &&
-          !webHubOpen &&
           hasActiveNote &&
           saveState !== 'error' && (
             <span className="save-indicator" aria-live="polite">

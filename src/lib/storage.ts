@@ -59,7 +59,6 @@ const DEFAULT_PREFS: UserPrefs = {
   viewMode: 'blocks',
   sidebarOpen: true,
   sidebarWidth: 268,
-  showSidebarExcerpts: true,
   showTabsBar: true,
   wordGoal: 0,
   spellCheck: true,
@@ -135,7 +134,31 @@ function normalizeLock(raw: unknown): NoteLockPayload | undefined {
   return undefined;
 }
 
-function normalizeNote(item: unknown): Note | null {
+/** Pages from the removed web browser become plain notes: source URL + saved reading text. */
+function legacyBrowserContentToMarkdown(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const url = typeof parsed.currentUrl === 'string' ? parsed.currentUrl.trim() : '';
+    const body = typeof parsed.cachedMarkdown === 'string' ? parsed.cachedMarkdown.trim() : '';
+    const bookmarks = Array.isArray(parsed.bookmarks)
+      ? parsed.bookmarks
+          .map((b) => (b && typeof b === 'object' ? (b as Record<string, unknown>) : null))
+          .filter((b): b is Record<string, unknown> => Boolean(b) && typeof b?.url === 'string')
+          .map((b) => `- [${String(b.title || b.url).replace(/[[\]]/g, '')}](${String(b.url)})`)
+      : [];
+    return [
+      url ? `> Fonte: ${url}` : '',
+      body,
+      bookmarks.length ? `## Favoritos\n\n${bookmarks.join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  } catch {
+    return raw;
+  }
+}
+
+export function normalizeNote(item: unknown): Note | null {
   if (!item || typeof item !== 'object') return null;
   const candidate = item as Record<string, unknown>;
   if (
@@ -180,11 +203,15 @@ function normalizeNote(item: unknown): Note | null {
       ? (candidate.pageFont as EditorFont)
       : undefined;
   const lockedEdit = Boolean(candidate.lockedEdit);
+  const content =
+    candidate.pageType === 'browser'
+      ? legacyBrowserContentToMarkdown(candidate.content)
+      : candidate.content;
 
   return {
     id: candidate.id,
     title: lock?.hideTitle ? '' : candidate.title,
-    content: lock ? '' : candidate.content,
+    content: lock ? '' : content,
     pageType,
     ...(pageWidth !== undefined ? { pageWidth } : {}),
     ...(pageTheme !== undefined ? { pageTheme } : {}),
@@ -290,7 +317,17 @@ export function loadWorkspaceStructure(): WorkspaceStructure {
       }
       return { folders: [], categories: [] };
     }
-    const parsed = readRecord('workspace') as Record<string, unknown>;
+    return normalizeWorkspaceStructure(readRecord('workspace')) ?? { folders: [], categories: [] };
+  } catch {
+    return { folders: [], categories: [] };
+  }
+}
+
+/** Validates folders/categories from storage, a backup or the cloud. */
+export function normalizeWorkspaceStructure(raw: unknown): WorkspaceStructure | null {
+  try {
+    if (!raw || typeof raw !== 'object') return null;
+    const parsed = raw as Record<string, unknown>;
     const folders = Array.isArray(parsed?.folders)
       ? parsed.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
       : [];
@@ -506,10 +543,6 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
       typeof raw.sidebarWidth === 'number'
         ? clampSidebarWidth(raw.sidebarWidth)
         : DEFAULT_PREFS.sidebarWidth,
-    showSidebarExcerpts:
-      typeof raw.showSidebarExcerpts === 'boolean'
-        ? raw.showSidebarExcerpts
-        : DEFAULT_PREFS.showSidebarExcerpts,
     showTabsBar:
       typeof raw.showTabsBar === 'boolean' ? raw.showTabsBar : DEFAULT_PREFS.showTabsBar,
     wordGoal:

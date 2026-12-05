@@ -1,0 +1,335 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  checkDriveAuthReady,
+  connectGoogle,
+  connectGoogleAndroid,
+  connectGoogleBackend,
+  DriveAuthError,
+  ensureDriveAccessToken,
+  getBackendGoogleStatus,
+  hasValidDriveToken,
+  isAndroidDriveRuntime,
+  loadDriveState,
+  syncWithDrive,
+  type SyncAdapter,
+  type SyncResult,
+} from '../lib/driveSync';
+import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
+
+export type DrivePhase = 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
+
+export interface DriveStatus {
+  phase: DrivePhase;
+  lastSyncAt?: number;
+  lastError?: string;
+  lastResult?: SyncResult;
+  accountEmail?: string;
+  backendAvailable?: boolean;
+}
+
+const ACTIVE_POLL_MS = 10_000;
+const IDLE_POLL_MS = 35_000;
+const EDIT_DEBOUNCE_MS = 1_500;
+const MAX_EDIT_WAIT_MS = 6_000;
+const FOCUS_SYNC_COOLDOWN_MS = 2_000;
+
+function initialStatus(): DriveStatus {
+  const s = loadDriveState();
+  if (!s.enabled) return { phase: 'off' };
+  const likelyReady = hasValidDriveToken() || s.authMode === 'backend' || s.authMode === 'android';
+  return {
+    phase: likelyReady ? 'idle' : 'needs-auth',
+    lastSyncAt: s.lastSyncAt,
+    lastError: s.lastError,
+    accountEmail: s.accountEmail,
+  };
+}
+
+/**
+ * Keeps notes, folders, categories and media in near-real-time sync with Google Drive:
+ * - Fast local push (~1.5s after edits, max 6s during continuous typing, flush on tab hide/close).
+ * - Lightweight incremental pull via Drive Changes API every 10s while focused (35s unfocused),
+ *   plus immediate sync on window focus, tab visibility and network reconnect.
+ * - Automatic silent token renewal via local backend refresh_token when available.
+ */
+export function useDriveSync(
+  adapter: SyncAdapter,
+  notes: Note[],
+  folders: WorkspaceFolder[],
+  categories: WorkspaceCategory[],
+  readOnly: boolean,
+) {
+  const [status, setStatus] = useState<DriveStatus>(initialStatus);
+  const adapterRef = useRef(adapter);
+  adapterRef.current = adapter;
+  const statusRef = useRef(status);
+  statusRef.current = status;
+
+  const dirtyRef = useRef(false);
+  const suppressNextLocalEffectRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const maxWaitTimerRef = useRef<number | null>(null);
+  const lastSyncStartedAtRef = useRef(0);
+
+  const clearEditTimers = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    if (maxWaitTimerRef.current !== null) {
+      window.clearTimeout(maxWaitTimerRef.current);
+      maxWaitTimerRef.current = null;
+    }
+  }, []);
+
+  const wrappedAdapterRef = useRef<SyncAdapter>({
+    getSnapshot: () => adapterRef.current.getSnapshot(),
+    apply: (changes) => {
+      suppressNextLocalEffectRef.current = true;
+      adapterRef.current.apply(changes);
+    },
+    keepConflictCopy: (note) => adapterRef.current.keepConflictCopy(note),
+    normalize: (raw) => adapterRef.current.normalize(raw),
+    normalizeStructure: (raw) => adapterRef.current.normalizeStructure(raw),
+  });
+
+  const run = useCallback(
+    async (opts: { interactive?: boolean; forceFull?: boolean } = {}): Promise<boolean> => {
+      if (readOnly) return false;
+      const state = loadDriveState();
+      if (!state.enabled) {
+        setStatus((s) => ({ phase: 'off', backendAvailable: s.backendAvailable }));
+        return false;
+      }
+
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setStatus((s) => ({
+          ...s,
+          phase: 'error',
+          lastError: 'Sem internet: sincroniza assim que a conexão voltar.',
+        }));
+        return false;
+      }
+
+      try {
+        await ensureDriveAccessToken();
+      } catch (authErr) {
+        if (!(authErr instanceof DriveAuthError)) {
+          const message = authErr instanceof Error ? authErr.message : 'Falha temporária na sessão do Google.';
+          setStatus((s) => ({ ...s, phase: 'error', lastError: message }));
+          return false;
+        }
+        if (!opts.interactive) {
+          setStatus((s) => ({ ...s, phase: 'needs-auth', lastError: authErr.message }));
+          return false;
+        }
+        try {
+          if (isAndroidDriveRuntime()) {
+            const { accountEmail } = await connectGoogleAndroid();
+            setStatus((s) => ({
+              ...s,
+              accountEmail: accountEmail ?? s.accountEmail,
+            }));
+          } else {
+            const backend = await getBackendGoogleStatus();
+            if (backend.available && backend.configured) {
+              const { accountEmail } = await connectGoogleBackend();
+              setStatus((s) => ({
+                ...s,
+                backendAvailable: true,
+                accountEmail: accountEmail ?? s.accountEmail,
+              }));
+            } else {
+              await connectGoogle();
+            }
+          }
+        } catch (err) {
+          setStatus((s) => ({
+            ...s,
+            phase: 'needs-auth',
+            lastError: err instanceof Error ? err.message : String(err),
+          }));
+          return false;
+        }
+      }
+
+      clearEditTimers();
+      dirtyRef.current = false;
+      lastSyncStartedAtRef.current = Date.now();
+      setStatus((s) => ({ ...s, phase: 'syncing' }));
+
+      try {
+        const result = await syncWithDrive(wrappedAdapterRef.current, { forceFull: opts.forceFull });
+        const latestState = loadDriveState();
+        setStatus((s) => ({
+          phase: 'idle',
+          lastSyncAt: latestState.lastSyncAt ?? Date.now(),
+          lastResult: result,
+          accountEmail: latestState.accountEmail ?? s.accountEmail,
+          backendAvailable: s.backendAvailable,
+        }));
+        return true;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Falha ao sincronizar.';
+        setStatus((s) => ({
+          ...s,
+          phase: err instanceof DriveAuthError ? 'needs-auth' : 'error',
+          lastError: message,
+        }));
+        return false;
+      }
+    },
+    [readOnly, clearEditTimers],
+  );
+
+  const bootstrapAuthAndSync = useCallback(async () => {
+    if (readOnly) return;
+    const state = loadDriveState();
+    const info = await checkDriveAuthReady();
+    if (!state.enabled) {
+      setStatus({ phase: 'off', backendAvailable: info.backendAvailable });
+      return;
+    }
+    setStatus((s) => ({
+      ...s,
+      phase: info.ready ? (s.phase === 'syncing' ? 'syncing' : 'idle') : 'needs-auth',
+      accountEmail: info.accountEmail ?? state.accountEmail ?? s.accountEmail,
+      backendAvailable: info.backendAvailable,
+    }));
+    if (info.ready) {
+      void run();
+    }
+  }, [readOnly, run]);
+
+  const refresh = useCallback(() => {
+    setStatus((s) => ({ ...initialStatus(), backendAvailable: s.backendAvailable }));
+    void bootstrapAuthAndSync();
+  }, [bootstrapAuthAndSync]);
+
+  // Initial auth probe on mount (silently restores backend refresh_token session).
+  useEffect(() => {
+    void bootstrapAuthAndSync();
+  }, [bootstrapAuthAndSync]);
+
+  // Adaptive incremental poll + focus + visibility + pagehide flush + online reconnect.
+  const enabled = status.phase !== 'off';
+  useEffect(() => {
+    if (!enabled || readOnly) return;
+
+    let pollTimer: number | null = null;
+    let disposed = false;
+
+    const scheduleNextPoll = () => {
+      if (disposed) return;
+      if (pollTimer !== null) {
+        window.clearTimeout(pollTimer);
+        pollTimer = null;
+      }
+      if (document.visibilityState === 'hidden') return;
+      const delay = document.hasFocus() ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+      pollTimer = window.setTimeout(() => {
+        if (disposed) return;
+        if (document.visibilityState === 'visible' && statusRef.current.phase !== 'needs-auth') {
+          void run().finally(() => scheduleNextPoll());
+        } else {
+          scheduleNextPoll();
+        }
+      }, delay);
+    };
+
+    scheduleNextPoll();
+
+    const triggerImmediateSync = () => {
+      if (statusRef.current.phase === 'needs-auth') return;
+      if (Date.now() - lastSyncStartedAtRef.current < FOCUS_SYNC_COOLDOWN_MS) {
+        scheduleNextPoll();
+        return;
+      }
+      void run().finally(() => scheduleNextPoll());
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerImmediateSync();
+      } else {
+        if (pollTimer !== null) {
+          window.clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        if (dirtyRef.current && statusRef.current.phase !== 'needs-auth') {
+          void run();
+        }
+      }
+    };
+
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        triggerImmediateSync();
+      }
+    };
+
+    const onBlur = () => {
+      scheduleNextPoll();
+    };
+
+    const onOnline = () => {
+      void run().finally(() => scheduleNextPoll());
+    };
+
+    const onPageHide = () => {
+      if (dirtyRef.current && statusRef.current.phase !== 'needs-auth') {
+        void run();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pagehide', onPageHide);
+
+    return () => {
+      disposed = true;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [enabled, readOnly, run]);
+
+  // Fast push after local edits to notes, folders or categories (debounced 1.5s, max wait 6s).
+  const firstRenderRef = useRef(true);
+  useEffect(() => {
+    if (firstRenderRef.current) {
+      firstRenderRef.current = false;
+      return;
+    }
+    if (suppressNextLocalEffectRef.current) {
+      suppressNextLocalEffectRef.current = false;
+      return;
+    }
+    if (!enabled || readOnly || statusRef.current.phase === 'needs-auth') return;
+
+    dirtyRef.current = true;
+
+    const flush = () => {
+      clearEditTimers();
+      void run();
+    };
+
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+    }
+    debounceTimerRef.current = window.setTimeout(flush, EDIT_DEBOUNCE_MS);
+
+    if (maxWaitTimerRef.current === null) {
+      maxWaitTimerRef.current = window.setTimeout(flush, MAX_EDIT_WAIT_MS);
+    }
+  }, [notes, folders, categories, enabled, readOnly, run, clearEditTimers]);
+
+  useEffect(() => () => clearEditTimers(), [clearEditTimers]);
+
+  return { status, syncNow: run, refresh };
+}

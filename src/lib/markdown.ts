@@ -437,6 +437,39 @@ export function parseTableAlignments(line: string, count: number): TableAlignmen
 /**
  * Parses inline Markdown and rich pore. formatting into a safe AST.
  */
+/**
+ * Reads a bare http(s) URL starting at `start`, dropping trailing punctuation and
+ * markdown markers (so "veja https://a.com/x." links only "https://a.com/x").
+ */
+export function matchBareUrl(text: string, start: number): string | null {
+  const m = /^https?:\/\/[^\s<>"'`]+/i.exec(text.slice(start));
+  if (!m) return null;
+  let url = m[0];
+  while (url.length > 0) {
+    const last = url[url.length - 1];
+    if (/[.,;:!?*_~=\]}>»”]/.test(last)) {
+      url = url.slice(0, -1);
+      continue;
+    }
+    if (last === ')') {
+      const opens = (url.match(/\(/g) || []).length;
+      const closes = (url.match(/\)/g) || []).length;
+      if (closes > opens) {
+        url = url.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  try {
+    const parsed = new URL(url);
+    if (!parsed.hostname.includes('.') && parsed.hostname !== 'localhost') return null;
+  } catch {
+    return null;
+  }
+  return url;
+}
+
 export function parseInline(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
   let i = 0;
@@ -457,6 +490,21 @@ export function parseInline(text: string): InlineNode[] {
       plainBuffer += text[i + 1];
       i += 2;
       continue;
+    }
+
+    // Bare URL autolink: https://example.com → link (with hover preview)
+    if (
+      (ch === 'h' || ch === 'H') &&
+      (i === 0 || /[\s(<"'«“]/.test(text[i - 1])) &&
+      /^https?:\/\//i.test(text.slice(i, i + 8))
+    ) {
+      const bare = matchBareUrl(text, i);
+      if (bare) {
+        flushPlain();
+        nodes.push({ type: 'link', label: bare, url: bare });
+        i += bare.length;
+        continue;
+      }
     }
 
     // Inline code span

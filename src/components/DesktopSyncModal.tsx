@@ -4,6 +4,7 @@ import { usePresence } from '../hooks/usePresence';
 import {
   disconnectMirrorDirectory,
   getSavedMirrorDirectory,
+  isAndroidAppRuntime,
   isDesktopAppRuntime,
   isFileSystemAccessSupported,
   pickMirrorDirectory,
@@ -17,6 +18,8 @@ import {
 } from '../lib/persistence';
 import { formatRelativeTime } from '../lib/storage';
 import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from './Icons';
+import { DriveSyncPanel } from './DriveSyncPanel';
+import type { DriveStatus } from '../hooks/useDriveSync';
 
 interface DesktopSyncModalProps {
   open: boolean;
@@ -25,6 +28,9 @@ interface DesktopSyncModalProps {
   onSyncNow: () => Promise<{ ok: boolean; writtenCount: number; error?: string }>;
   onFolderChanged: () => void;
   onClose: () => void;
+  driveStatus: DriveStatus;
+  onDriveSyncNow: (opts: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
+  onDriveChanged: () => void;
 }
 
 export function DesktopSyncModal({
@@ -34,6 +40,9 @@ export function DesktopSyncModal({
   onSyncNow,
   onFolderChanged,
   onClose,
+  driveStatus,
+  onDriveSyncNow,
+  onDriveChanged,
 }: DesktopSyncModalProps) {
   const { mounted, stage } = usePresence(open, 210);
   const [folderName, setFolderName] = useState<string | null>(null);
@@ -45,6 +54,7 @@ export function DesktopSyncModal({
   useFocusTrap(dialogRef, open);
 
   const fsSupported = isFileSystemAccessSupported();
+  const isAndroidRuntime = isAndroidAppRuntime();
   const isDesktopRuntime = isDesktopAppRuntime();
 
   const refreshFolder = useCallback(async () => {
@@ -141,29 +151,34 @@ export function DesktopSyncModal({
         data-motion={stage}
         role="dialog"
         aria-modal="true"
-        aria-label="App Desktop e Pasta Local"
+        aria-label="Sincronização"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="picker-header">
           <h2 className="backup-confirm-title desktop-modal-title">
             <MonitorIcon size={15} />
-            <span>App Desktop &amp; Pasta Local</span>
+            <span>Sincronização</span>
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
             <CloseIcon size={14} />
           </button>
         </div>
 
+        <DriveSyncPanel status={driveStatus} onSyncNow={onDriveSyncNow} onChanged={onDriveChanged} />
+
         <div className="desktop-sync-card">
           <div className="desktop-sync-row">
             <span className="desktop-sync-label">Ambiente atual</span>
             <span className="desktop-runtime-badge">
-              {isDesktopRuntime ? 'App Desktop Instalado' : 'Navegador Web'}
+              {isAndroidRuntime ? 'App Android instalado' : isDesktopRuntime ? 'App instalado' : 'Navegador'}
             </span>
           </div>
           <p className="desktop-sync-hint">
-            Use <code>Pore.exe</code> na raiz do projeto (ou <code>npm run desktop:shortcut</code>)
-            para rodar em janela nativa dedicada, ícone na bandeja do Windows e captura rápida.
+            {isAndroidRuntime
+              ? 'O pore. está rodando como app nativo instalado no Android, com armazenamento local no aparelho e sincronização nativa pelo Google Drive.'
+              : isDesktopRuntime
+                ? 'O pore. está rodando como app, numa janela própria.'
+                : 'O pore. está aberto no navegador. As notas ficam guardadas neste navegador; para ter uma cópia fora dele, espelhe numa pasta do computador abaixo ou exporte um backup.'}
           </p>
         </div>
 
@@ -187,8 +202,8 @@ export function DesktopSyncModal({
               </div>
             )}
             <p className="desktop-sync-hint">
-              Suas notas e estrutura são salvas atomicamente no disco do Windows com cópias
-              rotativas diárias de segurança em <code>snapshots/</code>.
+              Suas notas e a estrutura são gravadas direto no disco deste computador, com cópias
+              diárias de segurança em <code>snapshots/</code>.
             </p>
             <div className="backup-confirm-actions">
               <button
@@ -197,7 +212,7 @@ export function DesktopSyncModal({
                 onClick={() => void openNativeVaultFolder()}
               >
                 <FolderIcon size={13} />
-                <span>Abrir pasta do Cofre no Explorer</span>
+                <span>Abrir pasta do Cofre</span>
               </button>
             </div>
           </div>
@@ -216,9 +231,8 @@ export function DesktopSyncModal({
 
           {!fsSupported ? (
             <p className="desktop-sync-hint">
-              Seu ambiente atual não expõe acesso direto a pastas (File System Access API). Use o
-              executável <code>Pore.exe</code> / Edge ou Chrome para espelhar suas notas como `.md`
-              em tempo real.
+              Este navegador não permite gravar numa pasta do computador. Abra o pore. no Chrome,
+              Chromium ou Edge para espelhar suas notas como arquivos <code>.md</code> em tempo real.
             </p>
           ) : folderName ? (
             <>

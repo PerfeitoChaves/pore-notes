@@ -19,7 +19,7 @@ export type PageType =
   | 'stream'
   | 'canvas'
   | 'routine'
-  | 'browser';
+  | 'calendar';
 
 export type PageWidth = 'normal' | 'wide' | 'full';
 
@@ -196,7 +196,6 @@ export interface UserPrefs {
   viewMode: ViewMode;
   sidebarOpen: boolean;
   sidebarWidth: number;
-  showSidebarExcerpts: boolean;
   showTabsBar: boolean;
   wordGoal: number;
   spellCheck: boolean;

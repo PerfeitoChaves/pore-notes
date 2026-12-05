@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">pore.</string>
+    <string name="title_activity_main">pore.</string>
+    <string name="package_name">app.pore.notes</string>
+    <string name="custom_url_scheme">app.pore.notes</string>
+</resources>

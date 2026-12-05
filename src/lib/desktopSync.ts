@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { exportPageToMarkdown, getNotePageType } from './pageTypes';
 import { redactLockedNotesForExport } from './storage';
@@ -49,8 +50,13 @@ export function isFileSystemAccessSupported(): boolean {
   );
 }
 
+export function isAndroidAppRuntime(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
 export function isDesktopAppRuntime(): boolean {
   if (typeof window === 'undefined') return false;
+  if (isAndroidAppRuntime()) return false;
   if (window.location.search.includes('desktop=1')) return true;
   if (typeof window.matchMedia === 'function') {
     if (

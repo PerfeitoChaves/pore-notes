@@ -9,14 +9,20 @@
     "preview": "vite preview",
     "desktop:build": "npm run build && node desktop/build-desktop.mjs",
     "desktop:start": "node desktop/launch.mjs",
-    "desktop:shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/create-shortcut.ps1"
+    "desktop:shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/create-shortcut.ps1",
+    "android:keystore": "node desktop/android-keystore.mjs",
+    "android:sync": "node desktop/build-android.mjs --sync-only",
+    "android:apk": "node desktop/build-android.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "fflate": "^0.8.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",

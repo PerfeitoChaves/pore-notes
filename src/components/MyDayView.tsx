@@ -1,5 +1,11 @@
 import { useMemo } from 'react';
 import {
+  addDays as calAddDays,
+  collectCalendarPageItems,
+  toggleCalendarItemInContent,
+  type CalendarDayItem,
+} from '../lib/calendar';
+import {
   getNotePageType,
   getTodayIso,
   makePageItemId,
@@ -13,6 +19,7 @@ import {
 } from '../lib/pageTypes';
 import type { Note } from '../types/note';
 import {
+  CalendarGridIcon,
   CalendarIcon,
   CheckIcon,
   CommandIcon,
@@ -32,6 +39,7 @@ interface MyDayViewProps {
   onUpdateNoteContent: (id: string, content: string) => void;
   onCreateQuickNote: () => void;
   onOpenPalette: () => void;
+  onOpenCalendar?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -108,6 +116,11 @@ export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>):
   return pending;
 }
 
+function formatShortDatePt(iso: string): string {
+  const d = parseIsoLocal(iso);
+  return `${d.getDate()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
 export function MyDayView({
   notes,
   unlockedIds,
@@ -115,6 +128,7 @@ export function MyDayView({
   onUpdateNoteContent,
   onCreateQuickNote,
   onOpenPalette,
+  onOpenCalendar,
   onNotify,
 }: MyDayViewProps) {
   const todayIso = useMemo(() => getTodayIso(), []);
@@ -285,16 +299,39 @@ export function MyDayView({
     }
 
     agendaItems.sort((a, b) => a.startTime.localeCompare(b.startTime));
+
+    const calendarToday: CalendarDayItem[] = collectCalendarPageItems(notes, unlockedIds, todayIso, todayIso);
+    const overdueTasks: CalendarDayItem[] = collectCalendarPageItems(
+      notes,
+      unlockedIds,
+      calAddDays(todayIso, -30),
+      calAddDays(todayIso, -1),
+    ).filter((it) => it.kind === 'task' && !it.done);
+    const calendarTasks = calendarToday.filter((it) => it.kind === 'task');
+
+    type DayRow =
+      | { source: 'agenda'; sortKey: string; item: (typeof agendaItems)[number] }
+      | { source: 'calendar'; sortKey: string; item: CalendarDayItem };
+    const dayRows: DayRow[] = [
+      ...agendaItems.map((item) => ({ source: 'agenda' as const, sortKey: item.startTime, item })),
+      ...calendarToday.map((item) => ({
+        source: 'calendar' as const,
+        sortKey: item.allDay || !item.start ? '00:00' : item.start,
+        item,
+      })),
+    ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
     routineHabits.sort((a, b) => (a.time ?? '99:99').localeCompare(b.time ?? '99:99'));
     matrixItems.sort((a, b) => Number(a.done) - Number(b.done));
     checklistItems.sort((a, b) => Number(a.done) - Number(b.done));
 
     const totalInteractive =
+      calendarTasks.length +
       agendaItems.length +
       routineHabits.length +
       matrixItems.length +
       checklistItems.length;
     const totalDone =
+      calendarTasks.filter((i) => i.done).length +
       agendaItems.filter((i) => i.done).length +
       routineHabits.filter((i) => i.done).length +
       matrixItems.filter((i) => i.done).length +
@@ -303,6 +340,8 @@ export function MyDayView({
     return {
       lockedCount,
       agendaItems,
+      dayRows,
+      overdueTasks,
       routineHabits,
       routineWorkouts,
       matrixItems,
@@ -313,6 +352,12 @@ export function MyDayView({
       totalPending: totalInteractive - totalDone,
     };
   }, [notes, unlockedIds, todayIso, todayDow]);
+
+  const toggleCalendarItem = (noteId: string, itemId: string, date: string) => {
+    const target = notes.find((n) => n.id === noteId);
+    if (!target) return;
+    onUpdateNoteContent(noteId, toggleCalendarItemInContent(target.content, itemId, date));
+  };
 
   const toggleAgendaEvent = (noteId: string, eventId: string) => {
     const target = notes.find((n) => n.id === noteId);
@@ -425,6 +470,12 @@ export function MyDayView({
               <CommandIcon size={12} />
               <span>Buscar</span>
             </button>
+            {onOpenCalendar && (
+              <button type="button" className="spec-chip" onClick={onOpenCalendar} title="Abrir o calendário (Alt+C)">
+                <CalendarGridIcon size={12} />
+                <span>Calendário</span>
+              </button>
+            )}
             <button
               type="button"
               className="primary-mono-btn"
@@ -439,7 +490,7 @@ export function MyDayView({
         <div className="myday-kpis">
           <div className="routine-kpi-card">
             <span className="routine-kpi-label">Agenda hoje</span>
-            <strong className="routine-kpi-val">{summary.agendaItems.length}</strong>
+            <strong className="routine-kpi-val">{summary.dayRows.length}</strong>
           </div>
           <div className="routine-kpi-card">
             <span className="routine-kpi-label">Rotinas hoje</span>
@@ -470,39 +521,92 @@ export function MyDayView({
         )}
 
         <div className="myday-grid">
+          {summary.overdueTasks.length > 0 && (
+            <section className="myday-card myday-card--overdue">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <CalendarGridIcon size={13} />
+                  <span>Atrasadas</span>
+                </span>
+                <span className="ws-tree-count">{summary.overdueTasks.length}</span>
+              </div>
+              <div className="myday-list">
+                {summary.overdueTasks.map((it) => (
+                  <div key={it.key} className="myday-row">
+                    <button
+                      type="button"
+                      className="routine-check"
+                      onClick={() => toggleCalendarItem(it.noteId, it.itemId, it.seriesDate)}
+                      aria-label={`Concluir tarefa ${it.title}`}
+                    />
+                    <span className="myday-time myday-time--late">{formatShortDatePt(it.date)}</span>
+                    <span className="myday-row-text">{it.title || 'Sem título'}</span>
+                    <button type="button" className="myday-source-chip" onClick={() => onSelectNote(it.noteId)}>
+                      {it.noteTitle}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className="myday-card">
             <div className="myday-card-head">
               <span className="myday-card-title">
                 <CalendarIcon size={13} />
                 <span>Agenda de hoje</span>
               </span>
-              <span className="ws-tree-count">{summary.agendaItems.length}</span>
+              <span className="ws-tree-count">{summary.dayRows.length}</span>
             </div>
-            {summary.agendaItems.length === 0 ? (
-              <p className="myday-empty">Nenhum compromisso agendado para hoje.</p>
+            {summary.dayRows.length === 0 ? (
+              <p className="myday-empty">Nenhum compromisso ou tarefa para hoje.</p>
             ) : (
               <div className="myday-list">
-                {summary.agendaItems.map((evt) => (
-                  <div key={`${evt.noteId}-${evt.eventId}`} className={`myday-row${evt.done ? ' is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`routine-check${evt.done ? ' is-checked' : ''}`}
-                      onClick={() => toggleAgendaEvent(evt.noteId, evt.eventId)}
-                      aria-label={`Concluir compromisso ${evt.title}`}
+                {summary.dayRows.map((row) =>
+                  row.source === 'agenda' ? (
+                    <div
+                      key={`a-${row.item.noteId}-${row.item.eventId}`}
+                      className={`myday-row${row.item.done ? ' is-done' : ''}`}
                     >
-                      {evt.done && <CheckIcon size={11} />}
-                    </button>
-                    <span className="myday-time">{evt.startTime}</span>
-                    <span className="myday-row-text">{evt.title}</span>
-                    <button
-                      type="button"
-                      className="myday-source-chip"
-                      onClick={() => onSelectNote(evt.noteId)}
-                    >
-                      {evt.noteTitle}
-                    </button>
-                  </div>
-                ))}
+                      <button
+                        type="button"
+                        className={`routine-check${row.item.done ? ' is-checked' : ''}`}
+                        onClick={() => toggleAgendaEvent(row.item.noteId, row.item.eventId)}
+                        aria-label={`Concluir compromisso ${row.item.title}`}
+                      >
+                        {row.item.done && <CheckIcon size={11} />}
+                      </button>
+                      <span className="myday-time">{row.item.startTime}</span>
+                      <span className="myday-row-text">{row.item.title}</span>
+                      <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
+                        {row.item.noteTitle}
+                      </button>
+                    </div>
+                  ) : (
+                    <div key={row.item.key} className={`myday-row${row.item.done ? ' is-done' : ''}`}>
+                      {row.item.kind === 'task' ? (
+                        <button
+                          type="button"
+                          className={`routine-check${row.item.done ? ' is-checked' : ''}`}
+                          onClick={() => toggleCalendarItem(row.item.noteId, row.item.itemId, row.item.seriesDate)}
+                          aria-label={`Concluir tarefa ${row.item.title}`}
+                        >
+                          {row.item.done && <CheckIcon size={11} />}
+                        </button>
+                      ) : (
+                        <span className="myday-color-dot" style={{ background: row.item.color }} aria-hidden="true" />
+                      )}
+                      <span className="myday-time">{row.item.allDay || !row.item.start ? 'dia todo' : row.item.start}</span>
+                      <span className="myday-row-text">
+                        {row.item.title || 'Sem título'}
+                        {row.item.location && <span className="myday-row-sub"> · {row.item.location}</span>}
+                      </span>
+                      <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
+                        {row.item.noteTitle}
+                      </button>
+                    </div>
+                  ),
+                )}
               </div>
             )}
           </section>

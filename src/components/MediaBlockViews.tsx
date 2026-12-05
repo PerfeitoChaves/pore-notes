@@ -11,6 +11,7 @@ import {
   extractYouTubeId,
   parseMarkdown,
 } from '../lib/markdown';
+import { getUrlHost, useLinkPreview } from '../lib/linkPreview';
 import { downloadMediaSrc, resolveSrcToBlob } from '../lib/mediaStore';
 import type { DocxParsed, ExcelParsed } from '../lib/officeParsers';
 import type { AttachmentKind, GifSize, MediaAlignment, TableAlignment } from '../types/note';
@@ -856,13 +857,37 @@ export function LinkBookmarkView({
 }: LinkBookmarkViewProps) {
   const [editing, setEditing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [faviconFailed, setFaviconFailed] = useState(false);
+  const previewState = useLinkPreview(url, !editing);
+  const preview = previewState.status === 'ready' ? previewState.preview : null;
+  const autoFilledFor = useRef<string | null>(null);
 
-  let domain = url;
-  try {
-    domain = new URL(url).hostname.replace(/^www\./, '');
-  } catch {
-    // Keep raw url
-  }
+  const domain = getUrlHost(url);
+  const titleIsPlaceholder = !title.trim() || title.trim() === url;
+
+  // Fill in a card that only has its URL with the page's own title/description, once,
+  // so the note keeps readable text even offline.
+  useEffect(() => {
+    if (!editable || !onChange || !preview || autoFilledFor.current === url) return;
+    autoFilledFor.current = url;
+    if (!titleIsPlaceholder) return;
+    const patch: { title?: string; description?: string } = {};
+    if (preview.title && preview.title !== domain) patch.title = preview.title;
+    if (!description.trim() && preview.description) patch.description = preview.description;
+    if (patch.title || patch.description) onChange(patch);
+  }, [description, domain, editable, onChange, preview, titleIsPlaceholder, url]);
+
+  useEffect(() => {
+    setImageFailed(false);
+    setFaviconFailed(false);
+  }, [url]);
+
+  const shownTitle = titleIsPlaceholder ? preview?.title || domain : title;
+  const shownDescription = description || preview?.description || '';
+  const image = preview?.image && !imageFailed ? preview.image : '';
+  const favicon = preview?.favicon && !faviconFailed ? preview.favicon : '';
+  const siteLabel = preview?.siteName && preview.siteName !== domain ? `${preview.siteName} · ${domain}` : domain;
 
   const handleCopy = async () => {
     try {
@@ -908,19 +933,50 @@ export function LinkBookmarkView({
   }
 
   return (
-    <div className="pore-link-card">
+    <div
+      className={`pore-link-card${image ? ' has-image' : ''}${
+        previewState.status === 'loading' ? ' is-loading' : ''
+      }`}
+    >
       <a
         href={url}
         target="_blank"
         rel="noopener noreferrer"
         className="pore-link-card-main"
       >
-        <div className="pore-link-card-title">{title || domain}</div>
-        {description && <div className="pore-link-card-desc">{description}</div>}
-        <div className="pore-link-card-domain">
-          <LinkIcon size={11} />
-          <span>{domain}</span>
+        <div className="pore-link-card-text">
+          <div className="pore-link-card-title">{shownTitle}</div>
+          {shownDescription ? (
+            <div className="pore-link-card-desc">{shownDescription}</div>
+          ) : previewState.status === 'loading' ? (
+            <div className="pore-link-card-desc pore-link-card-desc--loading">Carregando prévia…</div>
+          ) : null}
+          <div className="pore-link-card-domain">
+            {favicon ? (
+              <img
+                src={favicon}
+                alt=""
+                width={14}
+                height={14}
+                referrerPolicy="no-referrer"
+                onError={() => setFaviconFailed(true)}
+              />
+            ) : (
+              <LinkIcon size={11} />
+            )}
+            <span>{siteLabel}</span>
+          </div>
         </div>
+        {image && (
+          <img
+            className="pore-link-card-thumb"
+            src={image}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setImageFailed(true)}
+          />
+        )}
       </a>
       <div className="pore-link-card-tools">
         <button

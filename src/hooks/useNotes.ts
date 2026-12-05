@@ -378,6 +378,56 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [persistNow, persistStructureNow, readOnly],
   );
 
+  /** Merges notes and structure that arrived from cloud sync, keeping unlocked sessions when unchanged. */
+  const applyRemoteChanges = useCallback(
+    (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure }) => {
+      if (readOnly) return;
+      const incoming = new Map(changes.upserts.map((n) => [n.id, n]));
+      const removed = new Set(changes.deletes);
+      const relock: string[] = [];
+      for (const n of changes.upserts) {
+        if (n.lock) {
+          encryptedLocksRef.current.set(n.id, n.lock);
+          if (unlockedIdsRef.current.has(n.id)) relock.push(n.id);
+        } else {
+          encryptedLocksRef.current.delete(n.id);
+          if (n.title.trim()) committedTitlesRef.current.set(n.id, n.title.trim());
+        }
+      }
+      for (const id of [...relock, ...removed]) {
+        clearSessionKey(id);
+        revokeNoteMediaBlobUrls(id);
+      }
+      if (relock.length || removed.size) {
+        setUnlockedIds((prev) => {
+          const next = new Set(prev);
+          for (const id of [...relock, ...removed]) next.delete(id);
+          return next;
+        });
+      }
+      setNotes((prev) => {
+        const seen = new Set<string>();
+        const next: Note[] = [];
+        for (const n of prev) {
+          if (removed.has(n.id)) continue;
+          const r = incoming.get(n.id);
+          seen.add(n.id);
+          next.push(r ?? n);
+        }
+        for (const n of changes.upserts) if (!seen.has(n.id) && !removed.has(n.id)) next.push(n);
+        return next;
+      });
+      if (changes.structure) {
+        const collapsedF = new Map(latestFoldersRef.current.map((f) => [f.id, f.collapsed]));
+        const collapsedC = new Map(latestCategoriesRef.current.map((c) => [c.id, c.collapsed]));
+        setFolders(changes.structure.folders.map((f) => ({ ...f, collapsed: collapsedF.get(f.id) ?? f.collapsed })));
+        setCategories(changes.structure.categories.map((c) => ({ ...c, collapsed: collapsedC.get(c.id) ?? c.collapsed })));
+      }
+      setActiveNoteId((prevId) => (prevId && removed.has(prevId) ? null : prevId));
+    },
+    [readOnly],
+  );
+
   const reloadFromStorage = useCallback(() => {
     const nextNotes = loadNotes();
     const nextStructure = loadWorkspaceStructure();
@@ -2050,5 +2100,6 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     getBackupSnapshot,
     restoreWorkspaceBackup,
     reloadFromStorage,
+    applyRemoteChanges,
   };
 }

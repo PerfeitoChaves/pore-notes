@@ -9,6 +9,7 @@ import {
   PlusIcon,
   SplitPaneIcon,
 } from './Icons';
+import { useContextMenu, type MenuEntry } from './ContextMenu';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface WorkspaceTabsBarProps {
@@ -20,6 +21,7 @@ interface WorkspaceTabsBarProps {
   onCloseTab: (id: string) => void;
   onOpenSideBySide: (id: string) => void;
   onCreateNote?: () => void;
+  buildTabMenu?: (noteId: string) => MenuEntry[];
 }
 
 /**
@@ -34,7 +36,9 @@ export function WorkspaceTabsBar({
   onCloseTab,
   onOpenSideBySide,
   onCreateNote,
+  buildTabMenu,
 }: WorkspaceTabsBarProps) {
+  const ctx = useContextMenu();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -102,6 +106,7 @@ export function WorkspaceTabsBar({
                 }`}
                 role="tab"
                 aria-selected={isActive}
+                onContextMenu={buildTabMenu ? ctx(() => buildTabMenu(note.id)) : undefined}
               >
                 <button
                   type="button"

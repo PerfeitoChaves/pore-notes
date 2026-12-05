@@ -35,12 +35,21 @@ import {
   createDefaultToggleBlock,
   createEmptyLineBlock,
   createGifBlock,
+  createLinkCardBlock,
   createSubpageBlock,
   parseContentToBlocks,
   reorderBlocks,
   serializeBlocksToContent,
   type EditorBlock,
 } from '../lib/blocks';
+import { isPreviewableUrl } from '../lib/linkPreview';
+import {
+  buildLinkMenu,
+  buildTextFieldMenu,
+  copyText,
+  useContextMenu,
+  type MenuEntry,
+} from './ContextMenu';
 import {
   clearInlineFormatting,
   getNextListPrefix,
@@ -225,6 +234,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     },
     ref,
   ) {
+    const ctx = useContextMenu();
     const [blocks, setBlocks] = useState<EditorBlock[]>(() =>
       parseContentToBlocks(note.content),
     );
@@ -1532,6 +1542,218 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       setSelectedBlockIds([]);
     };
 
+    /* ───────────── Right-click menus inside the editor ───────────── */
+
+    const insertAfterBlock = (blockId: string, newBlock: EditorBlock) => {
+      const idx = blocks.findIndex((b) => b.id === blockId);
+      const at = idx === -1 ? blocks.length : idx + 1;
+      markFreshBlock(newBlock.id);
+      commitBlocks([...blocks.slice(0, at), newBlock, ...blocks.slice(at)]);
+      if (newBlock.type === 'line') focusBlockAt(newBlock.id, newBlock.text.length);
+    };
+
+    const moveBlock = (blockId: string, direction: -1 | 1) => {
+      const idx = blocks.findIndex((b) => b.id === blockId);
+      if (idx === -1) return;
+      const target = direction === -1 ? Math.max(0, idx - 1) : Math.min(blocks.length, idx + 2);
+      commitBlocks(reorderBlocks(blocks, [blockId], target));
+    };
+
+    const duplicateBlock = (blockId: string) => {
+      const original = blocks.find((b) => b.id === blockId);
+      if (!original) return;
+      insertAfterBlock(blockId, { ...original, id: createBlockId() });
+    };
+
+    const deleteBlock = (blockId: string) => {
+      commitBlocks(blocks.filter((b) => b.id !== blockId));
+      setSelectedBlockIds((prev) => prev.filter((id) => id !== blockId));
+    };
+
+    const LINE_PREFIX_REGEX = /^(\s*)(#{1,4}\s+|[-*]\s+\[[ xX]\]\s+|[-*+]\s+|\d+[.)]\s+|>\s+)?/;
+    const setLineKind = (blockId: string, prefix: string) => {
+      const blk = blocks.find((b) => b.id === blockId);
+      if (!blk || blk.type !== 'line') return;
+      const body = blk.text.replace(LINE_PREFIX_REGEX, '$1');
+      const indent = body.match(/^\s*/)?.[0] ?? '';
+      const nextText = `${indent}${prefix}${body.slice(indent.length)}`;
+      commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: nextText } : b)));
+    };
+
+    const copyBlocksMarkdown = (ids: string[]) => {
+      const set = new Set(ids);
+      const md = serializeBlocksToContent(blocks.filter((b) => set.has(b.id)));
+      void copyText(md).then((ok) => onNotify(ok ? 'Copiado como Markdown' : 'Não foi possível copiar'));
+    };
+
+    const insertBelowSubmenu = (blockId: string): MenuEntry[] => [
+      { label: 'Texto', onSelect: () => insertAfterBlock(blockId, createEmptyLineBlock('')) },
+      { label: 'Tarefa', onSelect: () => insertAfterBlock(blockId, createEmptyLineBlock('- [ ] ')) },
+      { label: 'Título', onSelect: () => insertAfterBlock(blockId, createEmptyLineBlock('## ')) },
+      { kind: 'separator' },
+      { label: 'Tabela', onSelect: () => insertAfterBlock(blockId, createDefaultTableBlock()) },
+      { label: 'Bloco de código', onSelect: () => insertAfterBlock(blockId, createDefaultCodeBlock('typescript', '')) },
+      { label: 'Caixa de destaque', onSelect: () => insertAfterBlock(blockId, createDefaultCalloutBlock('')) },
+      { label: 'Post-it', onSelect: () => insertAfterBlock(blockId, createDefaultPostitBlock('amarelo', 'Nota', '')) },
+      { label: 'Divisor', onSelect: () => insertAfterBlock(blockId, createEmptyLineBlock('---')) },
+      { kind: 'separator' },
+      {
+        label: 'Imagem…',
+        onSelect: () => {
+          lastActiveBlockIdRef.current = blockId;
+          setFocusedBlockId(null);
+          onOpenMediaModal('image');
+        },
+      },
+      {
+        label: 'Link…',
+        onSelect: () => {
+          lastActiveBlockIdRef.current = blockId;
+          setFocusedBlockId(null);
+          onOpenMediaModal('link');
+        },
+      },
+    ];
+
+    const blockCommonItems = (block: EditorBlock, index: number, noun: string): MenuEntry[] => [
+      { label: 'Inserir abaixo', icon: <PlusIcon size={13} />, submenu: insertBelowSubmenu(block.id) },
+      { label: `Duplicar ${noun}`, icon: <CopyIcon size={13} />, onSelect: () => duplicateBlock(block.id) },
+      { label: 'Mover para cima', disabled: index === 0, onSelect: () => moveBlock(block.id, -1) },
+      {
+        label: 'Mover para baixo',
+        disabled: index >= blocks.length - 1,
+        onSelect: () => moveBlock(block.id, 1),
+      },
+      { label: 'Copiar como Markdown', onSelect: () => copyBlocksMarkdown([block.id]) },
+      { kind: 'separator' },
+      {
+        label: `Excluir ${noun}`,
+        icon: <TrashIcon size={13} />,
+        danger: true,
+        onSelect: () => deleteBlock(block.id),
+      },
+    ];
+
+    const BLOCK_NOUNS: Partial<Record<EditorBlock['type'], string>> = {
+      table: 'tabela',
+      code: 'código',
+      linkCard: 'cartão',
+      gif: 'GIF',
+      audio: 'áudio',
+      video: 'vídeo',
+      attachment: 'anexo',
+      postit: 'post-it',
+      callout: 'caixa',
+      prompt: 'prompt',
+      subpage: 'atalho',
+    };
+
+    const buildBlockMenu = (
+      e: ReactMouseEvent,
+      block: EditorBlock,
+      index: number,
+    ): (MenuEntry | false | null)[] => {
+      const target = e.target as HTMLElement;
+
+      // Several blocks selected: act on the whole group.
+      if (selectedBlockIds.length > 1 && selectedBlockIds.includes(block.id)) {
+        return [
+          { kind: 'label', label: `${selectedBlockIds.length} blocos selecionados` },
+          { label: 'Copiar como Markdown', onSelect: () => copyBlocksMarkdown(selectedBlockIds) },
+          { label: 'Duplicar', icon: <CopyIcon size={13} />, onSelect: duplicateSelectedGroup },
+          { label: 'Mover para cima', onSelect: () => moveSelectedGroup(-1) },
+          { label: 'Mover para baixo', onSelect: () => moveSelectedGroup(1) },
+          { label: 'Negrito em todas', onSelect: () => formatSelectedGroup('**') },
+          { kind: 'separator' },
+          { label: 'Excluir blocos', icon: <TrashIcon size={13} />, danger: true, onSelect: deleteSelectedGroup },
+        ];
+      }
+
+      // Text fields inside rich blocks (table cells, code, post-it…) keep text editing first.
+      const field = target.closest('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null;
+      const anchor = target.closest('a[href]') as HTMLAnchorElement | null;
+
+      if (block.type === 'line') {
+        const ta = lineRefs.current[block.id];
+        const isEditing = Boolean(ta && document.activeElement === ta);
+        const hasSelection = Boolean(ta && isEditing && ta.selectionEnd > ta.selectionStart);
+        const fmt = (action: InlineFormatAction) => () => applyInlineActionToFocused(action);
+        return [
+          anchor && !isEditing && { kind: 'label', label: 'Link' },
+          ...(anchor && !isEditing ? buildLinkMenu(anchor.href) : []),
+          anchor && !isEditing && { kind: 'separator' },
+          ...(isEditing && ta ? buildTextFieldMenu(ta) : []),
+          isEditing && { kind: 'separator' },
+          hasSelection && {
+            label: 'Formatar seleção',
+            submenu: [
+              { label: 'Negrito', shortcut: 'Ctrl+B', onSelect: fmt({ kind: 'wrap', prefix: '**' }) },
+              { label: 'Itálico', shortcut: 'Ctrl+I', onSelect: fmt({ kind: 'wrap', prefix: '*' }) },
+              { label: 'Sublinhado', onSelect: fmt({ kind: 'underline', style: 'solido' }) },
+              { label: 'Riscado', onSelect: fmt({ kind: 'wrap', prefix: '~~' }) },
+              { label: 'Código', onSelect: fmt({ kind: 'wrap', prefix: '`' }) },
+              { label: 'Grifar', onSelect: fmt({ kind: 'highlight', color: 'amarelo' }) },
+              { kind: 'separator' },
+              { label: 'Limpar formatação', onSelect: fmt({ kind: 'clear' }) },
+            ],
+          },
+          hasSelection && { label: 'Criar link…', onSelect: () => onOpenMediaModal('link') },
+          hasSelection && { kind: 'separator' },
+          {
+            label: 'Transformar em',
+            submenu: [
+              { label: 'Texto', onSelect: () => setLineKind(block.id, '') },
+              { label: 'Título 1', onSelect: () => setLineKind(block.id, '# ') },
+              { label: 'Título 2', onSelect: () => setLineKind(block.id, '## ') },
+              { label: 'Título 3', onSelect: () => setLineKind(block.id, '### ') },
+              { kind: 'separator' },
+              { label: 'Lista', onSelect: () => setLineKind(block.id, '- ') },
+              { label: 'Lista numerada', onSelect: () => setLineKind(block.id, '1. ') },
+              { label: 'Tarefa', onSelect: () => setLineKind(block.id, '- [ ] ') },
+              { label: 'Citação', onSelect: () => setLineKind(block.id, '> ') },
+            ],
+          },
+          ...blockCommonItems(block, index, 'linha'),
+        ];
+      }
+
+      const noun = BLOCK_NOUNS[block.type] ?? 'bloco';
+      const typeItems: MenuEntry[] = [];
+      if (block.type === 'linkCard') {
+        typeItems.push(
+          ...buildLinkMenu(block.url),
+          {
+            label: 'Converter em link no texto',
+            onSelect: () =>
+              commitBlocks(
+                blocks.map((b) =>
+                  b.id === block.id
+                    ? createEmptyLineBlock(
+                        block.title && block.title !== block.url
+                          ? `[${block.title.replace(/[[\]]/g, '')}](${block.url})`
+                          : block.url,
+                      )
+                    : b,
+                ),
+              ),
+          },
+          { kind: 'separator' },
+        );
+      } else if (anchor) {
+        typeItems.push(...buildLinkMenu(anchor.href), { kind: 'separator' });
+      } else if (field && !field.readOnly) {
+        typeItems.push(...buildTextFieldMenu(field), { kind: 'separator' });
+      }
+      const img = target.closest('img') as HTMLImageElement | null;
+      if (img && /^(https?:|blob:|data:)/.test(img.src) && block.type !== 'linkCard') {
+        typeItems.push(
+          { label: 'Abrir imagem', onSelect: () => window.open(img.src, '_blank', 'noopener,noreferrer') },
+          { kind: 'separator' },
+        );
+      }
+      return [...typeItems, ...blockCommonItems(block, index, noun)];
+    };
+
     // Drag and Drop handlers (internal block reorder + OS file drop)
     const handleDragStart = (e: DragEvent<HTMLElement>, blockId: string) => {
       const group = selectedBlockIds.includes(blockId) ? selectedBlockIds : [blockId];
@@ -1697,6 +1919,25 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             const nextText = `${blk.text.slice(0, start)}${md}${blk.text.slice(end)}`;
             commitBlocks(blocks.map((b) => (b.id === blk.id ? { ...b, text: nextText } : b)));
             focusBlockAt(blk.id, start + md.length, start + md.length);
+            return;
+          }
+        }
+      }
+
+      // A lone URL pasted into an empty line becomes a link card with a preview
+      if (active instanceof HTMLTextAreaElement && focusedBlockId) {
+        const pastedUrl = (e.clipboardData?.getData('text/plain') ?? '').trim();
+        if (isPreviewableUrl(pastedUrl) && !/\s/.test(pastedUrl)) {
+          const blkIdx = blocks.findIndex((b) => b.id === focusedBlockId);
+          const blk = blkIdx >= 0 ? blocks[blkIdx] : null;
+          if (blk && blk.type === 'line' && blk.text.trim() === '') {
+            e.preventDefault();
+            const card = createLinkCardBlock(pastedUrl, pastedUrl, '');
+            const after = createEmptyLineBlock('');
+            markFreshBlock(card.id);
+            commitBlocks([...blocks.slice(0, blkIdx), card, after, ...blocks.slice(blkIdx + 1)]);
+            focusBlockAt(after.id, 0, 0);
+            onNotify('Link virou cartão · Ctrl+Z desfaz');
             return;
           }
         }
@@ -2037,6 +2278,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   blockRowRefs.current[block.id] = el;
                 }}
                 className={rowClasses}
+                onContextMenu={ctx((e) => buildBlockMenu(e, block, index))}
                 onDragOver={(e) => handleDragOverRow(e, index)}
                 onDrop={(e) => handleDropRow(e, index)}
               >

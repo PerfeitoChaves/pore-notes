@@ -528,7 +528,9 @@ function serializeSingleBlock(block: EditorBlock): string {
       const cleanTitle = block.title.replace(/[|\]]/g, '').trim() || block.url;
       const cleanDesc = block.description.replace(/[|\]]/g, '').trim();
       const meta = cleanDesc ? `${cleanTitle}|${cleanDesc}` : cleanTitle;
-      return `:::link[${meta}](${block.url})`;
+      // ")" would end the markdown link early (e.g. Wikipedia URLs), so keep it percent-encoded.
+      const safeUrl = block.url.replace(/\(/g, '%28').replace(/\)/g, '%29');
+      return `:::link[${meta}](${safeUrl})`;
     }
     case 'subpage':
       return `[[subpage:${block.noteId}]]`;

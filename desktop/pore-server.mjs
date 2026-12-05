@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { handleGrammarCheck, handleWebExtract, handleWebProxy, handleWebSearch } from './web-bridge.mjs';
+import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './web-bridge.mjs';
+import { handleGoogleAuthRoute, resolveVaultDir } from './google-auth.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,22 +18,7 @@ const MANAGED = process.argv.includes('--managed');
 const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024;
 const MAX_DAILY_SNAPSHOTS = 14;
 
-function resolveVaultDir() {
-  const configured = process.env.PORE_VAULT_DIR;
-  const primary = configured && configured.trim()
-    ? path.resolve(configured.trim())
-    : path.join(os.homedir(), 'Documents', 'PoreVault');
-  try {
-    fs.mkdirSync(path.join(primary, 'snapshots'), { recursive: true });
-    return primary;
-  } catch {
-    const fallback = path.join(ROOT_DIR, '.pore-vault');
-    fs.mkdirSync(path.join(fallback, 'snapshots'), { recursive: true });
-    return fallback;
-  }
-}
-
-const VAULT_DIR = resolveVaultDir();
+const VAULT_DIR = resolveVaultDir(ROOT_DIR);
 const SNAPSHOTS_DIR = path.join(VAULT_DIR, 'snapshots');
 const QUICK_CAPTURE_PATH = path.join(VAULT_DIR, 'quick-capture.json');
 
@@ -47,7 +33,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com chrome-extension: moz-extension:; font-src 'self' data: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
 
 function findWindowsChromium() {
   if (process.platform !== 'win32') return null;
@@ -227,13 +213,13 @@ const server = http.createServer(async (req, res) => {
             pid: process.pid,
             nativeVault: true,
             vaultDir: VAULT_DIR,
-            capabilities: ['vault', 'extensions', 'web-reader', 'grammar'],
+            capabilities: ['vault', 'extensions', 'web-reader', 'grammar', 'google-auth'],
           }
         : {
             ok: true,
             app: 'pore.',
             nativeVault: true,
-            capabilities: ['vault', 'extensions', 'web-reader', 'grammar'],
+            capabilities: ['vault', 'extensions', 'web-reader', 'grammar', 'google-auth'],
           },
     );
     return;
@@ -424,22 +410,31 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === '/__pore_web/extract' && req.method === 'POST') {
+  if (url.pathname === '/__pore_web/preview' && req.method === 'GET') {
     if (!isTrustedLocalRequest(req, true)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
       return;
     }
-    await handleWebExtract(req, res, readJsonBody, sendJson);
+    await handleLinkPreview(res, url.searchParams.get('url') || '', sendJson);
     return;
   }
 
-  if (url.pathname === '/__pore_web/proxy' && req.method === 'GET') {
-    const secSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-    if (!isTrustedLocalRequest(req, false) || secSite === 'cross-site') {
+  if (url.pathname === '/__pore_web/ics' && req.method === 'POST') {
+    if (!isTrustedLocalRequest(req, true)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
       return;
     }
-    await handleWebProxy(res, url.searchParams.get('url') || '');
+    const body = await readJsonBody(req).catch(() => null);
+    await handleIcsFetch(res, body?.url || '', sendJson);
+    return;
+  }
+  if (url.pathname === '/__pore_web/places' && req.method === 'GET') {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    const p = url.searchParams;
+    await handlePlaceSearch(res, p.get('q') || '', Number(p.get('lat') ?? NaN), Number(p.get('lon') ?? NaN), sendJson);
     return;
   }
 
@@ -452,12 +447,12 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (url.pathname === '/__pore_web/search' && req.method === 'POST') {
+  if (url.pathname.startsWith('/__pore_google/')) {
     if (!isTrustedLocalRequest(req, true)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
       return;
     }
-    await handleWebSearch(req, res, readJsonBody, sendJson);
+    await handleGoogleAuthRoute(req, res, url, readJsonBody, sendJson, VAULT_DIR);
     return;
   }
 

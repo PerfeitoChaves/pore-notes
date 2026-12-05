@@ -3,6 +3,7 @@ import type { InlineNode } from '../lib/markdown';
 import { resolveWikiLinkNote } from '../lib/storage';
 import type { Note } from '../types/note';
 import { AnimatedEmoji } from './AnimatedEmoji';
+import { PreviewableLink } from './LinkPreviewHover';
 
 function InlineSpoiler({ children }: { children: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
@@ -169,9 +170,9 @@ function renderInlineList(
       }
       case 'link':
         return (
-          <a key={key} href={node.url} target="_blank" rel="noopener noreferrer">
+          <PreviewableLink key={key} url={node.url}>
             {node.label}
-          </a>
+          </PreviewableLink>
         );
       case 'tag':
         return (

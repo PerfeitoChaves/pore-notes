@@ -25,6 +25,7 @@ import type {
 } from '../types/note';
 import { Collapsible } from './Collapsible';
 import {
+  CalendarGridIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
   CheckIcon,
@@ -35,8 +36,8 @@ import {
   EditIcon,
   FolderIcon,
   FolderOpenIcon,
+  FilePlusIcon,
   FolderPlusIcon,
-  GlobeBrowserIcon,
   HashFeedIcon,
   LayersIcon,
   LockIcon,
@@ -49,7 +50,9 @@ import {
   SunHorizonIcon,
   TrashIcon,
   UnlockIcon,
+  CloudIcon,
 } from './Icons';
+import { useContextMenu, type MenuEntry } from './ContextMenu';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface SidebarProps {
@@ -64,21 +67,24 @@ interface SidebarProps {
   categories: WorkspaceCategory[];
   activeNoteId: string | null;
   activeFolderId: string | null;
-  webHubOpen?: boolean;
   myDayOpen: boolean;
   myDayPendingCount: number;
   unlockedProtectedCount: number;
-  showExcerpts?: boolean;
   unlockedIds: Set<string>;
   searchQuery: string;
   selectedTag: string | null;
   allTags: string[];
   createPromptTrigger?: { kind: 'folder' | 'category'; token: number } | null;
-  onOpenWebHub?: () => void;
   onOpenMyDay: () => void;
+  onOpenCalendar: () => void;
+  calendarActive: boolean;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
   onLockAll: () => void;
+  /** Cloud sync state for the footer indicator; undefined hides it. */
+  cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
+  cloudTitle?: string;
+  onOpenSync?: () => void;
   onSearchChange: (value: string) => void;
   onSelectTag: (tag: string | null) => void;
   onSelectNote: (id: string) => void;
@@ -112,6 +118,8 @@ interface SidebarProps {
   onDeleteCategory: (id: string) => void;
   onMoveNote: (noteId: string, folderId: string | null, categoryId: string | null) => void;
   onCloseMobile: () => void;
+  /** Right-click menu for a page, built by the app (same actions everywhere). */
+  buildNoteMenu?: (noteId: string) => MenuEntry[];
 }
 
 interface CreateDraft {
@@ -157,21 +165,23 @@ export function Sidebar({
   categories,
   activeNoteId,
   activeFolderId,
-  webHubOpen = false,
   myDayOpen,
   myDayPendingCount,
   unlockedProtectedCount,
-  showExcerpts = true,
   unlockedIds,
   searchQuery,
   selectedTag,
   allTags,
   createPromptTrigger,
-  onOpenWebHub,
   onOpenMyDay,
+  onOpenCalendar,
+  calendarActive,
   onOpenTemplates,
   onOpenAppSettings,
   onLockAll,
+  cloudPhase,
+  cloudTitle,
+  onOpenSync,
   onSearchChange,
   onSelectTag,
   onSelectNote,
@@ -205,7 +215,9 @@ export function Sidebar({
   onDeleteCategory,
   onMoveNote,
   onCloseMobile,
+  buildNoteMenu,
 }: SidebarProps) {
+  const ctx = useContextMenu();
   const [collapsedNoteIds, setCollapsedNoteIds] = useState<Set<string>>(() => new Set());
   const [looseCollapsed, setLooseCollapsed] = useState<boolean>(() => {
     try {
@@ -219,7 +231,7 @@ export function Sidebar({
   const [tagsDrawerOpen, setTagsDrawerOpen] = useState(false);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const [newMenu, setNewMenu] = useState<null | 'folders' | 'pages'>(null);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<RowMenuState>(null);
   const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
@@ -250,14 +262,14 @@ export function Sidebar({
   }, [createPromptTrigger]);
 
   useEffect(() => {
-    if (!newMenuOpen) return;
+    if (!newMenu) return;
     const handleClickOutside = (e: globalThis.MouseEvent) => {
       if (newMenuRef.current && !newMenuRef.current.contains(e.target as Node)) {
-        setNewMenuOpen(false);
+        setNewMenu(null);
       }
     };
     const handleEsc = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') setNewMenuOpen(false);
+      if (e.key === 'Escape') setNewMenu(null);
     };
     window.addEventListener('mousedown', handleClickOutside);
     window.addEventListener('keydown', handleEsc);
@@ -265,7 +277,7 @@ export function Sidebar({
       window.removeEventListener('mousedown', handleClickOutside);
       window.removeEventListener('keydown', handleEsc);
     };
-  }, [newMenuOpen]);
+  }, [newMenu]);
 
   useEffect(() => {
     if (!moveMenuOpen) return;
@@ -325,7 +337,7 @@ export function Sidebar({
         : rect.bottom + 4;
     const top = Math.min(rect.bottom + 4, maxTop);
     const left = Math.max(10, Math.min(rect.right - 172, 268 - 180));
-    setNewMenuOpen(false);
+    setNewMenu(null);
     setMoveMenuOpen(false);
     setRowMenu({ ...menu, top, left } as NonNullable<RowMenuState>);
   };
@@ -794,16 +806,107 @@ export function Sidebar({
     );
   };
 
+  const buildBatchMenu = (ids: string[]): MenuEntry[] => [
+    { kind: 'label', label: `${ids.length} páginas selecionadas` },
+    { label: 'Fixar / desafixar', icon: <PinIcon size={13} />, onSelect: () => onBatchPin(ids) },
+    { label: 'Exportar .md', icon: <DownloadIcon size={13} />, onSelect: () => onBatchExport(ids) },
+    { label: 'Arquivar', icon: <ArchiveIcon size={13} />, onSelect: () => onBatchArchive(ids) },
+    {
+      label: 'Mover para a lixeira',
+      icon: <TrashIcon size={13} />,
+      danger: true,
+      onSelect: () => onBatchDelete(ids),
+    },
+    { kind: 'separator' },
+    { label: 'Sair da seleção', onSelect: exitSelectionMode },
+  ];
+
+  const buildFolderMenu = (folder: WorkspaceFolder): MenuEntry[] => {
+    const collapsed = Boolean(folder.collapsed);
+    const expandThen = (fn: () => void) => () => {
+      if (collapsed) onToggleFolderCollapse(folder.id);
+      fn();
+    };
+    return [
+      { label: 'Abrir projeto', icon: <FolderOpenIcon size={13} />, onSelect: () => onSelectFolder(folder.id) },
+      { kind: 'separator' },
+      !readOnly && {
+        label: 'Nova página…',
+        icon: <PlusIcon size={13} />,
+        onSelect: () => onOpenCreatePageInFolder(folder.id),
+      },
+      !readOnly && {
+        label: 'Nova subpasta',
+        icon: <FolderPlusIcon size={13} />,
+        onSelect: expandThen(() => startCreate('folder', folder.id)),
+      },
+      !readOnly && {
+        label: 'Nova categoria',
+        icon: <LayersIcon size={13} />,
+        onSelect: expandThen(() => startCreate('category', folder.id)),
+      },
+      { kind: 'separator' },
+      !readOnly && {
+        label: 'Renomear',
+        icon: <EditIcon size={13} />,
+        onSelect: () => setRenameDraft({ kind: 'folder', id: folder.id, value: folder.name }),
+      },
+      {
+        label: collapsed ? 'Expandir' : 'Recolher',
+        onSelect: () => onToggleFolderCollapse(folder.id),
+      },
+      { kind: 'separator' },
+      !readOnly && {
+        label: 'Arquivar pasta',
+        icon: <ArchiveIcon size={13} />,
+        onSelect: () => onArchiveFolder(folder.id),
+      },
+      !readOnly && {
+        label: 'Remover pasta',
+        icon: <TrashIcon size={13} />,
+        danger: true,
+        onSelect: () => onDeleteFolder(folder.id),
+      },
+    ].filter(Boolean) as MenuEntry[];
+  };
+
+  const buildCategoryMenu = (cat: WorkspaceCategory): MenuEntry[] =>
+    [
+      !readOnly && {
+        label: 'Nova página…',
+        icon: <PlusIcon size={13} />,
+        onSelect: () => onOpenCreatePageInCategory(cat.id, cat.folderId),
+      },
+      { kind: 'separator' },
+      !readOnly && {
+        label: 'Renomear',
+        icon: <EditIcon size={13} />,
+        onSelect: () => setRenameDraft({ kind: 'category', id: cat.id, value: cat.name }),
+      },
+      {
+        label: cat.collapsed ? 'Expandir' : 'Recolher',
+        onSelect: () => onToggleCategoryCollapse(cat.id),
+      },
+      { kind: 'separator' },
+      !readOnly && {
+        label: 'Remover categoria',
+        icon: <TrashIcon size={13} />,
+        danger: true,
+        onSelect: () => onDeleteCategory(cat.id),
+      },
+    ].filter(Boolean) as MenuEntry[];
+
   const renderNoteRow = (
     note: Note,
     depth: number,
-    options: { treeDensity: boolean; showLocationHint?: boolean },
+    options: { treeDensity: boolean; showLocationHint?: boolean; flat?: boolean },
     seen: Set<string>,
   ): ReactNode => {
     if (seen.has(note.id)) return null;
     seen.add(note.id);
 
-    const children = !isFiltered ? treeModel.childrenByNoteId.get(note.id) ?? [] : [];
+    const children =
+      !isFiltered && !options.flat ? treeModel.childrenByNoteId.get(note.id) ?? [] : [];
     const hasChildren = children.length > 0;
     const isActive = note.id === activeNoteId && !activeFolderId && !myDayOpen;
     const isChecked = selectedNoteIds.includes(note.id);
@@ -847,6 +950,11 @@ export function Sidebar({
           onKeyDown={(e) => handleItemKeyDown(e, note.id)}
           onDragStart={(e) => startDrag(e, { type: 'note', id: note.id })}
           onDragEnd={endDrag}
+          onContextMenu={ctx(() =>
+            selectionMode && selectedNoteIds.length > 1 && selectedNoteIds.includes(note.id)
+              ? buildBatchMenu(selectedNoteIds)
+              : buildNoteMenu?.(note.id) ?? [],
+          )}
         >
           <div className="note-item-top">
             <div className="note-item-title-row">
@@ -947,7 +1055,7 @@ export function Sidebar({
             </div>
           </div>
 
-          {!options.treeDensity && (showExcerpts || isFiltered) && (
+          {!options.treeDensity && isFiltered && (
             <div className="note-item-excerpt">
               {locLabel ? (
                 <span className="note-item-loc-path">{locLabel} · </span>
@@ -1010,6 +1118,7 @@ export function Sidebar({
             if (dropTarget === `category:${cat.id}`) setDropTarget(null);
           }}
           onDrop={(e) => handleDropOnCategory(e, cat)}
+          onContextMenu={ctx(() => buildCategoryMenu(cat))}
         >
           <button
             type="button"
@@ -1054,6 +1163,9 @@ export function Sidebar({
               onDragEnd={endDrag}
               title={cat.name}
             >
+              <span className="ws-tree-icon" aria-hidden="true">
+                <LayersIcon size={12} />
+              </span>
               <span className="ws-tree-label">{cat.name}</span>
               {catNotes.length > 0 && <span className="ws-tree-count">{catNotes.length}</span>}
             </div>
@@ -1176,6 +1288,7 @@ export function Sidebar({
             if (dropTarget === `folder:${folder.id}`) setDropTarget(null);
           }}
           onDrop={(e) => handleDropOnFolder(e, folder.id)}
+          onContextMenu={ctx(() => buildFolderMenu(folder))}
         >
           <button
             type="button"
@@ -1299,9 +1412,104 @@ export function Sidebar({
     );
   };
 
+  const renderSectionAdd = (kind: 'folders' | 'pages') => {
+    if (readOnly) return null;
+    const isOpen = newMenu === kind;
+    const label = kind === 'folders' ? 'Nova pasta ou categoria' : 'Nova página';
+    return (
+      <div className="sidebar-new-wrap" ref={isOpen ? newMenuRef : undefined}>
+        <button
+          type="button"
+          className={`sidebar-section-add${isOpen ? ' is-active' : ''}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            setRowMenu(null);
+            setNewMenu(isOpen ? null : kind);
+          }}
+          title={label}
+          aria-label={label}
+          aria-expanded={isOpen}
+          tabIndex={open ? 0 : -1}
+        >
+          <PlusIcon size={13} />
+        </button>
+        {isOpen && (
+          <div className="sidebar-new-popover" role="menu" aria-label={label}>
+            {kind === 'folders' ? (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cascade-item"
+                  onClick={() => {
+                    setNewMenu(null);
+                    startCreate('folder', null);
+                  }}
+                >
+                  <FolderPlusIcon size={13} />
+                  <span>Nova pasta / projeto</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cascade-item"
+                  onClick={() => {
+                    setNewMenu(null);
+                    startCreate('category', null);
+                  }}
+                >
+                  <LayersIcon size={13} />
+                  <span>Nova categoria</span>
+                </button>
+              </>
+            ) : (
+              <>
+                {PAGE_TYPE_LIST.map((meta) => (
+                  <button
+                    key={meta.type}
+                    type="button"
+                    role="menuitem"
+                    className="cascade-item"
+                    title={meta.description}
+                    onClick={() => {
+                      setNewMenu(null);
+                      onCreateNote(meta.type);
+                    }}
+                  >
+                    <PageTypeIcon type={meta.type} size={13} />
+                    <span>{meta.label}</span>
+                    {meta.type === 'note' && <span className="kbd-hint">Alt+N</span>}
+                  </button>
+                ))}
+                {onOpenTemplates && (
+                  <>
+                    <div className="cascade-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cascade-item"
+                      onClick={() => {
+                        setNewMenu(null);
+                        onOpenTemplates();
+                      }}
+                    >
+                      <SparklesIcon size={13} />
+                      <span>A partir de template…</span>
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const rootFolders = treeModel.subfoldersByParent.get(null) ?? [];
   const rootCategories = treeModel.categoriesByFolder.get(null) ?? [];
   const rootNotes = treeModel.rootNotes;
+  const pinnedNotes = notes.filter((n) => n.pinned);
   const seenTreeNotes = new Set<string>();
   const seenFilteredNotes = new Set<string>();
   const showRootDropZone = !isFiltered && dragItem && canDropOnRoot(dragItem);
@@ -1338,83 +1546,6 @@ export function Sidebar({
                 >
                   <CheckSquareIcon size={15} />
                 </button>
-                <div className="sidebar-new-wrap" ref={newMenuRef}>
-                  <button
-                    type="button"
-                    className={`icon-btn${newMenuOpen ? ' icon-btn--active' : ''}`}
-                    onClick={() => setNewMenuOpen((prev) => !prev)}
-                    title="Nova página (Alt+N para nota livre)"
-                    aria-label="Nova página"
-                    aria-expanded={newMenuOpen}
-                    tabIndex={open ? 0 : -1}
-                  >
-                    <PlusIcon size={16} />
-                  </button>
-
-                  {newMenuOpen && (
-                    <div className="sidebar-new-popover" role="menu" aria-label="Criar no espaço">
-                      <div className="cascade-section-label">Organizar</div>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cascade-item"
-                        onClick={() => {
-                          setNewMenuOpen(false);
-                          startCreate('folder', null);
-                        }}
-                      >
-                        <FolderPlusIcon size={13} />
-                        <span>Nova pasta / projeto</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cascade-item"
-                        onClick={() => {
-                          setNewMenuOpen(false);
-                          startCreate('category', null);
-                        }}
-                      >
-                        <LayersIcon size={13} />
-                        <span>Nova categoria</span>
-                      </button>
-
-                      <div className="cascade-sep" role="separator" />
-                      {onOpenTemplates && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="cascade-item"
-                          onClick={() => {
-                            setNewMenuOpen(false);
-                            onOpenTemplates();
-                          }}
-                        >
-                          <SparklesIcon size={13} />
-                          <span>A partir de template…</span>
-                        </button>
-                      )}
-                      <div className="cascade-section-label">Nova página</div>
-                      {PAGE_TYPE_LIST.map((meta) => (
-                        <button
-                          key={meta.type}
-                          type="button"
-                          role="menuitem"
-                          className="cascade-item"
-                          title={meta.description}
-                          onClick={() => {
-                            setNewMenuOpen(false);
-                            onCreateNote(meta.type);
-                          }}
-                        >
-                          <PageTypeIcon type={meta.type} size={13} />
-                          <span>{meta.label}</span>
-                          {meta.type === 'note' && <span className="kbd-hint">Alt+N</span>}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
               </div>
             )}
           </div>
@@ -1480,37 +1611,44 @@ export function Sidebar({
             </Collapsible>
           )}
 
-          {onOpenWebHub && (
+          <nav className="sidebar-nav" aria-label="Atalhos">
+            {!readOnly && (
+              <button
+                type="button"
+                className="sidebar-nav-item"
+                onClick={() => onCreateNote('note')}
+                title="Criar uma nota em branco (Alt+N)"
+                tabIndex={open ? 0 : -1}
+              >
+                <FilePlusIcon size={14} />
+                <span className="sidebar-nav-label">Nova nota</span>
+                <span className="kbd-hint">Alt+N</span>
+              </button>
+            )}
             <button
               type="button"
-              className={`sidebar-myday-btn${webHubOpen ? ' is-active' : ''}`}
-              onClick={onOpenWebHub}
-              title="Início Web e Buscador (Ctrl+T)"
+              className={`sidebar-nav-item${myDayOpen ? ' is-active' : ''}`}
+              onClick={onOpenMyDay}
+              title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
             >
-              <span className="sidebar-myday-left">
-                <GlobeBrowserIcon size={14} />
-                <span>Início &amp; Web</span>
-              </span>
-              <span className="ws-tree-count">Ctrl+T</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            className={`sidebar-myday-btn${myDayOpen ? ' is-active' : ''}`}
-            onClick={onOpenMyDay}
-            title="Painel Meu Dia (Alt+H)"
-            tabIndex={open ? 0 : -1}
-          >
-            <span className="sidebar-myday-left">
               <SunHorizonIcon size={14} />
-              <span>Meu Dia</span>
-            </span>
-            {myDayPendingCount > 0 && (
-              <span className="ws-tree-count">{myDayPendingCount}</span>
-            )}
-          </button>
+              <span className="sidebar-nav-label">Meu Dia</span>
+              {myDayPendingCount > 0 && (
+                <span className="sidebar-nav-badge">{myDayPendingCount}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}
+              onClick={onOpenCalendar}
+              title="Calendário: eventos, tarefas e rotinas (Alt+C)"
+              tabIndex={open ? 0 : -1}
+            >
+              <CalendarGridIcon size={14} />
+              <span className="sidebar-nav-label">Calendário</span>
+            </button>
+          </nav>
 
           {selectedTag && (
             <div className="sidebar-active-tag">
@@ -1665,347 +1803,449 @@ export function Sidebar({
               )
             ) : (
               <>
-                {createDraft && createDraft.folderId === null && renderInlineCreateForm(0)}
-
-                {rootFolders.length === 0 &&
-                rootCategories.length === 0 &&
-                rootNotes.length === 0 &&
-                !createDraft ? (
-                  <div className="sidebar-empty">Sem notas nem pastas ainda.</div>
-                ) : (
-                  <>
-                    {rootFolders.map((folder) =>
-                      renderFolder(folder, 0, new Set(), seenTreeNotes),
+                {pinnedNotes.length > 0 && (
+                  <section className="sidebar-section" aria-label="Fixadas">
+                    <div className="sidebar-section-head">
+                      <span className="sidebar-section-title">Fixadas</span>
+                    </div>
+                    {pinnedNotes.map((note) =>
+                      renderNoteRow(note, 0, { treeDensity: true, flat: true }, new Set()),
                     )}
-                    {rootCategories.map((cat) =>
-                      renderCategory(cat, 0, seenTreeNotes),
-                    )}
-                    {rootNotes.length > 0 && (
-                      <div
-                        role="button"
-                        tabIndex={open ? 0 : -1}
-                        aria-expanded={!looseCollapsed}
-                        aria-label={
-                          looseCollapsed
-                            ? 'Expandir páginas avulsas'
-                            : 'Minimizar páginas avulsas'
-                        }
-                        className={`ws-section-divider${
-                          dropTarget === 'root-divider' ? ' ws-drop-target' : ''
-                        }`}
-                        onClick={() => setLooseCollapsed((prev) => !prev)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setLooseCollapsed((prev) => !prev);
-                          }
-                        }}
-                        onDragOver={(e) => {
-                          const payload = resolvePayload(e);
-                          if (!canDropOnRoot(payload)) return;
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                          if (dropTarget !== 'root-divider') setDropTarget('root-divider');
-                        }}
-                        onDragLeave={(e) => {
-                          if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-                          if (dropTarget === 'root-divider') setDropTarget(null);
-                        }}
-                        onDrop={handleDropOnRoot}
-                      >
-                        <span>Páginas avulsas</span>
-                        <span className="ws-section-divider-right">
-                          <span className="ws-tree-count">{rootNotes.length}</span>
-                          <span className={`pore-chevron${!looseCollapsed ? ' pore-chevron--open' : ''}`}>
-                            <ChevronRightIcon size={12} />
-                          </span>
-                        </span>
-                      </div>
-                    )}
-                    <Collapsible open={!looseCollapsed}>
-                      <div className="ws-tree-children">
-                        {rootNotes.map((note) =>
-                          renderNoteRow(
-                            note,
-                            0,
-                            { treeDensity: false, showLocationHint: false },
-                            seenTreeNotes,
-                          ),
-                        )}
-                      </div>
-                    </Collapsible>
-                  </>
+                  </section>
                 )}
+
+                <section className="sidebar-section" aria-label="Pastas">
+                  <div
+                    className="sidebar-section-head"
+                    onContextMenu={ctx(() =>
+                      readOnly
+                        ? []
+                        : [
+                            {
+                              label: 'Nova pasta / projeto',
+                              icon: <FolderPlusIcon size={13} />,
+                              onSelect: () => startCreate('folder', null),
+                            },
+                            {
+                              label: 'Nova categoria',
+                              icon: <LayersIcon size={13} />,
+                              onSelect: () => startCreate('category', null),
+                            },
+                          ],
+                    )}
+                  >
+                    <span className="sidebar-section-title">Pastas</span>
+                    {renderSectionAdd('folders')}
+                  </div>
+                  {createDraft && createDraft.folderId === null && renderInlineCreateForm(0)}
+                  {rootFolders.map((folder) =>
+                    renderFolder(folder, 0, new Set(), seenTreeNotes),
+                  )}
+                  {rootCategories.map((cat) => renderCategory(cat, 0, seenTreeNotes))}
+                  {rootFolders.length === 0 && rootCategories.length === 0 && !createDraft && (
+                    <div className="sidebar-section-empty">
+                      Pastas agrupam projetos. Use o + para criar.
+                    </div>
+                  )}
+                </section>
+
+                <section
+                  className={`sidebar-section${dropTarget === 'root-divider' ? ' ws-drop-target' : ''}`}
+                  aria-label="Páginas"
+                  onDragOver={(e) => {
+                    const payload = resolvePayload(e);
+                    if (!canDropOnRoot(payload)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dropTarget !== 'root-divider') setDropTarget('root-divider');
+                  }}
+                  onDragLeave={(e) => {
+                    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+                    if (dropTarget === 'root-divider') setDropTarget(null);
+                  }}
+                  onDrop={handleDropOnRoot}
+                >
+                  <div
+                    className="sidebar-section-head"
+                    onContextMenu={ctx(() => [
+                      !readOnly && { kind: 'label', label: 'Criar página' },
+                      ...(readOnly
+                        ? []
+                        : PAGE_TYPE_LIST.map(
+                            (meta): MenuEntry => ({
+                              label: meta.label,
+                              icon: <PageTypeIcon type={meta.type} size={13} />,
+                              onSelect: () => onCreateNote(meta.type),
+                            }),
+                          )),
+                      { kind: 'separator' },
+                      {
+                        label: looseCollapsed ? 'Mostrar páginas' : 'Esconder páginas',
+                        onSelect: () => setLooseCollapsed((prev) => !prev),
+                      },
+                    ])}
+                  >
+                    <button
+                      type="button"
+                      className="sidebar-section-title sidebar-section-toggle"
+                      aria-expanded={!looseCollapsed}
+                      onClick={() => setLooseCollapsed((prev) => !prev)}
+                      title={looseCollapsed ? 'Mostrar páginas' : 'Esconder páginas'}
+                      tabIndex={open ? 0 : -1}
+                    >
+                      <span>Páginas</span>
+                      <span className={`pore-chevron${!looseCollapsed ? ' pore-chevron--open' : ''}`}>
+                        <ChevronRightIcon size={10} />
+                      </span>
+                    </button>
+                    {renderSectionAdd('pages')}
+                  </div>
+                  <Collapsible open={!looseCollapsed}>
+                    <div className="ws-tree-children">
+                      {rootNotes.map((note) =>
+                        renderNoteRow(note, 0, { treeDensity: true }, seenTreeNotes),
+                      )}
+                      {rootNotes.length === 0 && (
+                        <div className="sidebar-section-empty">
+                          Páginas fora de pastas aparecem aqui.
+                        </div>
+                      )}
+                    </div>
+                  </Collapsible>
+                </section>
               </>
             )}
           </div>
 
-          {(archivedFolders.length > 0 || archivedNotes.length > 0) && (
-            <div className="sidebar-archive-footer">
-              <button
-                type="button"
-                className="sidebar-archive-toggle"
-                aria-expanded={archiveOpen}
-                onClick={() => setArchiveOpen((prev) => !prev)}
-                tabIndex={open ? 0 : -1}
-              >
-                <span className="sidebar-archive-toggle-left">
-                  <ArchiveIcon size={13} />
-                  <span>Arquivados</span>
-                  <span className="ws-tree-count">
-                    {archivedFolders.length + archivedNotes.length}
-                  </span>
-                </span>
-                <span className={`pore-chevron${archiveOpen ? ' pore-chevron--open' : ''}`}>
-                  <ChevronRightIcon size={12} />
-                </span>
-              </button>
-
-              <Collapsible open={archiveOpen}>
-                <div className="sidebar-archive-list" role="list" aria-label="Itens arquivados">
-                  {archivedFolders.map((folder) => (
-                    <div key={folder.id} className="sidebar-archive-item" role="listitem">
+          <div className="sidebar-bottom">
+            <Collapsible open={archiveOpen}>
+              <div className="sidebar-archive-list" role="list" aria-label="Itens arquivados">
+                {archivedFolders.length === 0 && archivedNotes.length === 0 && (
+                  <div className="sidebar-section-empty">Nada arquivado.</div>
+                )}
+                {archivedFolders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="sidebar-archive-item"
+                    role="listitem"
+                    onContextMenu={ctx(() =>
+                      readOnly
+                        ? []
+                        : [
+                            {
+                              label: 'Restaurar pasta',
+                              icon: <ArchiveRestoreIcon size={13} />,
+                              onSelect: () => onUnarchiveFolder(folder.id),
+                            },
+                            {
+                              label: 'Remover pasta',
+                              icon: <TrashIcon size={13} />,
+                              danger: true,
+                              onSelect: () => onDeleteFolder(folder.id),
+                            },
+                          ],
+                    )}
+                  >
+                    <span className="sidebar-archive-item-main">
+                      <FolderIcon size={12} />
+                      <span className="sidebar-archive-item-name">{folder.name}</span>
+                    </span>
+                    {!readOnly && (
+                      <span className="sidebar-archive-item-actions">
+                        <button
+                          type="button"
+                          className="ws-tree-act-btn"
+                          title={`Restaurar pasta ${folder.name}`}
+                          aria-label={`Restaurar pasta ${folder.name}`}
+                          tabIndex={open ? 0 : -1}
+                          onClick={() => onUnarchiveFolder(folder.id)}
+                        >
+                          <ArchiveRestoreIcon size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="ws-tree-act-btn"
+                          title={`Remover pasta ${folder.name}`}
+                          aria-label={`Remover pasta ${folder.name}`}
+                          tabIndex={open ? 0 : -1}
+                          onClick={() => onDeleteFolder(folder.id)}
+                        >
+                          <TrashIcon size={11} />
+                        </button>
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {archivedNotes.map((note) => {
+                  const pType = getNotePageType(note);
+                  const isActiveArchived = note.id === activeNoteId && !activeFolderId;
+                  const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
+                  const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
+                  return (
+                    <div
+                      key={note.id}
+                      role="button"
+                      tabIndex={open ? 0 : -1}
+                      className={`sidebar-archive-item sidebar-archive-item--note${
+                        isActiveArchived ? ' is-active' : ''
+                      }`}
+                      onClick={() => onSelectNote(note.id)}
+                      onContextMenu={ctx(() => [
+                        { label: 'Abrir', onSelect: () => onSelectNote(note.id) },
+                        !readOnly && { kind: 'separator' },
+                        !readOnly && {
+                          label: 'Desarquivar',
+                          icon: <ArchiveRestoreIcon size={13} />,
+                          onSelect: () => onUnarchiveNote(note.id),
+                        },
+                        !readOnly && {
+                          label: 'Mover para a lixeira',
+                          icon: <TrashIcon size={13} />,
+                          danger: true,
+                          onSelect: () => onDeleteNote(note.id),
+                        },
+                      ])}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectNote(note.id);
+                        }
+                      }}
+                    >
                       <span className="sidebar-archive-item-main">
-                        <FolderIcon size={12} />
-                        <span className="sidebar-archive-item-name">{folder.name}</span>
+                        {!hideTitle && note.icon ? (
+                          <span className="note-item-emoji" aria-hidden="true">
+                            {note.icon}
+                          </span>
+                        ) : (
+                          <PageTypeIcon type={pType} size={12} />
+                        )}
+                        <span className="sidebar-archive-item-name">{titleText}</span>
                       </span>
                       {!readOnly && (
                         <span className="sidebar-archive-item-actions">
                           <button
                             type="button"
                             className="ws-tree-act-btn"
-                            title={`Restaurar pasta ${folder.name}`}
-                            aria-label={`Restaurar pasta ${folder.name}`}
+                            title={`Restaurar ${titleText}`}
+                            aria-label={`Restaurar ${titleText}`}
                             tabIndex={open ? 0 : -1}
-                            onClick={() => onUnarchiveFolder(folder.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUnarchiveNote(note.id);
+                            }}
                           >
                             <ArchiveRestoreIcon size={11} />
                           </button>
                           <button
                             type="button"
                             className="ws-tree-act-btn"
-                            title={`Remover pasta ${folder.name}`}
-                            aria-label={`Remover pasta ${folder.name}`}
+                            title={`Mover ${titleText} para a lixeira`}
+                            aria-label={`Mover ${titleText} para a lixeira`}
                             tabIndex={open ? 0 : -1}
-                            onClick={() => onDeleteFolder(folder.id)}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDeleteNote(note.id);
+                            }}
                           >
                             <TrashIcon size={11} />
                           </button>
                         </span>
                       )}
                     </div>
-                  ))}
-                  {archivedNotes.map((note) => {
-                    const pType = getNotePageType(note);
-                    const isActiveArchived = note.id === activeNoteId && !activeFolderId;
-                    const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
-                    const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
-                    return (
-                      <div
-                        key={note.id}
-                        role="button"
-                        tabIndex={open ? 0 : -1}
-                        className={`sidebar-archive-item sidebar-archive-item--note${
-                          isActiveArchived ? ' is-active' : ''
-                        }`}
-                        onClick={() => onSelectNote(note.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectNote(note.id);
-                          }
-                        }}
-                      >
-                        <span className="sidebar-archive-item-main">
-                          {!hideTitle && note.icon ? (
-                            <span className="note-item-emoji" aria-hidden="true">
-                              {note.icon}
-                            </span>
-                          ) : (
-                            <PageTypeIcon type={pType} size={12} />
-                          )}
-                          <span className="sidebar-archive-item-name">{titleText}</span>
-                        </span>
-                        {!readOnly && (
-                          <span className="sidebar-archive-item-actions">
-                            <button
-                              type="button"
-                              className="ws-tree-act-btn"
-                              title={`Restaurar ${titleText}`}
-                              aria-label={`Restaurar ${titleText}`}
-                              tabIndex={open ? 0 : -1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onUnarchiveNote(note.id);
-                              }}
-                            >
-                              <ArchiveRestoreIcon size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-tree-act-btn"
-                              title={`Mover ${titleText} para a lixeira`}
-                              aria-label={`Mover ${titleText} para a lixeira`}
-                              tabIndex={open ? 0 : -1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onDeleteNote(note.id);
-                              }}
-                            >
-                              <TrashIcon size={11} />
-                            </button>
+                  );
+                })}
+              </div>
+            </Collapsible>
+            <Collapsible open={trashOpen}>
+              <div className="sidebar-archive-list" role="list" aria-label="Notas na lixeira">
+                {trashedNotes.length === 0 && (
+                  <div className="sidebar-section-empty">A lixeira está vazia.</div>
+                )}
+                {!readOnly && trashedNotes.length > 0 && (
+                  <div className="sidebar-trash-head">
+                    <span>Retenção de 30 dias</span>
+                    <button
+                      type="button"
+                      className="sidebar-trash-empty-btn"
+                      onClick={() => {
+                        if (
+                          window.confirm(
+                            `Esvaziar a lixeira? ${trashedNotes.length} ${
+                              trashedNotes.length === 1 ? 'página será excluída' : 'páginas serão excluídas'
+                            } permanentemente.`,
+                          )
+                        ) {
+                          onEmptyTrash();
+                        }
+                      }}
+                    >
+                      Esvaziar
+                    </button>
+                  </div>
+                )}
+                {trashedNotes.map((note) => {
+                  const pType = getNotePageType(note);
+                  const isActiveTrashed = note.id === activeNoteId && !activeFolderId;
+                  const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
+                  const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
+                  return (
+                    <div
+                      key={note.id}
+                      role="button"
+                      tabIndex={open ? 0 : -1}
+                      className={`sidebar-archive-item sidebar-archive-item--note${
+                        isActiveTrashed ? ' is-active' : ''
+                      }`}
+                      onClick={() => onSelectNote(note.id)}
+                      onContextMenu={ctx(() => [
+                        { label: 'Ver conteúdo', onSelect: () => onSelectNote(note.id) },
+                        !readOnly && { kind: 'separator' },
+                        !readOnly && {
+                          label: 'Restaurar',
+                          icon: <ArchiveRestoreIcon size={13} />,
+                          onSelect: () => onRestoreFromTrash(note.id),
+                        },
+                        !readOnly && {
+                          label: 'Excluir permanentemente…',
+                          icon: <TrashIcon size={13} />,
+                          danger: true,
+                          onSelect: () => {
+                            if (window.confirm(`Excluir "${titleText}" permanentemente?`)) {
+                              onPermanentlyDeleteNote(note.id);
+                            }
+                          },
+                        },
+                      ])}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectNote(note.id);
+                        }
+                      }}
+                    >
+                      <span className="sidebar-archive-item-main">
+                        {!hideTitle && note.icon ? (
+                          <span className="note-item-emoji" aria-hidden="true">
+                            {note.icon}
                           </span>
+                        ) : (
+                          <PageTypeIcon type={pType} size={12} />
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </Collapsible>
-            </div>
-          )}
-
-          {trashedNotes.length > 0 && (
-            <div className="sidebar-archive-footer">
+                        <span className="sidebar-archive-item-name">{titleText}</span>
+                      </span>
+                      {!readOnly && (
+                        <span className="sidebar-archive-item-actions">
+                          <button
+                            type="button"
+                            className="ws-tree-act-btn"
+                            title={`Restaurar ${titleText}`}
+                            aria-label={`Restaurar ${titleText}`}
+                            tabIndex={open ? 0 : -1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRestoreFromTrash(note.id);
+                            }}
+                          >
+                            <ArchiveRestoreIcon size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            className="ws-tree-act-btn"
+                            title={`Excluir permanentemente ${titleText}`}
+                            aria-label={`Excluir permanentemente ${titleText}`}
+                            tabIndex={open ? 0 : -1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (window.confirm(`Excluir "${titleText}" permanentemente?`)) {
+                                onPermanentlyDeleteNote(note.id);
+                              }
+                            }}
+                          >
+                            <TrashIcon size={11} />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </Collapsible>
+            <div className="sidebar-footer-bar">
               <button
                 type="button"
-                className="sidebar-archive-toggle"
-                aria-expanded={trashOpen}
-                onClick={() => setTrashOpen((prev) => !prev)}
+                className={`sidebar-footer-btn${archiveOpen ? ' is-active' : ''}`}
+                aria-expanded={archiveOpen}
+                onClick={() => {
+                  setTrashOpen(false);
+                  setArchiveOpen((prev) => !prev);
+                }}
+                title="Páginas e pastas arquivadas"
                 tabIndex={open ? 0 : -1}
               >
-                <span className="sidebar-archive-toggle-left">
-                  <TrashIcon size={13} />
-                  <span>Lixeira</span>
-                  <span className="ws-tree-count">{trashedNotes.length}</span>
-                </span>
-                <span className={`pore-chevron${trashOpen ? ' pore-chevron--open' : ''}`}>
-                  <ChevronRightIcon size={12} />
-                </span>
+                <ArchiveIcon size={13} />
+                <span>Arquivo</span>
+                {archivedFolders.length + archivedNotes.length > 0 && (
+                  <span className="sidebar-footer-count">{archivedFolders.length + archivedNotes.length}</span>
+                )}
               </button>
-
-              <Collapsible open={trashOpen}>
-                <div className="sidebar-archive-list" role="list" aria-label="Notas na lixeira">
-                  {!readOnly && (
-                    <div className="sidebar-trash-head">
-                      <span>Retenção de 30 dias</span>
-                      <button
-                        type="button"
-                        className="sidebar-trash-empty-btn"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Esvaziar a lixeira? ${trashedNotes.length} ${
-                                trashedNotes.length === 1 ? 'página será excluída' : 'páginas serão excluídas'
-                              } permanentemente.`,
-                            )
-                          ) {
-                            onEmptyTrash();
-                          }
-                        }}
-                      >
-                        Esvaziar
-                      </button>
-                    </div>
-                  )}
-                  {trashedNotes.map((note) => {
-                    const pType = getNotePageType(note);
-                    const isActiveTrashed = note.id === activeNoteId && !activeFolderId;
-                    const hideTitle = Boolean(note.lock?.hideTitle && !unlockedIds.has(note.id));
-                    const titleText = hideTitle ? 'Página privada' : note.title.trim() || 'Sem título';
-                    return (
-                      <div
-                        key={note.id}
-                        role="button"
-                        tabIndex={open ? 0 : -1}
-                        className={`sidebar-archive-item sidebar-archive-item--note${
-                          isActiveTrashed ? ' is-active' : ''
-                        }`}
-                        onClick={() => onSelectNote(note.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectNote(note.id);
-                          }
-                        }}
-                      >
-                        <span className="sidebar-archive-item-main">
-                          {!hideTitle && note.icon ? (
-                            <span className="note-item-emoji" aria-hidden="true">
-                              {note.icon}
-                            </span>
-                          ) : (
-                            <PageTypeIcon type={pType} size={12} />
-                          )}
-                          <span className="sidebar-archive-item-name">{titleText}</span>
-                        </span>
-                        {!readOnly && (
-                          <span className="sidebar-archive-item-actions">
-                            <button
-                              type="button"
-                              className="ws-tree-act-btn"
-                              title={`Restaurar ${titleText}`}
-                              aria-label={`Restaurar ${titleText}`}
-                              tabIndex={open ? 0 : -1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onRestoreFromTrash(note.id);
-                              }}
-                            >
-                              <ArchiveRestoreIcon size={11} />
-                            </button>
-                            <button
-                              type="button"
-                              className="ws-tree-act-btn"
-                              title={`Excluir permanentemente ${titleText}`}
-                              aria-label={`Excluir permanentemente ${titleText}`}
-                              tabIndex={open ? 0 : -1}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (window.confirm(`Excluir "${titleText}" permanentemente?`)) {
-                                  onPermanentlyDeleteNote(note.id);
-                                }
-                              }}
-                            >
-                              <TrashIcon size={11} />
-                            </button>
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </Collapsible>
-            </div>
-          )}
-
-          <div className="sidebar-utility-footer">
-            <button
-              type="button"
-              className="sidebar-utility-btn"
-              onClick={onOpenAppSettings}
-              title="Configurações globais do pore. (Ctrl+,)"
-              tabIndex={open ? 0 : -1}
-            >
-              <SettingsIcon size={13} />
-              <span>Configurações</span>
-              <span className="kbd-hint sidebar-utility-kbd">Ctrl+,</span>
-            </button>
-            {unlockedProtectedCount > 0 && (
+              <button
+                type="button"
+                className={`sidebar-footer-btn${trashOpen ? ' is-active' : ''}`}
+                aria-expanded={trashOpen}
+                onClick={() => {
+                  setArchiveOpen(false);
+                  setTrashOpen((prev) => !prev);
+                }}
+                title="Lixeira (guarda por 30 dias)"
+                tabIndex={open ? 0 : -1}
+              >
+                <TrashIcon size={13} />
+                <span>Lixeira</span>
+                {trashedNotes.length > 0 && (
+                  <span className="sidebar-footer-count">{trashedNotes.length}</span>
+                )}
+              </button>
+              <span className="sidebar-footer-spacer" />
+              {unlockedProtectedCount > 0 && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onLockAll}
+                  title={`Trancar tudo (${unlockedProtectedCount})`}
+                  aria-label={
+                    unlockedProtectedCount === 1
+                      ? 'Trancar 1 página protegida'
+                      : `Trancar todas as ${unlockedProtectedCount} páginas protegidas`
+                  }
+                  tabIndex={open ? 0 : -1}
+                >
+                  <LockIcon size={13} />
+                </button>
+              )}
+              {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
+                <button
+                  type="button"
+                  className={`icon-btn sidebar-cloud sidebar-cloud--${cloudPhase}`}
+                  onClick={onOpenSync}
+                  title={cloudTitle ?? 'Sincronização'}
+                  aria-label={cloudTitle ?? 'Sincronização'}
+                  tabIndex={open ? 0 : -1}
+                >
+                  <CloudIcon size={14} />
+                </button>
+              )}
               <button
                 type="button"
                 className="icon-btn"
-                onClick={onLockAll}
-                title={`Trancar tudo (${unlockedProtectedCount})`}
-                aria-label={
-                  unlockedProtectedCount === 1
-                    ? 'Trancar 1 página protegida'
-                    : `Trancar todas as ${unlockedProtectedCount} páginas protegidas`
-                }
+                onClick={onOpenAppSettings}
+                title="Configurações (Ctrl+,)"
+                aria-label="Configurações"
                 tabIndex={open ? 0 : -1}
               >
-                <LockIcon size={13} />
+                <SettingsIcon size={14} />
               </button>
-            )}
+            </div>
           </div>
         </div>
       </aside>

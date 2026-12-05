@@ -514,6 +514,11 @@ export async function putRawMediaRecords(records: StoredMediaRecord[]): Promise<
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error ?? new Error('Erro ao gravar mídias.'));
     });
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('pore:media-updated', { detail: { ids: records.map((r) => r.id) } }),
+      );
+    }
   } catch {
     // Ignore IDB errors
   }

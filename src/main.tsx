@@ -1,6 +1,8 @@
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { Capacitor } from '@capacitor/core';
 import { App } from './App';
+import { ContextMenuProvider } from './components/ContextMenu';
 import { OpenElsewhere } from './components/OpenElsewhere';
 import { StorageUnavailable } from './components/StorageUnavailable';
 import {
@@ -23,7 +25,11 @@ const container = document.getElementById('root')!;
 let root: Root = createRoot(container);
 
 function render(node: ReactNode): void {
-  root.render(<StrictMode>{node}</StrictMode>);
+  root.render(
+    <StrictMode>
+      <ContextMenuProvider>{node}</ContextMenuProvider>
+    </StrictMode>,
+  );
 }
 
 /** Unmounts the app (its cleanup flushes pending edits) and mounts a fresh root. */
@@ -94,7 +100,7 @@ async function start(): Promise<void> {
 
 void start();
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+if ('serviceWorker' in navigator && import.meta.env.PROD && !Capacitor.isNativePlatform()) {
   window.addEventListener('load', () => {
     void navigator.serviceWorker.register('/sw.js').catch(() => {
       // Ignore SW registration failure in restricted environments

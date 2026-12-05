@@ -590,7 +590,7 @@ export async function analyzeTextOnlineGrammar(
     return {
       ok: false,
       issues: [],
-      warning: 'Reinicie o Pore.exe pela bandeja para ativar a análise gramatical profunda.',
+      warning: 'A análise gramatical avançada precisa do servidor local do pore., que não respondeu.',
     };
   }
 

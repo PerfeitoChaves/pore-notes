@@ -1,3 +1,10 @@
+import {
+  addDays as calAddDays,
+  expandRepeat,
+  formatLongDate as calFormatLongDate,
+  parseCalendarData,
+  todayIso as calTodayIso,
+} from '../lib/calendar';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   SHEET_STYLE_OPTIONS,
@@ -37,6 +44,7 @@ import {
   ArchiveRestoreIcon,
   AudioIcon,
   CalendarIcon,
+  CalendarGridIcon,
   CanvasBoardIcon,
   CodeIcon,
   CopyIcon,
@@ -48,7 +56,6 @@ import {
   FolderIcon,
   FolderPlusIcon,
   GifIcon,
-  GlobeBrowserIcon,
   HashFeedIcon,
   HistoryIcon,
   ImageIcon,
@@ -126,6 +133,8 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
+  /** Opens a calendar page focused on one of its items. */
+  onOpenCalendarItem?: (noteId: string, itemId: string, date: string) => void;
   onCreateFromTemplate?: (template: NoteTemplate) => void;
   onOpenFind?: () => void;
   onToggleOutline?: () => void;
@@ -155,7 +164,7 @@ interface CommandPaletteProps {
 
 interface PaletteEntry {
   id: string;
-  section: 'Ações' | 'Templates' | 'Pastas' | 'Inserir' | 'Tipografia' | 'Notas';
+  section: 'Ações' | 'Templates' | 'Pastas' | 'Inserir' | 'Tipografia' | 'Eventos' | 'Notas';
   label: string;
   snippet?: { before: string; match: string; after: string } | null;
   shortcut?: string;
@@ -201,9 +210,9 @@ interface PaletteEntry {
     | 'matrix'
     | 'checklist'
     | 'routine'
+    | 'calendar'
     | 'stream'
     | 'canvas'
-    | 'browser'
     | 'myday'
     | 'smartphone'
     | 'history'
@@ -257,6 +266,7 @@ export function CommandPalette({
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
+  onOpenCalendarItem,
   onCreateFromTemplate,
   onOpenFind,
   onToggleOutline,
@@ -295,8 +305,27 @@ export function CommandPalette({
     if (open) {
       setQuery('');
       setSelectedIndex(0);
-      window.requestAnimationFrame(() => inputRef.current?.focus());
     }
+  }, [open]);
+
+  // Focus once the dialog is actually in the DOM: on a reopen, `usePresence` mounts it one
+  // render after `open` flips, so focusing right away would find no input.
+  useEffect(() => {
+    if (open && mounted) window.requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open, mounted]);
+
+  // While open, the palette is modal: if the page behind grabs focus (a note title focusing
+  // itself after loading, a sidebar item restoring focus), bring it back to the search box.
+  useEffect(() => {
+    if (!open) return;
+    const onFocusIn = (e: FocusEvent) => {
+      const dialog = dialogRef.current;
+      if (dialog && e.target instanceof Node && !dialog.contains(e.target)) {
+        inputRef.current?.focus();
+      }
+    };
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
   }, [open]);
 
   const entries = useMemo<PaletteEntry[]>(() => {
@@ -510,9 +539,9 @@ export function CommandPalette({
             {
               id: 'action-desktop-sync',
               section: 'Ações' as const,
-              label: 'App Desktop & Sincronizar Pasta Local',
+              label: 'Sincronização (Google Drive e pasta local)',
               shortcut: 'Ctrl+Shift+S',
-              keywords: 'desktop pc pasta local sincronizar markdown executavel exe',
+              keywords: 'google drive nuvem cloud backup desktop pc pasta local sincronizar markdown',
               icon: 'monitor' as const,
               run: onOpenDesktopSync,
             },
@@ -1078,6 +1107,50 @@ export function CommandPalette({
       };
     });
 
+    const eventEntries: PaletteEntry[] = [];
+    if (q.length >= 2 && onOpenCalendarItem) {
+      const today = calTodayIso();
+      for (const note of notes) {
+        if (note.trashedAt || note.archived || (note.lock && !unlockedIds.has(note.id))) continue;
+        if (getNotePageType(note) !== 'calendar') continue;
+        const data = parseCalendarData(note.content);
+        const calName = new Map(data.calendars.map((c) => [c.id, c.name]));
+        const people = new Map(data.contacts.map((c) => [c.id, c.name]));
+        for (const item of data.items) {
+          const keywords = [
+            item.title,
+            item.location,
+            item.locationAddress,
+            item.notes,
+            item.link,
+            calName.get(item.calendarId),
+            ...(item.people ?? []).map((id) => people.get(id)),
+          ]
+            .filter(Boolean)
+            .join(' ');
+          if (!matchesSearch(item.title, q) && !matchesSearch(keywords, q)) continue;
+          // Repeating items jump to their next occurrence.
+          let date = item.date;
+          if (item.repeat) {
+            const ahead = expandRepeat(item.date, item.repeat, today, calAddDays(today, 800));
+            const ex = new Set(item.exdates ?? []);
+            date = ahead.find((d) => !ex.has(d)) ?? item.date;
+          }
+          const when = `${calFormatLongDate(date)}${item.allDay || !item.start ? '' : ` · ${item.start}`}`;
+          eventEntries.push({
+            id: `evt-${note.id}-${item.id}`,
+            section: 'Eventos',
+            label: `${item.title || 'Sem título'} — ${when}`,
+            snippet: matchesSearch(item.title, q) ? null : getSearchSnippet(keywords, q, 40),
+            keywords,
+            icon: 'calendar',
+            run: () => onOpenCalendarItem(note.id, item.id, date),
+          });
+          if (eventEntries.length >= 30) break;
+        }
+      }
+    }
+
     const templateEntries: PaletteEntry[] =
       !readOnly && onCreateFromTemplate
         ? NOTE_TEMPLATES.map((tpl) => ({
@@ -1096,6 +1169,7 @@ export function CommandPalette({
       ...folderEntries,
       ...insertEntries,
       ...typographyEntries,
+      ...eventEntries,
       ...noteEntries,
     ];
     if (!q) return combined;
@@ -1109,6 +1183,7 @@ export function CommandPalette({
       return aLabel - bLabel;
     });
   }, [
+    onOpenCalendarItem,
     notes,
     folders,
     categories,
@@ -1307,8 +1382,8 @@ export function CommandPalette({
         return <HashFeedIcon size={14} />;
       case 'canvas':
         return <CanvasBoardIcon size={14} />;
-      case 'browser':
-        return <GlobeBrowserIcon size={14} />;
+      case 'calendar':
+        return <CalendarGridIcon size={14} />;
       case 'myday':
         return <SunHorizonIcon size={14} />;
       case 'smartphone':
