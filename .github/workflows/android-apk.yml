@@ -10,6 +10,8 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -89,3 +91,16 @@ jobs:
           name: Pore-Android-APK
           path: Pore.apk
           retention-days: 30
+
+      - name: Update Pore.apk in GitHub Release
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
+          if [ -n "$LATEST_TAG" ]; then
+            gh release upload "$LATEST_TAG" Pore.apk --clobber
+          else
+            gh release create v0.1.0 Pore.apk --target main --title "pore. v0.1.0 — Android APK" --notes "APK Android assinado do pore. (\`app.pore.notes\`)."
+          fi
