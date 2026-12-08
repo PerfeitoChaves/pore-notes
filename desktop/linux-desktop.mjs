@@ -211,6 +211,48 @@ function promptInteractiveCapture() {
   return '';
 }
 
+/**
+ * Hands a capture to the running pore-server, which owns quick-capture.json while
+ * the app drains it — writing the file from here at the same time could lose or
+ * duplicate captures. Resolves the queue size, or null when the server can't take it.
+ */
+function postQuickCapture(content, title = '', timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const body = JSON.stringify({ content, title });
+    const req = http.request(
+      {
+        hostname: HOST,
+        port: PORT,
+        path: '/__pore_quick_capture',
+        method: 'POST',
+        headers: {
+          'X-Pore-Client': '1',
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        let raw = '';
+        res.on('data', (c) => {
+          raw += c;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(raw);
+            resolve(res.statusCode === 200 && parsed?.ok ? Number(parsed.count) || 1 : null);
+          } catch {
+            resolve(null);
+          }
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+    req.end(body);
+  });
+}
+
 function saveQuickCaptureOffline(content, title = '') {
   const vaultDir = resolveVaultDir(ROOT_DIR);
   const qcPath = path.join(vaultDir, 'quick-capture.json');
@@ -366,7 +408,8 @@ async function main() {
       console.log('Uso: pore --capture "Sua ideia ou lembrete aqui"');
       process.exit(0);
     }
-    const { count } = saveQuickCaptureOffline(text);
+    const viaServer = (await pingServer()) ? await postQuickCapture(text) : null;
+    const count = viaServer ?? saveQuickCaptureOffline(text).count;
     notifyDesktop('Captura salva no pore.', text.slice(0, 120));
     console.log(`✓ Captura salva na fila do cofre (${count} pendente(s)).`);
     return;
