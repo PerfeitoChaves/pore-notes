@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { saveMediaFile } from '../lib/mediaStore';
 import {
@@ -17,6 +17,31 @@ export const OPEN_STUDY_PDF_EVENT = 'pore-open-study-pdf';
 export interface StudyPdfTarget {
   src: string;
   name: string;
+}
+
+const PDF_PAGES_KEY = 'pore.study.pdfPages.v1';
+
+/** Last page read in each PDF, so reopening one resumes where you stopped. */
+function readSavedPdfPage(src: string): number {
+  try {
+    const map = JSON.parse(localStorage.getItem(PDF_PAGES_KEY) ?? '{}') as Record<string, number>;
+    const page = map[src];
+    return typeof page === 'number' && page >= 1 ? Math.floor(page) : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function savePdfPage(src: string, page: number): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(PDF_PAGES_KEY) ?? '{}') as Record<string, number>;
+    delete map[src];
+    map[src] = page;
+    const entries = Object.entries(map).slice(-60); // keep the most recent PDFs
+    localStorage.setItem(PDF_PAGES_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // ignore
+  }
 }
 
 export function dispatchOpenStudyPdf(target: StudyPdfTarget): void {
@@ -45,7 +70,17 @@ export function StudyPdfSplitPane({
   const { url, loading, error } = useMediaUrl(target.src, {
     expectedMime: 'application/pdf',
   });
-  const [page, setPage] = useState(1);
+  // The page belongs to the open PDF: opening another one (from a note, or "Trocar")
+  // must not carry the old page number into the new file and its citations.
+  const [page, setPage] = useState(() => readSavedPdfPage(target.src));
+  const [pageSrc, setPageSrc] = useState(target.src);
+  if (pageSrc !== target.src) {
+    setPageSrc(target.src);
+    setPage(readSavedPdfPage(target.src));
+  }
+  useEffect(() => {
+    savePdfPage(pageSrc, page);
+  }, [pageSrc, page]);
   const [captureMode, setCaptureMode] = useState<'quote' | 'card'>('quote');
   const [excerptText, setExcerptText] = useState('');
   const [answerText, setAnswerText] = useState('');
@@ -59,7 +94,6 @@ export function StudyPdfSplitPane({
     if (!file) return;
     try {
       const meta = await saveMediaFile(file, file.name, ownerNoteId);
-      setPage(1);
       onChangeTarget({ src: `media:${meta.id}`, name: file.name });
     } catch {
       // ignore

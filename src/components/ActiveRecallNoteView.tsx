@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react';
 import { parseInline } from '../lib/markdown';
 import {
   extractInlineFlashcardsFromNote,
+  isCardDue,
   previewGradeIntervals,
+  recordStudyReviewActivity,
   saveInlineCardGrade,
   type FlashcardGrade,
   type StudyReviewCard,
@@ -83,7 +85,17 @@ export function ActiveRecallNoteView({
   };
 
   const gradeCard = (card: StudyReviewCard, grade: FlashcardGrade) => {
-    saveInlineCardGrade(card.key, grade);
+    // One answer per card per round: a second click would count as another review
+    // and push the interval further (1d → 3d…).
+    if (gradedMap[card.key]) return;
+    // Reading a whole note tests cards that may not be due yet. Only due cards (or a
+    // miss, which should bring the card back soon) change the schedule; remembering a
+    // card early is practice and must not inflate its interval.
+    if (isCardDue(card.srs) || grade === 'again') {
+      saveInlineCardGrade(card.key, grade);
+    } else {
+      recordStudyReviewActivity();
+    }
     setGradedMap((prev) => ({
       ...prev,
       [card.key]: grade === 'again' ? 'again' : 'correct',
@@ -167,6 +179,7 @@ export function ActiveRecallNoteView({
             {inlineCards.map((card, idx) => {
               const isOpen = revealAll || revealedKeys.has(card.key);
               const status = gradedMap[card.key];
+              const due = isCardDue(card.srs);
               const intervals = previewGradeIntervals(card.srs);
               return (
                 <article
@@ -201,30 +214,34 @@ export function ActiveRecallNoteView({
                           onSelectNote={onSelectNote}
                         />
                       </div>
-                      <div className="study-recall-qgrades">
-                        <button
-                          type="button"
-                          className="fc-mini-grade fc-mini-grade--again"
-                          onClick={() => gradeCard(card, 'again')}
-                        >
-                          Errei ({intervals.again})
-                        </button>
-                        <button
-                          type="button"
-                          className="fc-mini-grade fc-mini-grade--good"
-                          onClick={() => gradeCard(card, 'good')}
-                        >
-                          <CheckIcon size={11} />
-                          <span>Lembrei ({intervals.good})</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="fc-mini-grade fc-mini-grade--easy"
-                          onClick={() => gradeCard(card, 'easy')}
-                        >
-                          Fácil ({intervals.easy})
-                        </button>
-                      </div>
+                      {!status && (
+                        <div className="study-recall-qgrades">
+                          <button
+                            type="button"
+                            className="fc-mini-grade fc-mini-grade--again"
+                            onClick={() => gradeCard(card, 'again')}
+                          >
+                            Errei ({intervals.again})
+                          </button>
+                          <button
+                            type="button"
+                            className="fc-mini-grade fc-mini-grade--good"
+                            onClick={() => gradeCard(card, 'good')}
+                            title={due ? undefined : 'Ainda não venceu: conta como prática, sem mudar a próxima revisão'}
+                          >
+                            <CheckIcon size={11} />
+                            <span>Lembrei{due ? ` (${intervals.good})` : ''}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="fc-mini-grade fc-mini-grade--easy"
+                            onClick={() => gradeCard(card, 'easy')}
+                            title={due ? undefined : 'Ainda não venceu: conta como prática, sem mudar a próxima revisão'}
+                          >
+                            Fácil{due ? ` (${intervals.easy})` : ''}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <button
