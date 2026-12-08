@@ -55,8 +55,30 @@ const STUDY_GOAL_KEY = 'pore.study.dailyGoalMin.v1';
 const STUDY_REVIEW_DAYS_KEY = 'pore.study.reviewDays.v1';
 export const STUDY_UPDATED_EVENT = 'pore-study-updated';
 
-const DAY_MS = 86_400_000;
 const TEN_MIN_MS = 10 * 60_000;
+/** Like Anki: the study day turns at 04:00, so late-night reviews still count as "today". */
+const STUDY_DAY_ROLLOVER_HOUR = 4;
+/** Cards in (re)learning may be shown this early when nothing else is left in the session. */
+export const LEARN_AHEAD_MS = 20 * 60_000;
+
+/** Start (04:00 local) of the study day that contains `ms`. */
+export function startOfStudyDay(ms: number): number {
+  const d = new Date(ms);
+  if (d.getHours() < STUDY_DAY_ROLLOVER_HOUR) d.setDate(d.getDate() - 1);
+  d.setHours(STUDY_DAY_ROLLOVER_HOUR, 0, 0, 0);
+  return d.getTime();
+}
+
+/**
+ * A card with an interval of N days becomes due at the start of the study day N days
+ * later — not N×24h after the click — so a card reviewed at 21:00 is ready the next
+ * morning. setDate() keeps 04:00 across daylight-saving changes.
+ */
+export function dueAtForInterval(nowMs: number, intervalDays: number): number {
+  const d = new Date(startOfStudyDay(nowMs));
+  d.setDate(d.getDate() + intervalDays);
+  return d.getTime();
+}
 
 function emitStudyUpdated(): void {
   if (typeof window !== 'undefined') {
@@ -114,7 +136,7 @@ export function computeNextSrsSchedule(
       intervalDays: nextInterval,
       ease: nextEase,
       lapses: prevLapses,
-      dueAt: nowMs + nextInterval * DAY_MS,
+      dueAt: dueAtForInterval(nowMs, nextInterval),
       lastReviewedAt: nowMs,
     };
   }
@@ -131,7 +153,7 @@ export function computeNextSrsSchedule(
       intervalDays: nextInterval,
       ease: prevEase,
       lapses: prevLapses,
-      dueAt: nowMs + nextInterval * DAY_MS,
+      dueAt: dueAtForInterval(nowMs, nextInterval),
       lastReviewedAt: nowMs,
     };
   }
@@ -149,7 +171,7 @@ export function computeNextSrsSchedule(
     intervalDays: nextInterval,
     ease: nextEase,
     lapses: prevLapses,
-    dueAt: nowMs + nextInterval * DAY_MS,
+    dueAt: dueAtForInterval(nowMs, nextInterval),
     lastReviewedAt: nowMs,
   };
 }
@@ -183,6 +205,36 @@ export function previewGradeIntervals(
 export function isCardDue(srs: SrsScheduleState | undefined, nowMs = Date.now()): boolean {
   if (!srs) return true;
   return srs.dueAt <= nowMs;
+}
+
+/** Card in (re)learning: answered "again" and waiting for its short step. */
+function isLearning(srs: SrsScheduleState | undefined): boolean {
+  return Boolean(srs && srs.intervalDays <= 0);
+}
+
+/**
+ * Review order for a session: cards being relearned first, then due reviews (most
+ * overdue first), then new cards in their original order. When nothing is due, cards
+ * in learning that come due within LEARN_AHEAD_MS are shown early so a session can
+ * finish instead of leaving "again" cards behind.
+ */
+export function buildReviewQueue<T extends { srs?: SrsScheduleState }>(
+  cards: T[],
+  nowMs = Date.now(),
+): T[] {
+  const learning: T[] = [];
+  const reviews: T[] = [];
+  const fresh: T[] = [];
+  for (const c of cards) {
+    if (!c.srs) fresh.push(c);
+    else if (c.srs.dueAt <= nowMs) (isLearning(c.srs) ? learning : reviews).push(c);
+  }
+  const byDue = (a: T, b: T) => (a.srs?.dueAt ?? 0) - (b.srs?.dueAt ?? 0);
+  const queue = [...learning.sort(byDue), ...reviews.sort(byDue), ...fresh];
+  if (queue.length > 0) return queue;
+  return cards
+    .filter((c) => isLearning(c.srs) && (c.srs?.dueAt ?? 0) <= nowMs + LEARN_AHEAD_MS)
+    .sort(byDue);
 }
 
 export function getCardMaturity(srs: SrsScheduleState | undefined): 'new' | 'learning' | 'mature' {
@@ -249,6 +301,14 @@ export function extractInlineFlashcardsFromNote(
   const cards: StudyReviewCard[] = [];
   const lines = note.content.replace(/\r\n/g, '\n').split('\n');
   const noteTitle = note.title.trim() || 'Sem título';
+  // Two identical questions in one note must not share a schedule (or a React key):
+  // the first keeps the original key — so saved progress stays — later ones get #2, #3…
+  const usedKeys = new Map<string, number>();
+  const uniqueKey = (base: string) => {
+    const seen = usedKeys.get(base) ?? 0;
+    usedKeys.set(base, seen + 1);
+    return seen === 0 ? base : `${base}#${seen + 1}`;
+  };
 
   let inFence = false;
   for (let i = 0; i < lines.length; i += 1) {
@@ -262,7 +322,8 @@ export function extractInlineFlashcardsFromNote(
     const cleaned = rawLine
       .replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, '')
       .trim();
-    if (!cleaned || cleaned.startsWith(':::')) continue;
+    // Skip callouts and Markdown table rows (`| a || b |` is an empty cell, not a cloze).
+    if (!cleaned || cleaned.startsWith(':::') || cleaned.startsWith('|')) continue;
 
     // 1. Q&A syntax: Front >> Back
     const qaIdx = cleaned.indexOf(' >> ');
@@ -270,7 +331,7 @@ export function extractInlineFlashcardsFromNote(
       const front = cleaned.slice(0, qaIdx).trim();
       const back = cleaned.slice(qaIdx + 4).trim();
       if (front && back) {
-        const key = `inline:${note.id}:qa:${hashTextShort(front)}`;
+        const key = uniqueKey(`inline:${note.id}:qa:${hashTextShort(front)}`);
         cards.push({
           key,
           source: 'inline-qa',
@@ -297,7 +358,7 @@ export function extractInlineFlashcardsFromNote(
         return `**${ans.trim()}**`;
       });
       if (answers.length > 0) {
-        const key = `inline:${note.id}:cloze:${hashTextShort(maskedFront)}`;
+        const key = uniqueKey(`inline:${note.id}:cloze:${hashTextShort(maskedFront)}`);
         cards.push({
           key,
           source: 'inline-cloze',
@@ -425,9 +486,6 @@ export function collectWorkspaceStudyCards(
     if (!inScope) continue;
 
     if (n.pageType === 'flashcards') {
-      if (options?.deckNoteId && n.id !== options.deckNoteId && !folderScope) {
-        // When global (no deckNoteId / no folderScope), include all decks
-      }
       const deck = parseFlashcardsData(n.content);
       const noteTitle = n.title.trim() || 'Deck de Flashcards';
       for (const c of deck.cards) {
@@ -512,7 +570,10 @@ export interface StudyMetricsSummary {
 export function getStudyMetricsSummary(): StudyMetricsSummary {
   const sessions = readStudySessions();
   const todayIso = getLocalIsoDate();
-  const weekCutoffIso = getLocalIsoDate(Date.now() - 6 * DAY_MS);
+  const weekStart = new Date();
+  weekStart.setHours(12, 0, 0, 0);
+  weekStart.setDate(weekStart.getDate() - 6);
+  const weekCutoffIso = getLocalIsoDate(weekStart.getTime());
 
   let todayMinutes = 0;
   let weekMinutes = 0;
@@ -540,15 +601,16 @@ export function getStudyMetricsSummary(): StudyMetricsSummary {
     // ignore
   }
 
+  // Walk back by calendar day (setDate), not by 24h, so DST changes can't skip a date.
   let streakDays = 0;
-  let cursorMs = Date.now();
-  const cursorToday = getLocalIsoDate(cursorMs);
-  if (!activeDates.has(cursorToday)) {
-    cursorMs -= DAY_MS;
+  const cursor = new Date();
+  cursor.setHours(12, 0, 0, 0);
+  if (!activeDates.has(getLocalIsoDate(cursor.getTime()))) {
+    cursor.setDate(cursor.getDate() - 1);
   }
-  while (activeDates.has(getLocalIsoDate(cursorMs))) {
+  while (activeDates.has(getLocalIsoDate(cursor.getTime()))) {
     streakDays += 1;
-    cursorMs -= DAY_MS;
+    cursor.setDate(cursor.getDate() - 1);
   }
 
   const bySubject = Array.from(subjectMap.entries())

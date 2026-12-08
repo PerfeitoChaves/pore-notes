@@ -3,6 +3,7 @@ import { parseInline, parseMarkdown } from '../../lib/markdown';
 import {
   STUDY_UPDATED_EVENT,
   collectWorkspaceStudyCards,
+  buildReviewQueue,
   computeNextSrsSchedule,
   getCardMaturity,
   getSubtreeFolderIds,
@@ -207,13 +208,36 @@ export function FlashcardsPage({
     return collectWorkspaceStudyCards(allNotes, unlockedIds);
   }, [allFolders, allNotes, data.cards, note.folderId, note.id, note.title, refreshTick, scope, unlockedIds]);
 
+  // Clock for the queue: "again" cards come back after their 10-minute step even if
+  // nothing else changes on the page.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (tab !== 'review') return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [tab]);
+
+  // Free practice ("Treino livre"): every card once, misses repeated at the end, and
+  // the spaced-repetition schedule is left untouched (reviewing early would inflate it).
+  const [practiceDone, setPracticeDone] = useState<Set<string>>(() => new Set());
+  const [practiceRetry, setPracticeRetry] = useState<Map<string, number>>(() => new Map());
+
   const dueQueue = useMemo(() => {
-    const now = Date.now();
-    const filtered = studyAllMode
-      ? allScopedCards
-      : allScopedCards.filter((c) => isCardDue(c.srs, now));
-    return [...filtered].sort((a, b) => (a.srs?.dueAt ?? 0) - (b.srs?.dueAt ?? 0));
-  }, [allScopedCards, studyAllMode]);
+    if (studyAllMode) {
+      return allScopedCards
+        .filter((c) => !practiceDone.has(c.key))
+        .map((c, idx) => ({ c, idx, retry: practiceRetry.get(c.key) ?? 0 }))
+        .sort((a, b) => a.retry - b.retry || a.idx - b.idx)
+        .map((x) => x.c);
+    }
+    return buildReviewQueue(allScopedCards, nowTick);
+  }, [allScopedCards, nowTick, practiceDone, practiceRetry, studyAllMode]);
+
+  const startPractice = () => {
+    setPracticeDone(new Set());
+    setPracticeRetry(new Map());
+    setStudyAllMode(true);
+  };
 
   const currentCard = dueQueue[0] ?? null;
   const intervals = useMemo(
@@ -228,6 +252,21 @@ export function FlashcardsPage({
   const handleGrade = useCallback(
     (grade: FlashcardGrade) => {
       if (!currentCard || readOnly) return;
+
+      if (studyAllMode) {
+        const key = currentCard.key;
+        if (grade === 'again') {
+          setPracticeRetry((prev) => new Map(prev).set(key, (prev.get(key) ?? 0) + 1));
+        } else {
+          setPracticeDone((prev) => new Set(prev).add(key));
+          if (dueQueue.length <= 1) setStudyAllMode(false);
+        }
+        recordStudyReviewActivity();
+        setSessionReviewed((n) => n + 1);
+        if (grade !== 'again') setSessionCorrect((n) => n + 1);
+        setRevealed(false);
+        return;
+      }
 
       if (currentCard.source === 'deck') {
         const nextSrs = computeNextSrsSchedule(currentCard.srs, grade);
@@ -260,9 +299,7 @@ export function FlashcardsPage({
       if (grade !== 'again') {
         setSessionCorrect((n) => n + 1);
       }
-      if (studyAllMode && dueQueue.length <= 1) {
-        setStudyAllMode(false);
-      }
+      setNowTick(Date.now());
       setRevealed(false);
     },
     [allNotes, commit, currentCard, dueQueue.length, note.id, onUpdateOtherNoteContent, readOnly, studyAllMode],
@@ -281,6 +318,8 @@ export function FlashcardsPage({
       ) {
         return;
       }
+      // Holding Space would reveal and then grade "Bom" through key auto-repeat.
+      if (e.repeat) return;
       if (!revealed && (e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault();
         setRevealed(true);
@@ -392,8 +431,8 @@ export function FlashcardsPage({
   }, [allScopedCards]);
 
   const dueCount = useMemo(
-    () => allScopedCards.filter((c) => isCardDue(c.srs)).length,
-    [allScopedCards],
+    () => allScopedCards.filter((c) => isCardDue(c.srs, nowTick)).length,
+    [allScopedCards, nowTick],
   );
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -469,6 +508,18 @@ export function FlashcardsPage({
               {sessionReviewed > 0 && (
                 <span className="fc-kpi">
                   Sessão: <strong>{sessionReviewed}</strong> ({Math.round((sessionCorrect / sessionReviewed) * 100)}% acerto)
+                </span>
+              )}
+              {studyAllMode && (
+                <span className="fc-kpi fc-kpi--practice" title="No treino livre as respostas não mudam o agendamento das revisões">
+                  Treino livre · {dueQueue.length} restantes
+                  <button
+                    type="button"
+                    className="fc-kpi-exit"
+                    onClick={() => setStudyAllMode(false)}
+                  >
+                    Sair
+                  </button>
                 </span>
               )}
             </div>
@@ -552,7 +603,7 @@ export function FlashcardsPage({
                         onClick={() => handleGrade('again')}
                       >
                         <strong>Errei</strong>
-                        <span>{intervals.again} · tecla 1</span>
+                        <span>{studyAllMode ? 'repetir' : intervals.again} · tecla 1</span>
                       </button>
                       <button
                         type="button"
@@ -560,7 +611,7 @@ export function FlashcardsPage({
                         onClick={() => handleGrade('hard')}
                       >
                         <strong>Difícil</strong>
-                        <span>{intervals.hard} · tecla 2</span>
+                        <span>{studyAllMode ? 'treino' : intervals.hard} · tecla 2</span>
                       </button>
                       <button
                         type="button"
@@ -568,7 +619,7 @@ export function FlashcardsPage({
                         onClick={() => handleGrade('good')}
                       >
                         <strong>Bom</strong>
-                        <span>{intervals.good} · tecla 3</span>
+                        <span>{studyAllMode ? 'treino' : intervals.good} · tecla 3</span>
                       </button>
                       <button
                         type="button"
@@ -576,7 +627,7 @@ export function FlashcardsPage({
                         onClick={() => handleGrade('easy')}
                       >
                         <strong>Fácil</strong>
-                        <span>{intervals.easy} · tecla 4</span>
+                        <span>{studyAllMode ? 'treino' : intervals.easy} · tecla 4</span>
                       </button>
                     </div>
                   </>
@@ -612,7 +663,7 @@ export function FlashcardsPage({
                   <button
                     type="button"
                     className="spec-ghost-btn"
-                    onClick={() => setStudyAllMode(true)}
+                    onClick={startPractice}
                   >
                     <RepeatIcon size={13} />
                     <span>Treino livre ({allScopedCards.length} cartões)</span>

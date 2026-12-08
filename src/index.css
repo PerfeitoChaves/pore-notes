@@ -18014,6 +18014,29 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: #10b981;
 }
 
+.fc-kpi--practice {
+  gap: 8px;
+  padding-right: 4px;
+  border-style: dashed;
+  color: var(--ink-primary);
+}
+
+.fc-kpi-exit {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fc-kpi-exit:hover {
+  opacity: 0.85;
+}
+
 .fc-review-stage {
   display: flex;
   justify-content: center;
