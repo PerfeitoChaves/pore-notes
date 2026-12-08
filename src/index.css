@@ -19589,3 +19589,28 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     border-top: 1px solid var(--border-strong);
   }
 }
+
+/* Phones: the ☐ ⠿ gutter took ~30px from every line and its drag handle can't work
+   with touch (no HTML5 drag-and-drop). Hide it; long-press → "Selecionar" enters
+   selection mode, which brings back only the selection boxes. */
+@media (max-width: 767px) {
+  .block-gutter {
+    display: none;
+  }
+
+  .block-list--selecting .block-gutter {
+    display: flex;
+    width: 26px;
+    opacity: 1;
+  }
+
+  .block-list--selecting .block-drag-handle {
+    display: none;
+  }
+
+  .block-list--selecting .block-select-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 5px;
+  }
+}

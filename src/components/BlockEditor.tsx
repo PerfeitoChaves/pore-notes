@@ -1701,6 +1701,15 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         onSelect: () => moveBlock(block.id, 1),
       },
       { label: 'Copiar como Markdown', onSelect: () => copyBlocksMarkdown([block.id]) },
+      // On phones the selection boxes are hidden until a block is selected from here.
+      {
+        label: 'Selecionar',
+        icon: <CheckIcon size={13} />,
+        onSelect: () => {
+          lastGutterAnchorRef.current = block.id;
+          setSelectedBlockIds((prev) => (prev.includes(block.id) ? prev : [...prev, block.id]));
+        },
+      },
       { kind: 'separator' },
       {
         label: `Excluir ${noun}`,
@@ -2332,7 +2341,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           aria-label="Título da nota"
         />
 
-        <div className="block-list">
+        <div className={`block-list${selectedBlockIds.length > 0 ? ' block-list--selecting' : ''}`}>
           {blocks.map((block, index) => {
             const isSelected = selectedBlockIds.includes(block.id);
             const isDragging = draggingIds.includes(block.id);
