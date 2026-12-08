@@ -53,6 +53,23 @@ function cleanFolderName(rawSegment: string): string {
   return rawSegment.replace(NOTION_HEX_SUFFIX_RE, '').trim();
 }
 
+/** decodeURIComponent that keeps the raw text when it holds a stray `%` (e.g. `100%.png`). */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+const YAML_LINE_RE = /^(?:\s*$|\s*#|[\p{L}\p{N}_"'][\p{L}\p{N}_\s"'.-]*:(?:\s|$)|\s+\S|-\s|-$)/u;
+
+/** A leading `---` block counts as frontmatter only when every line looks like YAML. */
+function looksLikeYaml(block: string): boolean {
+  const lines = block.split('\n');
+  return lines.some((l) => l.trim() !== '') && lines.every((l) => YAML_LINE_RE.test(l));
+}
+
 function parseObsidianOrNotionMarkdown(
   rawFilename: string,
   rawText: string,
@@ -64,21 +81,23 @@ function parseObsidianOrNotionMarkdown(
   const fmTags: string[] = [];
 
   // Strip YAML frontmatter (Obsidian / Notion) while extracting title & tags
-  if (text.startsWith('---\n')) {
-    const closeIdx = text.indexOf('\n---\n', 4);
-    if (closeIdx !== -1) {
-      const yaml = text.slice(4, closeIdx);
-      text = text.slice(closeIdx + 5);
-      const titleMatch = yaml.match(/^title:\s*["']?(.+?)["']?\s*$/m);
-      if (titleMatch) fmTitle = titleMatch[1].trim();
-      const inlineTags = yaml.match(/^tags:\s*\[([^\]]+)\]/m);
-      if (inlineTags) {
-        for (const t of inlineTags[1].split(',')) {
-          const clean = t.replace(/["'#\s]/g, '').trim();
-          if (clean) fmTags.push(`#${clean}`);
-        }
-      }
-    }
+  // (a leading `---` horizontal rule followed by prose is kept as content)
+  const fm = text.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+  if (fm && looksLikeYaml(fm[1])) {
+    const yaml = fm[1];
+    text = text.slice(fm[0].length);
+    const titleMatch = yaml.match(/^title:\s*["']?(.+?)["']?\s*$/m);
+    if (titleMatch) fmTitle = titleMatch[1].trim();
+    const pushTag = (raw: string) => {
+      const clean = raw.replace(/["'#\s]/g, '').trim();
+      if (clean) fmTags.push(`#${clean}`);
+    };
+    const inlineTags = yaml.match(/^tags:\s*\[([^\]]+)\]/m);
+    const listTags = yaml.match(/^tags:\s*\n((?:\s*-\s*.+\n?)+)/m);
+    const plainTags = yaml.match(/^tags:\s*([^\s[].*)$/m);
+    if (inlineTags) inlineTags[1].split(',').forEach(pushTag);
+    else if (listTags) listTags[1].split('\n').forEach((l) => pushTag(l.replace(/^\s*-\s*/, '')));
+    else if (plainTags) plainTags[1].split(/[,\s]+/).forEach(pushTag);
   }
 
   let derivedTitle = fmTitle || cleanEntryName(rawFilename) || 'Nota importada';
@@ -86,15 +105,16 @@ function parseObsidianOrNotionMarkdown(
   const firstNonEmpty = lines.findIndex((l) => l.trim() !== '');
   if (firstNonEmpty !== -1) {
     const h1 = lines[firstNonEmpty].match(/^#\s+(.+)$/);
-    if (h1) {
-      if (!fmTitle) derivedTitle = h1[1].trim();
+    // The first H1 becomes the title; drop it only when it is (or repeats) the title.
+    if (h1 && (!fmTitle || h1[1].trim() === fmTitle)) {
+      derivedTitle = h1[1].trim();
       lines.splice(firstNonEmpty, 1);
       text = lines.join('\n').replace(/^\n+/, '');
     }
   }
 
   const resolveMedia = (rawRef: string) => {
-    const decoded = decodeURIComponent(rawRef.split('#')[0].split('?')[0]).replace(/^\.\//, '');
+    const decoded = safeDecode(rawRef.split('#')[0].split('?')[0]).replace(/^\.\//, '');
     const direct = currentDir ? `${currentDir}/${decoded}`.replace(/\/+/g, '/') : decoded;
     if (mediaMap.has(direct)) return mediaMap.get(direct)!;
     if (mediaMap.has(decoded)) return mediaMap.get(decoded)!;
@@ -132,7 +152,7 @@ function parseObsidianOrNotionMarkdown(
   // Relative Markdown links to .md files (Notion exports) -> [[Clean Title]]
   text = text.replace(/\[([^\]]+)\]\(([^)\n]+\.md)\)/gi, (full, label: string, href: string) => {
     if (/^https?:/i.test(href.trim())) return full;
-    const decoded = decodeURIComponent(href.trim()).split('/').pop() ?? label;
+    const decoded = safeDecode(href.trim()).split('/').pop() ?? label;
     const targetTitle = cleanEntryName(decoded) || label.trim();
     return `[[${targetTitle}]]`;
   });
