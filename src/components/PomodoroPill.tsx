@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { showNativeReminderNotification } from '../lib/poreNative';
 import {
   STUDY_UPDATED_EVENT,
@@ -8,6 +8,20 @@ import {
   setDailyStudyGoalMin,
   type StudyMetricsSummary,
 } from '../lib/studySystem';
+import {
+  getStudyTimerState,
+  pauseStudyTimer,
+  resetStudyTimer,
+  selectStudyTimerPreset,
+  setStudyTimerMode,
+  setStudyTimerSubject,
+  startStudyTimer,
+  subscribeStudyTimer,
+  takeStudyTimerCompletion,
+  takeStudyTimerProgress,
+  timerElapsedSec,
+  type StudyTimerResult,
+} from '../lib/studyTimer';
 import { CheckIcon, GraduationCapIcon, PomodoroTimerIcon } from './Icons';
 import { SegmentedControl } from './SegmentedControl';
 
@@ -72,24 +86,18 @@ export function PomodoroPill({
   onNotify,
 }: PomodoroPillProps) {
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<'pomodoro' | 'stopwatch'>('pomodoro');
-  const [durationSec, setDurationSec] = useState(25 * 60);
-  const [remainingSec, setRemainingSec] = useState(25 * 60);
-  const [elapsedStopwatchSec, setElapsedStopwatchSec] = useState(0);
-  const [isBreakPreset, setIsBreakPreset] = useState(false);
-  const [running, setRunning] = useState(false);
-  const [subject, setSubject] = useState(defaultSubject);
-  const [subjectPinned, setSubjectPinned] = useState(false);
   const [metrics, setMetrics] = useState<StudyMetricsSummary>(() => getStudyMetricsSummary());
+  const timer = useSyncExternalStore(subscribeStudyTimer, getStudyTimerState);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const { mode, durationSec, isBreak: isBreakPreset, running, subject } = timer;
 
-  const sessionStartRef = useRef<number>(Date.now());
   const wrapRef = useRef<HTMLDivElement>(null);
+  const notifyRef = useRef(onNotify);
+  notifyRef.current = onNotify;
 
   useEffect(() => {
-    if (!subjectPinned && !running && defaultSubject.trim()) {
-      setSubject(defaultSubject.trim());
-    }
-  }, [defaultSubject, running, subjectPinned]);
+    if (defaultSubject.trim()) setStudyTimerSubject(defaultSubject.trim(), false);
+  }, [defaultSubject]);
 
   useEffect(() => {
     const sync = () => setMetrics(getStudyMetricsSummary());
@@ -109,101 +117,76 @@ export function PomodoroPill({
     return () => window.removeEventListener('mousedown', onOutside);
   }, [open]);
 
-  useEffect(() => {
-    if (!running) return;
-    const id = window.setInterval(() => {
-      if (mode === 'stopwatch') {
-        setElapsedStopwatchSec((s) => s + 1);
-      } else {
-        setRemainingSec((prev) => {
-          if (prev <= 1) {
-            window.clearInterval(id);
-            setRunning(false);
-            playSoftChime();
-            const mins = Math.max(1, Math.round(durationSec / 60));
-            const cleanSubj = subject.trim() || defaultSubject || 'Estudo Geral';
-            if (!isBreakPreset) {
-              recordStudySession({
-                startedAt: sessionStartRef.current,
-                durationMin: mins,
-                subject: cleanSubj,
-                folderId,
-                noteId,
-                mode: 'pomodoro',
-              });
-              onNotify?.(`+${mins}m registrados em "${cleanSubj}"`);
-              void showNativeReminderNotification({
-                id: `pomo_${Date.now()}`,
-                title: 'Sessão de estudo concluída!',
-                body: `+${mins} min líquidos registrados em ${cleanSubj}. Hora de uma breve pausa.`,
-                noteId: noteId ?? '',
-                itemId: '',
-                date: '',
-              });
-            } else {
-              onNotify?.('Pausa concluída · Pronto para voltar ao foco');
-            }
-            return durationSec;
-          }
-          return prev - 1;
-        });
-      }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [defaultSubject, durationSec, folderId, isBreakPreset, mode, noteId, onNotify, running, subject]);
-
-  const toggleStartPause = () => {
-    if (!running) {
-      if (
-        (mode === 'pomodoro' && remainingSec === durationSec) ||
-        (mode === 'stopwatch' && elapsedStopwatchSec === 0)
-      ) {
-        sessionStartRef.current = Date.now();
-      }
-      setRunning(true);
-    } else {
-      setRunning(false);
-    }
+  const saveResult = (r: StudyTimerResult, message: string) => {
+    recordStudySession({
+      startedAt: r.startedAt,
+      durationMin: r.minutes,
+      subject: r.subject,
+      folderId: r.folderId,
+      noteId: r.noteId,
+      mode: r.mode,
+    });
+    notifyRef.current?.(message);
   };
 
-  const finishPartialOrStopwatch = () => {
-    const studiedSec =
-      mode === 'stopwatch' ? elapsedStopwatchSec : Math.max(0, durationSec - remainingSec);
-    const mins = Math.round(studiedSec / 60);
-    setRunning(false);
-    if (mins >= 1 && !(mode === 'pomodoro' && isBreakPreset)) {
-      const cleanSubj = subject.trim() || defaultSubject || 'Estudo Geral';
-      recordStudySession({
-        startedAt: sessionStartRef.current,
-        durationMin: mins,
-        subject: cleanSubj,
-        folderId,
-        noteId,
-        mode,
+  // Re-render the clock and finish the Pomodoro when its time is up. Runs right away
+  // on mount too, so a session that ended while the app was closed is still saved.
+  useEffect(() => {
+    if (!running) return;
+    const tick = () => {
+      const t = Date.now();
+      setNowMs(t);
+      const done = takeStudyTimerCompletion(t);
+      if (!done) return;
+      playSoftChime();
+      if (done.isBreak) {
+        notifyRef.current?.('Pausa concluída · Pronto para voltar ao foco');
+        return;
+      }
+      saveResult(done, `+${done.minutes}m registrados em "${done.subject}"`);
+      void showNativeReminderNotification({
+        id: `pomo_${t}`,
+        title: 'Sessão de estudo concluída!',
+        body: `+${done.minutes} min líquidos registrados em ${done.subject}. Hora de uma breve pausa.`,
+        noteId: done.noteId ?? '',
+        itemId: '',
+        date: '',
       });
-      onNotify?.(`+${mins}m líquidos salvos em "${cleanSubj}"`);
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [running]);
+
+  const toggleStartPause = () => {
+    if (running) pauseStudyTimer();
+    else startStudyTimer({ folderId, noteId });
+    setNowMs(Date.now());
+  };
+
+  const saveProgress = () => {
+    const r = takeStudyTimerProgress();
+    if (r && r.minutes >= 1 && !r.isBreak) {
+      saveResult(r, `+${r.minutes}m líquidos salvos em "${r.subject}"`);
     }
-    if (mode === 'stopwatch') setElapsedStopwatchSec(0);
-    else setRemainingSec(durationSec);
+    setNowMs(Date.now());
   };
 
   const selectPreset = (minutes: number, isBreak: boolean) => {
-    const secs = minutes * 60;
-    setMode('pomodoro');
-    setIsBreakPreset(isBreak);
-    setDurationSec(secs);
-    setRemainingSec(secs);
-    sessionStartRef.current = Date.now();
-    setRunning(true);
+    // Switching presets mid-session used to throw the studied time away: keep it.
+    if (mode === 'pomodoro' && !isBreakPreset && timerElapsedSec(timer) >= 60) {
+      const r = takeStudyTimerProgress();
+      if (r && r.minutes >= 1) saveResult(r, `+${r.minutes}m salvos em "${r.subject}" antes de trocar`);
+    }
+    selectStudyTimerPreset(minutes, isBreak, { folderId, noteId });
+    setNowMs(Date.now());
   };
 
-  const activeSec = mode === 'stopwatch' ? elapsedStopwatchSec : remainingSec;
-  const hasProgress =
-    running ||
-    (mode === 'pomodoro' && remainingSec !== durationSec) ||
-    (mode === 'stopwatch' && elapsedStopwatchSec > 0);
-  const studiedSoFarSec =
-    mode === 'stopwatch' ? elapsedStopwatchSec : Math.max(0, durationSec - remainingSec);
+  const elapsedSec = Math.floor(timerElapsedSec(timer, nowMs));
+  const remainingSec = Math.max(0, durationSec - elapsedSec);
+  const activeSec = mode === 'stopwatch' ? elapsedSec : remainingSec;
+  const hasProgress = running || timer.accumulatedSec[mode] > 0;
+  const studiedSoFarSec = mode === 'stopwatch' ? elapsedSec : Math.min(durationSec, elapsedSec);
   const canLogManual = studiedSoFarSec >= 60 && !(mode === 'pomodoro' && isBreakPreset);
 
   const goalPct = Math.min(
@@ -250,8 +233,8 @@ export function PomodoroPill({
             ]}
             value={mode}
             onChange={(next) => {
-              setRunning(false);
-              setMode(next);
+              setStudyTimerMode(next);
+              setNowMs(Date.now());
             }}
             ariaLabel="Modo do cronômetro de estudo"
             role="group"
@@ -263,10 +246,7 @@ export function PomodoroPill({
               type="text"
               value={subject}
               placeholder="Ex.: Algoritmos, Mestrado, Inglês…"
-              onChange={(e) => {
-                setSubject(e.target.value);
-                setSubjectPinned(true);
-              }}
+              onChange={(e) => setStudyTimerSubject(e.target.value, true)}
             />
           </label>
 
@@ -284,7 +264,7 @@ export function PomodoroPill({
               <button
                 type="button"
                 className="spec-ghost-btn"
-                onClick={finishPartialOrStopwatch}
+                onClick={saveProgress}
                 title="Registrar minutos líquidos estudados"
               >
                 <CheckIcon size={12} />
@@ -295,9 +275,8 @@ export function PomodoroPill({
               type="button"
               className="spec-ghost-btn"
               onClick={() => {
-                setRunning(false);
-                if (mode === 'stopwatch') setElapsedStopwatchSec(0);
-                else setRemainingSec(durationSec);
+                resetStudyTimer();
+                setNowMs(Date.now());
               }}
             >
               Zerar

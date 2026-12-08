@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { getNotePageType, getPageTypeMeta } from '../lib/pageTypes';
+import { getStudyTimerState, subscribeStudyTimer } from '../lib/studyTimer';
 import type {
   Note,
   SaveState,
@@ -131,6 +132,9 @@ export function TopBar({
   studyRecallMode = false,
   onToggleStudyRecall,
 }: TopBarProps) {
+  // The Matrix page has its own focus timer, but a study session in progress stays visible.
+  const studyTimer = useSyncExternalStore(subscribeStudyTimer, getStudyTimerState);
+  const studyTimerActive = studyTimer.running || studyTimer.accumulatedSec[studyTimer.mode] > 0;
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
 
@@ -153,6 +157,7 @@ export function TopBar({
     typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform);
   const cmdHint = isMac ? '⌘K' : 'Ctrl K';
   const activePageType = getNotePageType(activeNote);
+  const showStudyTimer = !readOnly && (activePageType !== 'matrix' || studyTimerActive);
   const activeTypeMeta = getPageTypeMeta(activePageType);
   const showFolderCrumbs = !myDayOpen && Boolean(activeFolder);
   const showNoteCrumbs =
@@ -233,7 +238,7 @@ export function TopBar({
             </>
           )}
 
-          {!readOnly && activePageType !== 'matrix' && (
+          {showStudyTimer && (
             <PomodoroPill
               defaultSubject={
                 activeFolder?.name ??
@@ -603,7 +608,7 @@ export function TopBar({
           </button>
         )}
 
-        {!readOnly && activePageType !== 'matrix' && (
+        {showStudyTimer && (
           <PomodoroPill
             defaultSubject={
               activeFolder?.name ??
