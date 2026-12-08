@@ -88,7 +88,8 @@ export function PinModal({
       setLockoutMs(noteId ? getPinLockoutRemainingMs(noteId) : 0);
       void getBiometricNoteStatus(noteId).then((st) => {
         setBioAvailable(st.available);
-        setEnableBiometric(mode === 'change' ? st.hasSecret || true : true);
+        // Changing a PIN keeps the note's current biometric choice instead of forcing it on.
+        setEnableBiometric(mode === 'change' ? st.hasSecret : true);
       });
     }
   }, [mode, noteId, existingLockMode, existingHideTitle, subpageCount]);

@@ -66,6 +66,7 @@ import { useNotes } from './hooks/useNotes';
 import { useDriveSync } from './hooks/useDriveSync';
 import type { SyncAdapter } from './lib/driveSync';
 import { usePrefs } from './hooks/usePrefs';
+import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import type { RestorableBackup } from './lib/backupArchive';
 import {
@@ -91,12 +92,12 @@ import {
   exportPageToMarkdown,
   getNotePageType,
   getPageTypeMeta,
-  getTodayIso,
   PAGE_TYPE_LIST,
   parseAgendaData,
   parseChecklistData,
   parseMatrixData,
   parseRoutineData,
+  type WeekdayIndex,
 } from './lib/pageTypes';
 import { collectCalendarPageItems } from './lib/calendar';
 import {
@@ -887,9 +888,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [notes, unlockedIds],
   );
 
+  // Recompute "today"-based counts when the date rolls over, not only on edits.
+  const todayIso = useTodayIso();
   const myDayPendingCount = useMemo(
     () => countMyDayPendingItems(activeNotes, unlockedIds),
-    [activeNotes, unlockedIds],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- todayIso re-runs the count at midnight
+    [activeNotes, unlockedIds, todayIso],
   );
 
   const handleOpenMyDay = useCallback(() => {
@@ -1221,7 +1225,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     if (!isNativeAndroid()) return;
     const timer = window.setTimeout(() => {
-      const todayIso = getTodayIso();
+      const todayDow = new Date().getDay() as WeekdayIndex;
       const pending = countMyDayPendingItems(notes, unlockedIds);
       const items: string[] = [];
 
@@ -1273,7 +1277,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           const rt = parseRoutineData(n.content);
           const doneSet = new Set(rt.habitLogs[todayIso] ?? []);
           for (const h of rt.habits) {
-            if (!doneSet.has(h.id) && items.length < 3) {
+            const scheduledToday = h.days.length === 0 || h.days.includes(todayDow);
+            if (scheduledToday && !doneSet.has(h.id) && items.length < 3) {
               items.push(`↻ ${h.title}`);
             }
           }
@@ -1293,7 +1298,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       void syncNativeHomeWidgets({ dateLabel, badgeText, items });
     }, 900);
     return () => window.clearTimeout(timer);
-  }, [notes, unlockedIds]);
+  }, [notes, unlockedIds, todayIso]);
 
   const driveAdapter = useMemo<SyncAdapter>(
     () => ({
