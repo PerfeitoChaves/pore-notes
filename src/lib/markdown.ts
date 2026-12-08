@@ -130,6 +130,7 @@ const UL_REGEX = /^\s*[-*+]\s+(.*)$/;
 const OL_REGEX = /^\s*(\d+)\.\s+(.*)$/;
 const BLOCKQUOTE_REGEX = /^\s*>\s?(.*)$/;
 const FENCE_REGEX = /^\s*```([a-zA-Z0-9_-]*)\s*$/;
+const DISPLAY_MATH_FENCE = /^\s*\$\$\s*$/;
 const POSTIT_OPEN_REGEX = /^\s*:::postit(?:\[([a-z]+)\])?(?:\s+(.*))?$/i;
 const PROMPT_OPEN_REGEX = /^\s*:::prompt(?:\[([^\]]*)\])?(?:\s+(.*))?$/i;
 const CALLOUT_OPEN_REGEX = /^\s*:::(?:destaque|callout(?:\[[a-z]+\])?)(?:\s+.*)?$/i;
@@ -860,17 +861,14 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
       continue;
     }
 
-    // Display Math Block ($$ ... $$)
-    if (/^\s*\$\$\s*$/.test(line)) {
-      const mathLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) {
-        mathLines.push(lines[i]);
-        i += 1;
+    // Display Math Block ($$ ... $$) — only with a closing $$ (see blocks.ts)
+    if (DISPLAY_MATH_FENCE.test(line)) {
+      const close = lines.findIndex((l, idx) => idx > i && DISPLAY_MATH_FENCE.test(l));
+      if (close !== -1) {
+        blocks.push({ type: 'codeBlock', language: 'math', code: lines.slice(i + 1, close).join('\n') });
+        i = close + 1;
+        continue;
       }
-      if (i < lines.length) i += 1;
-      blocks.push({ type: 'codeBlock', language: 'math', code: mathLines.join('\n') });
-      continue;
     }
     const singleDisplayMath = line.match(/^\s*\$\$(.+)\$\$\s*$/);
     if (singleDisplayMath) {

@@ -30,7 +30,14 @@ export type EditorBlock =
       alignments: TableAlignment[];
       rows: string[][];
     }
-  | { id: string; type: 'code'; language: string; code: string }
+  | {
+      id: string;
+      type: 'code';
+      language: string;
+      code: string;
+      /** Math read from `$$ … $$` is written back the same way, not as ```math. */
+      delimiter?: 'dollars';
+    }
   | { id: string; type: 'postit'; color: PostitColor; title: string; body: string }
   | {
       id: string;
@@ -67,6 +74,7 @@ export type EditorBlock =
   | { id: string; type: 'subpage'; noteId: string };
 
 const FENCE_REGEX = /^\s*```([a-zA-Z0-9_-]*)\s*$/;
+const DISPLAY_MATH_FENCE = /^\s*\$\$\s*$/;
 const POSTIT_OPEN_REGEX = /^\s*:::postit(?:\[([a-z]+)\])?(?:\s+(.*))?$/i;
 const FENCE_CLOSE_COLON_REGEX = /^\s*:::\s*$/;
 const GIF_LINE_REGEX = /^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/;
@@ -234,21 +242,24 @@ export function parseContentToBlocks(
       continue;
     }
 
-    // Display Math Block ($$ ... $$)
-    if (/^\s*\$\$\s*$/.test(line)) {
-      const mathLines: string[] = [];
-      i += 1;
-      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) {
-        mathLines.push(lines[i]);
-        i += 1;
+    // Display Math Block ($$ ... $$) — only with a closing $$, so a lone `$$`
+    // line stays text instead of swallowing the rest of the note.
+    if (DISPLAY_MATH_FENCE.test(line)) {
+      const close = lines.findIndex((l, idx) => idx > i && DISPLAY_MATH_FENCE.test(l));
+      if (close !== -1) {
+        rawBlocks.push({
+          type: 'code',
+          language: 'math',
+          code: lines.slice(i + 1, close).join('\n'),
+          delimiter: 'dollars',
+        });
+        i = close + 1;
+        continue;
       }
-      if (i < lines.length) i += 1;
-      rawBlocks.push({ type: 'code', language: 'math', code: mathLines.join('\n') });
-      continue;
     }
     const singleMath = line.match(/^\s*\$\$(.+)\$\$\s*$/);
     if (singleMath) {
-      rawBlocks.push({ type: 'code', language: 'math', code: singleMath[1].trim() });
+      rawBlocks.push({ type: 'code', language: 'math', code: singleMath[1].trim(), delimiter: 'dollars' });
       i += 1;
       continue;
     }
@@ -478,6 +489,9 @@ function serializeSingleBlock(block: EditorBlock): string {
       return [headerRow, sepRow, ...bodyRows].join('\n');
     }
     case 'code': {
+      if (block.delimiter === 'dollars' && block.language === 'math') {
+        return `$$\n${block.code}\n$$`;
+      }
       const lang = block.language && block.language !== 'texto' ? block.language : '';
       return `\`\`\`${lang}\n${block.code}\n\`\`\``;
     }
