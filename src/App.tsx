@@ -770,7 +770,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         message: `Nota "${title}" arquivada`,
       });
     },
-    [archiveNote, notes, queueArchiveToast],
+    [archiveNote, notes, queueArchiveToast, unlockedIds],
   );
 
   const handleArchiveNotesBatchWithUndo = useCallback(
@@ -1522,22 +1522,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   // Sync open tabs and navigation history whenever activeNoteId changes
   useEffect(() => {
     const activeIds = new Set(activeNotes.map((n) => n.id));
+    // Decide outside the state updater: updaters must stay pure (StrictMode runs
+    // them twice), and a just-created note may reach activeNotes a render later —
+    // only mark it as handled once it exists, so it still gets its tab.
+    let tabToAdd: string | null = null;
+    if (activeNoteId !== prevActiveTabIdRef.current) {
+      if (!activeNoteId) {
+        prevActiveTabIdRef.current = activeNoteId;
+      } else if (activeIds.has(activeNoteId)) {
+        prevActiveTabIdRef.current = activeNoteId;
+        tabToAdd = activeNoteId;
+      }
+    }
     setOpenTabIds((prev) => {
       const filtered = prev.filter((id) => activeIds.has(id));
-      const changed = filtered.length !== prev.length;
-      if (
-        activeNoteId &&
-        activeIds.has(activeNoteId) &&
-        prevActiveTabIdRef.current !== activeNoteId
-      ) {
-        prevActiveTabIdRef.current = activeNoteId;
-        if (!filtered.includes(activeNoteId)) {
-          return [...filtered.slice(-11), activeNoteId];
-        }
-      } else if (activeNoteId !== prevActiveTabIdRef.current) {
-        prevActiveTabIdRef.current = activeNoteId;
+      if (tabToAdd && !filtered.includes(tabToAdd)) {
+        return [...filtered.slice(-11), tabToAdd];
       }
-      return changed ? filtered : prev;
+      return filtered.length !== prev.length ? filtered : prev;
     });
 
     if (secondaryNoteId && !activeIds.has(secondaryNoteId)) {
