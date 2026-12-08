@@ -4164,9 +4164,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           <KnowledgeGraphModal
             open={graphOpen}
             notes={activeNotes}
+            folders={activeFolders}
             unlockedIds={unlockedIds}
             activeNoteId={activeNoteId}
-            theme={effectiveCanvasTheme}
             onSelectNote={handleSelectNote}
             onOpenSideBySide={handleToggleSideBySide}
             onClose={() => setGraphOpen(false)}

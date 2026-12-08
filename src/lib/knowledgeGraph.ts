@@ -8,6 +8,8 @@ export interface GraphNode {
   pinned: boolean;
   locked: boolean;
   degree: number;
+  /** Folder the note lives in; subpages inherit their parent page's folder. */
+  folderId: string | null;
 }
 
 export interface GraphEdge {
@@ -45,6 +47,17 @@ export function buildKnowledgeGraph(
 
   const activeNotes = notes.filter((n) => !n.trashedAt && !n.archived);
   const noteById = new Map(activeNotes.map((n) => [n.id, n]));
+
+  const effectiveFolderId = (note: Note): string | null => {
+    let cur: Note | undefined = note;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      if (cur.folderId) return cur.folderId;
+      seen.add(cur.id);
+      cur = cur.parentId ? noteById.get(cur.parentId) : undefined;
+    }
+    return null;
+  };
   const rawEdges: GraphEdge[] = [];
   const edgeKeys = new Set<string>();
 
@@ -135,6 +148,7 @@ export function buildKnowledgeGraph(
       pinned: note.pinned,
       locked,
       degree,
+      folderId: effectiveFolderId(note),
     });
   }
 

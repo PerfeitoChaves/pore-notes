@@ -136,7 +136,7 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota' },
   { keys: 'Ctrl + Shift + O', desc: 'Sumário flutuante da nota (Outline)' },
   { keys: 'Ctrl + Shift + H', desc: 'Log de atividades e histórico de versões' },
-  { keys: 'Ctrl + Shift + G', desc: 'Grafo de conhecimento interativo' },
+  { keys: 'Ctrl + Shift + G', desc: 'Galáxia de notas (grafo de conexões)' },
   { keys: 'Ctrl + Shift + D', desc: 'Alternar tema claro / escuro' },
   { keys: 'Ctrl + Shift + F', desc: 'Entrar / sair do modo foco (Zen)' },
   { keys: 'Ctrl + Alt + N', desc: 'Captura rápida global (app desktop na bandeja)' },

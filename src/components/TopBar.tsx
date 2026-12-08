@@ -638,8 +638,8 @@ export function TopBar({
             type="button"
             className="icon-btn"
             onClick={onOpenGraph}
-            title="Grafo de Conhecimento (Ctrl+Shift+G)"
-            aria-label="Abrir grafo de conhecimento"
+            title="Galáxia de notas (Ctrl+Shift+G)"
+            aria-label="Abrir galáxia de notas"
           >
             <GraphNetworkIcon size={15} />
           </button>

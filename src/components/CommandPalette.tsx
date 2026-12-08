@@ -542,9 +542,9 @@ export function CommandPalette({
             {
               id: 'action-knowledge-graph',
               section: 'Ações' as const,
-              label: 'Grafo de Conhecimento (mapa de conexões)',
+              label: 'Galáxia de notas (grafo de conexões)',
               shortcut: 'Ctrl+Shift+G',
-              keywords: 'grafo conexoes wikilinks mapa conhecimento rede',
+              keywords: 'galaxia estrelas constelacao grafo conexoes wikilinks mapa conhecimento rede',
               icon: 'search' as const,
               run: onOpenGraph,
             },

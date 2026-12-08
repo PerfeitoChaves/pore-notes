@@ -912,7 +912,7 @@ export function PageSettingsPopover({
                                 onOpenGraph();
                               }}
                             >
-                              Ver grafo
+                              Ver na galáxia
                             </button>
                           )}
                           {!readOnly && (
