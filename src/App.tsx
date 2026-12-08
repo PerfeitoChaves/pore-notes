@@ -3663,10 +3663,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onOpenCreateModal={() => {
               setSidebarOpen(false);
               setPageCreateTab('types');
-              setPageCreateTarget({
-                kind: 'folder',
-                folderId: activeFolderId ?? activeNote?.folderId ?? null,
-              });
+              const targetFolderId = activeFolderId ?? activeNote?.folderId ?? null;
+              setPageCreateTarget(
+                targetFolderId ? { kind: 'folder', folderId: targetFolderId } : { kind: 'root' },
+              );
             }}
             onOpenStudyDeck={() => {
               setSidebarOpen(false);
