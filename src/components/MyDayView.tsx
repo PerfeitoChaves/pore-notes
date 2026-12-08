@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   addDays as calAddDays,
   collectCalendarPageItems,
@@ -17,13 +17,24 @@ import {
   type WeekdayIndex,
   type WorkoutSessionLog,
 } from '../lib/pageTypes';
+import {
+  STUDY_UPDATED_EVENT,
+  collectWorkspaceStudyCards,
+  formatStudyDuration,
+  getStudyMetricsSummary,
+  isCardDue,
+  type StudyMetricsSummary,
+} from '../lib/studySystem';
 import type { Note } from '../types/note';
+import { EmptyStateArt } from './EmptyStateArt';
 import {
   CalendarGridIcon,
   CalendarIcon,
   CheckIcon,
   CommandIcon,
   DumbbellIcon,
+  FlashcardsIcon,
+  GraduationCapIcon,
   KanbanIcon,
   ListChecksIcon,
   LockIcon,
@@ -40,6 +51,7 @@ interface MyDayViewProps {
   onCreateQuickNote: () => void;
   onOpenPalette: () => void;
   onOpenCalendar?: () => void;
+  onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -129,9 +141,30 @@ export function MyDayView({
   onCreateQuickNote,
   onOpenPalette,
   onOpenCalendar,
+  onOpenStudyDeck,
   onNotify,
 }: MyDayViewProps) {
   const todayIso = useMemo(() => getTodayIso(), []);
+  const [studyMetrics, setStudyMetrics] = useState<StudyMetricsSummary>(() =>
+    getStudyMetricsSummary(),
+  );
+  const [studyTick, setStudyTick] = useState(0);
+
+  useEffect(() => {
+    const sync = () => {
+      setStudyMetrics(getStudyMetricsSummary());
+      setStudyTick((t) => t + 1);
+    };
+    window.addEventListener(STUDY_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(STUDY_UPDATED_EVENT, sync);
+  }, []);
+
+  const studyCardsSummary = useMemo(() => {
+    void studyTick;
+    const all = collectWorkspaceStudyCards(notes, unlockedIds);
+    const due = all.filter((c) => isCardDue(c.srs));
+    return { total: all.length, dueCount: due.length, preview: due.slice(0, 3) };
+  }, [notes, studyTick, unlockedIds]);
   const todayDow = useMemo(
     () => parseIsoLocal(todayIso).getDay() as WeekdayIndex,
     [todayIso],
@@ -503,6 +536,12 @@ export function MyDayView({
             </strong>
           </div>
           <div className="routine-kpi-card">
+            <span className="routine-kpi-label">Estudo hoje</span>
+            <strong className="routine-kpi-val">
+              {formatStudyDuration(studyMetrics.todayMinutes)}
+            </strong>
+          </div>
+          <div className="routine-kpi-card">
             <span className="routine-kpi-label">Concluído</span>
             <strong className="routine-kpi-val">{completionPct}%</strong>
           </div>
@@ -550,6 +589,75 @@ export function MyDayView({
             </section>
           )}
 
+          <section className="myday-card myday-card--study">
+            <div className="myday-card-head">
+              <span className="myday-card-title">
+                <GraduationCapIcon size={13} />
+                <span>Estudos &amp; Repetição Espaçada</span>
+              </span>
+              <span className="ws-tree-count">
+                {studyCardsSummary.dueCount > 0
+                  ? `${studyCardsSummary.dueCount} p/ revisar`
+                  : studyMetrics.streakDays > 0
+                    ? `${studyMetrics.streakDays}d ofensiva`
+                    : 'Em dia'}
+              </span>
+            </div>
+
+            <div className="myday-study-body">
+              <div className="myday-study-stats">
+                <span>
+                  Meta diária:{' '}
+                  <strong>
+                    {formatStudyDuration(studyMetrics.todayMinutes)} /{' '}
+                    {formatStudyDuration(studyMetrics.dailyGoalMin)}
+                  </strong>
+                </span>
+                <span>
+                  7 dias: <strong>{formatStudyDuration(studyMetrics.weekMinutes)}</strong>
+                </span>
+                <span>
+                  Acervo SRS: <strong>{studyCardsSummary.total} cartões</strong>
+                </span>
+              </div>
+
+              {studyCardsSummary.preview.length > 0 && (
+                <div className="myday-list">
+                  {studyCardsSummary.preview.map((card) => (
+                    <div key={card.key} className="myday-row">
+                      <FlashcardsIcon size={12} />
+                      <span className="myday-row-text">{card.front}</span>
+                      <button
+                        type="button"
+                        className="myday-source-chip"
+                        onClick={() => onSelectNote(card.noteId)}
+                      >
+                        {card.noteTitle}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {onOpenStudyDeck && (
+                <div className="myday-study-actions">
+                  <button
+                    type="button"
+                    className="spec-primary-btn"
+                    onClick={onOpenStudyDeck}
+                  >
+                    <FlashcardsIcon size={12} />
+                    <span>
+                      {studyCardsSummary.dueCount > 0
+                        ? `Revisar ${studyCardsSummary.dueCount} flashcards agora`
+                        : 'Abrir Deck de Estudos'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+
           <section className="myday-card">
             <div className="myday-card-head">
               <span className="myday-card-title">
@@ -559,7 +667,10 @@ export function MyDayView({
               <span className="ws-tree-count">{summary.dayRows.length}</span>
             </div>
             {summary.dayRows.length === 0 ? (
-              <p className="myday-empty">Nenhum compromisso ou tarefa para hoje.</p>
+              <div className="myday-empty myday-empty--illustrated">
+                <EmptyStateArt kind="calm-horizon" size={74} />
+                <span>Nenhum compromisso ou tarefa para hoje.</span>
+              </div>
             ) : (
               <div className="myday-list">
                 {summary.dayRows.map((row) =>

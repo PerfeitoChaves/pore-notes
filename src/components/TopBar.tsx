@@ -14,6 +14,7 @@ import {
   CommandIcon,
   FocusIcon,
   FolderIcon,
+  GraduationCapIcon,
   GraphNetworkIcon,
   HistoryIcon,
   LockIcon,
@@ -25,12 +26,14 @@ import {
   SunIcon,
   UnlockIcon,
 } from './Icons';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 import type { PinModalMode } from './PinModal';
 import { PomodoroPill } from './PomodoroPill';
 import { SegmentedControl } from './SegmentedControl';
 
 interface TopBarProps {
+  isMobile?: boolean;
   sidebarOpen: boolean;
   saveState: SaveState;
   /** Days since the last backup export, when a reminder is due; null hides it. */
@@ -72,6 +75,8 @@ interface TopBarProps {
   isPageSettingsOpen?: boolean;
   onOpenPageSettings?: (rect: DOMRect) => void;
   onOpenAppSettings?: () => void;
+  studyRecallMode?: boolean;
+  onToggleStudyRecall?: () => void;
 }
 
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
@@ -82,6 +87,7 @@ const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = 
 ];
 
 export function TopBar({
+  isMobile = false,
   sidebarOpen,
   saveState,
   backupDueDays = null,
@@ -122,6 +128,8 @@ export function TopBar({
   isPageSettingsOpen = false,
   onOpenPageSettings,
   onOpenAppSettings,
+  studyRecallMode = false,
+  onToggleStudyRecall,
 }: TopBarProps) {
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
@@ -158,6 +166,129 @@ export function TopBar({
     isLocked && activeNote?.lock?.hideTitle
       ? 'Página privada'
       : activeNote?.title.trim() || 'Sem título';
+
+  const mobileHeading = myDayOpen
+    ? 'Meu Dia'
+    : activeFolder
+      ? activeFolder.name
+      : hasActiveNote
+        ? activeTitleDisplay
+        : 'pore.';
+
+  if (isMobile) {
+    return (
+      <header className="topbar topbar--mobile chrome-fade">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="icon-btn mobile-topbar-btn"
+            onClick={onToggleSidebar}
+            aria-label={sidebarOpen ? 'Fechar menu lateral' : 'Abrir menu lateral'}
+          >
+            <SidebarIcon size={19} />
+          </button>
+
+          <button
+            type="button"
+            className="mobile-topbar-title"
+            onClick={() => {
+              if (!hasActiveNote && !activeFolder && !myDayOpen) {
+                onToggleSidebar();
+              } else if (activeFolder?.parentId) {
+                onSelectFolder(activeFolder.parentId);
+              } else if (activeNote?.folderId) {
+                onSelectFolder(activeNote.folderId);
+              }
+            }}
+            title={mobileHeading}
+          >
+            <span className="mobile-topbar-title-text">{mobileHeading}</span>
+            {!readOnly && saveState === 'saving' && (
+              <span className="mobile-saving-dot" aria-label="Salvando" />
+            )}
+          </button>
+        </div>
+
+        <div className="topbar-right topbar-right--mobile">
+          {showNoteControls && activePageType === 'note' && (
+            <>
+              <button
+                type="button"
+                className={`mobile-mode-pill${viewMode === 'read' ? ' is-reading' : ''}`}
+                onClick={() => onChangeViewMode(viewMode === 'read' ? 'blocks' : 'read')}
+              >
+                {viewMode === 'read' ? 'Editar' : 'Ler'}
+              </button>
+              {onToggleStudyRecall && (
+                <button
+                  type="button"
+                  className={`icon-btn mobile-topbar-btn${studyRecallMode ? ' icon-btn--active' : ''}`}
+                  onClick={onToggleStudyRecall}
+                  aria-label="Modo Revisão Ativa"
+                  aria-pressed={studyRecallMode}
+                >
+                  <GraduationCapIcon size={18} />
+                </button>
+              )}
+            </>
+          )}
+
+          {!readOnly && activePageType !== 'matrix' && (
+            <PomodoroPill
+              defaultSubject={
+                activeFolder?.name ??
+                folderPath[folderPath.length - 1]?.name ??
+                (activeNote?.title?.trim() || 'Estudo Geral')
+              }
+              folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
+              noteId={activeNote?.id ?? null}
+              onNotify={onNotify}
+            />
+          )}
+
+          {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings ? (
+            <button
+              type="button"
+              className={`icon-btn mobile-topbar-btn${isPageSettingsOpen ? ' icon-btn--active' : ''}`}
+              data-page-dots-trigger={activeNote.id}
+              onClick={(e) => onOpenPageSettings(e.currentTarget.getBoundingClientRect())}
+              aria-label="Opções da página"
+              aria-expanded={isPageSettingsOpen}
+            >
+              <MoreHorizontalIcon size={19} />
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="icon-btn mobile-topbar-btn"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  onToggleTheme({
+                    x: Math.round(rect.left + rect.width / 2),
+                    y: Math.round(rect.top + rect.height / 2),
+                  });
+                }}
+                aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
+              >
+                {theme === 'light' ? <MoonIcon size={18} /> : <SunIcon size={18} />}
+              </button>
+              {onOpenAppSettings && (
+                <button
+                  type="button"
+                  className="icon-btn mobile-topbar-btn"
+                  onClick={onOpenAppSettings}
+                  aria-label="Configurações"
+                >
+                  <SettingsIcon size={18} />
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </header>
+    );
+  }
 
   return (
     <header className="topbar chrome-fade">
@@ -210,16 +341,24 @@ export function TopBar({
                   className="breadcrumb-link breadcrumb-link--folder"
                   onClick={() => onSelectFolder(folder.id)}
                 >
-                  {idx === 0 && <FolderIcon size={12} className="breadcrumb-folder-icon" />}
+                  {idx === 0 &&
+                    (folder.icon ? (
+                      <NoteIcon value={folder.icon} size={15} className="breadcrumb-folder-icon" />
+                    ) : (
+                      <FolderIcon size={12} className="breadcrumb-folder-icon" />
+                    ))}
                   <span>{folder.name}</span>
                 </button>
                 <span className="breadcrumb-sep" aria-hidden="true">/</span>
               </span>
             ))}
             <span className="breadcrumb-current breadcrumb-current--folder">
-              {folderPath.length <= 1 && (
-                <FolderIcon size={12} className="breadcrumb-folder-icon" />
-              )}
+              {folderPath.length <= 1 &&
+                (activeFolder.icon ? (
+                  <NoteIcon value={activeFolder.icon} size={15} className="breadcrumb-folder-icon" />
+                ) : (
+                  <FolderIcon size={12} className="breadcrumb-folder-icon" />
+                ))}
               <span>{activeFolder.name}</span>
             </span>
           </nav>
@@ -233,7 +372,12 @@ export function TopBar({
                     className="breadcrumb-link breadcrumb-link--folder"
                     onClick={() => onSelectFolder(folder.id)}
                   >
-                    {idx === 0 && <FolderIcon size={12} className="breadcrumb-folder-icon" />}
+                    {idx === 0 &&
+                    (folder.icon ? (
+                      <NoteIcon value={folder.icon} size={15} className="breadcrumb-folder-icon" />
+                    ) : (
+                      <FolderIcon size={12} className="breadcrumb-folder-icon" />
+                    ))}
                     <span>{folder.name}</span>
                   </button>
                   <span className="breadcrumb-sep" aria-hidden="true">/</span>
@@ -420,6 +564,19 @@ export function TopBar({
               <PinIcon size={15} filled={isPinned} />
             </button>
 
+            {activePageType === 'note' && onToggleStudyRecall && (
+              <button
+                type="button"
+                className={`icon-btn${studyRecallMode ? ' icon-btn--active' : ''}`}
+                onClick={onToggleStudyRecall}
+                title="Modo Revisão Ativa / Teste Cego (Ctrl+Shift+R)"
+                aria-label="Alternar modo de Revisão Ativa"
+                aria-pressed={studyRecallMode}
+              >
+                <GraduationCapIcon size={15} />
+              </button>
+            )}
+
             <button
               type="button"
               className={`icon-btn${focusMode ? ' icon-btn--active' : ''}`}
@@ -446,7 +603,18 @@ export function TopBar({
           </button>
         )}
 
-        {!readOnly && activePageType !== 'matrix' && <PomodoroPill onNotify={onNotify} />}
+        {!readOnly && activePageType !== 'matrix' && (
+          <PomodoroPill
+            defaultSubject={
+              activeFolder?.name ??
+              folderPath[folderPath.length - 1]?.name ??
+              (activeNote?.title?.trim() || 'Estudo Geral')
+            }
+            folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
+            noteId={activeNote?.id ?? null}
+            onNotify={onNotify}
+          />
+        )}
 
         {onOpenHistory && (
           <button

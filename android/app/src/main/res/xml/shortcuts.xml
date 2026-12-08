@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_new_note_short"
+        android:shortcutLongLabel="@string/shortcut_new_note_long">
+        <intent
+            android:action="app.pore.notes.SHORTCUT"
+            android:targetPackage="app.pore.notes"
+            android:targetClass="app.pore.notes.MainActivity">
+            <extra android:name="pore_shortcut_target" android:value="new_note" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="voice_note"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_voice_short"
+        android:shortcutLongLabel="@string/shortcut_voice_long">
+        <intent
+            android:action="app.pore.notes.SHORTCUT"
+            android:targetPackage="app.pore.notes"
+            android:targetClass="app.pore.notes.MainActivity">
+            <extra android:name="pore_shortcut_target" android:value="voice_note" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="my_day"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_myday_short"
+        android:shortcutLongLabel="@string/shortcut_myday_long">
+        <intent
+            android:action="app.pore.notes.SHORTCUT"
+            android:targetPackage="app.pore.notes"
+            android:targetClass="app.pore.notes.MainActivity">
+            <extra android:name="pore_shortcut_target" android:value="my_day" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:shortcutId="calendar"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher_round"
+        android:shortcutShortLabel="@string/shortcut_calendar_short"
+        android:shortcutLongLabel="@string/shortcut_calendar_long">
+        <intent
+            android:action="app.pore.notes.SHORTCUT"
+            android:targetPackage="app.pore.notes"
+            android:targetClass="app.pore.notes.MainActivity">
+            <extra android:name="pore_shortcut_target" android:value="calendar" />
+        </intent>
+    </shortcut>
+</shortcuts>

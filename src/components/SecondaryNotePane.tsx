@@ -4,6 +4,7 @@ import type { EditorFont, Note } from '../types/note';
 import { EditorPane } from './EditorPane';
 import { CloseIcon, ColumnsWidthIcon } from './Icons';
 import { MarkdownPreview } from './MarkdownPreview';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface SecondaryNotePaneProps {
@@ -76,7 +77,7 @@ export function SecondaryNotePane({
           title="Abrir como página principal"
         >
           {note.icon ? (
-            <span aria-hidden="true">{note.icon}</span>
+            <NoteIcon value={note.icon} size={18} />
           ) : (
             <PageTypeIcon type={pageType} size={13} />
           )}

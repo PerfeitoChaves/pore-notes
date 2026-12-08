@@ -1,4 +1,5 @@
 import {
+  VALID_ICON_ACCENTS,
   VALID_PAGE_COVERS,
   VALID_PAGE_THEMES,
   VALID_SHEET_STYLES,
@@ -8,6 +9,7 @@ import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes';
 import type {
   EditorFont,
   EditorLineHeight,
+  IconAccent,
   LockSecretMode,
   MotionLevel,
   Note,
@@ -49,6 +51,7 @@ const DEFAULT_PREFS: UserPrefs = {
   theme: 'light',
   themePreference: 'light',
   surfaceTone: 'pure',
+  iconAccent: 'theme',
   uiFont: 'inter',
   uiDensity: 'comfortable',
   font: 'inter',
@@ -516,6 +519,10 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
       typeof raw.surfaceTone === 'string' && VALID_SURFACE_TONES.has(raw.surfaceTone as SurfaceTone)
         ? (raw.surfaceTone as SurfaceTone)
         : DEFAULT_PREFS.surfaceTone,
+    iconAccent:
+      typeof raw.iconAccent === 'string' && VALID_ICON_ACCENTS.has(raw.iconAccent as IconAccent)
+        ? (raw.iconAccent as IconAccent)
+        : DEFAULT_PREFS.iconAccent,
     uiFont: migrateFont(raw.uiFont ?? raw.font),
     uiDensity:
       typeof raw.uiDensity === 'string' && VALID_UI_DENSITIES.has(raw.uiDensity as UiDensity)

@@ -149,12 +149,49 @@ export default defineConfig({
           if (
             normalized.includes('/node_modules/react/') ||
             normalized.includes('/node_modules/react-dom/') ||
-            normalized.includes('/node_modules/scheduler/')
+            normalized.includes('/node_modules/scheduler/') ||
+            normalized.includes('/node_modules/@capacitor/')
           ) {
             return 'vendor-react';
           }
           if (normalized.includes('/node_modules/fflate/')) {
             return 'vendor-zip';
+          }
+          if (
+            normalized.includes('/src/components/Icons.tsx') ||
+            normalized.includes('/src/data/poreIconCatalog.ts') ||
+            normalized.includes('/src/components/NoteIcon.tsx') ||
+            normalized.includes('/src/components/EmptyStateArt.tsx') ||
+            normalized.includes('/src/components/PageTypeIcon.tsx')
+          ) {
+            return 'pore-icons';
+          }
+          if (
+            normalized.includes('/src/lib/pageTypes.ts') ||
+            normalized.includes('/src/lib/calendar.ts') ||
+            normalized.includes('/src/lib/studySystem.ts') ||
+            normalized.includes('/src/lib/plainExcerpt.ts')
+          ) {
+            return 'pore-structured-core';
+          }
+          if (
+            normalized.includes('/src/lib/driveSync.ts') ||
+            normalized.includes('/src/lib/mediaStore.ts') ||
+            normalized.includes('/src/lib/noteLock.ts') ||
+            normalized.includes('/src/lib/persistence.ts') ||
+            normalized.includes('/src/lib/versionHistory.ts')
+          ) {
+            return 'pore-storage-sync';
+          }
+          if (
+            normalized.includes('/src/components/BlockEditor.tsx') ||
+            normalized.includes('/src/components/MarkdownPreview.tsx') ||
+            normalized.includes('/src/components/EditorPane.tsx') ||
+            normalized.includes('/src/components/RichCodeRenderers.tsx') ||
+            normalized.includes('/src/components/CodeBlockView.tsx') ||
+            normalized.includes('/src/components/TableBlockEditor.tsx')
+          ) {
+            return 'pore-editor';
           }
           return undefined;
         },

@@ -11,6 +11,7 @@ import {
 import type { BackupModalState } from './components/BackupModal';
 import { BlockEditor, type EditorCommandHandle } from './components/BlockEditor';
 import { EditorPane } from './components/EditorPane';
+import { EmptyStateArt } from './components/EmptyStateArt';
 import { FooterBar } from './components/FooterBar';
 import {
   FormatToolbar,
@@ -38,8 +39,10 @@ import {
   UnlockIcon,
 } from './components/Icons';
 import { copyText, useFallbackContextMenu, type MenuEntry } from './components/ContextMenu';
+import { NoteIcon } from './components/NoteIcon';
 import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
 import { NoteFindBar, type FindMatchSpan } from './components/NoteFindBar';
@@ -64,11 +67,7 @@ import { useDriveSync } from './hooks/useDriveSync';
 import type { SyncAdapter } from './lib/driveSync';
 import { usePrefs } from './hooks/usePrefs';
 import { usePwaInstall } from './hooks/usePwaInstall';
-import {
-  createBackupBlob,
-  inspectBackupFile,
-  type RestorableBackup,
-} from './lib/backupArchive';
+import type { RestorableBackup } from './lib/backupArchive';
 import {
   createAttachmentBlock,
   createAudioBlock,
@@ -92,9 +91,28 @@ import {
   exportPageToMarkdown,
   getNotePageType,
   getPageTypeMeta,
+  getTodayIso,
   PAGE_TYPE_LIST,
+  parseAgendaData,
+  parseChecklistData,
+  parseMatrixData,
+  parseRoutineData,
 } from './lib/pageTypes';
+import { collectCalendarPageItems } from './lib/calendar';
+import {
+  OPEN_STUDY_PDF_EVENT,
+  type StudyPdfTarget,
+} from './components/StudyPdfSplitPane';
+import { collectWorkspaceStudyCards, isCardDue } from './lib/studySystem';
 import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
+import {
+  base64ToBlob,
+  drainInboundNativeActions,
+  isNativeAndroid,
+  subscribeInboundNativeActions,
+  syncNativeHomeWidgets,
+  type InboundNativeAction,
+} from './lib/poreNative';
 import {
   exportNoteAsMarkdown,
   getDaysSinceBackup,
@@ -118,6 +136,18 @@ import type { Note, PageType, SheetStyle, SurfaceTone } from './types/note';
 
 const CalendarPage = lazy(() =>
   import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+);
+const DatabasePage = lazy(() =>
+  import('./components/pages/DatabasePage').then((m) => ({ default: m.DatabasePage })),
+);
+const FlashcardsPage = lazy(() =>
+  import('./components/pages/FlashcardsPage').then((m) => ({ default: m.FlashcardsPage })),
+);
+const ActiveRecallNoteView = lazy(() =>
+  import('./components/ActiveRecallNoteView').then((m) => ({ default: m.ActiveRecallNoteView })),
+);
+const StudyPdfSplitPane = lazy(() =>
+  import('./components/StudyPdfSplitPane').then((m) => ({ default: m.StudyPdfSplitPane })),
 );
 const AgendaPage = lazy(() =>
   import('./components/pages/AgendaPage').then((m) => ({ default: m.AgendaPage })),
@@ -264,9 +294,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     togglePinBatch,
     exportNotesBatch,
     duplicateNote,
-    importNote,
+    importVaultPayload,
     createWorkspaceFolder,
     renameWorkspaceFolder,
+    updateWorkspaceFolderIcon,
     toggleWorkspaceFolderCollapse,
     moveWorkspaceFolder,
     deleteWorkspaceFolder,
@@ -317,9 +348,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [emojiPicker, setEmojiPicker] = useState<{
     open: boolean;
     mode: 'insert' | 'icon';
-    initialTab: 'static' | 'animated';
+    initialTab: 'icons' | 'static' | 'animated';
     targetNoteId?: string;
-  }>({ open: false, mode: 'insert', initialTab: 'static' });
+    targetFolderId?: string;
+  }>({ open: false, mode: 'insert', initialTab: 'icons' });
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
   const [mediaModalKind, setMediaModalKind] = useState<MediaModalKind | null>(null);
   const [pinModal, setPinModal] = useState<{ noteId: string; mode: PinModalMode } | null>(null);
@@ -342,6 +374,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
   const [secondaryNoteId, setSecondaryNoteId] = useState<string | null>(null);
   const [secondaryPaneMode, setSecondaryPaneMode] = useState<'read' | 'edit'>('read');
+  const [studyRecallMode, setStudyRecallMode] = useState(false);
+  const [studyPdfTarget, setStudyPdfTarget] = useState<StudyPdfTarget | null>(null);
+  const studyPdfPickerRef = useRef<HTMLInputElement>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
   const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
     stack: [],
@@ -399,6 +434,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [isNarrowScreen, setIsNarrowScreen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 900 : false,
   );
+  const [isMobileScreen, setIsMobileScreen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
+  );
 
   const typingTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
@@ -441,6 +479,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     if (didInitStartupRef.current) return;
     didInitStartupRef.current = true;
+    if (typeof window !== 'undefined' && window.innerWidth <= 767 && activeNotes.length > 0) {
+      setSidebarOpen(false);
+    }
     if (prefs.startupView === 'myday') {
       setMyDayOpen(true);
     } else if (prefs.startupView === 'new' && !readOnly) {
@@ -578,6 +619,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     const handleResize = () => {
       setIsNarrowScreen(window.innerWidth < 900);
+      setIsMobileScreen(window.innerWidth <= 767);
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -650,7 +692,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           createNewNote({
             pageType: 'note',
             title,
-            icon: '⚡',
+            icon: ':icon:bolt:',
             content: rawContent,
           });
           importedCount += 1;
@@ -878,6 +920,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleRunExportBackup = useCallback(
     async (options: { includeMedia: boolean; password?: string }) => {
+      const { createBackupBlob } = await import('./lib/backupArchive');
       const snap = await getBackupSnapshot();
       const { blob, filename, mediaCount } = await createBackupBlob({
         notes: snap.notes,
@@ -919,6 +962,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       e.target.value = '';
       if (!file) return;
       try {
+        const { inspectBackupFile } = await import('./lib/backupArchive');
         const res = await inspectBackupFile(file);
         if (res.kind === 'invalid') {
           showFeedback('Arquivo de backup inválido');
@@ -1173,6 +1217,84 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   useCalendarReminders(notes, unlockedIds, handleOpenCalendarItem, showFeedback);
 
+  // Sync live My Day summary to Android Home Screen Widgets
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const timer = window.setTimeout(() => {
+      const todayIso = getTodayIso();
+      const pending = countMyDayPendingItems(notes, unlockedIds);
+      const items: string[] = [];
+
+      const calItems = collectCalendarPageItems(notes, unlockedIds, todayIso, todayIso);
+      for (const ci of calItems) {
+        if (items.length >= 3) break;
+        if (ci.done) continue;
+        const prefix = ci.allDay || !ci.start ? '•' : ci.start;
+        items.push(`${prefix} ${ci.title || 'Compromisso'}`);
+      }
+
+      const dueCards = collectWorkspaceStudyCards(notes, unlockedIds).filter((c) =>
+        isCardDue(c.srs),
+      );
+      if (dueCards.length > 0 && items.length < 3) {
+        items.push(
+          `⚡ ${dueCards.length} ${dueCards.length === 1 ? 'flashcard' : 'flashcards'} p/ revisar`,
+        );
+      }
+
+      for (const n of notes) {
+        if (items.length >= 3) break;
+        if (n.trashedAt || n.archived || (n.lock && !unlockedIds.has(n.id))) continue;
+        const pType = getNotePageType(n);
+        if (pType === 'agenda') {
+          const ag = parseAgendaData(n.content);
+          for (const ev of ag.events) {
+            if (ev.date === todayIso && !ev.done && items.length < 3) {
+              items.push(`${ev.startTime} ${ev.title}`);
+            }
+          }
+        } else if (pType === 'matrix') {
+          const mx = parseMatrixData(n.content);
+          for (const it of mx.items) {
+            if (it.quadrant === 'do' && !it.done && items.length < 3) {
+              items.push(`★ ${it.text}`);
+            }
+          }
+        } else if (pType === 'checklist') {
+          const chk = parseChecklistData(n.content);
+          for (const sec of chk.sections) {
+            for (const it of sec.items) {
+              if (it.priority && !it.done && items.length < 3) {
+                items.push(`☐ ${it.text}`);
+              }
+            }
+          }
+        } else if (pType === 'routine') {
+          const rt = parseRoutineData(n.content);
+          const doneSet = new Set(rt.habitLogs[todayIso] ?? []);
+          for (const h of rt.habits) {
+            if (!doneSet.has(h.id) && items.length < 3) {
+              items.push(`↻ ${h.title}`);
+            }
+          }
+        }
+      }
+
+      const dateLabel = new Date().toLocaleDateString('pt-BR', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+      });
+      const badgeText =
+        pending === 0
+          ? 'Tudo em dia ✓'
+          : `${pending} ${pending === 1 ? 'pendente' : 'pendentes'}`;
+
+      void syncNativeHomeWidgets({ dateLabel, badgeText, items });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [notes, unlockedIds]);
+
   const driveAdapter = useMemo<SyncAdapter>(
     () => ({
       getSnapshot: getBackupSnapshot,
@@ -1201,6 +1323,201 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (existing) handleSelectNote(existing.id);
     else handleCreatePageOfType('calendar');
   }, [notes, handleSelectNote, handleCreatePageOfType]);
+
+  /** Opens an existing Flashcards deck (preferring active folder), or creates one. */
+  const handleOpenOrCreateStudyDeck = useCallback(() => {
+    const currentFolderId = activeFolderId ?? activeNote?.folderId ?? null;
+    const inFolder = currentFolderId
+      ? notes.find(
+          (n) =>
+            !n.trashedAt &&
+            !n.archived &&
+            n.folderId === currentFolderId &&
+            getNotePageType(n) === 'flashcards',
+        )
+      : null;
+    const anyDeck =
+      inFolder ??
+      notes.find((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'flashcards');
+    if (anyDeck) {
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      setStudyRecallMode(false);
+      handleSelectNote(anyDeck.id);
+    } else {
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      setStudyRecallMode(false);
+      handleCreatePageOfType('flashcards', currentFolderId, null);
+    }
+  }, [activeFolderId, activeNote?.folderId, handleCreatePageOfType, handleSelectNote, notes]);
+
+  // Listen for "Estudar lado a lado" triggers from any PdfBlockView
+  useEffect(() => {
+    const onOpenPdf = (e: Event) => {
+      const detail = (e as CustomEvent<StudyPdfTarget>).detail;
+      if (detail?.src) {
+        setSecondaryNoteId(null);
+        setStudyPdfTarget(detail);
+      }
+    };
+    window.addEventListener(OPEN_STUDY_PDF_EVENT, onOpenPdf);
+    return () => window.removeEventListener(OPEN_STUDY_PDF_EVENT, onOpenPdf);
+  }, []);
+
+  // Turn off Active Recall test view when switching to a non-standard note
+  useEffect(() => {
+    setStudyRecallMode(false);
+  }, [activeNoteId]);
+
+  // Keyboard shortcut Ctrl+Shift+R for Active Recall mode on notes
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
+        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
+          e.preventDefault();
+          setStudyRecallMode((prev) => !prev);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeNote, isNoteLocked]);
+
+  const handleAppendStudyPdfSnippet = useCallback(
+    (snippet: string) => {
+      if (!activeNote || isNoteLocked(activeNote) || getNotePageType(activeNote) !== 'note') {
+        return;
+      }
+      const base = activeNote.content.trimEnd();
+      const next = base ? `${base}\n\n${snippet}` : snippet;
+      updateNote(activeNote.id, { content: next });
+      showFeedback('Adicionado ao fichamento da nota');
+    },
+    [activeNote, isNoteLocked, showFeedback, updateNote],
+  );
+
+  const handlePickStandaloneStudyPdf = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const meta = await saveMediaFile(file, file.name, activeNote?.id);
+        setSecondaryNoteId(null);
+        setStudyPdfTarget({ src: `media:${meta.id}`, name: file.name });
+        if (!activeNote || getNotePageType(activeNote) !== 'note') {
+          handleCreateNote();
+        }
+      } catch {
+        showFeedback('Não foi possível abrir o PDF');
+      }
+    },
+    [activeNote, handleCreateNote, showFeedback],
+  );
+
+  // Handle native Android Share Target, Launcher Shortcuts, and Notification Deep-Links
+  const nativeActionHandlerRef = useRef<(action: InboundNativeAction) => Promise<void>>(
+    async () => {},
+  );
+  nativeActionHandlerRef.current = async (action: InboundNativeAction) => {
+    if (readOnly) return;
+
+    if (action.kind === 'reminder_open') {
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      handleOpenCalendarItem(action.noteId, action.itemId, action.date);
+      return;
+    }
+
+    if (action.kind === 'shortcut') {
+      if (action.target === 'my_day') {
+        setActiveFolderId(null);
+        setMyDayOpen(true);
+      } else if (action.target === 'calendar') {
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+        handleOpenCalendar();
+      } else if (action.target === 'voice_note') {
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+        if (!activeNote || isNoteLocked(activeNote) || getNotePageType(activeNote) !== 'note') {
+          handleCreateNote();
+        }
+        window.setTimeout(() => setMediaModalKind('voice'), 80);
+      } else {
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+        handleCreateNote();
+      }
+      return;
+    }
+
+    if (action.kind === 'share') {
+      const blocks: string[] = [];
+      const rawText = (action.text ?? '').trim();
+      const rawSubject = (action.title ?? '').trim();
+      if (rawText) {
+        blocks.push(rawText);
+      }
+      if (Array.isArray(action.images) && action.images.length > 0) {
+        for (const img of action.images) {
+          if (!img?.base64) continue;
+          try {
+            const blob = base64ToBlob(img.base64, img.mimeType || 'image/jpeg');
+            const meta = await saveMediaFile(blob, img.name || 'compartilhada.jpg');
+            const alt = (img.name || 'Imagem').replace(/\.[^.]+$/, '');
+            blocks.push(`![${alt}](media:${meta.id})`);
+          } catch {
+            // Skip unreadable image
+          }
+        }
+      }
+      if (blocks.length === 0 && !rawSubject) return;
+
+      const derivedTitle =
+        rawSubject ||
+        (rawText && !/^https?:\/\//i.test(rawText)
+          ? rawText.split(/\r?\n/)[0].slice(0, 72).trim()
+          : '') ||
+        `Compartilhado · ${new Date().toLocaleTimeString('pt-BR', {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}`;
+
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      createNewNote({
+        pageType: 'note',
+        title: derivedTitle,
+        icon: ':icon:bolt:',
+        content: blocks.join('\n\n'),
+      });
+      showFeedback('Conteúdo recebido no pore.');
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    let disposed = false;
+    let unsub: (() => void) | null = null;
+
+    void (async () => {
+      unsub = await subscribeInboundNativeActions((action) => {
+        if (!disposed) void nativeActionHandlerRef.current(action);
+      });
+      const pending = await drainInboundNativeActions();
+      for (const item of pending) {
+        if (disposed) break;
+        await nativeActionHandlerRef.current(item);
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      unsub?.();
+    };
+  }, []);
 
   // Sync open tabs and navigation history whenever activeNoteId changes
   useEffect(() => {
@@ -1370,6 +1687,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [setSidebarOpen],
   );
 
+  const handleOpenFolderIconPicker = useCallback((folderId: string) => {
+    setEmojiPicker({
+      open: true,
+      mode: 'icon',
+      initialTab: 'icons',
+      targetFolderId: folderId,
+    });
+  }, []);
+
   const handleDeleteWorkspaceFolder = useCallback(
     (id: string) => {
       const target = folders.find((f) => f.id === id);
@@ -1441,23 +1767,35 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleImportFileChange = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
+      const files = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = '';
-      if (!file) return;
+      if (files.length === 0) return;
       try {
-        const raw = await file.text();
-        importNote(file.name, raw);
+        const { parseVaultImportFiles } = await import('./lib/vaultImporter');
+        const parsed = await parseVaultImportFiles(files);
+        if (parsed.notes.length === 0) {
+          showFeedback('Nenhuma nota .md ou planilha .csv encontrada');
+          return;
+        }
+        const { noteCount, folderCount } = importVaultPayload(parsed);
         setActiveFolderId(null);
         setMyDayOpen(false);
         if (prefs.viewMode === 'read') {
           setViewMode('blocks');
         }
-        showFeedback('Nota importada');
+        if (noteCount === 1 && folderCount === 0) {
+          showFeedback('Página importada');
+        } else {
+          const mediaInfo = parsed.mediaCount > 0 ? ` · ${parsed.mediaCount} mídias` : '';
+          showFeedback(
+            `${noteCount} páginas${folderCount > 0 ? ` em ${folderCount} pastas` : ''}${mediaInfo} importadas`,
+          );
+        }
       } catch {
-        showFeedback('Falha ao ler o arquivo');
+        showFeedback('Falha ao importar arquivos');
       }
     },
-    [importNote, prefs.viewMode, setViewMode, showFeedback],
+    [importVaultPayload, prefs.viewMode, setViewMode, showFeedback],
   );
 
   const handleToggleTask = useCallback(
@@ -1521,6 +1859,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (
         action === 'image' ||
         action === 'audio' ||
+        action === 'voice' ||
         action === 'video' ||
         action === 'pdf' ||
         action === 'docx' ||
@@ -2017,8 +2356,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [pageQuickMenu, pageQuickMenuNote, pageSettingsAnchor, pageSettingsNote]);
 
   const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode;
+  const showStudyPdfPane = Boolean(
+    !focusMode && !myDayOpen && !activeFolder && studyPdfTarget && activeNote,
+  );
   const showSecondaryPane = Boolean(
-    !focusMode &&
+    !showStudyPdfPane &&
+      !focusMode &&
       !myDayOpen &&
       !activeFolder &&
       secondaryNote &&
@@ -2323,7 +2666,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     for (const folder of activeFolders) {
       entries.push({
         label: folder.name,
-        icon: <FolderIcon size={13} />,
+        icon: folder.icon ? <NoteIcon value={folder.icon} size={13} /> : <FolderIcon size={13} />,
         checked: here(folder.id, null),
         disabled: here(folder.id, null),
         onSelect: () => {
@@ -2404,7 +2747,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       editable && !isLocked && {
         label: 'Alterar ícone…',
         onSelect: () =>
-          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'static', targetNoteId: note.id }),
+          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'icons', targetNoteId: note.id }),
       },
       editable && {
         label: 'Mover para',
@@ -2620,6 +2963,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         }}
         onCreateFolder={(name, parentId) => createWorkspaceFolder(name, parentId)}
         onRenameFolder={renameWorkspaceFolder}
+        onOpenFolderIconPicker={readOnly ? undefined : handleOpenFolderIconPicker}
         onToggleFolderCollapse={toggleWorkspaceFolderCollapse}
         onMoveFolder={moveWorkspaceFolder}
         onDeleteFolder={handleDeleteWorkspaceFolder}
@@ -2655,6 +2999,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         )}
 
         <TopBar
+          isMobile={isMobileScreen}
           sidebarOpen={effectiveSidebarOpen}
           saveState={saveState}
           backupDueDays={
@@ -2710,9 +3055,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             activeNote && handleTogglePageQuickMenu(activeNote.id, rect)
           }
           onOpenAppSettings={() => setAppSettingsOpen(true)}
+          studyRecallMode={studyRecallMode}
+          onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
         />
 
         {prefs.showTabsBar &&
+          !isMobileScreen &&
           !focusMode &&
           !myDayOpen &&
           !activeFolder &&
@@ -2881,7 +3229,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             />
           )}
 
-        <div className={`workspace-stage-split${showSecondaryPane ? ' has-secondary' : ''}`}>
+        <div className={`workspace-stage-split${showSecondaryPane || showStudyPdfPane ? ' has-secondary' : ''}`}>
           <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
           <Suspense fallback={stageFallback}>
             {myDayOpen ? (
@@ -2893,6 +3241,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onCreateQuickNote={handleCreateNote}
                 onOpenPalette={() => setPaletteOpen(true)}
                 onOpenCalendar={handleOpenCalendar}
+                onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
               />
             ) : activeFolder ? (
@@ -2903,6 +3252,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 allNotes={activeNotes}
                 unlockedIds={unlockedIds}
                 onRenameFolder={renameWorkspaceFolder}
+                onOpenFolderIconPicker={readOnly ? undefined : handleOpenFolderIconPicker}
                 onSelectFolder={handleSelectFolder}
                 onSelectNote={handleSelectNote}
                 onCreatePageInFolder={(pageType, folderId, categoryId) =>
@@ -2924,10 +3274,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               />
             ) : !activeNote ? (
               <section className="empty-state">
+                <EmptyStateArt kind="blank-page" size={118} />
                 <p className="empty-state-title">
                   {activeNotes.length === 0
                     ? 'Sua página em branco espera por você.'
                     : 'Nenhuma nota selecionada.'}
+                </p>
+                <p className="empty-state-sub">
+                  {activeNotes.length === 0
+                    ? 'Comece uma nota livre, base de dados, quadro Kanban ou rotina diária.'
+                    : 'Selecione uma página na barra lateral ou crie algo novo.'}
                 </p>
                 <button
                   type="button"
@@ -2947,6 +3303,34 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 lockMode={activeNote.lock?.mode}
                 hideTitle={Boolean(activeNote.lock?.hideTitle)}
                 onUnlock={(pin) => unlockNote(activeNote.id, pin)}
+              />
+            ) : activePageType === 'flashcards' ? (
+              <FlashcardsPage
+                note={activeNote}
+                allNotes={notes}
+                allFolders={activeFolders}
+                unlockedIds={unlockedIds}
+                childSubpages={childSubpages}
+                readOnly={isEditLocked}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onUpdateOtherNoteContent={(id, content) => !readOnly && updateNote(id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+              />
+            ) : activePageType === 'database' ? (
+              <DatabasePage
+                note={activeNote}
+                allNotes={notes}
+                childSubpages={childSubpages}
+                readOnly={isEditLocked}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+                onCreateLinkedNote={handleCreateLinkedNote}
+                onNotify={showFeedback}
               />
             ) : activePageType === 'calendar' ? (
               <CalendarPage
@@ -3026,7 +3410,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : (
               <>
                 <div className="editor-stage-shell">
-                  {effectiveViewMode === 'split' ? (
+                  {studyRecallMode ? (
+                    <ActiveRecallNoteView
+                      note={activeNote}
+                      allNotes={notes}
+                      unlockedIds={unlockedIds}
+                      font={effectiveNoteFont}
+                      fontSize={prefs.fontSize}
+                      onSelectTag={handleSelectTagFromPreview}
+                      onSelectNote={handleSelectNote}
+                      onCreateLinkedNote={handleCreateLinkedNote}
+                      onOpenNewNote={handleOpenAsNewNote}
+                      onOpenOrCreateDeck={handleOpenOrCreateStudyDeck}
+                      onExit={() => setStudyRecallMode(false)}
+                    />
+                  ) : effectiveViewMode === 'split' ? (
                     <div className="editor-stage editor-stage--split">
                       <div className="split-grid">
                         <div className="split-pane split-pane--left">
@@ -3120,7 +3518,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                           })
                         }
                         onOpenIconPicker={() =>
-                          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'static' })
+                          setEmojiPicker({ open: true, mode: 'icon', initialTab: 'icons' })
                         }
                         onOpenEmojiPicker={(tab) =>
                           setEmojiPicker({ open: true, mode: 'insert', initialTab: tab })
@@ -3146,7 +3544,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   />
                 </div>
 
-                {prefs.showFooterBar && (
+                {prefs.showFooterBar && !isMobileScreen && (
                   <FooterBar
                     note={activeNote}
                     font={effectiveNoteFont}
@@ -3170,6 +3568,25 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             )}
           </Suspense>
         </div>
+
+        {showStudyPdfPane && studyPdfTarget && (
+          <Suspense fallback={null}>
+            <StudyPdfSplitPane
+              target={studyPdfTarget}
+              ownerNoteId={activeNote?.id}
+              canAppendToNote={Boolean(
+                !readOnly &&
+                  !isEditLocked &&
+                  activeNote &&
+                  !activeLocked &&
+                  activePageType === 'note',
+              )}
+              onChangeTarget={setStudyPdfTarget}
+              onAppendMarkdownToNote={handleAppendStudyPdfSnippet}
+              onClose={() => setStudyPdfTarget(null)}
+            />
+          </Suspense>
+        )}
 
         {showSecondaryPane &&
           secondaryNote &&
@@ -3233,6 +3650,34 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             </Suspense>
           ))}
         </div>
+
+        {isMobileScreen && !focusMode && (
+          <MobileBottomNav
+            sidebarOpen={effectiveSidebarOpen}
+            myDayOpen={myDayOpen}
+            myDayPendingCount={myDayPendingCount}
+            studyActive={activePageType === 'flashcards' || studyRecallMode}
+            readOnly={readOnly}
+            onToggleSidebar={handleToggleSidebar}
+            onOpenMyDay={handleOpenMyDay}
+            onOpenCreateModal={() => {
+              setSidebarOpen(false);
+              setPageCreateTab('types');
+              setPageCreateTarget({
+                kind: 'folder',
+                folderId: activeFolderId ?? activeNote?.folderId ?? null,
+              });
+            }}
+            onOpenStudyDeck={() => {
+              setSidebarOpen(false);
+              handleOpenOrCreateStudyDeck();
+            }}
+            onOpenSearch={() => {
+              setSidebarOpen(false);
+              setPaletteOpen(true);
+            }}
+          />
+        )}
       </main>
 
       {lazyLoaded.palette && (
@@ -3281,6 +3726,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
+        onOpenStudyDeck={handleOpenOrCreateStudyDeck}
+        onToggleStudyRecall={
+          activeNote && !activeLocked && activePageType === 'note'
+            ? () => setStudyRecallMode((prev) => !prev)
+            : undefined
+        }
+        onOpenStudyPdfPicker={() => studyPdfPickerRef.current?.click()}
         onOpenCalendarItem={handleOpenCalendarItem}
         onCreateFromTemplate={(tpl) => handleCreateFromTemplate(tpl)}
         onOpenFind={() => setFindBar({ open: true, replace: false })}
@@ -3429,10 +3881,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             allowClear={
               emojiPicker.mode === 'icon' &&
               Boolean(
-                notes.find((n) => n.id === (emojiPicker.targetNoteId ?? activeNote?.id))?.icon,
+                emojiPicker.targetFolderId
+                  ? folders.find((f) => f.id === emojiPicker.targetFolderId)?.icon
+                  : notes.find((n) => n.id === (emojiPicker.targetNoteId ?? activeNote?.id))?.icon,
               )
             }
             onSelect={(val) => {
+              if (emojiPicker.mode === 'icon' && emojiPicker.targetFolderId) {
+                updateWorkspaceFolderIcon(emojiPicker.targetFolderId, val);
+                return;
+              }
               const targetId = emojiPicker.targetNoteId ?? activeNote?.id;
               if (emojiPicker.mode === 'icon' && targetId) {
                 updateNote(targetId, { icon: val });
@@ -3441,12 +3899,23 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               }
             }}
             onClear={() => {
+              if (emojiPicker.targetFolderId) {
+                updateWorkspaceFolderIcon(emojiPicker.targetFolderId, '');
+                return;
+              }
               const targetId = emojiPicker.targetNoteId ?? activeNote?.id;
               if (targetId) {
                 updateNote(targetId, { icon: '' });
               }
             }}
-            onClose={() => setEmojiPicker((prev) => ({ ...prev, open: false, targetNoteId: undefined }))}
+            onClose={() =>
+              setEmojiPicker((prev) => ({
+                ...prev,
+                open: false,
+                targetNoteId: undefined,
+                targetFolderId: undefined,
+              }))
+            }
           />
         </Suspense>
       )}
@@ -3510,9 +3979,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       />
 
       <input
+        ref={studyPdfPickerRef}
+        type="file"
+        accept=".pdf,application/pdf"
+        hidden
+        onChange={handlePickStandaloneStudyPdf}
+      />
+      <input
         ref={fileInputRef}
         type="file"
-        accept=".md,.markdown,.txt"
+        multiple
+        accept=".md,.markdown,.txt,.csv,.zip,application/zip,text/markdown,text/csv"
         hidden
         onChange={handleImportFileChange}
       />
@@ -3644,7 +4121,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           setEmojiPicker({
             open: true,
             mode: 'icon',
-            initialTab: 'static',
+            initialTab: 'icons',
             targetNoteId,
           });
         }}
@@ -3765,6 +4242,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onLockAll={handleLockAllWithFeedback}
             onExportBackup={handleExportBackup}
             onImportBackup={handleTriggerImportBackup}
+            onImportVault={handleTriggerImport}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}
             onInstallPwa={handleInstallPwa}
             onEmptyTrash={() => {

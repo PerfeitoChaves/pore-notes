@@ -79,17 +79,21 @@ export function PageQuickMenu({
         onClose();
       }
     };
+    const handleScroll = (e: Event) => {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) return;
+      onClose();
+    };
     const handleViewportChange = () => onClose();
 
     window.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleKey, true);
     window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('scroll', handleScroll, true);
     return () => {
       window.removeEventListener('mousedown', handleOutside);
       window.removeEventListener('keydown', handleKey, true);
       window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [menu, note, onClose]);
 
@@ -97,6 +101,7 @@ export function PageQuickMenu({
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768;
+  const isMobileSheet = vw <= 767;
   const menuWidth = 188;
 
   const left =
@@ -108,7 +113,9 @@ export function PageQuickMenu({
   const spaceAbove = menu.rect.top - 10;
   const openDown = spaceBelow >= 232 || spaceBelow >= spaceAbove;
 
-  const posStyle: CSSProperties = openDown
+  const posStyle: CSSProperties = isMobileSheet
+    ? {}
+    : openDown
     ? {
         top: `${Math.max(8, menu.rect.bottom + 4)}px`,
         bottom: 'auto',
@@ -130,13 +137,17 @@ export function PageQuickMenu({
       : note.title.trim() || 'Sem título';
 
   return (
-    <div
-      ref={menuRef}
-      className="cascade-menu page-quick-menu"
-      style={posStyle}
-      role="menu"
-      aria-label={`Opções da página ${displayTitle}`}
-    >
+    <>
+      {isMobileSheet && (
+        <div className="mobile-sheet-backdrop" onClick={onClose} aria-hidden="true" />
+      )}
+      <div
+        ref={menuRef}
+        className={`cascade-menu page-quick-menu${isMobileSheet ? ' is-mobile-sheet' : ''}`}
+        style={posStyle}
+        role="menu"
+        aria-label={`Opções da página ${displayTitle}`}
+      >
       <button
         type="button"
         role="menuitem"
@@ -291,6 +302,7 @@ export function PageQuickMenu({
           )}
         </>
       )}
-    </div>
+      </div>
+    </>
   );
 }

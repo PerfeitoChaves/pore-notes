@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ImportedVaultResult } from '../lib/vaultImporter';
 import {
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
@@ -843,7 +844,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         parentId,
         folderId: parentNote?.folderId ?? null,
         categoryId: parentNote?.categoryId ?? null,
-        icon: '📄',
+        icon: ':icon:doc:',
       });
 
       const parentSk = getActiveSessionKey(parentId);
@@ -1583,6 +1584,62 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  const importVaultPayload = useCallback(
+    (vault: ImportedVaultResult) => {
+      if (readOnly || vault.notes.length === 0) return { noteCount: 0, folderCount: 0 };
+
+      const tempToRealFolderId = new Map<string, string>();
+      const createdFolders: WorkspaceFolder[] = [];
+      const existingFolders = [...latestFoldersRef.current];
+
+      for (const spec of vault.folders) {
+        const parentId = spec.parentTempKey
+          ? tempToRealFolderId.get(spec.parentTempKey) ?? null
+          : null;
+        const matchExisting = [...existingFolders, ...createdFolders].find(
+          (f) =>
+            !f.archived &&
+            f.parentId === parentId &&
+            f.name.trim().toLowerCase() === spec.name.trim().toLowerCase(),
+        );
+        if (matchExisting) {
+          tempToRealFolderId.set(spec.tempKey, matchExisting.id);
+        } else {
+          const nf = createFolder(spec.name, parentId);
+          createdFolders.push(nf);
+          tempToRealFolderId.set(spec.tempKey, nf.id);
+        }
+      }
+
+      if (createdFolders.length > 0) {
+        setFolders((prev) => [...prev, ...createdFolders]);
+      }
+
+      const createdNotes: Note[] = vault.notes.map((spec) =>
+        createNote({
+          title: spec.title,
+          content: spec.content,
+          pageType: spec.pageType,
+          pinned: false,
+          parentId: null,
+          folderId: spec.folderTempKey ? tempToRealFolderId.get(spec.folderTempKey) ?? null : null,
+          categoryId: null,
+          icon: spec.icon,
+        }),
+      );
+
+      setNotes((prev) => [...createdNotes, ...prev]);
+      if (createdNotes[0]) {
+        setActiveNoteId(createdNotes[0].id);
+      }
+      setSearchQuery('');
+      setSelectedTag(null);
+
+      return { noteCount: createdNotes.length, folderCount: createdFolders.length };
+    },
+    [readOnly],
+  );
+
   /* ───────────── Workspace Folders & Categories ───────────── */
 
   const createWorkspaceFolder = useCallback(
@@ -1608,6 +1665,17 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       const clean = name.trim();
       if (!clean) return;
       setFolders((prev) => prev.map((f) => (f.id === id ? { ...f, name: clean } : f)));
+    },
+    [readOnly],
+  );
+
+  const updateWorkspaceFolderIcon = useCallback(
+    (id: string, icon: string) => {
+      if (readOnly) return;
+      const clean = icon.trim();
+      setFolders((prev) =>
+        prev.map((f) => (f.id === id ? { ...f, icon: clean || undefined } : f)),
+      );
     },
     [readOnly],
   );
@@ -2083,8 +2151,10 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     exportNotesBatch,
     duplicateNote,
     importNote,
+    importVaultPayload,
     createWorkspaceFolder,
     renameWorkspaceFolder,
+    updateWorkspaceFolderIcon,
     toggleWorkspaceFolderCollapse,
     moveWorkspaceFolder,
     deleteWorkspaceFolder,

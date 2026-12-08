@@ -12,6 +12,8 @@ export interface NoteLockPayload {
 
 export type PageType =
   | 'note'
+  | 'database'
+  | 'flashcards'
   | 'agenda'
   | 'kanban'
   | 'matrix'
@@ -26,6 +28,14 @@ export type PageWidth = 'normal' | 'wide' | 'full';
 export type CalloutKind = 'destaque' | 'info' | 'dica' | 'aviso' | 'importante';
 
 export type PageCoverId =
+  | 'pore-topography'
+  | 'pore-bauhaus'
+  | 'pore-waves'
+  | 'pore-constellation'
+  | 'pore-grid-perspective'
+  | 'pore-botanical-line'
+  | 'pore-zen-rings'
+  | 'pore-editorial-arch'
   | 'aurora'
   | 'graphite'
   | 'paper-waves'
@@ -109,6 +119,17 @@ export type SurfaceTone =
   | 'rose'
   | 'midnight';
 
+export type IconAccent =
+  | 'theme'
+  | 'cobalt'
+  | 'terracotta'
+  | 'amber'
+  | 'emerald'
+  | 'violet'
+  | 'rose'
+  | 'cyan'
+  | 'mono';
+
 export type PageTheme =
   | 'light'
   | 'dark'
@@ -186,6 +207,7 @@ export interface UserPrefs {
   theme: ThemeMode;
   themePreference: ThemePreference;
   surfaceTone: SurfaceTone;
+  iconAccent: IconAccent;
   uiFont: EditorFont;
   uiDensity: UiDensity;
   font: EditorFont;

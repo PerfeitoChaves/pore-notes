@@ -17,6 +17,7 @@ export function usePrefs() {
     const ds = document.documentElement.dataset;
     ds.theme = prefs.theme;
     ds.surface = prefs.surfaceTone;
+    ds.iconAccent = prefs.iconAccent;
     ds.density = prefs.uiDensity;
     ds.uiFont = prefs.uiFont;
     ds.motion = prefs.motionLevel;

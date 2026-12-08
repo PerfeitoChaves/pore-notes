@@ -89,6 +89,7 @@ import {
   ItalicIcon,
   LinkIcon,
   LockIcon,
+  MicIcon,
   PdfIcon,
   PlusIcon,
   PromptIcon,
@@ -108,6 +109,7 @@ import {
   ZapIcon,
 } from './Icons';
 import { MarkdownInline } from './MarkdownInline';
+import { NoteIcon } from './NoteIcon';
 import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import {
@@ -125,7 +127,16 @@ import { TableBlockEditor } from './TableBlockEditor';
 export interface EditorCommandHandle {
   applyInlineFormat: (action: InlineFormatAction) => void;
   insertBlockKind: (
-    kind: 'table' | 'code' | 'postit' | 'prompt' | 'callout' | 'toggle' | 'columns',
+    kind:
+      | 'table'
+      | 'code'
+      | 'diagram'
+      | 'math'
+      | 'postit'
+      | 'prompt'
+      | 'callout'
+      | 'toggle'
+      | 'columns',
   ) => void;
   insertBlock: (block: EditorBlock) => void;
   insertText: (text: string) => void;
@@ -153,7 +164,7 @@ interface BlockEditorProps {
   onUpdatePageCover?: (cover: PageCoverId | undefined) => void;
   onOpenImageStudio?: (gifIndex: number, url: string, alt: string) => void;
   onOpenIconPicker: () => void;
-  onOpenEmojiPicker: (tab: 'static' | 'animated') => void;
+  onOpenEmojiPicker: (tab: 'icons' | 'static' | 'animated') => void;
   onOpenGifPicker: () => void;
   onOpenMediaModal: (kind: MediaModalKind) => void;
   onCreateSubpage: () => void;
@@ -249,7 +260,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       index: number;
       position: 'before' | 'after';
     } | null>(null);
-    const [slashState, setSlashState] = useState<{ blockId: string; query: string } | null>(null);
+    const [coverPickerSignal, setCoverPickerSignal] = useState(0);
+  const [slashState, setSlashState] = useState<{ blockId: string; query: string } | null>(null);
     const [slashIndex, setSlashIndex] = useState(0);
     const [wikiState, setWikiState] = useState<{
       blockId: string;
@@ -792,7 +804,21 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         insertBlockKind: (kind) => {
           if (kind === 'table') insertBlockAtTarget(createDefaultTableBlock());
           else if (kind === 'code') insertBlockAtTarget(createDefaultCodeBlock());
-          else if (kind === 'postit') insertBlockAtTarget(createDefaultPostitBlock());
+          else if (kind === 'diagram') {
+            insertBlockAtTarget(
+              createDefaultCodeBlock(
+                'mermaid',
+                'flowchart LR\n  A[Ideia] --> B{Pronto?}\n  B -->|Sim| C([Lançar])\n  B -->|Ajustar| A',
+              ),
+            );
+          } else if (kind === 'math') {
+            insertBlockAtTarget(
+              createDefaultCodeBlock(
+                'math',
+                'f(x) = \\frac{1}{\\sigma\\sqrt{2\\pi}} e^{-\\frac{(x - \\mu)^2}{2\\sigma^2}}',
+              ),
+            );
+          } else if (kind === 'postit') insertBlockAtTarget(createDefaultPostitBlock());
           else if (kind === 'prompt') {
             const p = createDefaultPromptBlock('', '', false);
             setAutoFocusPromptId(p.id);
@@ -936,6 +962,34 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           },
         },
         {
+          id: 'slash-diagram',
+          label: 'Diagrama (Mermaid)',
+          hint: 'Fluxograma ou diagrama de sequência interativo',
+          keywords: 'diagrama mermaid fluxograma grafo arquitetura sequencia',
+          run: (blockId) =>
+            insertBlockAtTarget(
+              createDefaultCodeBlock(
+                'mermaid',
+                'flowchart LR\n  A[Ideia] --> B{Pronto?}\n  B -->|Sim| C([Lançar])\n  B -->|Ajustar| A',
+              ),
+              blockId,
+            ),
+        },
+        {
+          id: 'slash-math',
+          label: 'Fórmula Matemática',
+          hint: 'Equação tipográfica LaTeX (ou $inline$)',
+          keywords: 'formula matematica latex equacao soma integral fracao',
+          run: (blockId) =>
+            insertBlockAtTarget(
+              createDefaultCodeBlock(
+                'math',
+                '\\sum_{k=1}^{n} k = \\frac{n(n + 1)}{2}',
+              ),
+              blockId,
+            ),
+        },
+        {
           id: 'slash-callout',
           label: 'Bloco de destaque',
           hint: 'Caixa tipada (Destaque, Info, Dica, Aviso)',
@@ -983,6 +1037,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: '' } : b)));
             setSlashState(null);
             onOpenMediaModal('image');
+          },
+        },
+        {
+          id: 'slash-voice',
+          label: 'Nota de voz',
+          hint: 'Gravar microfone com onda sonora ao vivo',
+          keywords: 'voz gravar microfone audio nota ditado',
+          run: (blockId) => {
+            commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: '' } : b)));
+            setSlashState(null);
+            onOpenMediaModal('voice');
           },
         },
         {
@@ -1060,6 +1125,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: '' } : b)));
             setSlashState(null);
             onOpenMediaModal('md');
+          },
+        },
+        {
+          id: 'slash-pore-icon',
+          label: 'Ícone pore.',
+          hint: 'Ícone minimalista com destaque do tema',
+          keywords: 'icone icon simbolo pore destaque',
+          run: (blockId) => {
+            commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: '' } : b)));
+            setSlashState(null);
+            onOpenEmojiPicker('icons');
           },
         },
         {
@@ -2179,19 +2255,25 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             <span>Solte para inserir imagem, áudio, vídeo, PDF, DOCX, Excel ou MD</span>
           </div>
         )}
-        <PageCoverBanner coverId={note.pageCover} onChangeCover={onUpdatePageCover} />
+        <PageCoverBanner
+          coverId={note.pageCover}
+          pickerOpenSignal={coverPickerSignal}
+          onChangeCover={onUpdatePageCover}
+        />
         <div className="note-head-controls">
           <button
             type="button"
-            className="note-icon-btn"
+            className={`note-icon-btn${note.icon ? ' note-icon-btn--has-icon' : ''}`}
             onClick={onOpenIconPicker}
             title="Definir ícone da nota"
           >
             {note.icon ? (
-              <span className="note-icon-char">{note.icon}</span>
+              <span className="note-icon-char">
+                <NoteIcon value={note.icon} size={44} />
+              </span>
             ) : (
               <>
-                <SmileIcon size={13} />
+                <SparklesIcon size={13} />
                 <span>Ícone</span>
               </>
             )}
@@ -2204,16 +2286,13 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               onClick={() => {
                 if (!note.pageCover) {
                   onUpdatePageCover(PAGE_COVER_OPTIONS[0].id);
-                } else {
-                  const idx = PAGE_COVER_OPTIONS.findIndex((c) => c.id === note.pageCover);
-                  const next = PAGE_COVER_OPTIONS[(idx + 1) % PAGE_COVER_OPTIONS.length];
-                  onUpdatePageCover(next.id);
                 }
+                setCoverPickerSignal((n) => n + 1);
               }}
-              title={note.pageCover ? 'Alternar capa da página' : 'Adicionar capa decorativa'}
+              title={note.pageCover ? 'Abrir galeria de capas' : 'Adicionar capa à página'}
             >
               <CoverBannerIcon size={13} />
-              <span>{note.pageCover ? 'Mudar capa' : 'Capa'}</span>
+              <span>{note.pageCover ? 'Galeria de capas' : 'Capa'}</span>
             </button>
           )}
 
@@ -2709,12 +2788,15 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                     <span className="slash-item-icon">
                                       {cmd.id === 'slash-table' && <TableIcon size={14} />}
                                       {cmd.id === 'slash-code' && <CodeIcon size={14} />}
+                                      {cmd.id === 'slash-diagram' && <ColumnsLayoutIcon size={14} />}
+                                      {cmd.id === 'slash-math' && <SparklesIcon size={14} />}
                                       {cmd.id === 'slash-postit' && <StickyNoteIcon size={14} />}
                                       {cmd.id === 'slash-prompt' && <PromptIcon size={14} />}
                                       {cmd.id === 'slash-callout' && <ZapIcon size={14} />}
                                       {cmd.id === 'slash-toggle' && <ChevronRightIcon size={14} />}
                                       {cmd.id === 'slash-gif' && <GifIcon size={14} />}
                                       {cmd.id === 'slash-image' && <ImageIcon size={14} />}
+                                      {cmd.id === 'slash-voice' && <MicIcon size={14} />}
                                       {cmd.id === 'slash-audio' && <AudioIcon size={14} />}
                                       {cmd.id === 'slash-video' && <VideoIcon size={14} />}
                                       {cmd.id === 'slash-link' && <LinkIcon size={14} />}
@@ -2722,6 +2804,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       {cmd.id === 'slash-docx' && <FileDocIcon size={14} />}
                                       {cmd.id === 'slash-excel' && <SheetIcon size={14} />}
                                       {cmd.id === 'slash-md' && <FilePlusIcon size={14} />}
+                                      {cmd.id === 'slash-pore-icon' && <SparklesIcon size={14} />}
                                       {cmd.id === 'slash-anim-emoji' && <SparklesIcon size={14} />}
                                       {cmd.id === 'slash-emoji' && <SmileIcon size={14} />}
                                       {cmd.id === 'slash-subpage' && <FilePlusIcon size={14} />}
@@ -2729,12 +2812,15 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       {![
                                         'slash-table',
                                         'slash-code',
+                                        'slash-diagram',
+                                        'slash-math',
                                         'slash-postit',
                                         'slash-prompt',
                                         'slash-callout',
                                         'slash-toggle',
                                         'slash-gif',
                                         'slash-image',
+                                        'slash-voice',
                                         'slash-audio',
                                         'slash-video',
                                         'slash-link',
@@ -2742,6 +2828,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                         'slash-docx',
                                         'slash-excel',
                                         'slash-md',
+                                        'slash-pore-icon',
                                         'slash-anim-emoji',
                                         'slash-emoji',
                                         'slash-subpage',
@@ -2781,7 +2868,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       onClick={() => applyWikiSuggestion(block.id, label)}
                                     >
                                       {candidate.icon ? (
-                                        <span aria-hidden="true">{candidate.icon}</span>
+                                        <NoteIcon value={candidate.icon} size={18} />
                                       ) : (
                                         <PageTypeIcon type={getNotePageType(candidate)} size={13} />
                                       )}
@@ -3012,7 +3099,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 )
                               }
                             >
-                              <span aria-hidden="true">{k.icon}</span>
+                              <NoteIcon value={k.icon} size={16} />
                               <span>{k.label}</span>
                             </button>
                           ))}
@@ -3380,7 +3467,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                             {isSubLocked ? (
                               <LockIcon size={13} />
                             ) : (
-                              targetSub?.icon || '📄'
+                              <NoteIcon value={targetSub?.icon} size={20} fallbackDoc />
                             )}
                           </span>
                           <span className="subpage-card-title">{subLabel}</span>
@@ -3446,7 +3533,11 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     onClick={() => onSelectNote(child.id)}
                   >
                     <span className="subpage-card-icon">
-                      {isChildLocked ? <LockIcon size={13} /> : child.icon || '📄'}
+                      {isChildLocked ? (
+                        <LockIcon size={13} />
+                      ) : (
+                        <NoteIcon value={child.icon} size={20} fallbackDoc />
+                      )}
                     </span>
                     <span className="subpage-card-title">{childTitle}</span>
                     <ChevronRightIcon size={14} />
@@ -3471,7 +3562,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   onClick={() => onSelectNote(refNote.id)}
                 >
                   {refNote.icon ? (
-                    <span aria-hidden="true">{refNote.icon}</span>
+                    <NoteIcon value={refNote.icon} size={16} />
                   ) : (
                     <PageTypeIcon type={getNotePageType(refNote)} size={12} />
                   )}

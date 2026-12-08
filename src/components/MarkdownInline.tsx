@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from 'react';
+import { formatPoreIconToken } from '../data/poreIconCatalog';
 import type { InlineNode } from '../lib/markdown';
 import { resolveWikiLinkNote } from '../lib/storage';
 import type { Note } from '../types/note';
 import { AnimatedEmoji } from './AnimatedEmoji';
 import { PreviewableLink } from './LinkPreviewHover';
+import { NoteIcon } from './NoteIcon';
+import { MathFormulaRenderer } from './RichCodeRenderers';
 
 function InlineSpoiler({ children }: { children: ReactNode }) {
   const [revealed, setRevealed] = useState(false);
@@ -141,6 +144,17 @@ function renderInlineList(
             size={22}
           />
         );
+      case 'poreIcon':
+        return (
+          <NoteIcon
+            key={key}
+            value={formatPoreIconToken(node.iconId, node.tint)}
+            size={24}
+            className="md-inline-pore-icon"
+          />
+        );
+      case 'math':
+        return <MathFormulaRenderer key={key} tex={node.tex} />;
       case 'code':
         return <code key={key}>{node.code}</code>;
       case 'wikiLink': {
@@ -164,6 +178,9 @@ function renderInlineList(
                 : `Criar página "${node.target}"`
             }
           >
+            {resolved?.icon && !resolved.lock?.hideTitle && (
+              <NoteIcon value={resolved.icon} size={18} className="md-wikilink-icon" />
+            )}
             {resolved ? resolved.title.trim() || node.target : node.target}
           </button>
         );

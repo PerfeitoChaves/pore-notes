@@ -3,8 +3,10 @@ import {
   CalendarGridIcon,
   CalendarIcon,
   CanvasBoardIcon,
+  DatabaseIcon,
   DumbbellIcon,
   FileDocIcon,
+  FlashcardsIcon,
   HashFeedIcon,
   KanbanIcon,
   ListChecksIcon,
@@ -18,6 +20,10 @@ interface PageTypeIconProps {
 
 export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
   switch (type) {
+    case 'database':
+      return <DatabaseIcon size={size} />;
+    case 'flashcards':
+      return <FlashcardsIcon size={size} />;
     case 'agenda':
       return <CalendarIcon size={size} />;
     case 'calendar':

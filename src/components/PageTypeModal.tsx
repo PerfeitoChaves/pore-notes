@@ -5,6 +5,7 @@ import { usePresence } from '../hooks/usePresence';
 import { PAGE_TYPE_LIST } from '../lib/pageTypes';
 import type { PageType } from '../types/note';
 import { CloseIcon } from './Icons';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 import { SegmentedControl } from './SegmentedControl';
 
@@ -113,7 +114,7 @@ export function PageTypeModal({
                 }}
               >
                 <span className="page-type-card-icon">
-                  <PageTypeIcon type={meta.type} size={17} />
+                  <PageTypeIcon type={meta.type} size={20} />
                 </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{meta.label}</span>
@@ -134,7 +135,9 @@ export function PageTypeModal({
                   onClose();
                 }}
               >
-                <span className="page-type-card-icon page-type-card-emoji">{tpl.icon}</span>
+                <span className="page-type-card-icon page-type-card-emoji">
+                  <NoteIcon value={tpl.icon} size={23} />
+                </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{tpl.label}</span>
                   <span className="page-type-card-desc">{tpl.description}</span>

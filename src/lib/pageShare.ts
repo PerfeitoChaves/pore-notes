@@ -1,4 +1,5 @@
-import { resolveShareAppearance } from '../data/appearanceCatalog';
+import { resolveIconAccentColors, resolveShareAppearance } from '../data/appearanceCatalog';
+import { parsePoreIconToken, renderPoreIconSvgMarkup } from '../data/poreIconCatalog';
 import { exportPageToMarkdown, getNotePageType } from './pageTypes';
 import type { Note, PageWidth, SheetStyle, SurfaceTone, ThemeMode } from '../types/note';
 
@@ -45,6 +46,8 @@ export function getNoteSharePlainText(note: Note): string {
     .replace(/^\s*>\s?/gm, '')
     .replace(/\[\[subpage:[^\]]+\]\]/g, '')
     .replace(/\[\[([^\]\n]+)\]\]/g, '$1')
+    .replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1')
+    .replace(/:icon:[a-z0-9-]+(?::[a-z]+)?:/gi, '')
     .replace(/!\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)')
     .replace(/\{(?:cor|color|size|font):[^}]+\}|\{\/(?:cor|color|size|font)\}/gi, '')
@@ -78,9 +81,40 @@ const SHARE_HIGHLIGHT_COLORS: Record<string, { light: string; dark: string }> = 
   cinza: { light: 'rgba(208, 208, 208, 0.65)', dark: 'rgba(130, 130, 130, 0.34)' },
 };
 
-function renderInlineHtml(raw: string): string {
+function renderShareIconHtml(
+  rawIcon: string | undefined,
+  surface: SurfaceTone,
+  theme: ThemeMode,
+  size: number,
+): string {
+  if (!rawIcon) return '';
+  const parsed = parsePoreIconToken(rawIcon);
+  if (parsed) {
+    const colors = resolveIconAccentColors(parsed.tint, surface, theme);
+    return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, size);
+  }
+  const animMatch = /^:anim:[0-9a-f_]+:([^:\n]+):$/i.exec(rawIcon.trim());
+  if (animMatch) {
+    return escapeHtml(animMatch[1]);
+  }
+  return escapeHtml(rawIcon);
+}
+
+function renderInlineHtml(raw: string, surface: SurfaceTone, theme: ThemeMode): string {
+  const codePlaceholders: string[] = [];
   let out = escapeHtml(raw);
-  out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  out = out.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+    const token = `\u0000CODE${codePlaceholders.length}\u0000`;
+    codePlaceholders.push(`<code>${code}</code>`);
+    return token;
+  });
+  out = out.replace(/:icon:([a-z0-9-]+)(?::([a-z]+))?:/gi, (full) => {
+    const parsed = parsePoreIconToken(full.toLowerCase());
+    if (!parsed) return full;
+    const colors = resolveIconAccentColors(parsed.tint, surface, theme);
+    return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, 26);
+  });
+  out = out.replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1');
   out = out.replace(
     /\{(?:cor|color):([a-z]+)\}([\s\S]*?)\{\/(?:cor|color)\}/gi,
     (_m, color: string, inner: string) =>
@@ -110,10 +144,11 @@ function renderInlineHtml(raw: string): string {
   out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, href: string) => {
     return `<a href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${label}</a>`;
   });
+  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codePlaceholders[Number(idx)] ?? '');
   return out;
 }
 
-function markdownBodyToHtml(md: string): string {
+function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode): string {
   const lines = md.replace(/\r\n/g, '\n').split('\n');
   const html: string[] = [];
   let inCode = false;
@@ -161,7 +196,7 @@ function markdownBodyToHtml(md: string): string {
     if (heading) {
       closeList();
       const lvl = heading[1].length;
-      html.push(`<h${lvl}>${renderInlineHtml(heading[2])}</h${lvl}>`);
+      html.push(`<h${lvl}>${renderInlineHtml(heading[2], surface, theme)}</h${lvl}>`);
       continue;
     }
 
@@ -173,7 +208,7 @@ function markdownBodyToHtml(md: string): string {
       }
       const checked = task[1].toLowerCase() === 'x';
       html.push(
-        `<li class="task">${checked ? '&#9745;' : '&#9744;'} ${renderInlineHtml(task[2])}</li>`,
+        `<li class="task">${checked ? '&#9745;' : '&#9744;'} ${renderInlineHtml(task[2], surface, theme)}</li>`,
       );
       continue;
     }
@@ -184,13 +219,13 @@ function markdownBodyToHtml(md: string): string {
         html.push('<ul class="list">');
         inList = true;
       }
-      html.push(`<li>${renderInlineHtml(bullet[1])}</li>`);
+      html.push(`<li>${renderInlineHtml(bullet[1], surface, theme)}</li>`);
       continue;
     }
 
     closeList();
     if (trimmed.startsWith('>')) {
-      html.push(`<blockquote>${renderInlineHtml(trimmed.replace(/^>\s?/, ''))}</blockquote>`);
+      html.push(`<blockquote>${renderInlineHtml(trimmed.replace(/^>\s?/, ''), surface, theme)}</blockquote>`);
       continue;
     }
 
@@ -221,7 +256,7 @@ function markdownBodyToHtml(md: string): string {
     }
     if (trimmed === ':::') continue;
 
-    html.push(`<p>${renderInlineHtml(line)}</p>`);
+    html.push(`<p>${renderInlineHtml(line, surface, theme)}</p>`);
   }
 
   closeList();
@@ -282,10 +317,15 @@ export function exportNoteAsShareableHtml(
   const title = note.title.trim() || 'Sem título';
   const appearance = resolveShareAppearance(note, fallbackTheme, fallbackSurface, fallbackSheet);
   const { colorScheme: theme, bg, ink: fg, muted, codeBg: surface, border, sheet } = appearance;
+  const effectiveSurface: SurfaceTone =
+    note.pageTheme === 'light' || note.pageTheme === 'dark'
+      ? 'pure'
+      : note.pageTheme ?? fallbackSurface;
   const maxWidth = getWidthCssValue(note.pageWidth);
   const bodyMd =
     getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
-  const renderedBody = markdownBodyToHtml(bodyMd);
+  const renderedBody = markdownBodyToHtml(bodyMd, effectiveSurface, theme);
+  const titleIconHtml = renderShareIconHtml(note.icon, effectiveSurface, theme, 44);
   const sheetCss = getSheetCss(sheet, appearance);
   const tcRules = Object.entries(SHARE_TEXT_COLORS)
     .map(([name, val]) => `.tc-${name} { color: ${theme === 'dark' ? val.dark : val.light}; }`)
@@ -344,7 +384,7 @@ export function exportNoteAsShareableHtml(
 <body>
 <main>
   <header>
-    <h1>${note.icon ? `${escapeHtml(note.icon)} ` : ''}${escapeHtml(title)}</h1>
+    <h1>${titleIconHtml ? `${titleIconHtml} ` : ''}${escapeHtml(title)}</h1>
     <div class="meta">Atualizada em ${escapeHtml(updatedStr)} · Exportado via pore.</div>
   </header>
   ${renderedBody || '<p><em>Página vazia.</em></p>'}

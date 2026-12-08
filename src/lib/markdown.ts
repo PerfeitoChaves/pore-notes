@@ -1,9 +1,11 @@
 import { VALID_CALLOUT_KINDS } from '../data/appearanceCatalog';
+import { parsePoreIconToken } from '../data/poreIconCatalog';
 import type {
   AttachmentKind,
   CalloutKind,
   GifSize,
   HighlightColor,
+  IconAccent,
   InlineDecoration,
   InlineFont,
   InlineSize,
@@ -29,6 +31,8 @@ export type InlineNode =
   | { type: 'fontSize'; size: InlineSize; children: InlineNode[] }
   | { type: 'fontFamily'; font: InlineFont; children: InlineNode[] }
   | { type: 'animatedEmoji'; code: string; fallback: string }
+  | { type: 'poreIcon'; iconId: string; tint?: IconAccent }
+  | { type: 'math'; tex: string }
   | { type: 'code'; code: string }
   | { type: 'wikiLink'; target: string }
   | { type: 'link'; label: string; url: string }
@@ -536,6 +540,20 @@ export function parseInline(text: string): InlineNode[] {
       }
     }
 
+    // Proprietary pore. icon :icon:<id>: or :icon:<id>:<tint>:
+    if (text.startsWith(':icon:', i)) {
+      const iconMatch = /^:icon:([a-z0-9-]+)(?::([a-z]+))?:/i.exec(text.slice(i));
+      if (iconMatch) {
+        const parsed = parsePoreIconToken(iconMatch[0].toLowerCase());
+        if (parsed) {
+          flushPlain();
+          nodes.push({ type: 'poreIcon', iconId: parsed.id, tint: parsed.tint });
+          i += iconMatch[0].length;
+          continue;
+        }
+      }
+    }
+
     // Inline size {size:lg}...{/size}
     if (text.startsWith('{size:', i)) {
       const openEnd = text.indexOf('}', i + 6);
@@ -668,6 +686,29 @@ export function parseInline(text: string): InlineNode[] {
           i = closeIdx + 2;
           continue;
         }
+      }
+    }
+
+    // Inline Math ($tex$) — ignores R$, US$, escaped \$, spaces next to $, or trailing digits
+    if (
+      ch === '$' &&
+      text[i + 1] !== '$' &&
+      text[i + 1] !== ' ' &&
+      text[i + 1] !== '\t' &&
+      (i === 0 || !/[A-Za-z0-9\\]/.test(text[i - 1]))
+    ) {
+      const closeIdx = text.indexOf('$', i + 1);
+      if (
+        closeIdx !== -1 &&
+        closeIdx > i + 1 &&
+        text[closeIdx - 1] !== ' ' &&
+        text[closeIdx - 1] !== '\\' &&
+        !/[0-9]/.test(text[closeIdx + 1] ?? '')
+      ) {
+        flushPlain();
+        nodes.push({ type: 'math', tex: text.slice(i + 1, closeIdx) });
+        i = closeIdx + 1;
+        continue;
       }
     }
 
@@ -815,6 +856,25 @@ export function parseMarkdown(content: string): MarkdownBlock[] {
     const line = lines[i];
 
     if (line.trim() === '') {
+      i += 1;
+      continue;
+    }
+
+    // Display Math Block ($$ ... $$)
+    if (/^\s*\$\$\s*$/.test(line)) {
+      const mathLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) {
+        mathLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push({ type: 'codeBlock', language: 'math', code: mathLines.join('\n') });
+      continue;
+    }
+    const singleDisplayMath = line.match(/^\s*\$\$(.+)\$\$\s*$/);
+    if (singleDisplayMath) {
+      blocks.push({ type: 'codeBlock', language: 'math', code: singleDisplayMath[1].trim() });
       i += 1;
       continue;
     }

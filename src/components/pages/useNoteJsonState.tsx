@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Note } from '../../types/note';
 import { ChevronRightIcon } from '../Icons';
+import { NoteIcon } from '../NoteIcon';
 
 /**
  * Synchronizes parsed structured JSON state stored inside `note.content`,
@@ -172,7 +173,9 @@ export function SubpageFooterStrip({
             className="subpage-card"
             onClick={() => onSelectNote(child.id)}
           >
-            <span className="subpage-card-icon">{child.icon || '📄'}</span>
+            <span className="subpage-card-icon">
+              <NoteIcon value={child.icon} size={20} fallbackDoc />
+            </span>
             <span className="subpage-card-title">{child.title.trim() || 'Sem título'}</span>
             <ChevronRightIcon size={14} />
           </button>

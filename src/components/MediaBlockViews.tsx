@@ -27,9 +27,11 @@ import {
   LinkIcon,
   PdfIcon,
   SheetIcon,
+  SplitPaneIcon,
   VideoIcon,
 } from './Icons';
 import { MarkdownInline } from './MarkdownInline';
+import { dispatchOpenStudyPdf } from './StudyPdfSplitPane';
 
 const SIZE_LABELS: { id: GifSize; label: string }[] = [
   { id: 'sm', label: 'P' },
@@ -452,6 +454,15 @@ export function PdfBlockView({
           {sizeLabel && <span className="pore-media-size">{sizeLabel}</span>}
         </div>
         <div className="pore-file-card-actions">
+          <button
+            type="button"
+            className="pore-file-btn"
+            onClick={() => dispatchOpenStudyPdf({ src, name })}
+            title="Abrir PDF lado a lado com a nota para fichamento e flashcards"
+          >
+            <SplitPaneIcon size={12} />
+            <span>Estudar lado a lado</span>
+          </button>
           <button
             type="button"
             className="pore-file-btn"

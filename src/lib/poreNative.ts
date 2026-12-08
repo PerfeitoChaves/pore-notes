@@ -1,0 +1,226 @@
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+
+export interface SharedNativeImage {
+  name: string;
+  mimeType: string;
+  base64: string;
+}
+
+export type InboundNativeAction =
+  | {
+      kind: 'shortcut';
+      target: 'new_note' | 'quick_capture' | 'my_day' | 'calendar' | 'voice_note';
+    }
+  | {
+      kind: 'share';
+      title?: string;
+      text?: string;
+      images?: SharedNativeImage[];
+    }
+  | {
+      kind: 'reminder_open';
+      noteId: string;
+      itemId: string;
+      date: string;
+    };
+
+export interface NativeScheduledReminderInput {
+  id: string;
+  triggerAtMs: number;
+  title: string;
+  body: string;
+  noteId: string;
+  itemId: string;
+  date: string;
+}
+
+interface PoreNativePluginContract {
+  drainInboundActions(): Promise<{ items: InboundNativeAction[] }>;
+  ensureAudioPermission(): Promise<{ granted: boolean }>;
+  ensureNotificationPermission(): Promise<{ granted: boolean }>;
+  showReminderNotification(options: {
+    id: string;
+    title: string;
+    body: string;
+    noteId: string;
+    itemId: string;
+    date: string;
+  }): Promise<{ ok: boolean }>;
+  syncScheduledReminders(options: {
+    reminders: NativeScheduledReminderInput[];
+  }): Promise<{ scheduled: number }>;
+  updateHomeWidgets(options: {
+    dateLabel: string;
+    badgeText: string;
+    items: string[];
+  }): Promise<{ ok: boolean }>;
+  getBiometricStatus(options?: { noteId?: string }): Promise<{
+    available: boolean;
+    hasSecret: boolean;
+  }>;
+  saveBiometricSecret(options: {
+    noteId: string;
+    secret: string;
+    title?: string;
+  }): Promise<{ ok: boolean; error?: string }>;
+  unlockWithBiometric(options: {
+    noteId: string;
+    title?: string;
+  }): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }>;
+  clearBiometricSecret(options: { noteId: string }): Promise<{ ok: boolean }>;
+  addListener(
+    eventName: 'inboundAction',
+    listenerFunc: (action: InboundNativeAction) => void,
+  ): Promise<PluginListenerHandle>;
+}
+
+const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
+
+export function isNativeAndroid(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export async function ensureNativeAudioPermission(): Promise<boolean> {
+  if (!isNativeAndroid()) return true;
+  try {
+    const res = await PoreNative.ensureAudioPermission();
+    return Boolean(res.granted);
+  } catch {
+    return true;
+  }
+}
+
+export async function ensureNativeNotificationPermission(): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await PoreNative.ensureNotificationPermission();
+    return Boolean(res.granted);
+  } catch {
+    return false;
+  }
+}
+
+export async function showNativeReminderNotification(options: {
+  id: string;
+  title: string;
+  body: string;
+  noteId: string;
+  itemId: string;
+  date: string;
+}): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const res = await PoreNative.showReminderNotification(options);
+    return Boolean(res.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function syncNativeScheduledReminders(
+  reminders: NativeScheduledReminderInput[],
+): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PoreNative.syncScheduledReminders({ reminders });
+  } catch {
+    // Best-effort background schedule sync
+  }
+}
+
+export async function syncNativeHomeWidgets(options: {
+  dateLabel: string;
+  badgeText: string;
+  items: string[];
+}): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PoreNative.updateHomeWidgets(options);
+  } catch {
+    // Best-effort home widget update
+  }
+}
+
+export async function drainInboundNativeActions(): Promise<InboundNativeAction[]> {
+  if (!isNativeAndroid()) return [];
+  try {
+    const res = await PoreNative.drainInboundActions();
+    return Array.isArray(res.items) ? res.items : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function subscribeInboundNativeActions(
+  onAction: (action: InboundNativeAction) => void,
+): Promise<() => void> {
+  if (!isNativeAndroid()) return () => {};
+  try {
+    const handle = await PoreNative.addListener('inboundAction', onAction);
+    return () => {
+      void handle.remove();
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+export async function getBiometricNoteStatus(
+  noteId?: string,
+): Promise<{ available: boolean; hasSecret: boolean }> {
+  if (!isNativeAndroid()) {
+    return { available: false, hasSecret: false };
+  }
+  try {
+    const res = await PoreNative.getBiometricStatus(noteId ? { noteId } : {});
+    return {
+      available: Boolean(res.available),
+      hasSecret: Boolean(res.hasSecret),
+    };
+  } catch {
+    return { available: false, hasSecret: false };
+  }
+}
+
+export async function saveBiometricNoteSecret(
+  noteId: string,
+  secret: string,
+  title?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isNativeAndroid()) return { ok: false, error: 'Disponível apenas no aplicativo Android.' };
+  try {
+    return await PoreNative.saveBiometricSecret({ noteId, secret, title });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Falha na biometria.' };
+  }
+}
+
+export async function unlockNoteWithBiometric(
+  noteId: string,
+  title?: string,
+): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }> {
+  if (!isNativeAndroid()) return { ok: false };
+  try {
+    return await PoreNative.unlockWithBiometric({ noteId, title });
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Falha na leitura biométrica.' };
+  }
+}
+
+export async function clearBiometricNoteSecret(noteId: string): Promise<void> {
+  if (!isNativeAndroid()) return;
+  try {
+    await PoreNative.clearBiometricSecret({ noteId });
+  } catch {
+    // Ignore
+  }
+}
+
+export function base64ToBlob(base64: string, mimeType: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+}

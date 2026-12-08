@@ -10,13 +10,22 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useLatestValue, usePresence } from '../hooks/usePresence';
 import { isSafeLinkUrl, isSafeMediaUrl } from '../lib/markdown';
 import { formatFileSize, saveMediaFile } from '../lib/mediaStore';
+import { ensureNativeAudioPermission } from '../lib/poreNative';
 import type { AttachmentKind } from '../types/note';
-import { CloseIcon, MicIcon, UploadIcon } from './Icons';
+import {
+  CheckIcon,
+  CloseIcon,
+  MicIcon,
+  PauseIcon,
+  TrashIcon,
+  UploadIcon,
+} from './Icons';
 import { SegmentedControl } from './SegmentedControl';
 
 export type MediaModalKind =
   | 'image'
   | 'audio'
+  | 'voice'
   | 'video'
   | 'pdf'
   | 'docx'
@@ -42,6 +51,7 @@ interface MediaInsertModalProps {
 const MODAL_TITLES: Record<MediaModalKind, string> = {
   image: 'Inserir imagem',
   audio: 'Inserir áudio',
+  voice: 'Gravar nota de voz',
   video: 'Inserir vídeo',
   pdf: 'Anexar PDF',
   docx: 'Anexar documento Word (.docx)',
@@ -53,6 +63,7 @@ const MODAL_TITLES: Record<MediaModalKind, string> = {
 const FILE_ACCEPTS: Record<Exclude<MediaModalKind, 'link'>, string> = {
   image: 'image/*',
   audio: 'audio/*,.mp3,.wav,.ogg,.m4a',
+  voice: 'audio/*,.mp3,.wav,.ogg,.m4a',
   video: 'video/*,.mp4,.webm,.mov',
   pdf: '.pdf,application/pdf',
   docx: '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -64,6 +75,18 @@ const LINK_STYLE_OPTIONS = [
   { value: 'card' as const, label: 'Cartão de link' },
   { value: 'inline' as const, label: 'Link no texto' },
 ];
+
+const WAVE_BAR_COUNT = 28;
+const IDLE_WAVE = Array.from({ length: WAVE_BAR_COUNT }, (_, i) =>
+  0.14 + Math.sin(i * 0.55) * 0.05,
+);
+
+function buildDefaultVoiceTitle(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `Nota de voz · ${hh}:${mm}`;
+}
 
 export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: MediaInsertModalProps) {
   const { mounted, stage } = usePresence(Boolean(kind), 210);
@@ -80,13 +103,19 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, Boolean(kind));
 
-  // Audio recorder state
+  // Audio recorder & WebAudio waveform state
   const [recording, setRecording] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [waveBars, setWaveBars] = useState<number[]>(IDLE_WAVE);
+
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const discardOnStopRef = useRef(false);
   const timerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const stopRecorderCleanup = () => {
@@ -94,26 +123,46 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     recorderRef.current = null;
     setRecording(false);
+    setPaused(false);
+    setWaveBars(IDLE_WAVE);
   };
 
   useEffect(() => {
     if (kind) {
-      setTab(kind === 'link' || kind === 'video' ? 'url' : 'upload');
+      setTab(
+        kind === 'voice'
+          ? 'record'
+          : kind === 'link' || kind === 'video'
+            ? 'url'
+            : 'upload',
+      );
       setUrlInput('');
-      setLabelInput('');
+      setLabelInput(kind === 'voice' ? buildDefaultVoiceTitle() : '');
       setDescInput('');
       setLinkStyle('card');
       setErrorMsg(null);
       setSaving(false);
       setElapsedSec(0);
     } else {
+      discardOnStopRef.current = true;
       stopRecorderCleanup();
     }
-    return () => stopRecorderCleanup();
+    return () => {
+      discardOnStopRef.current = true;
+      stopRecorderCleanup();
+    };
   }, [kind]);
 
   useEffect(() => {
@@ -130,6 +179,8 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
 
   if (!mounted || !activeKind) return null;
 
+  const isAudioFamily = activeKind === 'audio' || activeKind === 'voice';
+
   const handleSelectedFile = async (file: File) => {
     setSaving(true);
     setErrorMsg(null);
@@ -140,7 +191,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
 
       if (activeKind === 'image') {
         onInsert({ kind: 'image', url: src, alt: labelInput.trim() || file.name.replace(/\.[^.]+$/, '') });
-      } else if (activeKind === 'audio') {
+      } else if (isAudioFamily) {
         onInsert({ kind: 'audio', src, title: labelInput.trim() || file.name, sizeLabel });
       } else if (activeKind === 'video') {
         onInsert({ kind: 'video', src, title: labelInput.trim() || file.name });
@@ -206,7 +257,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
 
     if (activeKind === 'image') {
       onInsert({ kind: 'image', url: normalized, alt: labelInput.trim() || 'Imagem' });
-    } else if (activeKind === 'audio') {
+    } else if (isAudioFamily) {
       onInsert({ kind: 'audio', src: normalized, title: labelInput.trim() || 'Áudio', sizeLabel: '' });
     } else if (activeKind === 'video') {
       onInsert({ kind: 'video', src: normalized, title: labelInput.trim() });
@@ -222,16 +273,60 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
     onClose();
   };
 
+  const attachWaveformAnalyser = (stream: MediaStream) => {
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      audioCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.78;
+      source.connect(analyser);
+      const freq = new Uint8Array(analyser.frequencyBinCount);
+
+      const tick = () => {
+        if (!recorderRef.current || recorderRef.current.state === 'inactive') return;
+        if (recorderRef.current.state === 'paused') {
+          rafRef.current = window.requestAnimationFrame(tick);
+          return;
+        }
+        analyser.getByteFrequencyData(freq);
+        const nextBars: number[] = [];
+        const step = Math.max(1, Math.floor(freq.length / WAVE_BAR_COUNT));
+        for (let i = 0; i < WAVE_BAR_COUNT; i += 1) {
+          const val = freq[Math.min(freq.length - 1, i * step)] / 255;
+          nextBars.push(Math.max(0.12, Math.min(1, val * 1.15)));
+        }
+        setWaveBars(nextBars);
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
+      rafRef.current = window.requestAnimationFrame(tick);
+    } catch {
+      // Optional visual enhancement
+    }
+  };
+
   const startRecording = async () => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
-      setErrorMsg('Gravação de áudio não suportada neste navegador.');
+      setErrorMsg('Gravação de áudio não suportada neste ambiente.');
       return;
     }
     setErrorMsg(null);
+    const allowed = await ensureNativeAudioPermission();
+    if (!allowed) {
+      setErrorMsg('Permissão de microfone negada no dispositivo.');
+      return;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       streamRef.current = stream;
       chunksRef.current = [];
+      discardOnStopRef.current = false;
+
       const recorder = new MediaRecorder(stream);
       recorderRef.current = recorder;
 
@@ -239,40 +334,74 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
         if (ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       recorder.onstop = async () => {
+        const shouldDiscard = discardOnStopRef.current;
         const mime = recorder.mimeType || 'audio/webm';
         const blob = new Blob(chunksRef.current, { type: mime });
         stopRecorderCleanup();
-        if (blob.size > 0) {
+        if (!shouldDiscard && blob.size > 0) {
           const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
           const meta = await saveMediaFile(blob, `gravacao-${Date.now()}.${ext}`, ownerNoteId);
           onInsert({
             kind: 'audio',
             src: `media:${meta.id}`,
-            title: labelInput.trim() || 'Nota de voz',
+            title: labelInput.trim() || buildDefaultVoiceTitle(),
             sizeLabel: formatFileSize(meta.size),
           });
           onClose();
         }
       };
 
-      recorder.start();
+      recorder.start(250);
+      attachWaveformAnalyser(stream);
       setRecording(true);
+      setPaused(false);
       setElapsedSec(0);
-      timerRef.current = window.setInterval(() => setElapsedSec((s) => s + 1), 1000);
+      timerRef.current = window.setInterval(() => {
+        if (recorderRef.current?.state === 'recording') {
+          setElapsedSec((s) => s + 1);
+        }
+      }, 1000);
     } catch {
       setErrorMsg('Permissão de microfone negada ou indisponível.');
       stopRecorderCleanup();
     }
   };
 
+  const togglePauseRecording = () => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    if (rec.state === 'recording' && typeof rec.pause === 'function') {
+      rec.pause();
+      setPaused(true);
+    } else if (rec.state === 'paused' && typeof rec.resume === 'function') {
+      rec.resume();
+      setPaused(false);
+    }
+  };
+
+  const discardRecording = () => {
+    discardOnStopRef.current = true;
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      stopRecorderCleanup();
+    }
+    setElapsedSec(0);
+  };
+
   const stopAndSaveRecording = () => {
+    discardOnStopRef.current = false;
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recorderRef.current.stop();
     }
   };
 
   const supportsUrlTab =
-    activeKind === 'image' || activeKind === 'audio' || activeKind === 'video' || activeKind === 'pdf';
+    activeKind === 'image' || isAudioFamily || activeKind === 'video' || activeKind === 'pdf';
+
+  const formattedClock = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(
+    elapsedSec % 60,
+  ).padStart(2, '0')}`;
 
   return (
     <div
@@ -299,6 +428,19 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
 
         {activeKind !== 'link' && (
           <div className="modal-tabs-bar">
+            {isAudioFamily && (
+              <button
+                type="button"
+                className={`picker-tab${tab === 'record' ? ' picker-tab--active' : ''}`}
+                onClick={() => {
+                  setTab('record');
+                  if (!labelInput.trim()) setLabelInput(buildDefaultVoiceTitle());
+                  setErrorMsg(null);
+                }}
+              >
+                Gravar voz
+              </button>
+            )}
             <button
               type="button"
               className={`picker-tab${tab === 'upload' ? ' picker-tab--active' : ''}`}
@@ -319,18 +461,6 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
                 }}
               >
                 URL / Link
-              </button>
-            )}
-            {activeKind === 'audio' && (
-              <button
-                type="button"
-                className={`picker-tab${tab === 'record' ? ' picker-tab--active' : ''}`}
-                onClick={() => {
-                  setTab('record');
-                  setErrorMsg(null);
-                }}
-              >
-                Gravar voz
               </button>
             )}
           </div>
@@ -407,7 +537,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
             >
               <UploadIcon size={20} />
               <span>{saving ? 'Salvando no cofre local…' : 'Clique ou arraste o arquivo aqui'}</span>
-              <small>Persistido localmente no navegador (IndexedDB)</small>
+              <small>Persistido localmente no cofre de mídia (IndexedDB / Drive)</small>
             </button>
             {errorMsg && <p className="picker-error">{errorMsg}</p>}
             <input
@@ -460,7 +590,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
         ) : (
           <div className="picker-form">
             <label className="picker-field">
-              <span>Título da gravação (opcional)</span>
+              <span>Título da nota de voz</span>
               <input
                 type="text"
                 className="picker-text-input"
@@ -469,32 +599,74 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
                 onChange={(e) => setLabelInput(e.target.value)}
               />
             </label>
-            <div className="pore-recorder-box">
-              {recording ? (
-                <>
-                  <span className="pore-recorder-time">
-                    Gravando · {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:
-                    {String(elapsedSec % 60).padStart(2, '0')}
+
+            <div
+              className={`pore-recorder-studio${recording ? ' is-recording' : ''}${
+                paused ? ' is-paused' : ''
+              }`}
+            >
+              <div className="pore-recorder-status-row">
+                <span className="pore-recorder-badge">
+                  <span className="pore-recorder-dot" aria-hidden="true" />
+                  <span>
+                    {!recording ? 'Pronto para gravar' : paused ? 'Pausado' : 'Gravando ao vivo'}
                   </span>
+                </span>
+                <span className="pore-recorder-clock">{formattedClock}</span>
+              </div>
+
+              <div className="pore-recorder-waveform" aria-hidden="true">
+                {waveBars.map((level, i) => (
+                  <span
+                    key={i}
+                    className="pore-recorder-bar"
+                    style={{ height: `${Math.round(level * 100)}%` }}
+                  />
+                ))}
+              </div>
+
+              <div className="pore-recorder-controls">
+                {!recording ? (
                   <button
                     type="button"
-                    className="primary-mono-btn"
-                    onClick={stopAndSaveRecording}
+                    className="primary-mono-btn pore-recorder-start-btn"
+                    onClick={startRecording}
                   >
-                    Parar e inserir
+                    <MicIcon size={15} />
+                    <span>Iniciar gravação</span>
                   </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="primary-mono-btn"
-                  onClick={startRecording}
-                >
-                  <MicIcon size={14} />
-                  <span>Iniciar gravação</span>
-                </button>
-              )}
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={discardRecording}
+                      title="Descartar gravação"
+                    >
+                      <TrashIcon size={13} />
+                      <span>Descartar</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={togglePauseRecording}
+                    >
+                      {paused ? <MicIcon size={13} /> : <PauseIcon size={13} />}
+                      <span>{paused ? 'Retomar' : 'Pausar'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="primary-mono-btn"
+                      onClick={stopAndSaveRecording}
+                    >
+                      <CheckIcon size={14} />
+                      <span>Inserir áudio</span>
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+
             {errorMsg && <p className="picker-error">{errorMsg}</p>}
           </div>
         )}

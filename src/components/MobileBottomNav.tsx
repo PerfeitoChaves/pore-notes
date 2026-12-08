@@ -1,0 +1,116 @@
+import { useEffect, useState } from 'react';
+import {
+  GraduationCapIcon,
+  PlusIcon,
+  SearchIcon,
+  SidebarIcon,
+  SunHorizonIcon,
+} from './Icons';
+
+interface MobileBottomNavProps {
+  sidebarOpen: boolean;
+  myDayOpen: boolean;
+  myDayPendingCount: number;
+  studyActive: boolean;
+  readOnly?: boolean;
+  onToggleSidebar: () => void;
+  onOpenMyDay: () => void;
+  onOpenCreateModal: () => void;
+  onOpenStudyDeck: () => void;
+  onOpenSearch: () => void;
+}
+
+export function MobileBottomNav({
+  sidebarOpen,
+  myDayOpen,
+  myDayPendingCount,
+  studyActive,
+  readOnly = false,
+  onToggleSidebar,
+  onOpenMyDay,
+  onOpenCreateModal,
+  onOpenStudyDeck,
+  onOpenSearch,
+}: MobileBottomNavProps) {
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (!vv) return;
+    let baselineHeight = window.innerHeight;
+    const handleViewport = () => {
+      const fullH = Math.max(window.innerHeight, baselineHeight);
+      if (vv.height > baselineHeight) baselineHeight = vv.height;
+      setKeyboardOpen(fullH - vv.height > 140);
+    };
+    vv.addEventListener('resize', handleViewport);
+    return () => vv.removeEventListener('resize', handleViewport);
+  }, []);
+
+  if (keyboardOpen) return null;
+
+  return (
+    <nav className="mobile-bottom-nav" aria-label="Navegação principal mobile">
+      <button
+        type="button"
+        className={`mobile-nav-item${sidebarOpen ? ' is-active' : ''}`}
+        onClick={onToggleSidebar}
+        aria-label="Abrir páginas e pastas"
+      >
+        <SidebarIcon size={20} />
+        <span>Páginas</span>
+      </button>
+
+      <button
+        type="button"
+        className={`mobile-nav-item${!sidebarOpen && myDayOpen ? ' is-active' : ''}`}
+        onClick={onOpenMyDay}
+        aria-label="Abrir Meu Dia"
+      >
+        <span className="mobile-nav-icon-wrap">
+          <SunHorizonIcon size={20} />
+          {myDayPendingCount > 0 && (
+            <span className="mobile-nav-badge">
+              {myDayPendingCount > 99 ? '99+' : myDayPendingCount}
+            </span>
+          )}
+        </span>
+        <span>Meu Dia</span>
+      </button>
+
+      {!readOnly && (
+        <button
+          type="button"
+          className="mobile-nav-create"
+          onClick={onOpenCreateModal}
+          aria-label="Criar nova página ou usar modelo"
+        >
+          <span className="mobile-nav-create-pill">
+            <PlusIcon size={20} />
+          </span>
+          <span>Criar</span>
+        </button>
+      )}
+
+      <button
+        type="button"
+        className={`mobile-nav-item${!sidebarOpen && !myDayOpen && studyActive ? ' is-active' : ''}`}
+        onClick={onOpenStudyDeck}
+        aria-label="Abrir Flashcards e Estudos"
+      >
+        <GraduationCapIcon size={20} />
+        <span>Estudos</span>
+      </button>
+
+      <button
+        type="button"
+        className="mobile-nav-item"
+        onClick={onOpenSearch}
+        aria-label="Buscar páginas e comandos"
+      >
+        <SearchIcon size={20} />
+        <span>Buscar</span>
+      </button>
+    </nav>
+  );
+}

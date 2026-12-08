@@ -2,6 +2,11 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useLatestValue, usePresence } from '../hooks/usePresence';
 import { getPinLockoutRemainingMs, isValidSecret } from '../lib/noteLock';
+import {
+  clearBiometricNoteSecret,
+  getBiometricNoteStatus,
+  saveBiometricNoteSecret,
+} from '../lib/poreNative';
 import type { LockSecretMode } from '../types/note';
 import { CloseIcon } from './Icons';
 import { PassphraseInput, PinDigitsInput } from './PinLockView';
@@ -61,6 +66,8 @@ export function PinModal({
   const [confirmSecret, setConfirmSecret] = useState('');
   const [includeSubpages, setIncludeSubpages] = useState(true);
   const [hideTitle, setHideTitle] = useState(false);
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [enableBiometric, setEnableBiometric] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lockoutMs, setLockoutMs] = useState(0);
@@ -79,6 +86,10 @@ export function PinModal({
       setError(null);
       setSubmitting(false);
       setLockoutMs(noteId ? getPinLockoutRemainingMs(noteId) : 0);
+      void getBiometricNoteStatus(noteId).then((st) => {
+        setBioAvailable(st.available);
+        setEnableBiometric(mode === 'change' ? st.hasSecret || true : true);
+      });
     }
   }, [mode, noteId, existingLockMode, existingHideTitle, subpageCount]);
 
@@ -138,6 +149,9 @@ export function PinModal({
       setSubmitting(true);
       try {
         await onSetPin(newSecret, { mode: secretMode, includeSubpages, hideTitle });
+        if (bioAvailable && enableBiometric && noteId) {
+          await saveBiometricNoteSecret(noteId, newSecret, noteTitle);
+        }
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Não foi possível definir a proteção.');
@@ -173,6 +187,13 @@ export function PinModal({
         );
         return;
       }
+      if (bioAvailable && noteId) {
+        if (enableBiometric) {
+          await saveBiometricNoteSecret(noteId, newSecret, noteTitle);
+        } else {
+          await clearBiometricNoteSecret(noteId);
+        }
+      }
       onClose();
       return;
     }
@@ -194,6 +215,9 @@ export function PinModal({
             : 'PIN ou senha incorreto.',
         );
         return;
+      }
+      if (noteId) {
+        await clearBiometricNoteSecret(noteId);
       }
       onClose();
     }
@@ -352,6 +376,18 @@ export function PinModal({
                 />
                 <span>Ocultar também título e ícone enquanto bloqueada</span>
               </label>
+
+              {bioAvailable && (
+                <label className="pin-checkbox-row">
+                  <input
+                    type="checkbox"
+                    className="task-checkbox"
+                    checked={enableBiometric}
+                    onChange={(e) => setEnableBiometric(e.target.checked)}
+                  />
+                  <span>Permitir desbloqueio por biometria neste aparelho</span>
+                </label>
+              )}
             </>
           )}
 

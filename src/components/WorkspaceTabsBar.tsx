@@ -10,6 +10,7 @@ import {
   SplitPaneIcon,
 } from './Icons';
 import { useContextMenu, type MenuEntry } from './ContextMenu';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface WorkspaceTabsBarProps {
@@ -118,9 +119,9 @@ export function WorkspaceTabsBar({
                     {isLocked ? (
                       <LockIcon size={11} />
                     ) : note.icon ? (
-                      <span>{note.icon}</span>
+                      <NoteIcon value={note.icon} size={16} />
                     ) : (
-                      <PageTypeIcon type={getNotePageType(note)} size={11} />
+                      <PageTypeIcon type={getNotePageType(note)} size={13} />
                     )}
                   </span>
                   <span className="workspace-tab-label">{label}</span>

@@ -1,0 +1,788 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { parseInline, parseMarkdown } from '../../lib/markdown';
+import {
+  STUDY_UPDATED_EVENT,
+  collectWorkspaceStudyCards,
+  computeNextSrsSchedule,
+  getCardMaturity,
+  getSubtreeFolderIds,
+  isCardDue,
+  parseFlashcardsData,
+  previewGradeIntervals,
+  recordStudyReviewActivity,
+  saveInlineCardGrade,
+  type FlashcardGrade,
+  type StudyReviewCard,
+} from '../../lib/studySystem';
+import type { Note, WorkspaceFolder } from '../../types/note';
+import { CodeBlockView } from '../CodeBlockView';
+import { EmptyStateArt } from '../EmptyStateArt';
+import {
+  CheckIcon,
+  CloseIcon,
+  FileDocIcon,
+  FilePlusIcon,
+  FlashcardsIcon,
+  PlusIcon,
+  RepeatIcon,
+  SearchIcon,
+  TrashIcon,
+} from '../Icons';
+import { MarkdownInline } from '../MarkdownInline';
+import { SegmentedControl } from '../SegmentedControl';
+import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
+
+interface FlashcardsPageProps {
+  note: Note;
+  allNotes: Note[];
+  allFolders: WorkspaceFolder[];
+  unlockedIds: Set<string>;
+  childSubpages: Note[];
+  readOnly?: boolean;
+  onUpdateTitle: (title: string) => void;
+  onUpdateContent: (content: string) => void;
+  onUpdateOtherNoteContent: (noteId: string, content: string) => void;
+  onCreateSubpage: () => void;
+  onSelectNote: (id: string) => void;
+  onNotify?: (msg: string) => void;
+}
+
+type FlashTab = 'review' | 'cards' | 'bulk';
+type ScopeMode = 'deck-and-folder' | 'deck-only' | 'workspace';
+
+function FlashcardRichText({
+  markdown,
+  allNotes,
+  onSelectNote,
+}: {
+  markdown: string;
+  allNotes: Note[];
+  onSelectNote: (id: string) => void;
+}) {
+  const blocks = useMemo(() => parseMarkdown(markdown), [markdown]);
+  if (blocks.length === 0) {
+    return <p className="fc-rich-p">{markdown}</p>;
+  }
+  return (
+    <div className="fc-rich-body">
+      {blocks.map((b, idx) => {
+        if (b.type === 'codeBlock') {
+          return (
+            <div key={idx} className="fc-rich-code">
+              <CodeBlockView code={b.code} language={b.language} />
+            </div>
+          );
+        }
+        if (b.type === 'heading') {
+          return (
+            <h3 key={idx} className="fc-rich-h">
+              <MarkdownInline nodes={b.inlines} allNotes={allNotes} onSelectNote={onSelectNote} />
+            </h3>
+          );
+        }
+        if (b.type === 'blockquote') {
+          return (
+            <blockquote key={idx} className="fc-rich-quote">
+              {b.lines.map((ln, lIdx) => (
+                <p key={lIdx}>
+                  <MarkdownInline nodes={ln} allNotes={allNotes} onSelectNote={onSelectNote} />
+                </p>
+              ))}
+            </blockquote>
+          );
+        }
+        if (b.type === 'ul' || b.type === 'ol') {
+          const Tag = b.type === 'ol' ? 'ol' : 'ul';
+          return (
+            <Tag key={idx} className="fc-rich-list">
+              {b.items.map((it, iIdx) => (
+                <li key={iIdx}>
+                  <MarkdownInline nodes={it} allNotes={allNotes} onSelectNote={onSelectNote} />
+                </li>
+              ))}
+            </Tag>
+          );
+        }
+        if (b.type === 'paragraph') {
+          return (
+            <p key={idx} className="fc-rich-p">
+              <MarkdownInline
+                nodes={b.inlines}
+                allNotes={allNotes}
+                onSelectNote={onSelectNote}
+              />
+            </p>
+          );
+        }
+        return (
+          <p key={idx} className="fc-rich-p">
+            <MarkdownInline
+              nodes={parseInline(markdown)}
+              allNotes={allNotes}
+              onSelectNote={onSelectNote}
+            />
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function FlashcardsPage({
+  note,
+  allNotes,
+  allFolders,
+  unlockedIds,
+  childSubpages,
+  readOnly = false,
+  onUpdateTitle,
+  onUpdateContent,
+  onUpdateOtherNoteContent,
+  onCreateSubpage,
+  onSelectNote,
+  onNotify,
+}: FlashcardsPageProps) {
+  const [data, commit] = useNoteJsonState(
+    note.id,
+    note.content,
+    parseFlashcardsData,
+    onUpdateContent,
+  );
+
+  const [tab, setTab] = useState<FlashTab>('review');
+  const [scope, setScope] = useState<ScopeMode>(
+    note.folderId ? 'deck-and-folder' : 'workspace',
+  );
+  const [studyAllMode, setStudyAllMode] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [sessionReviewed, setSessionReviewed] = useState(0);
+  const [sessionCorrect, setSessionCorrect] = useState(0);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  // Card editor state
+  const [frontDraft, setFrontDraft] = useState('');
+  const [backDraft, setBackDraft] = useState('');
+  const [tagDraft, setTagDraft] = useState('');
+  const [query, setQuery] = useState('');
+  const [bulkDraft, setBulkDraft] = useState('');
+
+  useEffect(() => {
+    const bump = () => setRefreshTick((t) => t + 1);
+    window.addEventListener(STUDY_UPDATED_EVENT, bump);
+    return () => window.removeEventListener(STUDY_UPDATED_EVENT, bump);
+  }, []);
+
+  const folderName = useMemo(() => {
+    if (!note.folderId) return null;
+    return allFolders.find((f) => f.id === note.folderId)?.name ?? null;
+  }, [allFolders, note.folderId]);
+
+  const allScopedCards = useMemo<StudyReviewCard[]>(() => {
+    void refreshTick;
+    if (scope === 'deck-only') {
+      return data.cards
+        .filter((c) => c.front.trim() || c.back.trim())
+        .map((c) => ({
+          key: `deck:${note.id}:${c.id}`,
+          source: 'deck',
+          noteId: note.id,
+          noteTitle: note.title.trim() || 'Deck',
+          folderId: note.folderId ?? null,
+          cardId: c.id,
+          front: c.front,
+          back: c.back,
+          tag: c.tag,
+          srs: c.srs,
+        }));
+    }
+
+    if (scope === 'deck-and-folder' && note.folderId) {
+      const folderIds = getSubtreeFolderIds(note.folderId, allFolders);
+      return collectWorkspaceStudyCards(allNotes, unlockedIds, {
+        folderScopeIds: folderIds,
+        deckNoteId: note.id,
+      });
+    }
+
+    return collectWorkspaceStudyCards(allNotes, unlockedIds);
+  }, [allFolders, allNotes, data.cards, note.folderId, note.id, note.title, refreshTick, scope, unlockedIds]);
+
+  const dueQueue = useMemo(() => {
+    const now = Date.now();
+    const filtered = studyAllMode
+      ? allScopedCards
+      : allScopedCards.filter((c) => isCardDue(c.srs, now));
+    return [...filtered].sort((a, b) => (a.srs?.dueAt ?? 0) - (b.srs?.dueAt ?? 0));
+  }, [allScopedCards, studyAllMode]);
+
+  const currentCard = dueQueue[0] ?? null;
+  const intervals = useMemo(
+    () => previewGradeIntervals(currentCard?.srs),
+    [currentCard?.srs],
+  );
+
+  useEffect(() => {
+    setRevealed(false);
+  }, [currentCard?.key]);
+
+  const handleGrade = useCallback(
+    (grade: FlashcardGrade) => {
+      if (!currentCard || readOnly) return;
+
+      if (currentCard.source === 'deck') {
+        const nextSrs = computeNextSrsSchedule(currentCard.srs, grade);
+        if (currentCard.noteId === note.id) {
+          commit((prev) => ({
+            ...prev,
+            cards: prev.cards.map((c) =>
+              c.id === currentCard.cardId ? { ...c, srs: nextSrs } : c,
+            ),
+          }));
+        } else {
+          const other = allNotes.find((n) => n.id === currentCard.noteId);
+          if (other) {
+            const parsed = parseFlashcardsData(other.content);
+            const updated = {
+              ...parsed,
+              cards: parsed.cards.map((c) =>
+                c.id === currentCard.cardId ? { ...c, srs: nextSrs } : c,
+              ),
+            };
+            onUpdateOtherNoteContent(other.id, JSON.stringify(updated));
+          }
+        }
+        recordStudyReviewActivity();
+      } else {
+        saveInlineCardGrade(currentCard.key, grade);
+      }
+
+      setSessionReviewed((n) => n + 1);
+      if (grade !== 'again') {
+        setSessionCorrect((n) => n + 1);
+      }
+      if (studyAllMode && dueQueue.length <= 1) {
+        setStudyAllMode(false);
+      }
+      setRevealed(false);
+    },
+    [allNotes, commit, currentCard, dueQueue.length, note.id, onUpdateOtherNoteContent, readOnly, studyAllMode],
+  );
+
+  // Keyboard shortcuts during active flashcard review: Space/Enter to flip, 1-4 to grade
+  useEffect(() => {
+    if (tab !== 'review' || !currentCard || readOnly) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (!revealed && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        setRevealed(true);
+        return;
+      }
+      if (revealed) {
+        if (e.key === '1') {
+          e.preventDefault();
+          handleGrade('again');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          handleGrade('hard');
+        } else if (e.key === '3' || e.key === ' ') {
+          e.preventDefault();
+          handleGrade('good');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          handleGrade('easy');
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentCard, handleGrade, readOnly, revealed, tab]);
+
+  const handleAddCard = (e: FormEvent) => {
+    e.preventDefault();
+    if (readOnly) return;
+    const f = frontDraft.trim();
+    const b = backDraft.trim();
+    if (!f || !b) return;
+    commit((prev) => ({
+      ...prev,
+      cards: [
+        ...prev.cards,
+        {
+          id: `fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          front: f,
+          back: b,
+          ...(tagDraft.trim() ? { tag: tagDraft.trim() } : {}),
+          createdAt: Date.now(),
+        },
+      ],
+    }));
+    setFrontDraft('');
+    setBackDraft('');
+    onNotify?.('Flashcard adicionado ao deck');
+  };
+
+  const handleDeleteManualCard = (cardId: string) => {
+    if (readOnly) return;
+    commit((prev) => ({
+      ...prev,
+      cards: prev.cards.filter((c) => c.id !== cardId),
+    }));
+  };
+
+  const handleBulkImport = (e: FormEvent) => {
+    e.preventDefault();
+    if (readOnly || !bulkDraft.trim()) return;
+    const lines = bulkDraft.split(/\r?\n/);
+    const imported: { front: string; back: string }[] = [];
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line || line.startsWith('#')) continue;
+      if (line.includes(' >> ')) {
+        const idx = line.indexOf(' >> ');
+        const f = line.slice(0, idx).trim();
+        const b = line.slice(idx + 4).trim();
+        if (f && b) imported.push({ front: f, back: b });
+      } else if (line.includes('\t')) {
+        const [f, b] = line.split('\t');
+        if (f?.trim() && b?.trim()) imported.push({ front: f.trim(), back: b.trim() });
+      }
+    }
+    if (imported.length === 0) {
+      onNotify?.('Use o formato "Pergunta >> Resposta" ou colunas separadas por Tab (Anki)');
+      return;
+    }
+    const now = Date.now();
+    commit((prev) => ({
+      ...prev,
+      cards: [
+        ...prev.cards,
+        ...imported.map((item, idx) => ({
+          id: `fc_${now}_${idx}`,
+          front: item.front,
+          back: item.back,
+          createdAt: now + idx,
+        })),
+      ],
+    }));
+    setBulkDraft('');
+    setTab('cards');
+    onNotify?.(`${imported.length} flashcards importados!`);
+  };
+
+  const maturityCounts = useMemo(() => {
+    let newCount = 0;
+    let learningCount = 0;
+    let matureCount = 0;
+    for (const c of allScopedCards) {
+      const m = getCardMaturity(c.srs);
+      if (m === 'new') newCount += 1;
+      else if (m === 'learning') learningCount += 1;
+      else matureCount += 1;
+    }
+    return { newCount, learningCount, matureCount };
+  }, [allScopedCards]);
+
+  const dueCount = useMemo(
+    () => allScopedCards.filter((c) => isCardDue(c.srs)).length,
+    [allScopedCards],
+  );
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredCardList = useMemo(
+    () =>
+      allScopedCards.filter(
+        (c) =>
+          !normalizedQuery ||
+          c.front.toLowerCase().includes(normalizedQuery) ||
+          c.back.toLowerCase().includes(normalizedQuery) ||
+          (c.tag ?? '').toLowerCase().includes(normalizedQuery) ||
+          c.noteTitle.toLowerCase().includes(normalizedQuery),
+      ),
+    [allScopedCards, normalizedQuery],
+  );
+
+  return (
+    <div className="spec-page-scroll">
+      <div className="spec-page-container fc-page">
+        <header className="spec-page-header">
+          <div className="spec-page-title-row">
+            <input
+              type="text"
+              className="spec-title-input"
+              value={note.title}
+              readOnly={readOnly}
+              placeholder="Deck de Flashcards"
+              onChange={(e) => onUpdateTitle(e.target.value)}
+              aria-label="Título do Deck de Flashcards"
+            />
+
+            <div className="spec-header-actions">
+              <SegmentedControl
+                options={[
+                  { value: 'review' as const, label: `Revisar (${dueCount})` },
+                  { value: 'cards' as const, label: `Cartões (${allScopedCards.length})` },
+                  { value: 'bulk' as const, label: 'Importar lote' },
+                ]}
+                value={tab}
+                onChange={setTab}
+                ariaLabel="Modo do Deck de Flashcards"
+                role="group"
+              />
+
+              {!readOnly && (
+                <button
+                  type="button"
+                  className="spec-ghost-btn"
+                  onClick={onCreateSubpage}
+                  title="Criar subpágina"
+                >
+                  <FilePlusIcon size={12} />
+                  <span>Subpágina</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="fc-toolbar-row">
+            <div className="fc-kpis">
+              <span className="fc-kpi fc-kpi--due">
+                <strong>{dueCount}</strong> para revisar
+              </span>
+              <span className="fc-kpi">
+                <strong>{maturityCounts.newCount}</strong> novos
+              </span>
+              <span className="fc-kpi">
+                <strong>{maturityCounts.learningCount}</strong> aprendendo
+              </span>
+              <span className="fc-kpi fc-kpi--mature">
+                <strong>{maturityCounts.matureCount}</strong> dominados
+              </span>
+              {sessionReviewed > 0 && (
+                <span className="fc-kpi">
+                  Sessão: <strong>{sessionReviewed}</strong> ({Math.round((sessionCorrect / sessionReviewed) * 100)}% acerto)
+                </span>
+              )}
+            </div>
+
+            <label className="db-inline-select">
+              <span>Fonte:</span>
+              <select
+                value={scope}
+                onChange={(e) => setScope(e.target.value as ScopeMode)}
+              >
+                {folderName && (
+                  <option value="deck-and-folder">
+                    Este deck + notas em "{folderName}"
+                  </option>
+                )}
+                <option value="deck-only">Somente cartões deste deck</option>
+                <option value="workspace">Todo o espaço de estudos</option>
+              </select>
+            </label>
+          </div>
+        </header>
+
+        {tab === 'review' ? (
+          currentCard ? (
+            <section className="fc-review-stage" aria-label="Cartão de revisão ativa">
+              <div className="fc-card-shell">
+                <div className="fc-card-meta">
+                  <span className="fc-source-badge">
+                    <FlashcardsIcon size={12} />
+                    <span>
+                      {currentCard.source === 'deck'
+                        ? currentCard.tag || currentCard.noteTitle
+                        : currentCard.source === 'inline-cloze'
+                          ? `Lacuna · ${currentCard.noteTitle}`
+                          : `Nota · ${currentCard.noteTitle}`}
+                    </span>
+                  </span>
+
+                  <div className="fc-card-meta-right">
+                    {currentCard.noteId !== note.id && (
+                      <button
+                        type="button"
+                        className="fc-jump-note-btn"
+                        onClick={() => onSelectNote(currentCard.noteId)}
+                      >
+                        <FileDocIcon size={11} />
+                        <span>Ver nota</span>
+                      </button>
+                    )}
+                    <span className="fc-queue-counter">
+                      Restam {dueQueue.length}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="fc-card-face fc-card-face--front">
+                  <span className="fc-face-eyebrow">PERGUNTA / FRENTE</span>
+                  <FlashcardRichText
+                    markdown={currentCard.front}
+                    allNotes={allNotes}
+                    onSelectNote={onSelectNote}
+                  />
+                </div>
+
+                {revealed ? (
+                  <>
+                    <div className="fc-card-divider" />
+                    <div className="fc-card-face fc-card-face--back">
+                      <span className="fc-face-eyebrow fc-face-eyebrow--accent">RESPOSTA</span>
+                      <FlashcardRichText
+                        markdown={currentCard.back}
+                        allNotes={allNotes}
+                        onSelectNote={onSelectNote}
+                      />
+                    </div>
+
+                    <div className="fc-grade-bar" role="group" aria-label="Avaliar memória">
+                      <button
+                        type="button"
+                        className="fc-grade-btn fc-grade-btn--again"
+                        onClick={() => handleGrade('again')}
+                      >
+                        <strong>Errei</strong>
+                        <span>{intervals.again} · tecla 1</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="fc-grade-btn fc-grade-btn--hard"
+                        onClick={() => handleGrade('hard')}
+                      >
+                        <strong>Difícil</strong>
+                        <span>{intervals.hard} · tecla 2</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="fc-grade-btn fc-grade-btn--good"
+                        onClick={() => handleGrade('good')}
+                      >
+                        <strong>Bom</strong>
+                        <span>{intervals.good} · tecla 3</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="fc-grade-btn fc-grade-btn--easy"
+                        onClick={() => handleGrade('easy')}
+                      >
+                        <strong>Fácil</strong>
+                        <span>{intervals.easy} · tecla 4</span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="fc-reveal-bar">
+                    <button
+                      type="button"
+                      className="primary-mono-btn fc-reveal-btn"
+                      onClick={() => setRevealed(true)}
+                    >
+                      <span>Mostrar resposta</span>
+                      <kbd className="fc-kbd">Espaço</kbd>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          ) : (
+            <div className="folder-empty-box fc-done-box">
+              <EmptyStateArt kind="calm-horizon" size={102} />
+              <p className="folder-empty-title">
+                {allScopedCards.length === 0
+                  ? 'Nenhum cartão encontrado neste escopo'
+                  : 'Revisão espaçada em dia!'}
+              </p>
+              <p className="folder-empty-sub">
+                {allScopedCards.length === 0
+                  ? 'Crie cartões na aba "Cartões" ou escreva "Pergunta >> Resposta" ou "||lacuna||" diretamente em qualquer nota de resumo.'
+                  : `Você concluiu todos os cartões agendados para agora (${allScopedCards.length} no acervo).`}
+              </p>
+              <div className="fc-done-actions">
+                {allScopedCards.length > 0 && (
+                  <button
+                    type="button"
+                    className="spec-ghost-btn"
+                    onClick={() => setStudyAllMode(true)}
+                  >
+                    <RepeatIcon size={13} />
+                    <span>Treino livre ({allScopedCards.length} cartões)</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="spec-primary-btn"
+                  onClick={() => setTab('cards')}
+                >
+                  <PlusIcon size={13} />
+                  <span>Adicionar cartões</span>
+                </button>
+              </div>
+            </div>
+          )
+        ) : tab === 'cards' ? (
+          <div className="fc-manage-section">
+            {!readOnly && (
+              <form className="fc-add-form" onSubmit={handleAddCard}>
+                <div className="fc-add-grid">
+                  <label className="fc-field">
+                    <span>Frente / Pergunta (aceita Markdown, `código` e `$LaTeX$`)</span>
+                    <textarea
+                      rows={2}
+                      placeholder="Ex.: Qual o teorema mestre para $T(n) = aT(n/b) + f(n)$?"
+                      value={frontDraft}
+                      onChange={(e) => setFrontDraft(e.target.value)}
+                    />
+                  </label>
+                  <label className="fc-field">
+                    <span>Verso / Resposta</span>
+                    <textarea
+                      rows={2}
+                      placeholder="Ex.: Compara $f(n)$ com $n^{\log_b a}$ nos 3 casos assintóticos."
+                      value={backDraft}
+                      onChange={(e) => setBackDraft(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <div className="fc-add-foot">
+                  <input
+                    type="text"
+                    className="fc-tag-input"
+                    placeholder="Tópico / Tag opcional (ex.: Algoritmos, Inglês)"
+                    value={tagDraft}
+                    onChange={(e) => setTagDraft(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="spec-primary-btn"
+                    disabled={!frontDraft.trim() || !backDraft.trim()}
+                  >
+                    <PlusIcon size={13} />
+                    <span>Salvar cartão</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="fc-tip-banner">
+              <strong>Dica de estudo integrado:</strong> em qualquer nota comum, escreva{' '}
+              <code>Pergunta &gt;&gt; Resposta</code> ou use <code>||lacunas||</code> e os cartões
+              aparecem automaticamente aqui para revisão espaçada!
+            </div>
+
+            <div className="fc-list-head">
+              <div className="kanban-search-box">
+                <SearchIcon size={13} />
+                <input
+                  type="text"
+                  placeholder="Buscar nos cartões…"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                />
+              </div>
+              <span className="fc-list-count">{filteredCardList.length} cartões</span>
+            </div>
+
+            <div className="fc-cards-list">
+              {filteredCardList.map((c) => {
+                const mat = getCardMaturity(c.srs);
+                const due = isCardDue(c.srs);
+                return (
+                  <article key={c.key} className="fc-list-card">
+                    <div className="fc-list-card-top">
+                      <span className={`fc-mat-pill fc-mat-pill--${mat}`}>
+                        {mat === 'new'
+                          ? 'Novo'
+                          : mat === 'learning'
+                            ? 'Aprendendo'
+                            : `Dominado · ${c.srs?.intervalDays ?? 0}d`}
+                      </span>
+                      {due && <span className="fc-due-dot">Para hoje</span>}
+                      {c.tag && <span className="fc-tag-chip">{c.tag}</span>}
+                      <span className="fc-origin-label">
+                        {c.source === 'deck' ? 'Deck' : `Extraído de: ${c.noteTitle}`}
+                      </span>
+                      <div className="fc-list-card-actions">
+                        {c.noteId !== note.id && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => onSelectNote(c.noteId)}
+                            title="Abrir nota de origem"
+                          >
+                            <FileDocIcon size={12} />
+                          </button>
+                        )}
+                        {!readOnly && c.source === 'deck' && c.noteId === note.id && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => handleDeleteManualCard(c.cardId)}
+                            title="Excluir cartão"
+                          >
+                            <TrashIcon size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="fc-list-card-qa">
+                      <div className="fc-list-q">{c.front}</div>
+                      <div className="fc-list-a">{c.back}</div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <form className="fc-bulk-form" onSubmit={handleBulkImport}>
+            <p className="fc-bulk-help">
+              Cole múltiplos cartões (um por linha) usando <code>Pergunta &gt;&gt; Resposta</code> ou
+              exportação TSV do <strong>Anki / Quizlet</strong> (Frente + Tab + Verso):
+            </p>
+            <textarea
+              rows={9}
+              placeholder={
+                'O que significa idempotência em HTTP? >> Múltiplas requisições idênticas produzem o mesmo efeito no estado do servidor.\nTo come across >> Encontrar por acaso / parecer de certa forma\nDerivada de $\\ln(x)$ >> $\\frac{1}{x}$'
+              }
+              value={bulkDraft}
+              onChange={(e) => setBulkDraft(e.target.value)}
+            />
+            <div className="fc-bulk-actions">
+              <button
+                type="button"
+                className="spec-ghost-btn"
+                onClick={() => {
+                  setBulkDraft('');
+                  setTab('cards');
+                }}
+              >
+                <CloseIcon size={12} />
+                <span>Cancelar</span>
+              </button>
+              <button type="submit" className="spec-primary-btn" disabled={!bulkDraft.trim()}>
+                <CheckIcon size={13} />
+                <span>Importar cartões</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        <SubpageFooterStrip
+          subpages={childSubpages}
+          onSelectNote={onSelectNote}
+          onCreateSubpage={onCreateSubpage}
+        />
+      </div>
+    </div>
+  );
+}

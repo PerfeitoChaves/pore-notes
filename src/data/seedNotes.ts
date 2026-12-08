@@ -100,7 +100,7 @@ export function focar(ideia: string): string {
     {
       id: 'pore-subpage-demo',
       title: 'Guia de sintaxe e mídia',
-      icon: '📄',
+      icon: ':icon:doc:',
       pinned: false,
       parentId: 'pore-welcome',
       folderId: null,

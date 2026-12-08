@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ICON_ACCENT_OPTIONS,
   SHEET_STYLE_OPTIONS,
+  SURFACE_DEFAULT_ICON_ACCENT,
   SURFACE_THEME_OPTIONS,
 } from '../data/appearanceCatalog';
 import { FONT_OPTIONS } from '../data/mediaCatalog';
@@ -90,6 +92,7 @@ interface AppSettingsModalProps {
   onLockAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  onImportVault?: () => void;
   onOpenDesktopSync: () => void;
   onInstallPwa: () => void;
   onEmptyTrash: () => void;
@@ -180,6 +183,7 @@ export function AppSettingsModal({
   onLockAll,
   onExportBackup,
   onImportBackup,
+  onImportVault,
   onOpenDesktopSync,
   onInstallPwa,
   onEmptyTrash,
@@ -388,6 +392,48 @@ export function AppSettingsModal({
                               </span>
                             </span>
                             <span className="theme-swatch-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Destaque dos ícones</span>
+                      <span className="page-settings-row-sub">
+                        {(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).label} ·{' '}
+                        {(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).desc}
+                      </span>
+                    </div>
+                    <div className="icon-accent-pills" role="group" aria-label="Cor de destaque dos ícones">
+                      {ICON_ACCENT_OPTIONS.map((opt) => {
+                        const active = prefs.iconAccent === opt.id;
+                        const themeSurfaceColor =
+                          SURFACE_DEFAULT_ICON_ACCENT[prefs.surfaceTone] ?? SURFACE_DEFAULT_ICON_ACCENT.pure;
+                        const dotColor =
+                          opt.id === 'theme'
+                            ? prefs.theme === 'dark'
+                              ? themeSurfaceColor.dark
+                              : themeSurfaceColor.light
+                            : prefs.theme === 'dark'
+                              ? opt.dark
+                              : opt.light;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            className={`icon-accent-pill${active ? ' is-active' : ''}`}
+                            aria-pressed={active}
+                            title={`${opt.label} — ${opt.desc}`}
+                            onClick={() => onUpdatePrefs({ iconAccent: opt.id })}
+                          >
+                            <span
+                              className="icon-accent-dot"
+                              style={{ backgroundColor: dotColor }}
+                              aria-hidden="true"
+                            />
+                            <span>{opt.label}</span>
                           </button>
                         );
                       })}
@@ -985,6 +1031,20 @@ export function AppSettingsModal({
                     >
                       <UploadIcon size={13} />
                       <span>Importar backup (.json / .zip / .pore)</span>
+                    </button>
+                  )}
+
+                  {!readOnly && onImportVault && (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onImportVault();
+                      }}
+                    >
+                      <UploadIcon size={13} />
+                      <span>Importar cofre Obsidian / Notion (.zip, .md, .csv)</span>
                     </button>
                   )}
 

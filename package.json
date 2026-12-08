@@ -10,6 +10,9 @@
     "desktop:build": "npm run build && node desktop/build-desktop.mjs",
     "desktop:start": "node desktop/launch.mjs",
     "desktop:shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File desktop/create-shortcut.ps1",
+    "linux:install": "npm run build && node desktop/linux-desktop.mjs --install",
+    "linux:status": "node desktop/linux-desktop.mjs --status",
+    "linux:capture": "node desktop/linux-desktop.mjs --capture",
     "android:keystore": "node desktop/android-keystore.mjs",
     "android:sync": "node desktop/build-android.mjs --sync-only",
     "android:apk": "node desktop/build-android.mjs"

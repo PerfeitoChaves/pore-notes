@@ -20,6 +20,7 @@ export function getPlainExcerpt(content: string, maxLen = 90): string {
     .replace(/:::link\[([^\]]*)\]\([^)]*\)/gi, ' [link] ')
     .replace(/\[\[subpage:[^\]]+\]\]/g, '')
     .replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1')
+    .replace(/:icon:[a-z0-9-]+(?::[a-z]+)?:/gi, '')
     .replace(/\{(?:cor|color|size|font):[^}]+\}([\s\S]*?)\{\/(?:cor|color|size|font)\}/gi, '$1')
     .replace(/\{(sup|sub|kbd|caps)\}([\s\S]*?)\{\/\1\}/gi, '$2')
     .replace(/`([^`\n]+)`/g, '$1')

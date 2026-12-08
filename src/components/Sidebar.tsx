@@ -24,6 +24,7 @@ import type {
   WorkspaceFolder,
 } from '../types/note';
 import { Collapsible } from './Collapsible';
+import { EmptyStateArt } from './EmptyStateArt';
 import {
   CalendarGridIcon,
   ArchiveIcon,
@@ -53,6 +54,7 @@ import {
   CloudIcon,
 } from './Icons';
 import { useContextMenu, type MenuEntry } from './ContextMenu';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface SidebarProps {
@@ -106,6 +108,7 @@ interface SidebarProps {
   onBatchMove: (ids: string[], folderId: string | null, categoryId: string | null) => void;
   onCreateFolder: (name: string, parentId?: string | null) => void;
   onRenameFolder: (id: string, name: string) => void;
+  onOpenFolderIconPicker?: (folderId: string) => void;
   onToggleFolderCollapse: (id: string) => void;
   onMoveFolder: (folderId: string, targetParentId: string | null) => void;
   onDeleteFolder: (id: string) => void;
@@ -203,6 +206,7 @@ export function Sidebar({
   onBatchMove,
   onCreateFolder,
   onRenameFolder,
+  onOpenFolderIconPicker,
   onToggleFolderCollapse,
   onMoveFolder,
   onDeleteFolder,
@@ -851,6 +855,12 @@ export function Sidebar({
         icon: <EditIcon size={13} />,
         onSelect: () => setRenameDraft({ kind: 'folder', id: folder.id, value: folder.name }),
       },
+      !readOnly &&
+        onOpenFolderIconPicker && {
+          label: 'Escolher ícone…',
+          icon: <SparklesIcon size={13} />,
+          onSelect: () => onOpenFolderIconPicker(folder.id),
+        },
       {
         label: collapsed ? 'Expandir' : 'Recolher',
         onSelect: () => onToggleFolderCollapse(folder.id),
@@ -999,7 +1009,7 @@ export function Sidebar({
 
               {!hideTitle && note.icon ? (
                 <span className="note-item-emoji" aria-hidden="true">
-                  {note.icon}
+                  <NoteIcon value={note.icon} size={18} />
                 </span>
               ) : pageType !== 'note' ? (
                 <span className="note-item-type-icon" aria-hidden="true">
@@ -1334,7 +1344,13 @@ export function Sidebar({
               title={`Abrir projeto ${folder.name}`}
             >
               <span className="ws-tree-icon" aria-hidden="true">
-                {collapsed ? <FolderIcon size={13} /> : <FolderOpenIcon size={13} />}
+                {folder.icon ? (
+                  <NoteIcon value={folder.icon} size={18} />
+                ) : collapsed ? (
+                  <FolderIcon size={13} />
+                ) : (
+                  <FolderOpenIcon size={13} />
+                )}
               </span>
               <span className="ws-tree-label">{folder.name}</span>
               {count > 0 && <span className="ws-tree-count">{count}</span>}
@@ -1531,8 +1547,8 @@ export function Sidebar({
         <div className="sidebar-inner">
           <div className="sidebar-header">
             <span className="wordmark">pore.</span>
-            {!readOnly && (
-              <div className="sidebar-header-actions">
+            <div className="sidebar-header-actions">
+              {!readOnly && (
                 <button
                   type="button"
                   className={`icon-btn${selectionMode ? ' icon-btn--active' : ''}`}
@@ -1546,8 +1562,17 @@ export function Sidebar({
                 >
                   <CheckSquareIcon size={15} />
                 </button>
-              </div>
-            )}
+              )}
+              <button
+                type="button"
+                className="icon-btn sidebar-mobile-close-btn"
+                onClick={onCloseMobile}
+                aria-label="Fechar menu lateral"
+                tabIndex={open ? 0 : -1}
+              >
+                <CloseIcon size={17} />
+              </button>
+            </div>
           </div>
 
           <div className="sidebar-search-wrap">
@@ -1790,7 +1815,10 @@ export function Sidebar({
 
             {isFiltered ? (
               notes.length === 0 ? (
-                <div className="sidebar-empty">Nenhuma nota encontrada.</div>
+                <div className="sidebar-empty sidebar-empty--illustrated">
+                  <EmptyStateArt kind="search-empty" size={76} />
+                  <span>Nenhuma nota encontrada.</span>
+                </div>
               ) : (
                 notes.map((note) =>
                   renderNoteRow(
@@ -1921,7 +1949,10 @@ export function Sidebar({
             <Collapsible open={archiveOpen}>
               <div className="sidebar-archive-list" role="list" aria-label="Itens arquivados">
                 {archivedFolders.length === 0 && archivedNotes.length === 0 && (
-                  <div className="sidebar-section-empty">Nada arquivado.</div>
+                  <div className="sidebar-section-empty sidebar-section-empty--illustrated">
+                    <EmptyStateArt kind="archive-box" size={62} />
+                    <span>Nada arquivado.</span>
+                  </div>
                 )}
                 {archivedFolders.map((folder) => (
                   <div
@@ -1947,7 +1978,11 @@ export function Sidebar({
                     )}
                   >
                     <span className="sidebar-archive-item-main">
-                      <FolderIcon size={12} />
+                      {folder.icon ? (
+                        <NoteIcon value={folder.icon} size={17} />
+                      ) : (
+                        <FolderIcon size={12} />
+                      )}
                       <span className="sidebar-archive-item-name">{folder.name}</span>
                     </span>
                     {!readOnly && (
@@ -2015,7 +2050,7 @@ export function Sidebar({
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (
                           <span className="note-item-emoji" aria-hidden="true">
-                            {note.icon}
+                            <NoteIcon value={note.icon} size={17} />
                           </span>
                         ) : (
                           <PageTypeIcon type={pType} size={12} />
@@ -2060,7 +2095,10 @@ export function Sidebar({
             <Collapsible open={trashOpen}>
               <div className="sidebar-archive-list" role="list" aria-label="Notas na lixeira">
                 {trashedNotes.length === 0 && (
-                  <div className="sidebar-section-empty">A lixeira está vazia.</div>
+                  <div className="sidebar-section-empty sidebar-section-empty--illustrated">
+                    <EmptyStateArt kind="clean-trash" size={62} />
+                    <span>A lixeira está vazia.</span>
+                  </div>
                 )}
                 {!readOnly && trashedNotes.length > 0 && (
                   <div className="sidebar-trash-head">
@@ -2127,7 +2165,7 @@ export function Sidebar({
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (
                           <span className="note-item-emoji" aria-hidden="true">
-                            {note.icon}
+                            <NoteIcon value={note.icon} size={17} />
                           </span>
                         ) : (
                           <PageTypeIcon type={pType} size={12} />
@@ -2251,13 +2289,23 @@ export function Sidebar({
       </aside>
 
       {rowMenu && (
-        <div
-          ref={rowMenuRef}
-          className="cascade-menu ws-row-popover"
-          style={{ top: `${rowMenu.top}px`, left: `${rowMenu.left}px` }}
-          role="menu"
-          aria-label={`Ações de ${rowMenu.name}`}
-        >
+        <>
+          <div
+            className="mobile-sheet-backdrop mobile-only-backdrop"
+            onClick={() => setRowMenu(null)}
+            aria-hidden="true"
+          />
+          <div
+            ref={rowMenuRef}
+            className="cascade-menu ws-row-popover"
+            style={
+              typeof window !== 'undefined' && window.innerWidth <= 767
+                ? undefined
+                : { top: `${rowMenu.top}px`, left: `${rowMenu.left}px` }
+            }
+            role="menu"
+            aria-label={`Ações de ${rowMenu.name}`}
+          >
           {rowMenu.kind === 'folder-add' && (
             <>
               <button
@@ -2321,6 +2369,21 @@ export function Sidebar({
                 <EditIcon size={12} />
                 <span>Renomear</span>
               </button>
+              {!readOnly && onOpenFolderIconPicker && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="cascade-item"
+                  onClick={() => {
+                    const id = rowMenu.id;
+                    setRowMenu(null);
+                    onOpenFolderIconPicker(id);
+                  }}
+                >
+                  <SparklesIcon size={12} />
+                  <span>Escolher ícone…</span>
+                </button>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -2380,7 +2443,8 @@ export function Sidebar({
               </button>
             </>
           )}
-        </div>
+          </div>
+        </>
       )}
     </>
   );

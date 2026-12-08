@@ -48,6 +48,8 @@ import {
   ShareIcon,
   UnlockIcon,
 } from './Icons';
+import { NoteIcon } from './NoteIcon';
+import { PoreCoverArtwork } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import type { PinModalMode } from './PinModal';
 import { SegmentedControl } from './SegmentedControl';
@@ -366,7 +368,7 @@ export function PageSettingsPopover({
             }}
           >
             {!hideTitle && activeNote.icon ? (
-              <span>{activeNote.icon}</span>
+              <NoteIcon value={activeNote.icon} size={22} />
             ) : (
               <PageTypeIcon type={pageType} size={15} />
             )}
@@ -630,7 +632,9 @@ export function PageSettingsPopover({
                             })
                           }
                           aria-label={`Capa ${cover.label}`}
-                        />
+                        >
+                          <PoreCoverArtwork coverId={cover.id} />
+                        </button>
                       ))}
                     </div>
                   </div>
@@ -940,7 +944,7 @@ export function PageSettingsPopover({
                               }}
                             >
                               {child.icon ? (
-                                <span aria-hidden="true">{child.icon}</span>
+                                <NoteIcon value={child.icon} size={18} />
                               ) : (
                                 <PageTypeIcon type={getNotePageType(child)} size={13} />
                               )}

@@ -9,6 +9,12 @@ import {
   serializeCalendarData,
 } from './calendar';
 import { getPlainExcerpt } from './plainExcerpt';
+import {
+  collectWorkspaceStudyCards,
+  createDefaultFlashcardsData,
+  isCardDue,
+  parseFlashcardsData,
+} from './studySystem';
 
 export interface PageTypeMeta {
   type: PageType;
@@ -25,6 +31,20 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Nota',
     description: 'Documento livre com blocos, tabelas e mídia',
     defaultTitle: '',
+  },
+  {
+    type: 'database',
+    label: 'Base de Dados',
+    shortLabel: 'Base',
+    description: 'Tabela tipada com filtros, somatórios, exportação CSV e visão em quadro',
+    defaultTitle: 'Base de Dados',
+  },
+  {
+    type: 'flashcards',
+    label: 'Flashcards & Revisão',
+    shortLabel: 'Flashcards',
+    description: 'Repetição espaçada (SRS) com código, LaTeX e extração automática das notas',
+    defaultTitle: 'Deck de Estudos',
   },
   {
     type: 'calendar',
@@ -1234,10 +1254,394 @@ export function parseRoutineData(raw: string): RoutineData {
   return createDefaultRoutineData();
 }
 
+/* ─────────────────────────── Database (Table + Board) ─────────────────────────── */
+
+export type DatabaseColumnType =
+  | 'title'
+  | 'text'
+  | 'number'
+  | 'status'
+  | 'select'
+  | 'date'
+  | 'checkbox'
+  | 'url';
+
+export type DatabaseOptionColor =
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'violet'
+  | 'slate';
+
+export type DatabaseSummaryKind =
+  | 'none'
+  | 'count'
+  | 'filled'
+  | 'checked'
+  | 'sum'
+  | 'avg';
+
+export interface DatabaseOption {
+  id: string;
+  label: string;
+  color: DatabaseOptionColor;
+}
+
+export interface DatabaseColumn {
+  id: string;
+  name: string;
+  type: DatabaseColumnType;
+  width?: number;
+  options?: DatabaseOption[];
+  summary?: DatabaseSummaryKind;
+}
+
+export type DatabaseCellValue = string | number | boolean | null;
+
+export interface DatabaseRow {
+  id: string;
+  cells: Record<string, DatabaseCellValue>;
+  linkedNoteId?: string;
+  createdAt: number;
+}
+
+export type DatabaseViewMode = 'table' | 'board';
+
+export interface DatabaseData {
+  columns: DatabaseColumn[];
+  rows: DatabaseRow[];
+  activeView?: DatabaseViewMode;
+  groupByColId?: string;
+  sortColId?: string | null;
+  sortDir?: 'asc' | 'desc';
+}
+
+const VALID_DB_COL_TYPES = new Set<DatabaseColumnType>([
+  'title',
+  'text',
+  'number',
+  'status',
+  'select',
+  'date',
+  'checkbox',
+  'url',
+]);
+
+const VALID_DB_OPT_COLORS = new Set<DatabaseOptionColor>([
+  'blue',
+  'emerald',
+  'amber',
+  'rose',
+  'violet',
+  'slate',
+]);
+
+const VALID_DB_SUMMARIES = new Set<DatabaseSummaryKind>([
+  'none',
+  'count',
+  'filled',
+  'checked',
+  'sum',
+  'avg',
+]);
+
+export function createDefaultDatabaseOptions(type: 'status' | 'select'): DatabaseOption[] {
+  if (type === 'status') {
+    return [
+      { id: 'st_idea', label: 'Ideia', color: 'slate' },
+      { id: 'st_doing', label: 'Em andamento', color: 'blue' },
+      { id: 'st_review', label: 'Revisão', color: 'amber' },
+      { id: 'st_done', label: 'Concluído', color: 'emerald' },
+    ];
+  }
+  return [
+    { id: 'tg_prod', label: 'Produto', color: 'violet' },
+    { id: 'tg_design', label: 'Design', color: 'rose' },
+    { id: 'tg_study', label: 'Estudo', color: 'blue' },
+    { id: 'tg_ops', label: 'Operação', color: 'emerald' },
+  ];
+}
+
+export function createDefaultDatabaseData(): DatabaseData {
+  const today = getTodayIso();
+  const statusOpts = createDefaultDatabaseOptions('status');
+  const tagOpts = createDefaultDatabaseOptions('select');
+  const now = Date.now();
+
+  return {
+    activeView: 'table',
+    groupByColId: 'col_status',
+    sortColId: null,
+    sortDir: 'asc',
+    columns: [
+      { id: 'col_title', name: 'Item', type: 'title', summary: 'count' },
+      { id: 'col_status', name: 'Status', type: 'status', options: statusOpts, summary: 'filled' },
+      { id: 'col_tag', name: 'Área', type: 'select', options: tagOpts, summary: 'none' },
+      { id: 'col_date', name: 'Prazo', type: 'date', summary: 'none' },
+      { id: 'col_hours', name: 'Horas', type: 'number', summary: 'sum' },
+      { id: 'col_done', name: 'Pronto', type: 'checkbox', summary: 'checked' },
+    ],
+    rows: [
+      {
+        id: makePageItemId('row'),
+        createdAt: now - 3000,
+        cells: {
+          col_title: 'Estruturar arquitetura do módulo',
+          col_status: 'st_doing',
+          col_tag: 'tg_prod',
+          col_date: today,
+          col_hours: 4,
+          col_done: false,
+        },
+      },
+      {
+        id: makePageItemId('row'),
+        createdAt: now - 2000,
+        cells: {
+          col_title: 'Refinar sistema visual minimalista',
+          col_status: 'st_done',
+          col_tag: 'tg_design',
+          col_date: today,
+          col_hours: 3,
+          col_done: true,
+        },
+      },
+      {
+        id: makePageItemId('row'),
+        createdAt: now - 1000,
+        cells: {
+          col_title: 'Documentar notas de lançamento',
+          col_status: 'st_idea',
+          col_tag: 'tg_ops',
+          col_date: '',
+          col_hours: 2,
+          col_done: false,
+        },
+      },
+    ],
+  };
+}
+
+export function parseDatabaseData(raw: string): DatabaseData {
+  if (!raw || !raw.trim()) return createDefaultDatabaseData();
+  try {
+    const parsed = JSON.parse(raw) as Partial<DatabaseData>;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.columns)) {
+      return createDefaultDatabaseData();
+    }
+
+    const columns: DatabaseColumn[] = parsed.columns
+      .filter((c): c is DatabaseColumn => Boolean(c && typeof c === 'object'))
+      .map((c, idx) => {
+        const type: DatabaseColumnType =
+          idx === 0
+            ? 'title'
+            : VALID_DB_COL_TYPES.has(c.type) && c.type !== 'title'
+              ? c.type
+              : 'text';
+        const options =
+          (type === 'status' || type === 'select') && Array.isArray(c.options)
+            ? c.options
+                .filter((o): o is DatabaseOption => Boolean(o && typeof o === 'object'))
+                .map((o, oi) => ({
+                  id: typeof o.id === 'string' && o.id ? o.id : `opt_${oi}`,
+                  label: typeof o.label === 'string' && o.label.trim() ? o.label.trim() : `Opção ${oi + 1}`,
+                  color: VALID_DB_OPT_COLORS.has(o.color) ? o.color : 'slate',
+                }))
+            : type === 'status' || type === 'select'
+              ? createDefaultDatabaseOptions(type)
+              : undefined;
+        const summary = c.summary && VALID_DB_SUMMARIES.has(c.summary) ? c.summary : 'none';
+        return {
+          id: typeof c.id === 'string' && c.id ? c.id : makePageItemId('col'),
+          name: typeof c.name === 'string' && c.name.trim() ? c.name : idx === 0 ? 'Item' : `Coluna ${idx + 1}`,
+          type,
+          ...(typeof c.width === 'number' && c.width >= 80 ? { width: c.width } : {}),
+          ...(options ? { options } : {}),
+          summary,
+        };
+      });
+
+    if (columns.length === 0) return createDefaultDatabaseData();
+
+    const rows: DatabaseRow[] = Array.isArray(parsed.rows)
+      ? parsed.rows
+          .filter((r): r is DatabaseRow => Boolean(r && typeof r === 'object'))
+          .map((r) => {
+            const rawCells =
+              r.cells && typeof r.cells === 'object'
+                ? (r.cells as Record<string, unknown>)
+                : {};
+            const cells: Record<string, DatabaseCellValue> = {};
+            for (const col of columns) {
+              const v = rawCells[col.id];
+              if (col.type === 'checkbox') {
+                cells[col.id] = Boolean(v);
+              } else if (col.type === 'number') {
+                cells[col.id] =
+                  typeof v === 'number' && Number.isFinite(v)
+                    ? v
+                    : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))
+                      ? Number(v)
+                      : null;
+              } else {
+                cells[col.id] = typeof v === 'string' ? v : v != null ? String(v) : '';
+              }
+            }
+            return {
+              id: typeof r.id === 'string' && r.id ? r.id : makePageItemId('row'),
+              cells,
+              ...(typeof r.linkedNoteId === 'string' && r.linkedNoteId
+                ? { linkedNoteId: r.linkedNoteId }
+                : {}),
+              createdAt: typeof r.createdAt === 'number' ? r.createdAt : Date.now(),
+            };
+          })
+      : [];
+
+    return {
+      columns,
+      rows,
+      activeView: parsed.activeView === 'board' ? 'board' : 'table',
+      groupByColId: typeof parsed.groupByColId === 'string' ? parsed.groupByColId : undefined,
+      sortColId: typeof parsed.sortColId === 'string' ? parsed.sortColId : null,
+      sortDir: parsed.sortDir === 'desc' ? 'desc' : 'asc',
+    };
+  } catch {
+    return createDefaultDatabaseData();
+  }
+}
+
+export function formatDatabaseCellDisplay(col: DatabaseColumn, val: DatabaseCellValue): string {
+  if (val === null || val === undefined) return '';
+  if (col.type === 'checkbox') return val ? 'Sim' : 'Não';
+  if ((col.type === 'status' || col.type === 'select') && typeof val === 'string') {
+    const opt = col.options?.find((o) => o.id === val);
+    return opt ? opt.label : val;
+  }
+  return String(val);
+}
+
+export function exportDatabaseToCsv(data: DatabaseData): string {
+  const esc = (raw: string) => {
+    if (/[",\r\n]/.test(raw)) {
+      return `"${raw.replace(/"/g, '""')}"`;
+    }
+    return raw;
+  };
+  const header = data.columns.map((c) => esc(c.name)).join(',');
+  const lines = data.rows.map((row) =>
+    data.columns.map((c) => esc(formatDatabaseCellDisplay(c, row.cells[c.id] ?? ''))).join(','),
+  );
+  return [header, ...lines].join('\r\n');
+}
+
+function parseCsvRows(csvText: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < csvText.length; i += 1) {
+    const ch = csvText[i];
+    if (inQuotes) {
+      if (ch === '"' && csvText[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      row.push(cur);
+      cur = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && csvText[i + 1] === '\n') i += 1;
+      row.push(cur);
+      if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+      row = [];
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  row.push(cur);
+  if (row.some((cell) => cell.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+export function importCsvIntoDatabase(csvText: string): DatabaseData {
+  const matrix = parseCsvRows(csvText);
+  if (matrix.length === 0) return createDefaultDatabaseData();
+  const headerRow = matrix[0];
+  const bodyRows = matrix.slice(1);
+  const columns: DatabaseColumn[] = headerRow.map((rawName, idx) => {
+    const name = rawName.trim() || (idx === 0 ? 'Item' : `Coluna ${idx + 1}`);
+    if (idx === 0) return { id: makePageItemId('col'), name, type: 'title', summary: 'count' };
+    const sample = bodyRows.map((r) => (r[idx] ?? '').trim()).filter(Boolean);
+    const allNumbers =
+      sample.length > 0 && sample.every((v) => /^-?\d+(?:[.,]\d+)?$/.test(v));
+    const allDates =
+      sample.length > 0 && sample.every((v) => /^\d{4}-\d{2}-\d{2}$/.test(v));
+    const allBool =
+      sample.length > 0 &&
+      sample.every((v) => /^(true|false|sim|não|nao|1|0|x)$/i.test(v));
+    const type: DatabaseColumnType = allDates
+      ? 'date'
+      : allNumbers
+        ? 'number'
+        : allBool
+          ? 'checkbox'
+          : 'text';
+    return {
+      id: makePageItemId('col'),
+      name,
+      type,
+      summary: type === 'number' ? 'sum' : type === 'checkbox' ? 'checked' : 'none',
+    };
+  });
+
+  const now = Date.now();
+  const rows: DatabaseRow[] = bodyRows.map((rawCells, rIdx) => {
+    const cells: Record<string, DatabaseCellValue> = {};
+    columns.forEach((col, cIdx) => {
+      const val = (rawCells[cIdx] ?? '').trim();
+      if (col.type === 'number') {
+        const num = Number(val.replace(',', '.'));
+        cells[col.id] = val !== '' && Number.isFinite(num) ? num : null;
+      } else if (col.type === 'checkbox') {
+        cells[col.id] = /^(true|sim|1|x)$/i.test(val);
+      } else {
+        cells[col.id] = val;
+      }
+    });
+    return {
+      id: makePageItemId('row'),
+      cells,
+      createdAt: now + rIdx,
+    };
+  });
+
+  return {
+    columns,
+    rows,
+    activeView: 'table',
+    sortColId: null,
+    sortDir: 'asc',
+  };
+}
+
 /* ─────────────────────────── Factories & Excerpts ─────────────────────────── */
 
 export function createDefaultPageContent(pageType: PageType): string {
   switch (pageType) {
+    case 'database':
+      return JSON.stringify(createDefaultDatabaseData());
+    case 'flashcards':
+      return JSON.stringify(createDefaultFlashcardsData());
     case 'agenda':
       return JSON.stringify({ events: [] } satisfies AgendaData);
     case 'kanban':
@@ -1264,6 +1668,21 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') {
     return getPlainExcerpt(note.content, maxLen);
+  }
+
+  if (pageType === 'flashcards') {
+    const deck = parseFlashcardsData(note.content);
+    if (deck.cards.length === 0) return 'Deck vazio · sincroniza cartões da pasta';
+    const due = deck.cards.filter((c) => isCardDue(c.srs)).length;
+    const totalLabel = `${deck.cards.length} ${deck.cards.length === 1 ? 'cartão' : 'cartões'}`;
+    return due > 0 ? `${due} para revisar · ${totalLabel}` : `${totalLabel} · em dia`;
+  }
+
+  if (pageType === 'database') {
+    const data = parseDatabaseData(note.content);
+    const rowLabel = `${data.rows.length} ${data.rows.length === 1 ? 'registro' : 'registros'}`;
+    const colLabel = `${data.columns.length} ${data.columns.length === 1 ? 'coluna' : 'colunas'}`;
+    return `${rowLabel} · ${colLabel}`;
   }
 
   if (pageType === 'calendar') {
@@ -1350,6 +1769,23 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
 export function getNoteSearchableText(note: Note): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') return note.content;
+  if (pageType === 'flashcards') {
+    const deck = parseFlashcardsData(note.content);
+    return deck.cards
+      .map((c) => `${c.front} ${c.back} ${c.tag ?? ''}`)
+      .join('\n');
+  }
+
+  if (pageType === 'database') {
+    const data = parseDatabaseData(note.content);
+    const colNames = data.columns.map((c) => c.name).join(' ');
+    const cellLines = data.rows
+      .map((r) =>
+        data.columns.map((c) => formatDatabaseCellDisplay(c, r.cells[c.id] ?? '')).join(' '),
+      )
+      .join('\n');
+    return `${colNames}\n${cellLines}`;
+  }
   if (pageType === 'calendar') return getCalendarSearchText(note.content);
 
   if (pageType === 'agenda') {
@@ -1428,6 +1864,32 @@ export function exportPageToMarkdown(note: Note): string {
   const pageType = getNotePageType(note);
   if (pageType === 'note') {
     return note.content;
+  }
+
+  if (pageType === 'flashcards') {
+    const deck = parseFlashcardsData(note.content);
+    if (deck.cards.length === 0) return '_Deck sem cartões manuais._';
+    return deck.cards
+      .map(
+        (c, idx) =>
+          `### Cartão ${idx + 1}${c.tag ? ` (${c.tag})` : ''}\n\n**Frente:** ${c.front}\n\n**Verso:** ${c.back}`,
+      )
+      .join('\n\n');
+  }
+
+  if (pageType === 'database') {
+    const data = parseDatabaseData(note.content);
+    if (data.columns.length === 0) return '_Base vazia._';
+    const escMd = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    const head = `| ${data.columns.map((c) => escMd(c.name)).join(' | ')} |`;
+    const sep = `| ${data.columns.map((c) => (c.type === 'number' ? '---:' : '---')).join(' | ')} |`;
+    const body = data.rows.map(
+      (r) =>
+        `| ${data.columns
+          .map((c) => escMd(formatDatabaseCellDisplay(c, r.cells[c.id] ?? '')))
+          .join(' | ')} |`,
+    );
+    return [head, sep, ...body].join('\n');
   }
 
   if (pageType === 'calendar') {
@@ -1647,6 +2109,9 @@ export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>):
   pending += collectCalendarPageItems(notes, unlockedIds, calAddDays(todayIso, -30), todayIso).filter(
     (it) => it.kind === 'task' && !it.done,
   ).length;
+
+  // Due study flashcards across readable decks and inline study notes
+  pending += collectWorkspaceStudyCards(notes, unlockedIds).filter((c) => isCardDue(c.srs)).length;
 
   return pending;
 }

@@ -1,5 +1,6 @@
 import type {
   CalloutKind,
+  IconAccent,
   Note,
   PageCoverId,
   PageTheme,
@@ -382,67 +383,134 @@ export const VALID_SHEET_STYLES: ReadonlySet<SheetStyle> = new Set(
 export interface PageCoverOption {
   id: PageCoverId;
   label: string;
+  category: 'theme' | 'classic';
   cssBackground: string;
 }
 
 /**
- * Editorial gradient & geometric covers usable completely offline.
+ * Proprietary theme-reactive vector covers + editorial gradient covers usable completely offline.
  */
 export const PAGE_COVER_OPTIONS: PageCoverOption[] = [
   {
+    id: 'pore-topography',
+    label: 'Topografia',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 22% 28%, var(--icon-accent-soft), transparent 58%), radial-gradient(circle at 82% 74%, var(--icon-accent-soft), transparent 52%), linear-gradient(135deg, var(--bg-sidebar) 0%, var(--bg-canvas) 100%)',
+  },
+  {
+    id: 'pore-bauhaus',
+    label: 'Estúdio Geométrico',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 78% 26%, var(--icon-accent-soft), transparent 54%), linear-gradient(125deg, var(--bg-sidebar) 0%, var(--bg-canvas) 60%, var(--bg-sidebar) 100%)',
+  },
+  {
+    id: 'pore-waves',
+    label: 'Ondas Harmônicas',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(ellipse at 50% 105%, var(--icon-accent-soft), transparent 65%), linear-gradient(180deg, var(--bg-canvas) 0%, var(--bg-sidebar) 100%)',
+  },
+  {
+    id: 'pore-constellation',
+    label: 'Constelação',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 30% 42%, var(--icon-accent-soft), transparent 50%), radial-gradient(circle at 74% 36%, var(--icon-accent-soft), transparent 46%), linear-gradient(135deg, var(--bg-sidebar) 0%, var(--bg-canvas) 100%)',
+  },
+  {
+    id: 'pore-grid-perspective',
+    label: 'Malha Arquitetônica',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 50% 35%, var(--icon-accent-soft), transparent 60%), linear-gradient(180deg, var(--bg-sidebar) 0%, var(--bg-canvas) 100%)',
+  },
+  {
+    id: 'pore-botanical-line',
+    label: 'Traço Botânico',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 76% 32%, var(--icon-accent-soft), transparent 56%), radial-gradient(circle at 18% 78%, var(--icon-accent-soft), transparent 50%), linear-gradient(130deg, var(--bg-canvas) 0%, var(--bg-sidebar) 100%)',
+  },
+  {
+    id: 'pore-zen-rings',
+    label: 'Anéis Zen',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 64% 50%, var(--icon-accent-soft), transparent 55%), linear-gradient(120deg, var(--bg-sidebar) 0%, var(--bg-canvas) 100%)',
+  },
+  {
+    id: 'pore-editorial-arch',
+    label: 'Arcos Editoriais',
+    category: 'theme',
+    cssBackground:
+      'radial-gradient(circle at 36% 80%, var(--icon-accent-soft), transparent 58%), linear-gradient(135deg, var(--bg-sidebar) 0%, var(--bg-canvas) 100%)',
+  },
+  {
     id: 'graphite',
     label: 'Grafite',
+    category: 'classic',
     cssBackground: 'linear-gradient(120deg, #18181b 0%, #3f3f46 55%, #18181b 100%)',
   },
   {
     id: 'paper-waves',
     label: 'Papel Ondas',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle at 18% 20%, rgba(168, 162, 158, 0.28), transparent 55%), linear-gradient(135deg, #f5f3ef 0%, #e7e2d8 100%)',
   },
   {
     id: 'aurora',
     label: 'Aurora',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle at 15% 30%, #34d399 0%, transparent 45%), radial-gradient(circle at 85% 25%, #60a5fa 0%, transparent 50%), linear-gradient(125deg, #0f172a 0%, #1e293b 100%)',
   },
   {
     id: 'blueprint',
     label: 'Projeto',
+    category: 'classic',
     cssBackground:
       'linear-gradient(to right, rgba(255,255,255,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.12) 1px, transparent 1px), linear-gradient(135deg, #1d3557 0%, #0f1e36 100%)',
   },
   {
     id: 'sunset',
     label: 'Crepúsculo',
+    category: 'classic',
     cssBackground: 'linear-gradient(125deg, #f59e0b 0%, #ef4444 52%, #7c3aed 100%)',
   },
   {
     id: 'botanical',
     label: 'Botânico',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle at 75% 35%, rgba(134, 239, 172, 0.35), transparent 52%), linear-gradient(135deg, #143625 0%, #244f38 100%)',
   },
   {
     id: 'midnight-grid',
     label: 'Noturno',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle at 30% 40%, rgba(129, 140, 248, 0.28), transparent 55%), linear-gradient(135deg, #090d16 0%, #172038 100%)',
   },
   {
     id: 'minimal-dots',
     label: 'Pontilhado',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle, rgba(120, 120, 120, 0.32) 1.4px, transparent 1.5px), linear-gradient(120deg, #eceef2 0%, #dfe3ea 100%)',
   },
   {
     id: 'warm-sand',
     label: 'Deserto',
+    category: 'classic',
     cssBackground: 'linear-gradient(125deg, #e7d7c1 0%, #c9a882 55%, #8c6a4a 100%)',
   },
   {
     id: 'noir',
     label: 'Obsidiana',
+    category: 'classic',
     cssBackground:
       'radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.14), transparent 65%), linear-gradient(180deg, #050505 0%, #161616 100%)',
   },
@@ -452,12 +520,140 @@ export const VALID_PAGE_COVERS: ReadonlySet<PageCoverId> = new Set(
   PAGE_COVER_OPTIONS.map((c) => c.id),
 );
 
+export interface IconAccentOption {
+  id: IconAccent;
+  label: string;
+  desc: string;
+  light: string;
+  dark: string;
+  lightSoft: string;
+  darkSoft: string;
+}
+
+export const ICON_ACCENT_OPTIONS: IconAccentOption[] = [
+  {
+    id: 'theme',
+    label: 'Tema',
+    desc: 'Adapta automaticamente à paleta ativa',
+    light: '#2563eb',
+    dark: '#60a5fa',
+    lightSoft: 'rgba(37, 99, 235, 0.14)',
+    darkSoft: 'rgba(96, 165, 250, 0.18)',
+  },
+  {
+    id: 'cobalt',
+    label: 'Cobalto',
+    desc: 'Azul estúdio de precisão',
+    light: '#2563eb',
+    dark: '#60a5fa',
+    lightSoft: 'rgba(37, 99, 235, 0.14)',
+    darkSoft: 'rgba(96, 165, 250, 0.18)',
+  },
+  {
+    id: 'terracotta',
+    label: 'Terracota',
+    desc: 'Vermelhão editorial quente',
+    light: '#d95338',
+    dark: '#f27a63',
+    lightSoft: 'rgba(217, 83, 56, 0.15)',
+    darkSoft: 'rgba(242, 122, 99, 0.20)',
+  },
+  {
+    id: 'amber',
+    label: 'Âmbar',
+    desc: 'Ocre dourado literário',
+    light: '#b45309',
+    dark: '#f59e0b',
+    lightSoft: 'rgba(180, 83, 9, 0.15)',
+    darkSoft: 'rgba(245, 158, 11, 0.20)',
+  },
+  {
+    id: 'emerald',
+    label: 'Esmeralda',
+    desc: 'Verde botânico sereno',
+    light: '#15803d',
+    dark: '#34d399',
+    lightSoft: 'rgba(21, 128, 61, 0.15)',
+    darkSoft: 'rgba(52, 211, 153, 0.20)',
+  },
+  {
+    id: 'violet',
+    label: 'Violeta',
+    desc: 'Íris noturno vibrante',
+    light: '#6d28d9',
+    dark: '#a78bfa',
+    lightSoft: 'rgba(109, 40, 217, 0.14)',
+    darkSoft: 'rgba(167, 139, 250, 0.20)',
+  },
+  {
+    id: 'rose',
+    label: 'Rosé',
+    desc: 'Framboesa quartzo suave',
+    light: '#db2777',
+    dark: '#f472b6',
+    lightSoft: 'rgba(219, 39, 119, 0.14)',
+    darkSoft: 'rgba(244, 114, 182, 0.20)',
+  },
+  {
+    id: 'cyan',
+    label: 'Ciano',
+    desc: 'Gelo ártico cristalino',
+    light: '#0284c7',
+    dark: '#38bdf8',
+    lightSoft: 'rgba(2, 132, 199, 0.15)',
+    darkSoft: 'rgba(56, 189, 248, 0.20)',
+  },
+  {
+    id: 'mono',
+    label: 'Mono',
+    desc: 'Monocromático puro sem cor extra',
+    light: '#0a0a0a',
+    dark: '#fafafa',
+    lightSoft: 'rgba(10, 10, 10, 0.10)',
+    darkSoft: 'rgba(250, 250, 250, 0.14)',
+  },
+];
+
+export const VALID_ICON_ACCENTS: ReadonlySet<IconAccent> = new Set(
+  ICON_ACCENT_OPTIONS.map((x) => x.id),
+);
+
+export const SURFACE_DEFAULT_ICON_ACCENT: Record<SurfaceTone, { light: string; dark: string; lightSoft: string; darkSoft: string }> = {
+  pure: { light: '#2563eb', dark: '#60a5fa', lightSoft: 'rgba(37, 99, 235, 0.14)', darkSoft: 'rgba(96, 165, 250, 0.18)' },
+  paper: { light: '#d95338', dark: '#f27a63', lightSoft: 'rgba(217, 83, 56, 0.15)', darkSoft: 'rgba(242, 122, 99, 0.20)' },
+  sepia: { light: '#b45309', dark: '#f59e0b', lightSoft: 'rgba(180, 83, 9, 0.15)', darkSoft: 'rgba(245, 158, 11, 0.20)' },
+  nord: { light: '#0284c7', dark: '#38bdf8', lightSoft: 'rgba(2, 132, 199, 0.15)', darkSoft: 'rgba(56, 189, 248, 0.20)' },
+  sage: { light: '#15803d', dark: '#34d399', lightSoft: 'rgba(21, 128, 61, 0.15)', darkSoft: 'rgba(52, 211, 153, 0.20)' },
+  rose: { light: '#db2777', dark: '#f472b6', lightSoft: 'rgba(219, 39, 119, 0.14)', darkSoft: 'rgba(244, 114, 182, 0.20)' },
+  midnight: { light: '#4f46e5', dark: '#818cf8', lightSoft: 'rgba(79, 70, 229, 0.15)', darkSoft: 'rgba(129, 140, 248, 0.20)' },
+  oled: { light: '#0d9488', dark: '#2dd4bf', lightSoft: 'rgba(13, 148, 136, 0.15)', darkSoft: 'rgba(45, 212, 191, 0.20)' },
+};
+
+export function resolveIconAccentColors(
+  accent: IconAccent | undefined,
+  surface: SurfaceTone,
+  mode: ThemeMode,
+): { accent: string; soft: string } {
+  if (accent && accent !== 'theme') {
+    const found = ICON_ACCENT_OPTIONS.find((x) => x.id === accent);
+    if (found) {
+      return mode === 'dark'
+        ? { accent: found.dark, soft: found.darkSoft }
+        : { accent: found.light, soft: found.lightSoft };
+    }
+  }
+  const s = SURFACE_DEFAULT_ICON_ACCENT[surface] ?? SURFACE_DEFAULT_ICON_ACCENT.pure;
+  return mode === 'dark'
+    ? { accent: s.dark, soft: s.darkSoft }
+    : { accent: s.light, soft: s.lightSoft };
+}
+
 export const CALLOUT_KIND_OPTIONS: { id: CalloutKind; label: string; icon: string }[] = [
-  { id: 'destaque', label: 'Destaque', icon: '⚡' },
-  { id: 'info', label: 'Info', icon: 'ℹ️' },
-  { id: 'dica', label: 'Dica', icon: '💡' },
-  { id: 'aviso', label: 'Aviso', icon: '⚠️' },
-  { id: 'importante', label: 'Importante', icon: '📌' },
+  { id: 'destaque', label: 'Destaque', icon: ':icon:bolt:' },
+  { id: 'info', label: 'Info', icon: ':icon:info-circle:' },
+  { id: 'dica', label: 'Dica', icon: ':icon:lightbulb:' },
+  { id: 'aviso', label: 'Aviso', icon: ':icon:alert-triangle:' },
+  { id: 'importante', label: 'Importante', icon: ':icon:pin:' },
 ];
 
 export const VALID_CALLOUT_KINDS: ReadonlySet<CalloutKind> = new Set(

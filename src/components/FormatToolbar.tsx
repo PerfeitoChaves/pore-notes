@@ -31,6 +31,7 @@ import {
   ImageIcon,
   ItalicIcon,
   LinkIcon,
+  MicIcon,
   PaperclipIcon,
   PdfIcon,
   PromptIcon,
@@ -64,6 +65,8 @@ export type InlineFormatAction =
 export type InsertBlockAction =
   | 'table'
   | 'code'
+  | 'diagram'
+  | 'math'
   | 'postit'
   | 'prompt'
   | 'callout'
@@ -74,6 +77,7 @@ export type InsertBlockAction =
   | 'gif'
   | 'image'
   | 'audio'
+  | 'voice'
   | 'video'
   | 'pdf'
   | 'docx'
@@ -758,6 +762,28 @@ export function FormatToolbar({
               type="button"
               className="fmt-btn fmt-btn--label"
               onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onInsertBlock('diagram')}
+              title="Inserir diagrama / fluxograma (Mermaid)"
+              aria-label="Inserir diagrama"
+            >
+              <ColumnsLayoutIcon size={13} />
+              <span>Diagrama</span>
+            </button>
+            <button
+              type="button"
+              className="fmt-btn fmt-btn--label"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onInsertBlock('math')}
+              title="Inserir fórmula matemática (LaTeX)"
+              aria-label="Inserir fórmula matemática"
+            >
+              <SparklesIcon size={13} />
+              <span>Fórmula</span>
+            </button>
+            <button
+              type="button"
+              className="fmt-btn fmt-btn--label"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => onInsertBlock('postit')}
               title="Inserir post-it"
               aria-label="Inserir post-it"
@@ -828,6 +854,17 @@ export function FormatToolbar({
             >
               <GifIcon size={13} />
               <span>GIF</span>
+            </button>
+            <button
+              type="button"
+              className="fmt-btn fmt-btn--label"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onInsertBlock('voice')}
+              title="Gravar nota de voz"
+              aria-label="Gravar nota de voz"
+            >
+              <MicIcon size={13} />
+              <span>Voz</span>
             </button>
             <button
               type="button"

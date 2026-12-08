@@ -35,24 +35,45 @@ const ALLOWED_HOSTS = new Set([
 const CSP_HEADER =
   "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
 
-function findWindowsChromium() {
-  if (process.platform !== 'win32') return null;
-  const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-  const pf = process.env.ProgramFiles || 'C:\\Program Files';
-  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-  const candidates = [
-    path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-    path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(localApp, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-    path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
-  ];
-  for (const c of candidates) {
-    try {
-      if (c && fs.existsSync(c)) return c;
-    } catch {
-      // ignore fs errors
+function findDesktopChromium() {
+  if (process.platform === 'win32') {
+    const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const pf = process.env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const candidates = [
+      path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+      path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(localApp, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      path.join(pf, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+    ];
+    for (const c of candidates) {
+      try {
+        if (c && fs.existsSync(c)) return c;
+      } catch {
+        // ignore fs errors
+      }
+    }
+    return null;
+  }
+
+  if (process.platform === 'linux') {
+    const linuxBins = [
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/usr/bin/brave-browser',
+      '/usr/bin/microsoft-edge',
+      '/snap/bin/chromium',
+    ];
+    for (const c of linuxBins) {
+      try {
+        if (fs.existsSync(c)) return c;
+      } catch {
+        // ignore fs errors
+      }
     }
   }
   return null;
@@ -319,6 +340,19 @@ const server = http.createServer(async (req, res) => {
           stdio: 'ignore',
         });
         child.unref();
+      } else if (process.platform === 'darwin') {
+        const child = spawn('open', [VAULT_DIR], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.unref();
+      } else {
+        const child = spawn('xdg-open', [VAULT_DIR], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        child.on('error', () => {});
+        child.unref();
       }
       sendJson(res, 200, { ok: true, vaultDir: VAULT_DIR });
     } catch {
@@ -339,10 +373,16 @@ const server = http.createServer(async (req, res) => {
         target === 'store'
           ? 'https://chromewebstore.google.com'
           : 'https://chromewebstore.google.com/search/QuillBot';
-      const browserExe = findWindowsChromium();
+      const browserExe = findDesktopChromium();
       if (browserExe) {
-        const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-        const profileDir = path.join(localApp, 'PoreNotes', 'DesktopProfile');
+        const profileDir =
+          process.platform === 'win32'
+            ? path.join(
+                process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+                'PoreNotes',
+                'DesktopProfile',
+              )
+            : path.join(os.homedir(), '.config', 'pore-notes', 'DesktopProfile');
         fs.mkdirSync(profileDir, { recursive: true });
         const child = spawn(
           browserExe,

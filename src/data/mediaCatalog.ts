@@ -90,6 +90,8 @@ export const POSTIT_COLORS: { id: PostitColor; label: string; swatch: string }[]
 
 export const CODE_LANGUAGES = [
   'texto',
+  'mermaid',
+  'math',
   'typescript',
   'javascript',
   'python',

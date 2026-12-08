@@ -37,9 +37,12 @@ import {
   PinIcon,
   PlusIcon,
   SearchIcon,
+  SparklesIcon,
   TrashIcon,
   UnlockIcon,
 } from './Icons';
+import { EmptyStateArt } from './EmptyStateArt';
+import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 
 interface FolderOverviewProps {
@@ -49,6 +52,7 @@ interface FolderOverviewProps {
   allNotes: Note[];
   unlockedIds: Set<string>;
   onRenameFolder: (id: string, name: string) => void;
+  onOpenFolderIconPicker?: (folderId: string) => void;
   onSelectFolder: (id: string) => void;
   onSelectNote: (id: string) => void;
   onCreatePageInFolder: (
@@ -75,6 +79,7 @@ export function FolderOverview({
   allNotes,
   unlockedIds,
   onRenameFolder,
+  onOpenFolderIconPicker,
   onSelectFolder,
   onSelectNote,
   onCreatePageInFolder,
@@ -301,7 +306,7 @@ export function FolderOverview({
           <span className="folder-page-card-type">
             {!hideTitle && note.icon ? (
               <span className="folder-page-card-emoji" aria-hidden="true">
-                {note.icon}
+                <NoteIcon value={note.icon} size={19} />
               </span>
             ) : (
               <PageTypeIcon type={pageType} size={13} />
@@ -414,9 +419,29 @@ export function FolderOverview({
           )}
 
           <div className="folder-overview-title-row">
-            <span className="folder-overview-icon" aria-hidden="true">
-              <FolderOpenIcon size={22} />
-            </span>
+            {onOpenFolderIconPicker ? (
+              <button
+                type="button"
+                className="folder-icon-trigger"
+                title={folder.icon ? 'Alterar ícone da pasta' : 'Escolher ícone da pasta'}
+                aria-label="Escolher ícone da pasta"
+                onClick={() => onOpenFolderIconPicker(folder.id)}
+              >
+                {folder.icon ? (
+                  <NoteIcon value={folder.icon} size={36} />
+                ) : (
+                  <FolderOpenIcon size={28} />
+                )}
+              </button>
+            ) : (
+              <span className="folder-overview-icon" aria-hidden="true">
+                {folder.icon ? (
+                  <NoteIcon value={folder.icon} size={36} />
+                ) : (
+                  <FolderOpenIcon size={28} />
+                )}
+              </span>
+            )}
             <input
               ref={titleInputRef}
               type="text"
@@ -536,6 +561,20 @@ export function FolderOverview({
                       <EditIcon size={12} />
                       <span>Renomear projeto</span>
                     </button>
+                    {onOpenFolderIconPicker && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onOpenFolderIconPicker(folder.id);
+                        }}
+                      >
+                        <SparklesIcon size={12} />
+                        <span>Escolher ícone…</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       role="menuitem"
@@ -713,7 +752,11 @@ export function FolderOverview({
             </div>
             {filteredRecursiveNotes.length === 0 ? (
               <div className="folder-empty-box">
-                Nenhuma página encontrada com este filtro.
+                <EmptyStateArt kind="search-empty" size={88} />
+                <p className="folder-empty-title">Nenhuma página encontrada</p>
+                <p className="folder-empty-sub">
+                  Tente ajustar o termo de busca ou o filtro de tipo de página.
+                </p>
               </div>
             ) : (
               <div className="folder-card-grid">
@@ -723,11 +766,12 @@ export function FolderOverview({
           </section>
         ) : isEmptyProject ? (
           <div className="folder-empty-box">
+            <EmptyStateArt kind="project-folder" size={106} />
             <p className="folder-empty-title">
               Projeto "{folder.name}" pronto para uso.
             </p>
             <p className="folder-empty-sub">
-              Adicione notas, agendas, quadros Kanban, checklists ou categorias em um único lugar.
+              Adicione notas, bases de dados, agendas, quadros Kanban ou categorias em um único lugar.
             </p>
             <button
               type="button"
@@ -763,7 +807,11 @@ export function FolderOverview({
                         onClick={() => onSelectFolder(sub.id)}
                       >
                         <span className="folder-sub-card-main">
-                          <FolderIcon size={15} />
+                          {sub.icon ? (
+                            <NoteIcon value={sub.icon} size={19} />
+                          ) : (
+                            <FolderIcon size={15} />
+                          )}
                           <span className="folder-sub-card-name">{sub.name}</span>
                         </span>
                         <span className="folder-sub-card-count">

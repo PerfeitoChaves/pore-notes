@@ -4,4 +4,16 @@
     <string name="title_activity_main">pore.</string>
     <string name="package_name">app.pore.notes</string>
     <string name="custom_url_scheme">app.pore.notes</string>
+    <string name="shortcut_new_note_short">Nova nota</string>
+    <string name="shortcut_new_note_long">Criar nova nota</string>
+    <string name="shortcut_voice_short">Nota de voz</string>
+    <string name="shortcut_voice_long">Gravar nota de voz</string>
+    <string name="shortcut_myday_short">Meu Dia</string>
+    <string name="shortcut_myday_long">Abrir Meu Dia</string>
+    <string name="shortcut_calendar_short">Calendário</string>
+    <string name="shortcut_calendar_long">Abrir Calendário</string>
+    <string name="widget_myday_label">pore. · Meu Dia</string>
+    <string name="widget_myday_desc">Agenda, prioridades do dia e atalhos rápidos do pore.</string>
+    <string name="widget_quick_label">pore. · Captura Rápida</string>
+    <string name="widget_quick_desc">Barra compacta para criar nota, gravar voz ou abrir Meu Dia.</string>
 </resources>

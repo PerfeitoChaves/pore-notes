@@ -39,6 +39,7 @@ import type {
   WorkspaceFolder,
 } from '../types/note';
 import type { InlineFormatAction, InsertBlockAction } from './FormatToolbar';
+import { NoteIcon } from './NoteIcon';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -48,10 +49,12 @@ import {
   CanvasBoardIcon,
   CodeIcon,
   CopyIcon,
+  DatabaseIcon,
   DownloadIcon,
   DumbbellIcon,
   FileDocIcon,
   FilePlusIcon,
+  FlashcardsIcon,
   FocusIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -133,6 +136,9 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
+  onOpenStudyDeck?: () => void;
+  onToggleStudyRecall?: () => void;
+  onOpenStudyPdfPicker?: () => void;
   /** Opens a calendar page focused on one of its items. */
   onOpenCalendarItem?: (noteId: string, itemId: string, date: string) => void;
   onCreateFromTemplate?: (template: NoteTemplate) => void;
@@ -169,6 +175,7 @@ interface PaletteEntry {
   snippet?: { before: string; match: string; after: string } | null;
   shortcut?: string;
   keywords: string;
+  customIcon?: string;
   icon:
     | 'plus'
     | 'folderPlus'
@@ -205,6 +212,8 @@ interface PaletteEntry {
     | 'md'
     | 'font'
     | 'note'
+    | 'database'
+    | 'flashcards'
     | 'agenda'
     | 'kanban'
     | 'matrix'
@@ -266,6 +275,9 @@ export function CommandPalette({
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
+  onOpenStudyDeck,
+  onToggleStudyRecall,
+  onOpenStudyPdfPicker,
   onOpenCalendarItem,
   onCreateFromTemplate,
   onOpenFind,
@@ -465,6 +477,43 @@ export function CommandPalette({
             },
           ]
         : []),
+      ...(onOpenStudyDeck
+        ? [
+            {
+              id: 'action-study-deck',
+              section: 'Ações' as const,
+              label: 'Estudar Flashcards (Repetição Espaçada SRS)',
+              keywords: 'estudar flashcards anki revisao espacada srs memoria cartoes',
+              icon: 'flashcards' as const,
+              run: onOpenStudyDeck,
+            },
+          ]
+        : []),
+      ...(onToggleStudyRecall
+        ? [
+            {
+              id: 'action-study-recall',
+              section: 'Ações' as const,
+              label: 'Modo Revisão Ativa / Teste Cego nesta nota',
+              shortcut: 'Ctrl+Shift+R',
+              keywords: 'revisao ativa teste cego estudo ocultar respostas lacunas cornell feynman',
+              icon: 'flashcards' as const,
+              run: onToggleStudyRecall,
+            },
+          ]
+        : []),
+      ...(onOpenStudyPdfPicker
+        ? [
+            {
+              id: 'action-study-pdf',
+              section: 'Ações' as const,
+              label: 'Estudar PDF lado a lado com fichamento…',
+              keywords: 'estudar pdf lado a lado livro artigo fichamento citacao',
+              icon: 'pdf' as const,
+              run: onOpenStudyPdfPicker,
+            },
+          ]
+        : []),
       {
         id: 'action-sidebar',
         section: 'Ações',
@@ -519,8 +568,8 @@ export function CommandPalette({
             {
               id: 'action-import',
               section: 'Ações' as const,
-              label: 'Importar arquivo .md',
-              keywords: 'importar abrir markdown arquivo txt',
+              label: 'Importar notas ou cofre Obsidian / Notion (.zip, .md, .csv)',
+              keywords: 'importar abrir markdown arquivo txt zip cofre obsidian notion csv',
               icon: 'upload' as const,
               run: onImportNote,
             },
@@ -890,6 +939,30 @@ export function CommandPalette({
             run: () => onInsertBlock('image'),
           },
           {
+            id: 'ins-diagram',
+            section: 'Inserir',
+            label: 'Inserir diagrama / fluxograma (Mermaid)',
+            keywords: 'inserir diagrama mermaid fluxograma grafo sequencia',
+            icon: 'canvas',
+            run: () => onInsertBlock('diagram'),
+          },
+          {
+            id: 'ins-math',
+            section: 'Inserir',
+            label: 'Inserir fórmula matemática (LaTeX)',
+            keywords: 'inserir formula matematica equacao latex',
+            icon: 'code',
+            run: () => onInsertBlock('math'),
+          },
+          {
+            id: 'ins-voice',
+            section: 'Inserir',
+            label: 'Gravar nota de voz ao vivo',
+            keywords: 'gravar voz microfone nota audio onda',
+            icon: 'audio',
+            run: () => onInsertBlock('voice'),
+          },
+          {
             id: 'ins-audio',
             section: 'Inserir',
             label: 'Inserir áudio ou gravar voz',
@@ -1062,6 +1135,7 @@ export function CommandPalette({
         section: 'Pastas',
         label: pathLabel || folder.name,
         keywords: `pasta projeto ${pathLabel}`,
+        customIcon: folder.icon,
         icon: 'folder',
         run: () => onSelectFolder(folder.id),
       };
@@ -1102,6 +1176,7 @@ export function CommandPalette({
             ? loc
             : `${note.title} ${loc}`
           : `${note.title} ${loc} ${promptExtras} ${searchable}`,
+        customIcon: !hideTitle ? note.icon : undefined,
         icon: note.lock ? (locked ? 'lock' : 'unlock') : pType,
         run: () => onSelectNote(note.id),
       };
@@ -1158,6 +1233,7 @@ export function CommandPalette({
             section: 'Templates',
             label: `Template: ${tpl.label}`,
             keywords: `template modelo ${tpl.label} ${tpl.description}`,
+            customIcon: tpl.icon,
             icon: 'animated',
             run: () => onCreateFromTemplate(tpl),
           }))
@@ -1232,6 +1308,9 @@ export function CommandPalette({
     onExportNote,
     onDeleteNote,
     onOpenMyDay,
+    onOpenStudyDeck,
+    onToggleStudyRecall,
+    onOpenStudyPdfPicker,
     onCreateFromTemplate,
     onOpenFind,
     onToggleOutline,
@@ -1368,6 +1447,10 @@ export function CommandPalette({
         return <FilePlusIcon size={14} />;
       case 'font':
         return <TypeIcon size={14} />;
+      case 'database':
+        return <DatabaseIcon size={14} />;
+      case 'flashcards':
+        return <FlashcardsIcon size={14} />;
       case 'agenda':
         return <CalendarIcon size={14} />;
       case 'kanban':
@@ -1473,7 +1556,11 @@ export function CommandPalette({
                     onClick={() => executeEntry(entry)}
                   >
                     <span className="palette-item-main">
-                      {renderIcon(entry.icon)}
+                      {entry.customIcon ? (
+                        <NoteIcon value={entry.customIcon} size={18} />
+                      ) : (
+                        renderIcon(entry.icon)
+                      )}
                       <span className="palette-item-text-col">
                         <span className="palette-item-label">{entry.label}</span>
                         {entry.snippet && (

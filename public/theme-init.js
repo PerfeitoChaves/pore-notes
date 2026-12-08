@@ -1,6 +1,7 @@
 (function () {
   var theme = 'light';
   var surface = 'pure';
+  var iconAccent = 'theme';
   var density = 'comfortable';
   var uiFont = 'inter';
   var motion = 'fluid';
@@ -15,6 +16,17 @@
     sage: true,
     rose: true,
     midnight: true,
+  };
+  var VALID_ICON_ACCENTS = {
+    theme: true,
+    cobalt: true,
+    terracotta: true,
+    amber: true,
+    emerald: true,
+    violet: true,
+    rose: true,
+    cyan: true,
+    mono: true,
   };
   var VALID_SHEETS = {
     plain: true,
@@ -40,6 +52,9 @@
         }
         if (typeof prefs.surfaceTone === 'string' && VALID_SURFACES[prefs.surfaceTone]) {
           surface = prefs.surfaceTone;
+        }
+        if (typeof prefs.iconAccent === 'string' && VALID_ICON_ACCENTS[prefs.iconAccent]) {
+          iconAccent = prefs.iconAccent;
         }
         if (typeof prefs.defaultSheetStyle === 'string' && VALID_SHEETS[prefs.defaultSheetStyle]) {
           sheet = prefs.defaultSheetStyle;
@@ -67,6 +82,7 @@
   var ds = document.documentElement.dataset;
   ds.theme = theme;
   ds.surface = surface;
+  ds.iconAccent = iconAccent;
   ds.density = density;
   ds.uiFont = uiFont;
   ds.motion = motion;

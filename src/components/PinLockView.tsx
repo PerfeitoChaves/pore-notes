@@ -7,8 +7,15 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { getPinLockoutRemainingMs, isValidSecret } from '../lib/noteLock';
+import {
+  clearBiometricNoteSecret,
+  getBiometricNoteStatus,
+  saveBiometricNoteSecret,
+  unlockNoteWithBiometric,
+} from '../lib/poreNative';
 import type { LockSecretMode } from '../types/note';
-import { EyeIcon, EyeOffIcon, LockIcon } from './Icons';
+import { EyeIcon, EyeOffIcon, FingerprintIcon, LockIcon } from './Icons';
+import { NoteIcon } from './NoteIcon';
 
 interface PinDigitsInputProps {
   value: string;
@@ -193,6 +200,14 @@ export function PinLockView({
   const [checking, setChecking] = useState(false);
   const [focusSeed, setFocusSeed] = useState(0);
   const [lockoutMs, setLockoutMs] = useState(() => getPinLockoutRemainingMs(noteId));
+  const [bioStatus, setBioStatus] = useState<{ available: boolean; hasSecret: boolean }>({
+    available: false,
+    hasSecret: false,
+  });
+  const [enrollBioOnUnlock, setEnrollBioOnUnlock] = useState(true);
+  const autoPromptedNoteRef = useRef<string | null>(null);
+
+  const displayTitle = hideTitle ? 'Página privada' : noteTitle.trim() || 'Sem título';
 
   useEffect(() => {
     setSecret('');
@@ -201,6 +216,25 @@ export function PinLockView({
     setChecking(false);
     setFocusSeed((s) => s + 1);
     setLockoutMs(getPinLockoutRemainingMs(noteId));
+
+    let cancelled = false;
+    void getBiometricNoteStatus(noteId).then((st) => {
+      if (cancelled) return;
+      setBioStatus(st);
+      if (
+        st.available &&
+        st.hasSecret &&
+        getPinLockoutRemainingMs(noteId) <= 0 &&
+        autoPromptedNoteRef.current !== noteId
+      ) {
+        autoPromptedNoteRef.current = noteId;
+        void triggerBiometricUnlock(noteId, displayTitle);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [noteId]);
 
   useEffect(() => {
@@ -220,12 +254,36 @@ export function PinLockView({
   const pinLen = lockMode === 'pin6' ? 6 : 4;
   const canSubmit = !isLockedOut && !checking && isValidSecret(secret, lockMode, true);
 
+  const triggerBiometricUnlock = async (targetNoteId = noteId, titleForPrompt = displayTitle) => {
+    if (checking || getPinLockoutRemainingMs(targetNoteId) > 0) return;
+    setChecking(true);
+    setError(null);
+    const res = await unlockNoteWithBiometric(targetNoteId, titleForPrompt);
+    if (!res.ok || !res.secret) {
+      setChecking(false);
+      if (!res.cancelled && res.error) {
+        setError(res.error);
+      }
+      return;
+    }
+    const ok = await onUnlock(res.secret);
+    setChecking(false);
+    if (!ok) {
+      await clearBiometricNoteSecret(targetNoteId);
+      setBioStatus((prev) => ({ ...prev, hasSecret: false }));
+      setError('O PIN desta página mudou. Digite o novo PIN para atualizar a biometria.');
+    }
+  };
+
   const submitSecret = async (candidate: string) => {
     if (checking || isLockedOut || !isValidSecret(candidate, lockMode, true)) return;
     setChecking(true);
     setError(null);
     const ok = await onUnlock(candidate);
     setChecking(false);
+    if (ok && bioStatus.available && !bioStatus.hasSecret && enrollBioOnUnlock) {
+      void saveBiometricNoteSecret(noteId, candidate, displayTitle);
+    }
     if (!ok) {
       const rem = getPinLockoutRemainingMs(noteId);
       setLockoutMs(rem);
@@ -248,8 +306,6 @@ export function PinLockView({
     void submitSecret(secret);
   };
 
-  const displayTitle = hideTitle ? 'Página privada' : noteTitle.trim() || 'Sem título';
-
   return (
     <section className="pin-lock-screen" aria-label="Página protegida">
       <div className="pin-lock-card">
@@ -257,7 +313,11 @@ export function PinLockView({
           <LockIcon size={26} />
         </div>
         <h1 className="pin-lock-title">
-          {!hideTitle && noteIcon && <span className="pin-lock-emoji">{noteIcon}</span>}
+          {!hideTitle && noteIcon && (
+            <span className="pin-lock-emoji">
+              <NoteIcon value={noteIcon} size={30} />
+            </span>
+          )}
           <span>{displayTitle}</span>
         </h1>
         <p className="pin-lock-subtitle">
@@ -336,6 +396,30 @@ export function PinLockView({
               {checking ? 'Verificando…' : 'Desbloquear'}
             </button>
           </>
+        )}
+
+        {bioStatus.available && bioStatus.hasSecret && !isLockedOut && (
+          <button
+            type="button"
+            className="pin-biometric-btn"
+            disabled={checking}
+            onClick={() => void triggerBiometricUnlock()}
+          >
+            <FingerprintIcon size={17} />
+            <span>Desbloquear com biometria</span>
+          </button>
+        )}
+
+        {bioStatus.available && !bioStatus.hasSecret && (
+          <label className="pin-bio-enroll-row">
+            <input
+              type="checkbox"
+              className="task-checkbox"
+              checked={enrollBioOnUnlock}
+              onChange={(e) => setEnrollBioOnUnlock(e.target.checked)}
+            />
+            <span>Ativar biometria neste aparelho ao desbloquear</span>
+          </label>
         )}
       </div>
     </section>

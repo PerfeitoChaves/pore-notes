@@ -234,6 +234,25 @@ export function parseContentToBlocks(
       continue;
     }
 
+    // Display Math Block ($$ ... $$)
+    if (/^\s*\$\$\s*$/.test(line)) {
+      const mathLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !/^\s*\$\$\s*$/.test(lines[i])) {
+        mathLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      rawBlocks.push({ type: 'code', language: 'math', code: mathLines.join('\n') });
+      continue;
+    }
+    const singleMath = line.match(/^\s*\$\$(.+)\$\$\s*$/);
+    if (singleMath) {
+      rawBlocks.push({ type: 'code', language: 'math', code: singleMath[1].trim() });
+      i += 1;
+      continue;
+    }
+
     // Code block
     const fenceMatch = line.match(FENCE_REGEX);
     if (fenceMatch) {

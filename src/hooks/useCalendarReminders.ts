@@ -1,5 +1,12 @@
 import { useEffect, useRef } from 'react';
-import { dueReminders, type DueReminder } from '../lib/calendar';
+import { dueReminders, parseCalendarData, type DueReminder } from '../lib/calendar';
+import { getNotePageType } from '../lib/pageTypes';
+import {
+  ensureNativeNotificationPermission,
+  isNativeAndroid,
+  showNativeReminderNotification,
+  syncNativeScheduledReminders,
+} from '../lib/poreNative';
 import type { Note } from '../types/note';
 
 const FIRED_KEY = 'pore.calendar.fired.v1';
@@ -7,6 +14,7 @@ const LAST_CHECK_KEY = 'pore.calendar.lastCheck.v1';
 const TICK_MS = 20_000;
 /** Reminders missed while the app was closed are still shown if they are this recent. */
 const GRACE_MS = 15 * 60_000;
+const SCHEDULE_HORIZON_MS = 7 * 86_400_000;
 
 function readFired(): Record<string, number> {
   try {
@@ -33,8 +41,8 @@ function readLastCheck(now: number): number {
 }
 
 /**
- * Shows calendar reminders: a system notification when allowed, otherwise an in-app message.
- * Works while any pore. tab is open; one tab per browser fires each reminder.
+ * Shows calendar reminders: native Android notification + AlarmManager schedule on mobile,
+ * browser Notification API when allowed on desktop/web, otherwise an in-app message.
  */
 export function useCalendarReminders(
   notes: Note[],
@@ -44,13 +52,64 @@ export function useCalendarReminders(
 ) {
   const latest = useRef({ notes, unlockedIds, onOpen, onInAppNotice });
   latest.current = { notes, unlockedIds, onOpen, onInAppNotice };
+  const requestedNativePermRef = useRef(false);
+
+  // Sync upcoming 7-day reminders to Android AlarmManager whenever calendar items change
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const hasAnyReminders = notes.some(
+      (n) =>
+        !n.trashedAt &&
+        !n.archived &&
+        (!n.lock || unlockedIds.has(n.id)) &&
+        getNotePageType(n) === 'calendar' &&
+        parseCalendarData(n.content).items.some((it) => Boolean(it.reminders?.length)),
+    );
+    if (hasAnyReminders && !requestedNativePermRef.current) {
+      requestedNativePermRef.current = true;
+      void ensureNativeNotificationPermission();
+    }
+
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      const upcoming = dueReminders(notes, unlockedIds, now, now + SCHEDULE_HORIZON_MS);
+      void syncNativeScheduledReminders(
+        upcoming.map((r) => ({
+          id: r.key,
+          triggerAtMs: r.at,
+          title: r.title,
+          body: r.body,
+          noteId: r.noteId,
+          itemId: r.itemId,
+          date: r.seriesDate,
+        })),
+      );
+    }, 900);
+
+    return () => window.clearTimeout(timer);
+  }, [notes, unlockedIds]);
 
   useEffect(() => {
-    const show = (r: DueReminder) => {
+    const show = async (r: DueReminder) => {
       const { onOpen: open, onInAppNotice: notice } = latest.current;
+      if (isNativeAndroid()) {
+        const sent = await showNativeReminderNotification({
+          id: r.key,
+          title: r.title,
+          body: r.body,
+          noteId: r.noteId,
+          itemId: r.itemId,
+          date: r.seriesDate,
+        });
+        if (sent) return;
+      }
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
-          const n = new Notification(r.title, { body: r.body, tag: r.key, icon: new URL('icon-192.png', document.baseURI).href });
+          const n = new Notification(r.title, {
+            body: r.body,
+            tag: r.key,
+            icon: new URL('icon-192.png', document.baseURI).href,
+          });
           n.onclick = () => {
             window.focus();
             open(r.noteId, r.itemId, r.seriesDate);
@@ -75,7 +134,7 @@ export function useCalendarReminders(
       for (const r of due) {
         if (fired[r.key]) continue;
         fired[r.key] = now;
-        show(r);
+        void show(r);
       }
       writeFired(fired);
     };
