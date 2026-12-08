@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { isSafeLinkUrl } from '../../lib/markdown';
 import {
+  convertDatabaseColumnType,
   createDefaultDatabaseOptions,
   exportDatabaseToCsv,
   formatDatabaseCellDisplay,
@@ -341,6 +342,29 @@ export function DatabasePage({
       };
     });
     setOpenColMenuId(newId);
+  };
+
+  const changeColumnType = (colId: string, nextType: DatabaseColumnType) => {
+    if (readOnly) return;
+    const preview = convertDatabaseColumnType(data, colId, nextType);
+    if (!preview) return;
+    if (
+      preview.lost > 0 &&
+      !window.confirm(
+        `${preview.lost} ${preview.lost === 1 ? 'valor não pode ser convertido e será apagado' : 'valores não podem ser convertidos e serão apagados'} nesta coluna. Continuar?`,
+      )
+    ) {
+      return;
+    }
+    commit((prev) => {
+      const converted = convertDatabaseColumnType(prev, colId, nextType);
+      if (!converted) return prev;
+      return {
+        ...prev,
+        columns: prev.columns.map((c) => (c.id === colId ? converted.column : c)),
+        rows: converted.rows,
+      };
+    });
   };
 
   const updateColumn = (colId: string, patch: Partial<DatabaseColumn>) => {
@@ -747,9 +771,7 @@ export function DatabasePage({
                                 <select
                                   value={col.type}
                                   onChange={(e) =>
-                                    updateColumn(col.id, {
-                                      type: e.target.value as DatabaseColumnType,
-                                    })
+                                    changeColumnType(col.id, e.target.value as DatabaseColumnType)
                                   }
                                 >
                                   {COLUMN_TYPE_LABELS.map((item) => (

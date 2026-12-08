@@ -1423,6 +1423,112 @@ export function createDefaultDatabaseData(): DatabaseData {
   };
 }
 
+const DB_OPTION_COLOR_CYCLE: DatabaseOptionColor[] = ['blue', 'emerald', 'amber', 'rose', 'violet', 'slate'];
+
+/** Human-readable text of a cell under its column (option id → label, true → "Sim"). */
+export function databaseCellText(value: DatabaseCellValue, col: DatabaseColumn): string {
+  if (value == null) return '';
+  if (col.type === 'checkbox') return value === true ? 'Sim' : '';
+  if (col.type === 'status' || col.type === 'select') {
+    return col.options?.find((o) => o.id === value)?.label ?? '';
+  }
+  return String(value);
+}
+
+function parseLooseNumber(text: string): number | null {
+  let t = text.trim().replace(/\s+/g, '');
+  if (!t) return null;
+  // pt-BR "1.234,5" → 1234.5 ; plain "1234.5" stays
+  if (/^-?[\d.]*,\d+$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseLooseDate(text: string): string | null {
+  const t = text.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const br = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (br) return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
+  return null;
+}
+
+/**
+ * Returns the column and rows after changing a column's type, converting each
+ * cell so it keeps its meaning (option labels, numbers parsed from text, etc.).
+ * `lost` counts non-empty cells that could not be converted and were cleared.
+ */
+export function convertDatabaseColumnType(
+  data: DatabaseData,
+  colId: string,
+  nextType: DatabaseColumnType,
+): { column: DatabaseColumn; rows: DatabaseRow[]; lost: number } | null {
+  const col = data.columns.find((c) => c.id === colId);
+  if (!col || col.type === nextType) return null;
+  const isOptionType = (t: DatabaseColumnType) => t === 'status' || t === 'select';
+
+  let options = col.options;
+  if (isOptionType(nextType) && !isOptionType(col.type)) {
+    // Build options from the existing values instead of unrelated defaults.
+    const labels: string[] = [];
+    for (const row of data.rows) {
+      const text = databaseCellText(row.cells[colId] ?? null, col).trim();
+      if (text && !labels.some((l) => l.toLowerCase() === text.toLowerCase())) labels.push(text);
+    }
+    // Reuse options the column still carries (same id/color) when labels match.
+    const previous = col.options ?? [];
+    options =
+      labels.length > 0
+        ? labels.slice(0, 40).map(
+            (label, i) =>
+              previous.find((o) => o.label.toLowerCase() === label.toLowerCase()) ?? {
+                id: makePageItemId('opt'),
+                label,
+                color: DB_OPTION_COLOR_CYCLE[i % DB_OPTION_COLOR_CYCLE.length],
+              },
+          )
+        : createDefaultDatabaseOptions(nextType as 'status' | 'select');
+  }
+  const column: DatabaseColumn = { ...col, type: nextType, ...(options ? { options } : {}) };
+
+  let lost = 0;
+  const rows = data.rows.map((row) => {
+    const value = row.cells[colId] ?? null;
+    let next: DatabaseCellValue;
+    if (isOptionType(col.type) && isOptionType(nextType)) {
+      next = value; // same option ids carry over (status ↔ select)
+    } else {
+      const text = databaseCellText(value, col);
+      switch (nextType) {
+        case 'checkbox':
+          next =
+            col.type === 'number'
+              ? typeof value === 'number' && value !== 0
+              : text.trim() !== '' && !/^(n[aã]o|no|false|0|-)$/i.test(text.trim());
+          break;
+        case 'number':
+          next = col.type === 'checkbox' ? (value === true ? 1 : 0) : parseLooseNumber(text);
+          if (next === null && text.trim() !== '') lost += 1;
+          break;
+        case 'date':
+          next = parseLooseDate(text) ?? '';
+          if (next === '' && text.trim() !== '') lost += 1;
+          break;
+        case 'status':
+        case 'select': {
+          const match = options?.find((o) => o.label.toLowerCase() === text.trim().toLowerCase());
+          next = match ? match.id : '';
+          if (!match && text.trim() !== '') lost += 1;
+          break;
+        }
+        default:
+          next = text;
+      }
+    }
+    return { ...row, cells: { ...row.cells, [colId]: next } };
+  });
+  return { column, rows, lost };
+}
+
 export function parseDatabaseData(raw: string): DatabaseData {
   if (!raw || !raw.trim()) return createDefaultDatabaseData();
   try {
