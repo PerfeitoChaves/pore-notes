@@ -48,7 +48,7 @@ interface PoreNativePluginContract {
   }): Promise<{ ok: boolean }>;
   syncScheduledReminders(options: {
     reminders: NativeScheduledReminderInput[];
-  }): Promise<{ scheduled: number }>;
+  }): Promise<{ scheduled: number; ids?: string[] }>;
   updateHomeWidgets(options: {
     dateLabel: string;
     badgeText: string;
@@ -117,14 +117,17 @@ export async function showNativeReminderNotification(options: {
   }
 }
 
+/** Returns the reminder ids AlarmManager accepted (the native side posts those itself). */
 export async function syncNativeScheduledReminders(
   reminders: NativeScheduledReminderInput[],
-): Promise<void> {
-  if (!isNativeAndroid()) return;
+): Promise<string[]> {
+  if (!isNativeAndroid()) return [];
   try {
-    await PoreNative.syncScheduledReminders({ reminders });
+    const res = await PoreNative.syncScheduledReminders({ reminders });
+    return Array.isArray(res?.ids) ? res.ids.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     // Best-effort background schedule sync
+    return [];
   }
 }
 

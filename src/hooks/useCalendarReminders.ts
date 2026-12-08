@@ -10,6 +10,8 @@ import {
 import type { Note } from '../types/note';
 
 const FIRED_KEY = 'pore.calendar.fired.v1';
+/** Reminder keys handed to Android's AlarmManager: the native side posts those. */
+const NATIVE_SCHEDULED_KEY = 'pore.calendar.nativeScheduled.v1';
 const LAST_CHECK_KEY = 'pore.calendar.lastCheck.v1';
 const TICK_MS = 20_000;
 /** Reminders missed while the app was closed are still shown if they are this recent. */
@@ -30,6 +32,28 @@ function writeFired(fired: Record<string, number>) {
   const kept = Object.fromEntries(Object.entries(fired).filter(([, at]) => at > cutoff));
   try {
     localStorage.setItem(FIRED_KEY, JSON.stringify(kept));
+  } catch {
+    /* ignore */
+  }
+}
+
+function readNativeScheduled(): Set<string> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NATIVE_SCHEDULED_KEY) ?? '[]') as unknown;
+    return new Set(Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Keeps keys from earlier syncs too: a reminder whose alarm already fired drops out
+ * of the next sync, but the JS tick must still know Android posted it.
+ */
+function rememberNativeScheduled(keys: string[]) {
+  const merged = [...new Set([...keys, ...readNativeScheduled()])].slice(0, 400);
+  try {
+    localStorage.setItem(NATIVE_SCHEDULED_KEY, JSON.stringify(merged));
   } catch {
     /* ignore */
   }
@@ -83,7 +107,7 @@ export function useCalendarReminders(
           itemId: r.itemId,
           date: r.seriesDate,
         })),
-      );
+      ).then(rememberNativeScheduled);
     }, 900);
 
     return () => window.clearTimeout(timer);
@@ -131,9 +155,13 @@ export function useCalendarReminders(
       const due = dueReminders(n, u, since, now);
       if (!due.length) return;
       const fired = readFired();
+      const nativeScheduled = isNativeAndroid() ? readNativeScheduled() : new Set<string>();
       for (const r of due) {
         if (fired[r.key]) continue;
         fired[r.key] = now;
+        // Android already posts alarms it accepted; posting again would ring twice
+        // and bring back a notification the user dismissed.
+        if (nativeScheduled.has(r.key)) continue;
         void show(r);
       }
       writeFired(fired);

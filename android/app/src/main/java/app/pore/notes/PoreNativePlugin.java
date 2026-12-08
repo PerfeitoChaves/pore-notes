@@ -1,7 +1,6 @@
 package app.pore.notes;
 
 import android.Manifest;
-import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
@@ -13,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
@@ -68,13 +68,13 @@ public class PoreNativePlugin extends Plugin {
     private static final String EXTRA_CONSUMED_FLAG = "pore_intent_consumed";
 
     private static final String BIO_PREFS = "pore_biometric_vault_v1";
-    private static final String SCHED_PREFS = "pore_scheduled_reminders_v1";
-    private static final String SCHED_CODES_KEY = "codes";
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
-    private static final String MASTER_KEY_ALIAS = "pore_biometric_master_v1";
+    // v2 key requires strong biometric auth per use; v1 (no auth) is only deleted.
+    private static final String MASTER_KEY_ALIAS = "pore_biometric_master_v2";
+    private static final String LEGACY_MASTER_KEY_ALIAS = "pore_biometric_master_v1";
+    private static final int VAULT_FORMAT = 2;
     private static final int MAX_SHARED_IMAGES = 6;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
-    private static final int MAX_SCHEDULED_ALARMS = 48;
 
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
@@ -317,88 +317,11 @@ public class PoreNativePlugin extends Plugin {
 
     @PluginMethod
     public void syncScheduledReminders(PluginCall call) {
-        Context ctx = getContext();
-        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am == null) {
-            JSObject ret = new JSObject();
-            ret.put("scheduled", 0);
-            call.resolve(ret);
-            return;
-        }
-
-        SharedPreferences sp = ctx.getSharedPreferences(SCHED_PREFS, Context.MODE_PRIVATE);
-        String prevCodesRaw = sp.getString(SCHED_CODES_KEY, "[]");
-        try {
-            JSONArray prevCodes = new JSONArray(prevCodesRaw);
-            for (int i = 0; i < prevCodes.length(); i++) {
-                int reqCode = prevCodes.optInt(i, 0);
-                if (reqCode == 0) continue;
-                Intent cancelIntent = new Intent(ctx, PoreReminderReceiver.class);
-                cancelIntent.setAction(PoreReminderReceiver.ACTION_FIRE_REMINDER);
-                PendingIntent pi = PendingIntent.getBroadcast(
-                    ctx,
-                    reqCode,
-                    cancelIntent,
-                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
-                );
-                if (pi != null) {
-                    am.cancel(pi);
-                    pi.cancel();
-                }
-            }
-        } catch (Exception ignored) {
-        }
-
-        JSArray reminders = call.getArray("reminders");
-        JSONArray nextCodes = new JSONArray();
-        int scheduledCount = 0;
-        long now = System.currentTimeMillis();
-
-        if (reminders != null) {
-            try {
-                List<JSONObject> list = reminders.toList();
-                for (JSONObject item : list) {
-                    if (scheduledCount >= MAX_SCHEDULED_ALARMS) break;
-                    if (item == null) continue;
-                    long triggerAt = item.optLong("triggerAtMs", 0L);
-                    if (triggerAt <= now + 2_000L) continue;
-
-                    String id = item.optString("id", "");
-                    String title = item.optString("title", "Lembrete pore.");
-                    String body = item.optString("body", "");
-                    String noteId = item.optString("noteId", "");
-                    String itemId = item.optString("itemId", "");
-                    String date = item.optString("date", "");
-
-                    int reqCode = ((id + "|" + triggerAt).hashCode() & 0x7fffffff);
-                    if (reqCode == 0) reqCode = scheduledCount + 5000;
-
-                    Intent alarmIntent = new Intent(ctx, PoreReminderReceiver.class);
-                    alarmIntent.setAction(PoreReminderReceiver.ACTION_FIRE_REMINDER);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_REMINDER_ID, id);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_TITLE, title);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_BODY, body);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_NOTE_ID, noteId);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_ITEM_ID, itemId);
-                    alarmIntent.putExtra(PoreReminderReceiver.EXTRA_DATE, date);
-
-                    PendingIntent pi = PendingIntent.getBroadcast(
-                        ctx,
-                        reqCode,
-                        alarmIntent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-                    );
-                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi);
-                    nextCodes.put(reqCode);
-                    scheduledCount++;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-
-        sp.edit().putString(SCHED_CODES_KEY, nextCodes.toString()).apply();
+        JSONArray items = call.getArray("reminders");
+        JSONArray ids = PoreReminderScheduler.schedule(getContext(), items != null ? items : new JSONArray());
         JSObject ret = new JSObject();
-        ret.put("scheduled", scheduledCount);
+        ret.put("scheduled", ids.length());
+        ret.put("ids", ids);
         call.resolve(ret);
     }
 
@@ -443,12 +366,19 @@ public class PoreNativePlugin extends Plugin {
     }
 
     /* ─────────────────────────── Biometric Note Lock Vault ─────────────────────────── */
+    //
+    // The vault key lives in the Android Keystore and can only be used right after a
+    // strong biometric check: every encrypt/decrypt runs through BiometricPrompt with a
+    // CryptoObject, so the stored PIN cannot be decrypted without the user's finger/face.
+    // Enrolling a new biometric invalidates the key (and with it every saved PIN).
+
+    private interface CipherUse {
+        void apply(Cipher cipher) throws Exception;
+    }
 
     private boolean isBiometricHardwareReady() {
-        int authenticators =
-            BiometricManager.Authenticators.BIOMETRIC_STRONG
-                | BiometricManager.Authenticators.BIOMETRIC_WEAK;
-        int res = BiometricManager.from(getContext()).canAuthenticate(authenticators);
+        int res = BiometricManager.from(getContext())
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG);
         return res == BiometricManager.BIOMETRIC_SUCCESS;
     }
 
@@ -459,24 +389,114 @@ public class PoreNativePlugin extends Plugin {
         if (existing instanceof KeyStore.SecretKeyEntry) {
             return ((KeyStore.SecretKeyEntry) existing).getSecretKey();
         }
-        KeyGenerator kg = KeyGenerator.getInstance(
-            KeyProperties.KEY_ALGORITHM_AES,
-            ANDROID_KEYSTORE
-        );
-        KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE);
+        KeyGenParameterSpec.Builder spec = new KeyGenParameterSpec.Builder(
             MASTER_KEY_ALIAS,
             KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .build();
-        kg.init(spec);
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+        }
+        kg.init(spec.build());
         return kg.generateKey();
+    }
+
+    /** Drops the key and every saved PIN (key invalidated by a new enrollment, or legacy data). */
+    private void resetVault() {
+        try {
+            KeyStore ks = KeyStore.getInstance(ANDROID_KEYSTORE);
+            ks.load(null);
+            ks.deleteEntry(MASTER_KEY_ALIAS);
+            ks.deleteEntry(LEGACY_MASTER_KEY_ALIAS);
+        } catch (Exception ignored) {
+        }
+        bioPrefs().edit().clear().apply();
     }
 
     private SharedPreferences bioPrefs() {
         return getContext().getSharedPreferences(BIO_PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static void resolveFailure(PluginCall call, String error) {
+        JSObject ret = new JSObject();
+        ret.put("ok", false);
+        if (error != null) ret.put("error", error);
+        call.resolve(ret);
+    }
+
+    /** Shows the biometric prompt bound to {@code cipher}; runs {@code use} with the unlocked cipher. */
+    private void authenticateWithCipher(
+        PluginCall call,
+        Cipher cipher,
+        String title,
+        String subtitle,
+        String negativeText,
+        CipherUse use
+    ) {
+        final AppCompatActivity activity = getActivity();
+        if (activity == null || activity.isFinishing()) {
+            resolveFailure(call, null);
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                BiometricPrompt prompt = new BiometricPrompt(
+                    activity,
+                    ContextCompat.getMainExecutor(activity),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(
+                            @NonNull BiometricPrompt.AuthenticationResult result
+                        ) {
+                            BiometricPrompt.CryptoObject crypto = result.getCryptoObject();
+                            Cipher unlocked = crypto != null ? crypto.getCipher() : null;
+                            if (unlocked == null) {
+                                resolveFailure(call, "Biometria indisponível no momento.");
+                                return;
+                            }
+                            try {
+                                use.apply(unlocked);
+                            } catch (Exception e) {
+                                resolveFailure(call, "Não foi possível usar o cofre biométrico. Digite seu PIN.");
+                            }
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                            boolean cancelled =
+                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                                    || errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                                    || errorCode == BiometricPrompt.ERROR_CANCELED;
+                            JSObject ret = new JSObject();
+                            ret.put("ok", false);
+                            ret.put("cancelled", cancelled);
+                            if (!cancelled) ret.put("error", errString.toString());
+                            call.resolve(ret);
+                        }
+                    }
+                );
+
+                BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setSubtitle(subtitle)
+                    .setNegativeButtonText(negativeText)
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .build();
+
+                prompt.authenticate(info, new BiometricPrompt.CryptoObject(cipher));
+            } catch (Exception e) {
+                resolveFailure(call, "Biometria indisponível no momento.");
+            }
+        });
+    }
+
+    private static String cleanSubtitle(String title) {
+        return (title != null && !title.trim().isEmpty()) ? title.trim() : "Página protegida";
     }
 
     @PluginMethod
@@ -485,7 +505,12 @@ public class PoreNativePlugin extends Plugin {
         String noteId = call.getString("noteId", null);
         boolean hasSecret = false;
         if (available && noteId != null && !noteId.isEmpty()) {
-            hasSecret = bioPrefs().contains("note:" + noteId);
+            String raw = bioPrefs().getString("note:" + noteId, null);
+            try {
+                hasSecret = raw != null && new JSONObject(raw).optInt("v", 1) == VAULT_FORMAT;
+            } catch (Exception ignored) {
+                hasSecret = false;
+            }
         }
         JSObject ret = new JSObject();
         ret.put("available", available);
@@ -495,44 +520,51 @@ public class PoreNativePlugin extends Plugin {
 
     @PluginMethod
     public void saveBiometricSecret(PluginCall call) {
-        String noteId = call.getString("noteId", "");
-        String secret = call.getString("secret", "");
+        final String noteId = call.getString("noteId", "");
+        final String secret = call.getString("secret", "");
+        final String noteTitle = call.getString("title", "");
         if (noteId == null || noteId.isEmpty() || secret == null || secret.isEmpty()) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("error", "Dados inválidos para biometria.");
-            call.resolve(ret);
+            resolveFailure(call, "Dados inválidos para biometria.");
             return;
         }
         if (!isBiometricHardwareReady()) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("error", "Biometria não cadastrada neste aparelho.");
-            call.resolve(ret);
+            resolveFailure(call, "Biometria não cadastrada neste aparelho.");
             return;
         }
 
+        Cipher cipher;
         try {
-            SecretKey key = getOrCreateVaultKey();
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, key);
-            byte[] iv = cipher.getIV();
-            byte[] ct = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
-
-            JSONObject entry = new JSONObject();
-            entry.put("iv", Base64.encodeToString(iv, Base64.NO_WRAP));
-            entry.put("ct", Base64.encodeToString(ct, Base64.NO_WRAP));
-            bioPrefs().edit().putString("note:" + noteId, entry.toString()).apply();
-
-            JSObject ret = new JSObject();
-            ret.put("ok", true);
-            call.resolve(ret);
+            cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            try {
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey());
+            } catch (KeyPermanentlyInvalidatedException invalidated) {
+                // A new fingerprint/face was enrolled: start a fresh vault.
+                resetVault();
+                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateVaultKey());
+            }
         } catch (Exception e) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            ret.put("error", "Não foi possível salvar no cofre biométrico.");
-            call.resolve(ret);
+            resolveFailure(call, "Não foi possível preparar o cofre biométrico.");
+            return;
         }
+
+        authenticateWithCipher(
+            call,
+            cipher,
+            "Ativar biometria no pore.",
+            cleanSubtitle(noteTitle),
+            "Agora não",
+            (unlocked) -> {
+                byte[] ct = unlocked.doFinal(secret.getBytes(StandardCharsets.UTF_8));
+                JSONObject entry = new JSONObject();
+                entry.put("v", VAULT_FORMAT);
+                entry.put("iv", Base64.encodeToString(unlocked.getIV(), Base64.NO_WRAP));
+                entry.put("ct", Base64.encodeToString(ct, Base64.NO_WRAP));
+                bioPrefs().edit().putString("note:" + noteId, entry.toString()).apply();
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                call.resolve(ret);
+            }
+        );
     }
 
     @PluginMethod
@@ -551,103 +583,53 @@ public class PoreNativePlugin extends Plugin {
         final String noteId = call.getString("noteId", "");
         final String noteTitle = call.getString("title", "Página protegida");
         if (noteId == null || noteId.isEmpty()) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            call.resolve(ret);
+            resolveFailure(call, null);
             return;
         }
 
         final String storedRaw = bioPrefs().getString("note:" + noteId, null);
         if (storedRaw == null || !isBiometricHardwareReady()) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            call.resolve(ret);
+            resolveFailure(call, null);
             return;
         }
 
-        final AppCompatActivity activity = getActivity();
-        if (activity == null || activity.isFinishing()) {
-            JSObject ret = new JSObject();
-            ret.put("ok", false);
-            call.resolve(ret);
+        final byte[] ct;
+        Cipher cipher;
+        try {
+            JSONObject parsed = new JSONObject(storedRaw);
+            if (parsed.optInt("v", 1) != VAULT_FORMAT) {
+                // Saved by the old vault, whose key did not require authentication.
+                bioPrefs().edit().remove("note:" + noteId).apply();
+                resolveFailure(call, "Reative a biometria: digite seu PIN uma vez.");
+                return;
+            }
+            byte[] iv = Base64.decode(parsed.getString("iv"), Base64.NO_WRAP);
+            ct = Base64.decode(parsed.getString("ct"), Base64.NO_WRAP);
+            cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateVaultKey(), new GCMParameterSpec(128, iv));
+        } catch (KeyPermanentlyInvalidatedException invalidated) {
+            resetVault();
+            resolveFailure(call, "A biometria do aparelho mudou. Digite seu PIN.");
+            return;
+        } catch (Exception e) {
+            bioPrefs().edit().remove("note:" + noteId).apply();
+            resolveFailure(call, "Chave biométrica expirada. Digite seu PIN.");
             return;
         }
 
-        activity.runOnUiThread(() -> {
-            try {
-                BiometricPrompt prompt = new BiometricPrompt(
-                    activity,
-                    ContextCompat.getMainExecutor(activity),
-                    new BiometricPrompt.AuthenticationCallback() {
-                        @Override
-                        public void onAuthenticationSucceeded(
-                            @NonNull BiometricPrompt.AuthenticationResult result
-                        ) {
-                            try {
-                                JSONObject parsed = new JSONObject(storedRaw);
-                                byte[] iv = Base64.decode(parsed.getString("iv"), Base64.NO_WRAP);
-                                byte[] ct = Base64.decode(parsed.getString("ct"), Base64.NO_WRAP);
-
-                                SecretKey key = getOrCreateVaultKey();
-                                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-                                cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
-                                byte[] plain = cipher.doFinal(ct);
-                                String secret = new String(plain, StandardCharsets.UTF_8);
-
-                                JSObject ret = new JSObject();
-                                ret.put("ok", true);
-                                ret.put("secret", secret);
-                                call.resolve(ret);
-                            } catch (Exception e) {
-                                bioPrefs().edit().remove("note:" + noteId).apply();
-                                JSObject ret = new JSObject();
-                                ret.put("ok", false);
-                                ret.put("error", "Chave biométrica expirada. Digite seu PIN.");
-                                call.resolve(ret);
-                            }
-                        }
-
-                        @Override
-                        public void onAuthenticationError(
-                            int errorCode,
-                            @NonNull CharSequence errString
-                        ) {
-                            boolean cancelled =
-                                errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
-                                    || errorCode == BiometricPrompt.ERROR_USER_CANCELED
-                                    || errorCode == BiometricPrompt.ERROR_CANCELED;
-                            JSObject ret = new JSObject();
-                            ret.put("ok", false);
-                            ret.put("cancelled", cancelled);
-                            if (!cancelled) {
-                                ret.put("error", errString.toString());
-                            }
-                            call.resolve(ret);
-                        }
-                    }
-                );
-
-                String cleanTitle = (noteTitle != null && !noteTitle.trim().isEmpty())
-                    ? noteTitle.trim()
-                    : "Página protegida";
-
-                BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
-                    .setTitle("Desbloquear no pore.")
-                    .setSubtitle(cleanTitle)
-                    .setNegativeButtonText("Usar PIN")
-                    .setAllowedAuthenticators(
-                        BiometricManager.Authenticators.BIOMETRIC_STRONG
-                            | BiometricManager.Authenticators.BIOMETRIC_WEAK
-                    )
-                    .build();
-
-                prompt.authenticate(info);
-            } catch (Exception e) {
+        authenticateWithCipher(
+            call,
+            cipher,
+            "Desbloquear no pore.",
+            cleanSubtitle(noteTitle),
+            "Usar PIN",
+            (unlocked) -> {
+                String secret = new String(unlocked.doFinal(ct), StandardCharsets.UTF_8);
                 JSObject ret = new JSObject();
-                ret.put("ok", false);
-                ret.put("error", "Biometria indisponível no momento.");
+                ret.put("ok", true);
+                ret.put("secret", secret);
                 call.resolve(ret);
             }
-        });
+        );
     }
 }
