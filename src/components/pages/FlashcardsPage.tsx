@@ -2,19 +2,26 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { parseInline, parseMarkdown } from '../../lib/markdown';
 import {
   STUDY_UPDATED_EVENT,
+  averageRetention,
   collectWorkspaceStudyCards,
   buildReviewQueue,
   computeNextSrsSchedule,
+  forecastReviews,
   getCardMaturity,
+  getStudyReminderPrefs,
   getSubtreeFolderIds,
   isCardDue,
   parseFlashcardsData,
   previewGradeIntervals,
   recordStudyReviewActivity,
   saveInlineCardGrade,
+  setStudyReminderPrefs,
+  startOfStudyDay,
   type FlashcardGrade,
+  type StudyReminderPrefs,
   type StudyReviewCard,
 } from '../../lib/studySystem';
+import { ensureNativeNotificationPermission, isNativeAndroid } from '../../lib/poreNative';
 import type { Note, WorkspaceFolder } from '../../types/note';
 import { CodeBlockView } from '../CodeBlockView';
 import { EmptyStateArt } from '../EmptyStateArt';
@@ -49,6 +56,52 @@ interface FlashcardsPageProps {
 }
 
 type FlashTab = 'review' | 'cards' | 'bulk';
+
+const FORECAST_DAYS = 14;
+const REMINDER_HOURS = Array.from({ length: 18 }, (_, i) => i + 6);
+const weekdayNarrow = new Intl.DateTimeFormat('pt-BR', { weekday: 'narrow' });
+const dayLong = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/** Bars for the reviews due on each of the next study days. */
+function ReviewForecast({ counts, nowMs }: { counts: number[]; nowMs: number }) {
+  const max = Math.max(...counts);
+  if (max === 0) return null;
+  const day0 = new Date(startOfStudyDay(nowMs));
+  const total = counts.reduce((a, b) => a + b, 0);
+  return (
+    <figure className="fc-forecast" aria-label={`Revisões previstas: ${total} nos próximos ${counts.length} dias`}>
+      <figcaption className="fc-forecast-caption">
+        <span>Próximas revisões</span>
+        <span className="fc-forecast-total">
+          {total} em {counts.length} dias
+        </span>
+      </figcaption>
+      <div className="fc-forecast-bars">
+        {counts.map((n, i) => {
+          const day = new Date(day0);
+          day.setDate(day.getDate() + i);
+          const label = i === 0 ? 'hoje' : i === 1 ? 'amanhã' : dayLong.format(day);
+          return (
+            <div
+              key={i}
+              className={`fc-forecast-col${i === 0 ? ' is-today' : ''}${n === 0 ? ' is-empty' : ''}`}
+              title={`${label}: ${n} ${n === 1 ? 'revisão' : 'revisões'}`}
+            >
+              <span className="fc-forecast-count">{n > 0 ? n : ''}</span>
+              <span className="fc-forecast-track">
+                <span
+                  className="fc-forecast-bar"
+                  style={{ height: n > 0 ? `${Math.max(10, (n / max) * 100)}%` : 0 }}
+                />
+              </span>
+              <span className="fc-forecast-day">{i === 0 ? 'H' : weekdayNarrow.format(day)}</span>
+            </div>
+          );
+        })}
+      </div>
+    </figure>
+  );
+}
 type ScopeMode = 'deck-and-folder' | 'deck-only' | 'workspace';
 
 function FlashcardRichText({
@@ -159,6 +212,7 @@ export function FlashcardsPage({
   const [sessionReviewed, setSessionReviewed] = useState(0);
   const [sessionCorrect, setSessionCorrect] = useState(0);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [reminder, setReminder] = useState<StudyReminderPrefs>(getStudyReminderPrefs);
 
   // Card editor state
   const [frontDraft, setFrontDraft] = useState('');
@@ -435,6 +489,26 @@ export function FlashcardsPage({
     [allScopedCards, nowTick],
   );
 
+  const forecast = useMemo(
+    () => forecastReviews(allScopedCards, nowTick, FORECAST_DAYS),
+    [allScopedCards, nowTick],
+  );
+  const retention = useMemo(() => averageRetention(allScopedCards, nowTick), [allScopedCards, nowTick]);
+
+  const handleReminderChange = (value: string) => {
+    const next: StudyReminderPrefs =
+      value === 'off' ? { ...reminder, enabled: false } : { enabled: true, hour: Number(value) };
+    setReminder(next);
+    setStudyReminderPrefs(next);
+    if (!next.enabled) return;
+    // Asked here, on a click, instead of out of the blue at startup.
+    if (isNativeAndroid()) {
+      void ensureNativeNotificationPermission();
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission().catch(() => undefined);
+    }
+  };
+
   const normalizedQuery = query.trim().toLowerCase();
   const filteredCardList = useMemo(
     () =>
@@ -505,6 +579,14 @@ export function FlashcardsPage({
               <span className="fc-kpi fc-kpi--mature">
                 <strong>{maturityCounts.matureCount}</strong> dominados
               </span>
+              {retention !== null && (
+                <span
+                  className="fc-kpi"
+                  title="Chance média de você lembrar agora dos cartões em revisão (estimada pelo FSRS)"
+                >
+                  Retenção <strong>{Math.round(retention * 100)}%</strong>
+                </span>
+              )}
               {sessionReviewed > 0 && (
                 <span className="fc-kpi">
                   Sessão: <strong>{sessionReviewed}</strong> ({Math.round((sessionCorrect / sessionReviewed) * 100)}% acerto)
@@ -539,7 +621,28 @@ export function FlashcardsPage({
                 <option value="workspace">Todo o espaço de estudos</option>
               </select>
             </label>
+
+            <label
+              className="db-inline-select"
+              title="Aviso diário quando houver cartões para revisar (vale só para este aparelho)"
+            >
+              <span>Lembrete:</span>
+              <select
+                value={reminder.enabled ? String(reminder.hour) : 'off'}
+                onChange={(e) => handleReminderChange(e.target.value)}
+                disabled={readOnly}
+              >
+                <option value="off">Desligado</option>
+                {REMINDER_HOURS.map((h) => (
+                  <option key={h} value={h}>
+                    {String(h).padStart(2, '0')}:00
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
+
+          <ReviewForecast counts={forecast} nowMs={nowTick} />
         </header>
 
         {tab === 'review' ? (

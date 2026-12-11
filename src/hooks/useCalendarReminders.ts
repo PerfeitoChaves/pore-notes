@@ -4,8 +4,8 @@ import { getNotePageType } from '../lib/pageTypes';
 import {
   ensureNativeNotificationPermission,
   isNativeAndroid,
+  setNativeReminderGroup,
   showNativeReminderNotification,
-  syncNativeScheduledReminders,
 } from '../lib/poreNative';
 import type { Note } from '../types/note';
 
@@ -97,7 +97,8 @@ export function useCalendarReminders(
     const timer = window.setTimeout(() => {
       const now = Date.now();
       const upcoming = dueReminders(notes, unlockedIds, now, now + SCHEDULE_HORIZON_MS);
-      void syncNativeScheduledReminders(
+      void setNativeReminderGroup(
+        'calendar',
         upcoming.map((r) => ({
           id: r.key,
           triggerAtMs: r.at,

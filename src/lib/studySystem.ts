@@ -1,15 +1,19 @@
 import type { Note, WorkspaceFolder } from '../types/note';
+import {
+  currentRetrievability,
+  scheduleAllGrades,
+  scheduleCard,
+  studyDaysBetween,
+  type FsrsCardState,
+  type FsrsGrade,
+} from './fsrs.ts';
 
-export type FlashcardGrade = 'again' | 'hard' | 'good' | 'easy';
+export { dueAtForInterval, startOfStudyDay } from './fsrs.ts';
 
-export interface SrsScheduleState {
-  reps: number;
-  intervalDays: number;
-  ease: number;
-  lapses: number;
-  dueAt: number;
-  lastReviewedAt?: number;
-}
+export type FlashcardGrade = FsrsGrade;
+
+/** Scheduling state of a card (FSRS; cards last graded by SM-2 still carry `ease`). */
+export type SrsScheduleState = FsrsCardState;
 
 export interface ManualFlashcard {
   id: string;
@@ -53,36 +57,23 @@ const INLINE_SRS_KEY = 'pore.study.inlineSrs.v1';
 const STUDY_SESSIONS_KEY = 'pore.study.sessions.v1';
 const STUDY_GOAL_KEY = 'pore.study.dailyGoalMin.v1';
 const STUDY_REVIEW_DAYS_KEY = 'pore.study.reviewDays.v1';
+const STUDY_GOAL_AT_KEY = 'pore.study.dailyGoalAt.v1';
+const MAX_STUDY_SESSIONS = 500;
+const MAX_REVIEW_DAYS = 400;
 export const STUDY_UPDATED_EVENT = 'pore-study-updated';
 
-const TEN_MIN_MS = 10 * 60_000;
-/** Like Anki: the study day turns at 04:00, so late-night reviews still count as "today". */
-const STUDY_DAY_ROLLOVER_HOUR = 4;
 /** Cards in (re)learning may be shown this early when nothing else is left in the session. */
 export const LEARN_AHEAD_MS = 20 * 60_000;
 
-/** Start (04:00 local) of the study day that contains `ms`. */
-export function startOfStudyDay(ms: number): number {
-  const d = new Date(ms);
-  if (d.getHours() < STUDY_DAY_ROLLOVER_HOUR) d.setDate(d.getDate() - 1);
-  d.setHours(STUDY_DAY_ROLLOVER_HOUR, 0, 0, 0);
-  return d.getTime();
-}
-
 /**
- * A card with an interval of N days becomes due at the start of the study day N days
- * later — not N×24h after the click — so a card reviewed at 21:00 is ready the next
- * morning. setDate() keeps 04:00 across daylight-saving changes.
+ * `data`: progress changed here (Drive sync should push it). `sync`: progress arrived from
+ * Drive. `prefs`: a device-only setting changed.
  */
-export function dueAtForInterval(nowMs: number, intervalDays: number): number {
-  const d = new Date(startOfStudyDay(nowMs));
-  d.setDate(d.getDate() + intervalDays);
-  return d.getTime();
-}
+export type StudyUpdateSource = 'data' | 'sync' | 'prefs';
 
-function emitStudyUpdated(): void {
+function emitStudyUpdated(source: StudyUpdateSource = 'data'): void {
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent(STUDY_UPDATED_EVENT));
+    window.dispatchEvent(new CustomEvent(STUDY_UPDATED_EVENT, { detail: { source } }));
   }
 }
 
@@ -103,86 +94,23 @@ function hashTextShort(raw: string): string {
   return (h >>> 0).toString(36);
 }
 
-/* ─────────────────────────── SM-2 Spaced Repetition Scheduling ─────────────────────────── */
+/* ─────────────────────────── Spaced Repetition Scheduling (FSRS) ─────────────────────────── */
 
 export function computeNextSrsSchedule(
   prev: SrsScheduleState | undefined,
   grade: FlashcardGrade,
   nowMs = Date.now(),
 ): SrsScheduleState {
-  const reps = prev?.reps ?? 0;
-  const prevInterval = prev?.intervalDays ?? 0;
-  const prevEase = prev?.ease ?? 2.5;
-  const prevLapses = prev?.lapses ?? 0;
-
-  if (grade === 'again') {
-    const nextEase = Math.max(1.3, Number((prevEase - 0.2).toFixed(2)));
-    return {
-      reps: 0,
-      intervalDays: 0,
-      ease: nextEase,
-      lapses: prevLapses + 1,
-      dueAt: nowMs + TEN_MIN_MS,
-      lastReviewedAt: nowMs,
-    };
-  }
-
-  if (grade === 'hard') {
-    const nextInterval =
-      reps === 0 ? 1 : Math.max(1, Math.round(Math.max(1, prevInterval) * 1.2));
-    const nextEase = Math.max(1.3, Number((prevEase - 0.15).toFixed(2)));
-    return {
-      reps: reps + 1,
-      intervalDays: nextInterval,
-      ease: nextEase,
-      lapses: prevLapses,
-      dueAt: dueAtForInterval(nowMs, nextInterval),
-      lastReviewedAt: nowMs,
-    };
-  }
-
-  if (grade === 'good') {
-    const nextInterval =
-      reps === 0
-        ? 1
-        : reps === 1
-          ? 3
-          : Math.max(prevInterval + 1, Math.round(prevInterval * prevEase));
-    return {
-      reps: reps + 1,
-      intervalDays: nextInterval,
-      ease: prevEase,
-      lapses: prevLapses,
-      dueAt: dueAtForInterval(nowMs, nextInterval),
-      lastReviewedAt: nowMs,
-    };
-  }
-
-  // 'easy'
-  const nextEase = Math.min(3.2, Number((prevEase + 0.15).toFixed(2)));
-  const nextInterval =
-    reps === 0
-      ? 4
-      : reps === 1
-        ? 7
-        : Math.max(prevInterval + 2, Math.round(prevInterval * nextEase * 1.3));
-  return {
-    reps: reps + 1,
-    intervalDays: nextInterval,
-    ease: nextEase,
-    lapses: prevLapses,
-    dueAt: dueAtForInterval(nowMs, nextInterval),
-    lastReviewedAt: nowMs,
-  };
+  return scheduleCard(prev, grade, nowMs);
 }
 
 function formatIntervalLabel(state: SrsScheduleState, nowMs: number): string {
   if (state.intervalDays <= 0) {
     const mins = Math.max(1, Math.round((state.dueAt - nowMs) / 60_000));
-    return `${mins}m`;
+    return mins >= 60 ? `${Math.round(mins / 60)}h` : `${mins}m`;
   }
   if (state.intervalDays >= 365) {
-    return `${(state.intervalDays / 365).toFixed(1)}a`;
+    return `${(state.intervalDays / 365).toFixed(1).replace('.', ',')}a`;
   }
   if (state.intervalDays >= 30) {
     return `${Math.round(state.intervalDays / 30)}mês`;
@@ -194,11 +122,12 @@ export function previewGradeIntervals(
   prev: SrsScheduleState | undefined,
   nowMs = Date.now(),
 ): Record<FlashcardGrade, string> {
+  const next = scheduleAllGrades(prev, nowMs);
   return {
-    again: formatIntervalLabel(computeNextSrsSchedule(prev, 'again', nowMs), nowMs),
-    hard: formatIntervalLabel(computeNextSrsSchedule(prev, 'hard', nowMs), nowMs),
-    good: formatIntervalLabel(computeNextSrsSchedule(prev, 'good', nowMs), nowMs),
-    easy: formatIntervalLabel(computeNextSrsSchedule(prev, 'easy', nowMs), nowMs),
+    again: formatIntervalLabel(next.again, nowMs),
+    hard: formatIntervalLabel(next.hard, nowMs),
+    good: formatIntervalLabel(next.good, nowMs),
+    easy: formatIntervalLabel(next.easy, nowMs),
   };
 }
 
@@ -247,15 +176,20 @@ export function getCardMaturity(srs: SrsScheduleState | undefined): 'new' | 'lea
 
 export function readInlineSrsStore(): Record<string, SrsScheduleState> {
   try {
-    const raw = localStorage.getItem(INLINE_SRS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, SrsScheduleState>)
-      : {};
+    return normalizeInlineStore(JSON.parse(localStorage.getItem(INLINE_SRS_KEY) ?? 'null'));
   } catch {
     return {};
   }
+}
+
+function normalizeInlineStore(raw: unknown): Record<string, SrsScheduleState> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, SrsScheduleState> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    const srs = normalizeSrsState(value);
+    if (srs) out[key] = srs;
+  }
+  return out;
 }
 
 export function saveInlineCardGrade(cardKey: string, grade: FlashcardGrade): SrsScheduleState {
@@ -276,9 +210,9 @@ export function recordStudyReviewActivity(): void {
   try {
     const today = getLocalIsoDate();
     const raw = localStorage.getItem(STUDY_REVIEW_DAYS_KEY);
-    const days: string[] = raw ? (JSON.parse(raw) as string[]) : [];
+    const days = normalizeReviewDays(raw ? (JSON.parse(raw) as unknown) : []);
     if (!days.includes(today)) {
-      const next = [...days.slice(-120), today];
+      const next = [...days, today].sort().slice(-MAX_REVIEW_DAYS);
       localStorage.setItem(STUDY_REVIEW_DAYS_KEY, JSON.stringify(next));
       emitStudyUpdated();
     }
@@ -402,6 +336,28 @@ export function createDefaultFlashcardsData(): FlashcardsDeckData {
   };
 }
 
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+/** Validates a stored schedule (deck JSON, inline store or Drive copy); keeps FSRS and SM-2 fields. */
+export function normalizeSrsState(raw: unknown): SrsScheduleState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  if (!finite(r.dueAt) || !finite(r.reps)) return undefined;
+  const out: SrsScheduleState = {
+    reps: Math.max(0, Math.round(r.reps)),
+    intervalDays: finite(r.intervalDays) ? Math.max(0, Math.round(r.intervalDays)) : 0,
+    lapses: finite(r.lapses) ? Math.max(0, Math.round(r.lapses)) : 0,
+    dueAt: r.dueAt,
+  };
+  if (finite(r.lastReviewedAt)) out.lastReviewedAt = r.lastReviewedAt;
+  if (finite(r.stability) && r.stability > 0) out.stability = r.stability;
+  if (finite(r.difficulty)) out.difficulty = Math.min(10, Math.max(1, r.difficulty));
+  if (r.phase === 'learning' || r.phase === 'review' || r.phase === 'relearning') out.phase = r.phase;
+  if (finite(r.step)) out.step = Math.max(0, Math.round(r.step));
+  if (finite(r.ease)) out.ease = Math.max(1.3, r.ease);
+  return out;
+}
+
 export function parseFlashcardsData(raw: string): FlashcardsDeckData {
   if (!raw || !raw.trim()) return createDefaultFlashcardsData();
   try {
@@ -412,23 +368,7 @@ export function parseFlashcardsData(raw: string): FlashcardsDeckData {
     const cards: ManualFlashcard[] = parsed.cards
       .filter((c): c is ManualFlashcard => Boolean(c && typeof c === 'object'))
       .map((c, idx) => {
-        const rawSrs = c.srs;
-        const srs: SrsScheduleState | undefined =
-          rawSrs &&
-          typeof rawSrs === 'object' &&
-          typeof rawSrs.dueAt === 'number' &&
-          typeof rawSrs.reps === 'number'
-            ? {
-                reps: Math.max(0, rawSrs.reps),
-                intervalDays: Math.max(0, Number(rawSrs.intervalDays) || 0),
-                ease: Math.max(1.3, Number(rawSrs.ease) || 2.5),
-                lapses: Math.max(0, Number(rawSrs.lapses) || 0),
-                dueAt: rawSrs.dueAt,
-                ...(typeof rawSrs.lastReviewedAt === 'number'
-                  ? { lastReviewedAt: rawSrs.lastReviewedAt }
-                  : {}),
-              }
-            : undefined;
+        const srs = normalizeSrsState(c.srs);
         return {
           id: typeof c.id === 'string' && c.id ? c.id : `fc_${Date.now()}_${idx}`,
           front: typeof c.front === 'string' ? c.front : '',
@@ -515,13 +455,36 @@ export function collectWorkspaceStudyCards(
 
 export function readStudySessions(): StudySessionLog[] {
   try {
-    const raw = localStorage.getItem(STUDY_SESSIONS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as StudySessionLog[]) : [];
+    return normalizeSessions(JSON.parse(localStorage.getItem(STUDY_SESSIONS_KEY) ?? 'null'));
   } catch {
     return [];
   }
+}
+
+function normalizeSessions(raw: unknown): StudySessionLog[] {
+  if (!Array.isArray(raw)) return [];
+  const out: StudySessionLog[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const s = item as Record<string, unknown>;
+    if (typeof s.id !== 'string' || !s.id || !finite(s.startedAt) || !finite(s.durationMin)) continue;
+    out.push({
+      id: s.id,
+      date: typeof s.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s.date) ? s.date : getLocalIsoDate(s.startedAt),
+      startedAt: s.startedAt,
+      durationMin: Math.max(1, Math.round(s.durationMin)),
+      subject: typeof s.subject === 'string' ? s.subject : '',
+      ...(typeof s.folderId === 'string' || s.folderId === null ? { folderId: s.folderId } : {}),
+      ...(typeof s.noteId === 'string' || s.noteId === null ? { noteId: s.noteId } : {}),
+      mode: s.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro',
+    });
+  }
+  return out;
+}
+
+function normalizeReviewDays(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((d): d is string => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d));
 }
 
 export function recordStudySession(entry: Omit<StudySessionLog, 'id' | 'date'>): StudySessionLog {
@@ -533,7 +496,7 @@ export function recordStudySession(entry: Omit<StudySessionLog, 'id' | 'date'>):
     date: getLocalIsoDate(entry.startedAt || Date.now()),
   };
   const prev = readStudySessions();
-  const next = [full, ...prev].slice(0, 500);
+  const next = [full, ...prev].slice(0, MAX_STUDY_SESSIONS);
   try {
     localStorage.setItem(STUDY_SESSIONS_KEY, JSON.stringify(next));
   } catch {
@@ -552,6 +515,7 @@ export function setDailyStudyGoalMin(minutes: number): void {
   const clamped = Math.max(15, Math.min(720, Math.round(minutes)));
   try {
     localStorage.setItem(STUDY_GOAL_KEY, String(clamped));
+    localStorage.setItem(STUDY_GOAL_AT_KEY, String(Date.now()));
   } catch {
     // ignore
   }
@@ -593,9 +557,7 @@ export function getStudyMetricsSummary(): StudyMetricsSummary {
   try {
     const revRaw = localStorage.getItem(STUDY_REVIEW_DAYS_KEY);
     if (revRaw) {
-      for (const d of JSON.parse(revRaw) as string[]) {
-        if (typeof d === 'string') activeDates.add(d);
-      }
+      for (const d of normalizeReviewDays(JSON.parse(revRaw) as unknown)) activeDates.add(d);
     }
   } catch {
     // ignore
@@ -633,4 +595,232 @@ export function formatStudyDuration(minutes: number): string {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
+}
+
+/* ─────────────────────────── Sync between devices ─────────────────────────── */
+
+/**
+ * Study progress kept outside notes: schedules of cards written inside notes
+ * (`Pergunta >> Resposta`, `||lacuna||`), timed sessions, review days and the daily goal.
+ * Deck cards keep their schedule inside the deck note, which syncs as a note.
+ */
+export interface StudySyncData {
+  inline: Record<string, SrsScheduleState>;
+  sessions: StudySessionLog[];
+  reviewDays: string[];
+  goal?: { min: number; at: number };
+}
+
+export function normalizeStudySyncData(raw: unknown): StudySyncData | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const g = r.goal as Record<string, unknown> | undefined;
+  return {
+    inline: normalizeInlineStore(r.inline),
+    sessions: normalizeSessions(r.sessions),
+    reviewDays: normalizeReviewDays(r.reviewDays),
+    ...(g && finite(g.min) && finite(g.at)
+      ? { goal: { min: Math.max(15, Math.min(720, Math.round(g.min))), at: g.at } }
+      : {}),
+  };
+}
+
+export function readStudySyncData(): StudySyncData {
+  let reviewDays: string[] = [];
+  let goal: StudySyncData['goal'];
+  try {
+    reviewDays = normalizeReviewDays(JSON.parse(localStorage.getItem(STUDY_REVIEW_DAYS_KEY) ?? '[]'));
+    const at = Number(localStorage.getItem(STUDY_GOAL_AT_KEY));
+    if (localStorage.getItem(STUDY_GOAL_KEY) !== null) {
+      goal = { min: getDailyStudyGoalMin(), at: Number.isFinite(at) ? at : 0 };
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    inline: readInlineSrsStore(),
+    sessions: readStudySessions(),
+    reviewDays,
+    ...(goal ? { goal } : {}),
+  };
+}
+
+/** Saves merged progress from Drive or a backup. */
+export function writeStudySyncData(data: StudySyncData, source: StudyUpdateSource = 'sync'): void {
+  try {
+    localStorage.setItem(INLINE_SRS_KEY, JSON.stringify(data.inline));
+    localStorage.setItem(STUDY_SESSIONS_KEY, JSON.stringify(data.sessions));
+    localStorage.setItem(STUDY_REVIEW_DAYS_KEY, JSON.stringify(data.reviewDays));
+    if (data.goal) {
+      localStorage.setItem(STUDY_GOAL_KEY, String(data.goal.min));
+      localStorage.setItem(STUDY_GOAL_AT_KEY, String(data.goal.at));
+    }
+  } catch {
+    // ignore quota issues
+  }
+  emitStudyUpdated(source);
+}
+
+export function isStudySyncDataEmpty(d: StudySyncData): boolean {
+  return (
+    Object.keys(d.inline).length === 0 &&
+    d.sessions.length === 0 &&
+    d.reviewDays.length === 0 &&
+    !d.goal
+  );
+}
+
+/** The more recent of two schedules for the same card (ties broken so every device agrees). */
+function newerSchedule(a: SrsScheduleState, b: SrsScheduleState): SrsScheduleState {
+  const ta = a.lastReviewedAt ?? -1;
+  const tb = b.lastReviewedAt ?? -1;
+  if (ta !== tb) return ta > tb ? a : b;
+  if (a.reps !== b.reps) return a.reps > b.reps ? a : b;
+  if (a.dueAt !== b.dueAt) return a.dueAt > b.dueAt ? a : b;
+  return JSON.stringify(a) >= JSON.stringify(b) ? a : b;
+}
+
+/**
+ * Combines progress from two devices. Order does not matter and merging twice changes
+ * nothing, so devices converge without conflicts: each card keeps its latest review,
+ * sessions and review days are united, and the goal set last wins.
+ */
+export function mergeStudySyncData(a: StudySyncData, b: StudySyncData): StudySyncData {
+  const inline: Record<string, SrsScheduleState> = { ...a.inline };
+  for (const [key, srs] of Object.entries(b.inline)) {
+    inline[key] = inline[key] ? newerSchedule(inline[key], srs) : srs;
+  }
+
+  const sessionsById = new Map<string, StudySessionLog>();
+  for (const s of [...a.sessions, ...b.sessions]) {
+    const prev = sessionsById.get(s.id);
+    if (!prev || JSON.stringify(s) > JSON.stringify(prev)) sessionsById.set(s.id, s);
+  }
+  const sessions = [...sessionsById.values()]
+    .sort((x, y) => y.startedAt - x.startedAt || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+    .slice(0, MAX_STUDY_SESSIONS);
+
+  const reviewDays = [...new Set([...a.reviewDays, ...b.reviewDays])].sort().slice(-MAX_REVIEW_DAYS);
+
+  let goal = a.goal ?? b.goal;
+  if (a.goal && b.goal) {
+    goal = b.goal.at > a.goal.at || (b.goal.at === a.goal.at && b.goal.min > a.goal.min) ? b.goal : a.goal;
+  }
+
+  return { inline, sessions, reviewDays, ...(goal ? { goal } : {}) };
+}
+
+/* ─────────────────────────── Forecast, retention & reminders ─────────────────────────── */
+
+/**
+ * Reviews coming due on each of the next `days` study days; day 0 also holds overdue
+ * ones. New cards (never graded) are left out: they are studied when you choose to.
+ */
+export function forecastReviews(
+  cards: { srs?: SrsScheduleState }[],
+  nowMs = Date.now(),
+  days = 14,
+): number[] {
+  const counts = new Array<number>(days).fill(0);
+  for (const c of cards) {
+    if (!c.srs) continue;
+    const idx = c.srs.dueAt <= nowMs ? 0 : studyDaysBetween(nowMs, c.srs.dueAt);
+    if (idx < days) counts[idx] += 1;
+  }
+  return counts;
+}
+
+/** Average recall probability of cards in review right now (null when none are). */
+export function averageRetention(cards: { srs?: SrsScheduleState }[], nowMs = Date.now()): number | null {
+  let sum = 0;
+  let n = 0;
+  for (const c of cards) {
+    const r = currentRetrievability(c.srs, nowMs);
+    if (r === null) continue;
+    sum += r;
+    n += 1;
+  }
+  return n > 0 ? sum / n : null;
+}
+
+export interface StudyReminderPrefs {
+  enabled: boolean;
+  /** Local hour (0–23) of the daily reminder. */
+  hour: number;
+}
+
+const STUDY_REMINDER_KEY = 'pore.study.reminder.v1';
+/** `itemId` of study reminders in native notifications, so a tap opens the review. */
+export const STUDY_REMINDER_ITEM_ID = '__pore_study__';
+
+/** Per device: the phone may remind you while the PC stays quiet. */
+export function getStudyReminderPrefs(): StudyReminderPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STUDY_REMINDER_KEY) ?? 'null') as Partial<StudyReminderPrefs> | null;
+    if (raw && typeof raw === 'object') {
+      const hour = Number(raw.hour);
+      return {
+        enabled: raw.enabled !== false,
+        hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 9,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { enabled: true, hour: 9 };
+}
+
+export function setStudyReminderPrefs(prefs: StudyReminderPrefs): void {
+  try {
+    localStorage.setItem(STUDY_REMINDER_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore
+  }
+  emitStudyUpdated('prefs');
+}
+
+export interface PlannedStudyReminder {
+  /** Stable per day, so rescheduling replaces instead of duplicating. */
+  id: string;
+  at: number;
+  dateIso: string;
+  /** Cards already graded at least once that will be due at `at`. */
+  reviews: number;
+}
+
+/**
+ * Next daily reminders at the chosen hour, only on days with reviews due. Counts assume
+ * no reviews in between; the plan is rebuilt whenever progress changes.
+ */
+export function planStudyReminders(
+  cards: { srs?: SrsScheduleState }[],
+  prefs: StudyReminderPrefs,
+  nowMs = Date.now(),
+  maxCount = 3,
+): PlannedStudyReminder[] {
+  if (!prefs.enabled) return [];
+  const dues = cards.flatMap((c) => (c.srs ? [c.srs.dueAt] : [])).sort((x, y) => x - y);
+  if (dues.length === 0) return [];
+  const out: PlannedStudyReminder[] = [];
+  const slot = new Date(nowMs);
+  slot.setHours(prefs.hour, 0, 0, 0);
+  if (slot.getTime() <= nowMs + 60_000) slot.setDate(slot.getDate() + 1);
+  for (let i = 0; i < 30 && out.length < maxCount; i += 1) {
+    const at = slot.getTime();
+    let reviews = 0;
+    while (reviews < dues.length && dues[reviews] <= at) reviews += 1;
+    if (reviews > 0) {
+      const dateIso = getLocalIsoDate(at);
+      out.push({ id: `study:${dateIso}`, at, dateIso, reviews });
+    }
+    slot.setDate(slot.getDate() + 1);
+  }
+  return out;
+}
+
+export function studyReminderText(reviews: number): { title: string; body: string } {
+  return {
+    title: 'Hora de revisar',
+    body: `${reviews} ${reviews === 1 ? 'cartão espera' : 'cartões esperam'} revisão no pore.`,
+  };
 }

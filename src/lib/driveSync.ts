@@ -1,6 +1,7 @@
 /**
  * Google Drive sync: one file per note in the app's hidden folder (drive.appdata scope),
- * plus workspace.json (folders/categories) and one file per media item.
+ * plus workspace.json (folders/categories), study.json (study progress kept outside notes)
+ * and one file per media item.
  *
  * Auth supports two modes:
  *  - Persistent PKCE + refresh_token via local pore server (`/__pore_google/*`),
@@ -18,6 +19,14 @@ import {
   extractAllMediaIdsFromText,
   type StoredMediaRecord,
 } from './mediaStore';
+import {
+  isStudySyncDataEmpty,
+  mergeStudySyncData,
+  normalizeStudySyncData,
+  readStudySyncData,
+  writeStudySyncData,
+  type StudySyncData,
+} from './studySystem';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -26,6 +35,7 @@ const CLIENT_KEY = 'pore.drive.clientId.v1';
 const TOKEN_KEY = 'pore.drive.token.v1';
 const STATE_KEY = 'pore.drive.state.v1';
 const META_NAME = 'pore-sync.json';
+const STUDY_NAME = 'study.json';
 const KDF_ITERATIONS = 600_000;
 const TOKEN_VALID_MARGIN_MS = 90_000;
 const FULL_SYNC_INTERVAL_MS = 15 * 60_000;
@@ -61,6 +71,10 @@ export interface DriveSyncState {
   /** id → hash of the note as last agreed with Drive, and its Drive file id. */
   notes: Record<string, { h: string; f: string }>;
   structure?: { h: string; f: string };
+  /** Hash and Drive file id of study.json as last agreed with Drive. */
+  study?: { h: string; f: string };
+  /** A full listing ran since study sync existed, so a study.json made elsewhere is known. */
+  studyScanned?: boolean;
   /** mediaId → Drive file id confirmed present both locally and remotely. */
   media: Record<string, string>;
   /** mediaId → Drive file id known to exist on Drive (even before local download). */
@@ -86,6 +100,11 @@ export function loadDriveState(): DriveSyncState {
         metaFileId: typeof raw.metaFileId === 'string' && raw.metaFileId ? raw.metaFileId : undefined,
         notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
         structure: raw.structure,
+        study:
+          raw.study && typeof raw.study.h === 'string' && typeof raw.study.f === 'string'
+            ? raw.study
+            : undefined,
+        studyScanned: raw.studyScanned === true,
         media: raw.media && typeof raw.media === 'object' ? raw.media : {},
         remoteMedia: raw.remoteMedia && typeof raw.remoteMedia === 'object' ? raw.remoteMedia : undefined,
       };
@@ -995,6 +1014,8 @@ export async function enableDriveSync(passphrase: string | null): Promise<void> 
     lastError: undefined,
     notes: {},
     structure: undefined,
+    study: undefined,
+    studyScanned: false,
     media: {},
     remoteMedia: undefined,
   });
@@ -1050,6 +1071,9 @@ function noteHash(raw: Note, normalize: SyncAdapter['normalize']): string {
   // Protected notes are re-encrypted with a fresh IV on every save, so their ciphertext
   // changes without edits; updatedAt (inside the rest of the note) tracks real changes.
   return hashText(canonical(n.lock ? { ...n, lock: { hideTitle: n.lock.hideTitle } } : n));
+}
+function studyHash(d: StudySyncData): string {
+  return hashText(canonical(d));
 }
 function structureHash(s: WorkspaceStructure): string {
   const strip = (x: { collapsed?: boolean }) => ({ ...x, collapsed: undefined });
@@ -1209,12 +1233,15 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       !state.changePageToken ||
       !state.metaFileId ||
       !state.remoteMedia ||
+      !state.studyScanned ||
       Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
 
     const remoteNotesFull = new Map<string, DriveFile>();
     const changedRemoteNotes = new Map<string, DriveFile | 'removed'>();
     let remoteStructureFull: DriveFile | undefined;
     let changedRemoteStructure: DriveFile | 'removed' | undefined;
+    let remoteStudyFull: DriveFile | undefined;
+    let changedRemoteStudy: DriveFile | 'removed' | undefined;
     let remoteMediaMap = new Map<string, string>(Object.entries(state.remoteMedia ?? {}));
     let nextPageToken = state.changePageToken ?? '';
 
@@ -1249,6 +1276,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
               noteByFileId.set(change.file.id, p.id);
             } else if (p.k === 'ws') {
               changedRemoteStructure = change.file;
+            } else if (p.k === 'study') {
+              changedRemoteStudy = change.file;
             } else if (p.k === 'media' && p.id) {
               remoteMediaMap.set(p.id, change.file.id);
               mediaByFileId.set(change.file.id, p.id);
@@ -1257,6 +1286,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
             const noteId = noteByFileId.get(change.fileId);
             if (noteId) changedRemoteNotes.set(noteId, 'removed');
             if (structureFileId && change.fileId === structureFileId) changedRemoteStructure = 'removed';
+            if (state.study && change.fileId === state.study.f) changedRemoteStudy = 'removed';
             const mediaId = mediaByFileId.get(change.fileId);
             if (mediaId) remoteMediaMap.delete(mediaId);
           }
@@ -1281,6 +1311,9 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         if (p.k === 'note' && p.id) remoteNotesFull.set(p.id, f);
         else if (p.k === 'media' && p.id) remoteMediaMap.set(p.id, f.id);
         else if (p.k === 'ws') remoteStructureFull = f;
+        // Two devices may each create study.json before seeing the other's; both stay in step
+        // because merging is order-independent, so any fixed pick works.
+        else if (p.k === 'study' && (!remoteStudyFull || f.id < remoteStudyFull.id)) remoteStudyFull = f;
       }
     }
 
@@ -1447,6 +1480,51 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       state.structure = { h: lsh, f: remoteStructure.id };
     }
 
+    // Study progress: merging is order-independent, so both sides converge without conflicts.
+    const remoteStudy: DriveFile | undefined = useFull
+      ? remoteStudyFull
+      : changedRemoteStudy !== undefined
+        ? changedRemoteStudy === 'removed'
+          ? undefined
+          : changedRemoteStudy
+        : state.study
+          ? { id: state.study.f, name: STUDY_NAME, appProperties: { k: 'study', h: state.study.h } }
+          : undefined;
+    const pushStudy = async (data: StudySyncData, h: string, fileId?: string) => {
+      const plain = enc.encode(JSON.stringify(data));
+      const f = await uploadFile(STUDY_NAME, { k: 'study', h }, key ? await seal(key, plain) : plain, fileId);
+      state.study = { h, f };
+    };
+    const localStudy = readStudySyncData();
+    const lsth = studyHash(localStudy);
+    const rsth = remoteStudy?.appProperties?.h ?? '';
+    if (!remoteStudy) {
+      state.study = undefined;
+      if (!isStudySyncDataEmpty(localStudy)) await pushStudy(localStudy, lsth);
+    } else if (lsth !== rsth) {
+      const localChanged = !state.study || lsth !== state.study.h;
+      const remoteChanged = !state.study || rsth !== state.study.h;
+      if (localChanged && !remoteChanged) {
+        await pushStudy(localStudy, lsth, remoteStudy.id);
+      } else {
+        const bytes = await downloadFile(remoteStudy.id);
+        const remote = bytes
+          ? normalizeStudySyncData(JSON.parse(dec.decode(await open(key, new Uint8Array(bytes)))))
+          : null;
+        if (remote) {
+          // Read again: reviews graded while Drive calls were in flight must be kept.
+          const current = readStudySyncData();
+          const merged = mergeStudySyncData(current, remote);
+          const mh = studyHash(merged);
+          if (mh !== studyHash(current)) writeStudySyncData(merged, 'sync');
+          if (mh !== rsth) await pushStudy(merged, mh, remoteStudy.id);
+          else state.study = { h: rsth, f: remoteStudy.id };
+        }
+      }
+    } else {
+      state.study = { h: lsth, f: remoteStudy.id };
+    }
+
     // Mid-flight local edit guard: never clobber a note the user edited while Drive calls were in flight.
     let finalUpserts: Note[] = [];
     let finalDeletes: string[] = [];
@@ -1553,6 +1631,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       state.changePageToken = nextPageToken || state.changePageToken;
     }
     if (useFull && !needsFollowUp) state.lastFullSyncAt = Date.now();
+    if (useFull) state.studyScanned = true;
     state.lastSyncAt = Date.now();
     state.lastError = undefined;
 

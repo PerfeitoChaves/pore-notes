@@ -14,6 +14,7 @@ import {
   type SyncAdapter,
   type SyncResult,
 } from '../lib/driveSync';
+import { STUDY_UPDATED_EVENT, type StudyUpdateSource } from '../lib/studySystem';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
 
 export type DrivePhase = 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
@@ -46,7 +47,7 @@ function initialStatus(): DriveStatus {
 }
 
 /**
- * Keeps notes, folders, categories and media in near-real-time sync with Google Drive:
+ * Keeps notes, folders, categories, study progress and media in near-real-time sync with Google Drive:
  * - Fast local push (~1.5s after edits, max 6s during continuous typing, flush on tab hide/close).
  * - Lightweight incremental pull via Drive Changes API every 10s while focused (35s unfocused),
  *   plus immediate sync on window focus, tab visibility and network reconnect.
@@ -299,17 +300,8 @@ export function useDriveSync(
     };
   }, [enabled, readOnly, run]);
 
-  // Fast push after local edits to notes, folders or categories (debounced 1.5s, max wait 6s).
-  const firstRenderRef = useRef(true);
-  useEffect(() => {
-    if (firstRenderRef.current) {
-      firstRenderRef.current = false;
-      return;
-    }
-    if (suppressNextLocalEffectRef.current) {
-      suppressNextLocalEffectRef.current = false;
-      return;
-    }
+  // Fast push after local edits (debounced 1.5s, max wait 6s).
+  const schedulePush = useCallback(() => {
     if (!enabled || readOnly || statusRef.current.phase === 'needs-auth') return;
 
     dirtyRef.current = true;
@@ -327,7 +319,31 @@ export function useDriveSync(
     if (maxWaitTimerRef.current === null) {
       maxWaitTimerRef.current = window.setTimeout(flush, MAX_EDIT_WAIT_MS);
     }
-  }, [notes, folders, categories, enabled, readOnly, run, clearEditTimers]);
+  }, [enabled, readOnly, run, clearEditTimers]);
+
+  // Notes, folders or categories changed.
+  const firstRenderRef = useRef(true);
+  useEffect(() => {
+    if (firstRenderRef.current) {
+      firstRenderRef.current = false;
+      return;
+    }
+    if (suppressNextLocalEffectRef.current) {
+      suppressNextLocalEffectRef.current = false;
+      return;
+    }
+    schedulePush();
+  }, [notes, folders, categories, schedulePush]);
+
+  // Study progress changed here (a card graded, a session logged, the goal edited).
+  useEffect(() => {
+    const onStudy = (e: Event) => {
+      const source = (e as CustomEvent<{ source?: StudyUpdateSource }>).detail?.source ?? 'data';
+      if (source === 'data') schedulePush();
+    };
+    window.addEventListener(STUDY_UPDATED_EVENT, onStudy);
+    return () => window.removeEventListener(STUDY_UPDATED_EVENT, onStudy);
+  }, [schedulePush]);
 
   useEffect(() => () => clearEditTimers(), [clearEditTimers]);
 

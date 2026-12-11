@@ -131,6 +131,38 @@ export async function syncNativeScheduledReminders(
   }
 }
 
+/**
+ * Each native sync replaces every alarm, so features (calendar, study…) hand in their own
+ * group here and one combined list goes to Android. Resolves with the ids AlarmManager
+ * accepted across all groups.
+ */
+const nativeReminderGroups = new Map<string, NativeScheduledReminderInput[]>();
+let pendingGroupFlush: { waiters: ((ids: string[]) => void)[] } | null = null;
+
+export function setNativeReminderGroup(
+  group: string,
+  reminders: NativeScheduledReminderInput[],
+): Promise<string[]> {
+  if (!isNativeAndroid()) return Promise.resolve([]);
+  nativeReminderGroups.set(group, reminders);
+  return new Promise((resolve) => {
+    if (!pendingGroupFlush) {
+      const batch: { waiters: ((ids: string[]) => void)[] } = { waiters: [] };
+      pendingGroupFlush = batch;
+      window.setTimeout(() => {
+        pendingGroupFlush = null;
+        const all = [...nativeReminderGroups.values()]
+          .flat()
+          .sort((a, b) => a.triggerAtMs - b.triggerAtMs);
+        void syncNativeScheduledReminders(all).then((ids) => {
+          for (const done of batch.waiters) done(ids);
+        });
+      }, 250);
+    }
+    pendingGroupFlush.waiters.push(resolve);
+  });
+}
+
 export async function syncNativeHomeWidgets(options: {
   dateLabel: string;
   badgeText: string;

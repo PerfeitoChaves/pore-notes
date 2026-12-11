@@ -61,6 +61,7 @@ import { UndoToast } from './components/UndoToast';
 import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
 import type { NoteTemplate } from './data/noteTemplates';
 import { useCalendarReminders } from './hooks/useCalendarReminders';
+import { useStudyReminders } from './hooks/useStudyReminders';
 import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
 import { useDriveSync } from './hooks/useDriveSync';
@@ -104,7 +105,14 @@ import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
 } from './components/StudyPdfSplitPane';
-import { collectWorkspaceStudyCards, isCardDue } from './lib/studySystem';
+import {
+  STUDY_REMINDER_ITEM_ID,
+  collectWorkspaceStudyCards,
+  isCardDue,
+  mergeStudySyncData,
+  readStudySyncData,
+  writeStudySyncData,
+} from './lib/studySystem';
 import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
   base64ToBlob,
@@ -994,6 +1002,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         notes: parsed.notes,
         structure: parsed.structure,
       });
+      if (parsed.study) {
+        writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
+      }
       applyPrefs(parsed.prefs);
       setActiveFolderId(null);
       setMyDayOpen(false);
@@ -1357,6 +1368,26 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [activeFolderId, activeNote?.folderId, handleCreatePageOfType, handleSelectNote, notes]);
 
+  /** Study reminder tapped: open the deck with the most due reviews, or any deck. */
+  const handleOpenStudyReview = useCallback(
+    (deckNoteId: string | null) => {
+      const deck = deckNoteId
+        ? notes.find((n) => n.id === deckNoteId && !n.trashedAt && !n.archived)
+        : undefined;
+      if (!deck) {
+        handleOpenOrCreateStudyDeck();
+        return;
+      }
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      setStudyRecallMode(false);
+      handleSelectNote(deck.id);
+    },
+    [handleOpenOrCreateStudyDeck, handleSelectNote, notes],
+  );
+
+  useStudyReminders(notes, unlockedIds, !readOnly, handleOpenStudyReview, showFeedback);
+
   // Listen for "Estudar lado a lado" triggers from any PdfBlockView
   useEffect(() => {
     const onOpenPdf = (e: Event) => {
@@ -1429,6 +1460,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (readOnly) return;
 
     if (action.kind === 'reminder_open') {
+      if (action.itemId === STUDY_REMINDER_ITEM_ID) {
+        handleOpenStudyReview(action.noteId === STUDY_REMINDER_ITEM_ID ? null : action.noteId);
+        return;
+      }
       setMyDayOpen(false);
       setActiveFolderId(null);
       handleOpenCalendarItem(action.noteId, action.itemId, action.date);

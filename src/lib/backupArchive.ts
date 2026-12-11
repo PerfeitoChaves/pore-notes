@@ -3,6 +3,7 @@ import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { listAllRawMediaRecords, type StoredMediaRecord } from './mediaStore';
 import { isWebCryptoAvailable } from './noteLock';
 import { parseWorkspaceBackup, redactLockedNotesForExport } from './storage';
+import { normalizeStudySyncData, readStudySyncData, type StudySyncData } from './studySystem';
 
 const ENCRYPTED_MAGIC = 'POREENC1';
 const BACKUP_PBKDF2_ITERATIONS = 600_000;
@@ -29,6 +30,8 @@ interface WorkspaceBackupV2Payload {
   notes: Note[];
   structure: WorkspaceStructure;
   prefs: UserPrefs;
+  /** Study progress kept outside notes (since FSRS); older backups have none. */
+  study?: StudySyncData;
   mediaManifest: BackupMediaManifestItem[];
 }
 
@@ -36,7 +39,17 @@ export interface RestorableBackup {
   notes: Note[];
   structure: WorkspaceStructure;
   prefs: UserPrefs;
+  study?: StudySyncData;
   mediaRecords: StoredMediaRecord[];
+}
+
+function parseBackupStudy(rawJson: string): StudySyncData | undefined {
+  try {
+    const obj = JSON.parse(rawJson) as { study?: unknown };
+    return normalizeStudySyncData(obj.study) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function getLocalDateStamp(): string {
@@ -113,6 +126,7 @@ export async function createBackupBlob(params: {
 }): Promise<{ blob: Blob; filename: string; mediaCount: number }> {
   const stamp = getLocalDateStamp();
   const safeNotes = redactLockedNotesForExport(params.notes);
+  const study = readStudySyncData();
   const password = params.password?.trim() ?? '';
 
   if (!params.includeMedia && !password) {
@@ -123,6 +137,7 @@ export async function createBackupBlob(params: {
       notes: safeNotes,
       structure: params.structure,
       prefs: params.prefs,
+      study,
     };
     const blob = new Blob([JSON.stringify(jsonPayload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -177,6 +192,7 @@ export async function createBackupBlob(params: {
     notes: safeNotes,
     structure: params.structure,
     prefs: params.prefs,
+    study,
     mediaManifest,
   };
   files['workspace.json'] = strToU8(JSON.stringify(workspacePayload, null, 2));
@@ -288,6 +304,7 @@ function parseZipBackupBytes(zipBytes: Uint8Array): RestorableBackup | null {
 
     return {
       ...parsed,
+      study: parseBackupStudy(rawJson),
       mediaRecords,
     };
   } catch {
@@ -323,7 +340,7 @@ export async function inspectBackupFile(
     if (!parsedJson) return { kind: 'invalid' };
     return {
       kind: 'ready',
-      parsed: { ...parsedJson, mediaRecords: [] },
+      parsed: { ...parsedJson, study: parseBackupStudy(rawText), mediaRecords: [] },
     };
   } catch {
     return { kind: 'invalid' };

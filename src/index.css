@@ -18037,6 +18037,93 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   opacity: 0.85;
 }
 
+/* Review forecast: reviews due on each of the next 14 study days. */
+.fc-forecast {
+  margin: 12px 0 0;
+  padding: 10px 12px 8px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.fc-forecast-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.fc-forecast-total {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-forecast-bars {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+}
+
+.fc-forecast-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fc-forecast-count {
+  height: 13px;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-forecast-track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 22px;
+  height: 44px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  overflow: hidden;
+}
+
+.fc-forecast-bar {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--icon-accent) 55%, transparent);
+  transition: height 240ms ease;
+}
+
+.fc-forecast-col.is-today .fc-forecast-bar {
+  background: var(--icon-accent);
+}
+
+.fc-forecast-day {
+  font-size: 10px;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+}
+
+.fc-forecast-col.is-today .fc-forecast-day {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-forecast-bar {
+    transition: none;
+  }
+}
+
 .fc-review-stage {
   display: flex;
   justify-content: center;
