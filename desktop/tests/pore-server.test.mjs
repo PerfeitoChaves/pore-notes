@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const SERVER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'pore-server.mjs');
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = http.createServer();
+    probe.on('error', reject);
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+/** Raw GET: the path goes on the wire exactly as written (no URL normalization). */
+function get(port, rawPath, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      { host: '127.0.0.1', port, path: rawPath, method: 'GET', headers: { Host: `127.0.0.1:${port}`, ...headers } },
+      (res) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('pore-server', () => {
+  let child;
+  let port;
+  let vaultDir;
+  let exited = false;
+
+  before(async () => {
+    port = await freePort();
+    vaultDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pore-vault-test-'));
+    child = spawn(process.execPath, [SERVER, '--print-ready'], {
+      env: { ...process.env, PORE_PORT: String(port), PORE_VAULT_DIR: vaultDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.on('exit', () => {
+      exited = true;
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('server did not start')), 10_000);
+      child.stdout.on('data', (d) => {
+        if (String(d).includes('listening')) {
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      child.on('exit', (code) => reject(new Error(`server exited early (${code})`)));
+    });
+  });
+
+  after(() => {
+    child?.kill();
+    fs.rmSync(vaultDir, { recursive: true, force: true });
+  });
+
+  it('survives malformed percent-encoding in the path', async () => {
+    const res = await get(port, '/%E0');
+    assert.notEqual(res.status, 200);
+    const ping = await get(port, '/__pore_ping');
+    assert.equal(ping.status, 200, 'still answering after the bad request');
+    assert.equal(exited, false);
+  });
+
+  it('refuses paths that leave dist/', async () => {
+    // Encoded slashes survive URL parsing and decode to "../": these must be refused,
+    // including a sibling folder whose name starts with "dist" (old startsWith check).
+    for (const p of ['/..%2f..%2fetc%2fpasswd', '/..%2fdist-evil%2fx', '/%00']) {
+      const res = await get(port, p);
+      assert.equal(res.status, 404, p);
+    }
+    // Dot segments are resolved by the URL parser and stay inside dist/ (index.html fallback).
+    for (const p of ['/%2e%2e/%2e%2e/etc/passwd', '/../../etc/passwd']) {
+      const res = await get(port, p);
+      assert.doesNotMatch(res.body, /root:/, p);
+    }
+  });
+
+  it('rejects API calls from other origins', async () => {
+    const res = await get(port, '/__pore_web/preview?url=https%3A%2F%2Fexample.com', {
+      Origin: 'https://evil.example',
+      'X-Pore-Client': '1',
+    });
+    assert.equal(res.status, 403);
+  });
+});

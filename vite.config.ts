@@ -116,6 +116,10 @@ function webBridgeDevPlugin(): Plugin {
           return;
         }
         if (urlObj.pathname === '/__pore_web/grammar' && req.method === 'POST') {
+          if (req.headers['x-pore-client'] !== '1') {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
           await handleGrammarCheck(req, res, readDevJsonBody, sendDevJson);
           return;
         }

@@ -1,5 +1,8 @@
-import dns from 'node:dns/promises';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import zlib from 'node:zlib';
 
 const MAX_REDIRECTS = 5;
 const REQUEST_TIMEOUT_MS = 8_000;
@@ -13,31 +16,112 @@ const PREVIEW_USER_AGENT = 'Mozilla/5.0 (compatible; PoreNotes/1.0; link preview
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
+const BLOCKED_SUBNETS = [
+  // IPv4: "this network", private, CGNAT, loopback, link-local, IETF/test/benchmark ranges, multicast, reserved
+  ['0.0.0.0', 8, 'ipv4'],
+  ['10.0.0.0', 8, 'ipv4'],
+  ['100.64.0.0', 10, 'ipv4'],
+  ['127.0.0.0', 8, 'ipv4'],
+  ['169.254.0.0', 16, 'ipv4'],
+  ['172.16.0.0', 12, 'ipv4'],
+  ['192.0.0.0', 24, 'ipv4'],
+  ['192.0.2.0', 24, 'ipv4'],
+  ['192.88.99.0', 24, 'ipv4'],
+  ['192.168.0.0', 16, 'ipv4'],
+  ['198.18.0.0', 15, 'ipv4'],
+  ['198.51.100.0', 24, 'ipv4'],
+  ['203.0.113.0', 24, 'ipv4'],
+  ['224.0.0.0', 4, 'ipv4'],
+  ['240.0.0.0', 4, 'ipv4'],
+  // IPv6: unspecified, loopback, NAT64 (can embed private IPv4), discard,
+  // Teredo, documentation, 6to4, unique-local, link-local, site-local, multicast
+  ['::', 128, 'ipv6'],
+  ['::1', 128, 'ipv6'],
+  ['64:ff9b::', 96, 'ipv6'],
+  ['64:ff9b:1::', 48, 'ipv6'],
+  ['100::', 64, 'ipv6'],
+  ['2001::', 32, 'ipv6'],
+  ['2001:db8::', 32, 'ipv6'],
+  ['2002::', 16, 'ipv6'],
+  ['fc00::', 7, 'ipv6'],
+  ['fe80::', 10, 'ipv6'],
+  ['fec0::', 10, 'ipv6'],
+  ['ff00::', 8, 'ipv6'],
+];
+
+const blockedAddresses = new net.BlockList();
+for (const [prefix, bits, family] of BLOCKED_SUBNETS) {
+  blockedAddresses.addSubnet(prefix, bits, family);
+}
+
 export function isPrivateOrReservedIp(rawIp) {
-  const ip = String(rawIp || '').trim().toLowerCase();
+  let ip = String(rawIp || '').trim().toLowerCase();
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
   if (!ip) return true;
 
-  if (ip.startsWith('::ffff:')) {
-    return isPrivateOrReservedIp(ip.slice(7));
+  // IPv4-mapped ("::ffff:127.0.0.1" or "::ffff:7f00:1"): judge the embedded IPv4.
+  // (Do not add ::ffff:0:0/96 to the BlockList: Node matches every plain IPv4 against it.)
+  const mapped = ip.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (mapped) return isPrivateOrReservedIp(mapped[1]);
+  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
   }
 
-  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    if (a >= 224) return true;
-    return false;
-  }
+  const family = net.isIP(ip);
+  if (family === 4) return blockedAddresses.check(ip, 'ipv4');
+  if (family === 6) return blockedAddresses.check(ip, 'ipv6');
+  // Not a valid IP literal: refuse rather than guess.
+  return true;
+}
 
-  if (ip === '::' || ip === '::1') return true;
-  if (/^f[cd]/i.test(ip)) return true; // fc00::/7 ULA
-  if (/^fe[89ab]/i.test(ip)) return true; // fe80::/10 link-local
-  return false;
+class BlockedDestinationError extends Error {
+  constructor(message = 'Destino resolveu para endereço privado ou reservado.') {
+    super(message);
+    this.name = 'BlockedDestinationError';
+    this.code = 'EPORE_BLOCKED';
+  }
+}
+
+/**
+ * DNS lookup used for every outbound connection to a user-supplied URL. Checking here
+ * (at connect time) instead of in a separate pre-check closes the DNS-rebinding gap:
+ * the address that is checked is exactly the address the socket connects to.
+ */
+export function safeLookup(hostname, options, callback) {
+  if (typeof options === 'function') {
+    callback = options;
+    options = {};
+  }
+  const opts = typeof options === 'number' ? { family: options } : options || {};
+  dns.lookup(hostname, { ...opts, all: true }, (err, addresses) => {
+    if (err) {
+      callback(err);
+      return;
+    }
+    const list = Array.isArray(addresses) ? addresses : [];
+    if (list.length === 0) {
+      const notFound = new Error(`Domínio "${hostname}" sem endereço válido.`);
+      notFound.code = 'ENOTFOUND';
+      callback(notFound);
+      return;
+    }
+    for (const entry of list) {
+      if (isPrivateOrReservedIp(entry.address)) {
+        callback(new BlockedDestinationError());
+        return;
+      }
+    }
+    if (opts.all) {
+      callback(null, list);
+    } else {
+      callback(null, list[0].address, list[0].family);
+    }
+  });
 }
 
 export async function assertSafePublicUrl(rawUrl) {
@@ -52,7 +136,11 @@ export async function assertSafePublicUrl(rawUrl) {
     throw new Error('Apenas endereços HTTP ou HTTPS são permitidos.');
   }
 
-  const hostname = parsed.hostname.toLowerCase();
+  if (parsed.username || parsed.password) {
+    throw new Error('URLs com usuário ou senha embutidos não são permitidas.');
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (
     !hostname ||
     hostname === 'localhost' ||
@@ -63,30 +151,11 @@ export async function assertSafePublicUrl(rawUrl) {
     throw new Error('Endereços locais ou internos não são permitidos.');
   }
 
-  if (net.isIP(hostname) !== 0) {
-    if (isPrivateOrReservedIp(hostname)) {
-      throw new Error('IP privado ou reservado bloqueado.');
-    }
-    return parsed.href;
+  if (net.isIP(hostname) !== 0 && isPrivateOrReservedIp(hostname)) {
+    throw new Error('IP privado ou reservado bloqueado.');
   }
 
-  let resolved;
-  try {
-    resolved = await dns.lookup(hostname, { all: true });
-  } catch {
-    throw new Error(`Não foi possível resolver o domínio "${hostname}".`);
-  }
-
-  if (!Array.isArray(resolved) || resolved.length === 0) {
-    throw new Error(`Domínio "${hostname}" sem endereço válido.`);
-  }
-
-  for (const entry of resolved) {
-    if (isPrivateOrReservedIp(entry.address)) {
-      throw new Error('Destino resolveu para endereço privado ou reservado.');
-    }
-  }
-
+  // Hostnames are checked by safeLookup when the connection opens (see requestOnce).
   return parsed.href;
 }
 
@@ -127,40 +196,131 @@ function decodeBufferWithCharset(buf, charset) {
   }
 }
 
-/** Reads at most maxBytes of the body, stopping early once the HTML <head> is complete. */
-async function readHeadBytes(res, maxBytes) {
-  if (!res.body) return Buffer.alloc(0);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    while (total < maxBytes) {
-      const { done, value } = await reader.read();
-      if (done || !value) break;
-      chunks.push(Buffer.from(value));
-      total += value.byteLength;
-      if (Buffer.from(value).toString('latin1').toLowerCase().includes('</head>')) break;
-    }
-  } finally {
-    try {
-      await reader.cancel();
-    } catch {
-      // ignore cancel error
-    }
-  }
-  return Buffer.concat(chunks).subarray(0, maxBytes);
+function decompressStream(res) {
+  const encoding = String(res.headers['content-encoding'] || '').trim().toLowerCase();
+  if (encoding === 'gzip' || encoding === 'x-gzip') return res.pipe(zlib.createGunzip());
+  if (encoding === 'deflate') return res.pipe(zlib.createInflate());
+  if (encoding === 'br') return res.pipe(zlib.createBrotliDecompress());
+  return res;
 }
 
-/** GET a public http(s) URL, re-checking every redirect hop against private/reserved addresses. */
+/**
+ * One GET to a user-supplied URL, without following redirects. The socket connects
+ * through safeLookup, and the size limit applies to the decompressed body.
+ *
+ * mode 'head': reads HTML/XML only and stops at </head> or at maxBytes (truncating).
+ * mode 'full': reads the whole 2xx body and fails past maxBytes.
+ */
+export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 'full', tooLargeMessage } = {}) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const client = parsed.protocol === 'https:' ? https : http;
+    let settled = false;
+    let body = null;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const req = client.request(
+      parsed,
+      {
+        method: 'GET',
+        agent: false,
+        // IP literals skip the lookup; assertSafePublicUrl checks those before any request.
+        lookup: safeLookup,
+        signal,
+        headers: { ...headers, 'Accept-Encoding': 'gzip, br' },
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        const contentType = String(res.headers['content-type'] || '');
+        const empty = { status, location: '', contentType, buffer: Buffer.alloc(0) };
+        const stop = () => {
+          body?.destroy();
+          req.destroy();
+        };
+        res.on('error', (err) => finish(reject, err));
+
+        if (status >= 300 && status < 400) {
+          finish(resolve, { ...empty, location: String(res.headers.location || '') });
+          stop();
+          return;
+        }
+        const skipBody =
+          mode === 'head' ? Boolean(contentType) && !/html|xml/i.test(contentType) : status < 200 || status >= 300;
+        if (skipBody) {
+          finish(resolve, empty);
+          stop();
+          return;
+        }
+
+        body = decompressStream(res);
+        const chunks = [];
+        let total = 0;
+        let tail = '';
+        const done = () => finish(resolve, { ...empty, buffer: Buffer.concat(chunks) });
+        body.on('data', (chunk) => {
+          if (settled) return;
+          if (total + chunk.length > maxBytes) {
+            if (mode === 'head') {
+              chunks.push(chunk.subarray(0, maxBytes - total));
+              done();
+            } else {
+              finish(reject, new Error(tooLargeMessage || 'A resposta excedeu o limite de tamanho permitido.'));
+            }
+            stop();
+            return;
+          }
+          chunks.push(chunk);
+          total += chunk.length;
+          if (mode === 'head') {
+            // Keep a short tail so a "</head>" split across two chunks is still found.
+            const text = tail + chunk.toString('latin1');
+            if (/<\/head\s*>/i.test(text)) {
+              done();
+              stop();
+              return;
+            }
+            tail = text.slice(-16);
+          }
+        });
+        body.on('end', done);
+        body.on('error', (err) => finish(reject, err));
+      },
+    );
+    req.on('error', (err) => finish(reject, err));
+    req.end();
+  });
+}
+
+/** Turns low-level request errors into the messages the app shows. */
+function describeFetchError(err, signal, currentUrl, timeoutMessage) {
+  if (signal.aborted || err?.name === 'AbortError') return new Error(timeoutMessage);
+  if (err?.code === 'EPORE_BLOCKED') return new Error('Destino resolveu para endereço privado ou reservado.');
+  if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') {
+    let host = '';
+    try {
+      host = new URL(currentUrl).hostname;
+    } catch {
+      host = '';
+    }
+    return new Error(`Não foi possível resolver o domínio "${host}".`);
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+/** GET a public http(s) URL's <head>, re-checking every redirect hop against private/reserved addresses. */
 async function fetchPublicHead(initialUrl) {
   let currentUrl = await assertSafePublicUrl(initialUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const res = await fetch(currentUrl, {
-        method: 'GET',
-        redirect: 'manual',
+      const result = await requestOnce(currentUrl, {
+        mode: 'head',
+        maxBytes: PREVIEW_MAX_BYTES,
         signal: controller.signal,
         headers: {
           'User-Agent': PREVIEW_USER_AGENT,
@@ -168,34 +328,19 @@ async function fetchPublicHead(initialUrl) {
           'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
         },
       });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
-        if (!location) throw new Error('Redirecionamento sem destino.');
-        currentUrl = await assertSafePublicUrl(new URL(location, currentUrl).href);
+      if (result.status >= 300 && result.status < 400) {
+        if (!result.location) throw new Error('Redirecionamento sem destino.');
+        currentUrl = await assertSafePublicUrl(new URL(result.location, currentUrl).href);
         continue;
       }
-      const contentType = res.headers.get('content-type') || '';
+      const { contentType, buffer } = result;
       const isHtml = /html|xml/i.test(contentType) || !contentType;
-      const buf = isHtml ? await readHeadBytes(res, PREVIEW_MAX_BYTES) : Buffer.alloc(0);
-      if (!isHtml) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
-      }
-      const text = isHtml ? decodeBufferWithCharset(buf, detectCharset(contentType, buf)) : '';
-      return { finalUrl: currentUrl, status: res.status, contentType, text };
+      const text = isHtml ? decodeBufferWithCharset(buffer, detectCharset(contentType, buffer)) : '';
+      return { finalUrl: currentUrl, status: result.status, contentType, text };
     }
     throw new Error('Muitos redirecionamentos consecutivos.');
   } catch (err) {
-    if (err?.name === 'AbortError') throw new Error('Tempo limite esgotado ao carregar o site.');
-    throw err;
+    throw describeFetchError(err, controller.signal, currentUrl, 'Tempo limite esgotado ao carregar o site.');
   } finally {
     clearTimeout(timer);
   }
@@ -323,7 +468,7 @@ export async function handleLinkPreview(res, targetUrl, sendJson) {
     sendJson(res, 200, { ok: true, preview });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Não foi possível ler o site.';
-    const code = /inválida|não são permitidos|privado|reservado|bloqueado/i.test(msg) ? 400 : 502;
+    const code = /inválida|não são permitid|privado|reservado|bloqueado/i.test(msg) ? 400 : 502;
     sendJson(res, code, { ok: false, error: msg });
   }
 }
@@ -467,56 +612,38 @@ export async function handleIcsFetch(res, rawUrl, sendJson) {
   const input = String(rawUrl || '').trim().replace(/^webcals?:\/\//i, 'https://');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ICS_TIMEOUT_MS);
+  let current = input;
   try {
-    let current = await assertSafePublicUrl(input);
+    current = await assertSafePublicUrl(input);
     for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-      const upstream = await fetch(current, {
-        redirect: 'manual',
+      const upstream = await requestOnce(current, {
+        mode: 'full',
+        maxBytes: ICS_MAX_BYTES,
+        tooLargeMessage: 'A agenda é grande demais (mais de 8 MB).',
         signal: controller.signal,
         headers: { 'User-Agent': 'PoreNotes/1.0 (calendar subscription)', Accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5' },
       });
       if (upstream.status >= 300 && upstream.status < 400) {
-        const location = upstream.headers.get('location');
-        try {
-          await upstream.body?.cancel();
-        } catch {
-          // ignore
-        }
-        if (!location) throw new Error('Redirecionamento sem destino.');
-        current = await assertSafePublicUrl(new URL(location, current).href);
+        if (!upstream.location) throw new Error('Redirecionamento sem destino.');
+        current = await assertSafePublicUrl(new URL(upstream.location, current).href);
         continue;
       }
-      if (!upstream.ok) {
+      if (upstream.status < 200 || upstream.status >= 300) {
         throw new Error(
           upstream.status === 404 || upstream.status === 401 || upstream.status === 403
             ? 'O link não abriu (talvez tenha sido redefinido ou não seja público).'
             : `O servidor respondeu ${upstream.status}.`,
         );
       }
-      const chunks = [];
-      let total = 0;
-      if (upstream.body) {
-        const reader = upstream.body.getReader();
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done || !value) break;
-          total += value.byteLength;
-          if (total > ICS_MAX_BYTES) {
-            await reader.cancel();
-            throw new Error('A agenda é grande demais (mais de 8 MB).');
-          }
-          chunks.push(Buffer.from(value));
-        }
-      }
-      const text = Buffer.concat(chunks).toString('utf8');
+      const text = upstream.buffer.toString('utf8');
       if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('O link não aponta para uma agenda no formato iCal (.ics).');
       sendJson(res, 200, { ok: true, text });
       return;
     }
     throw new Error('Muitos redirecionamentos consecutivos.');
   } catch (err) {
-    const message = err?.name === 'AbortError' ? 'Tempo esgotado ao baixar a agenda.' : err?.message || 'Falha ao baixar a agenda.';
-    sendJson(res, 200, { ok: false, error: message });
+    const described = describeFetchError(err, controller.signal, current, 'Tempo esgotado ao baixar a agenda.');
+    sendJson(res, 200, { ok: false, error: described.message || 'Falha ao baixar a agenda.' });
   } finally {
     clearTimeout(timer);
   }
