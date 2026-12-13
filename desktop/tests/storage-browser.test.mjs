@@ -4,7 +4,8 @@ import { build } from 'vite';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,7 +49,7 @@ test('Chrome: persistence, rollback, backup, PIN rotation and private copies', {
     server.close();
     server.closeAllConnections();
     if (child.exitCode === null && child.kill()) await once(child, 'exit');
-    rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+    await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   });
   assert.equal(await result, 'ok');
 });

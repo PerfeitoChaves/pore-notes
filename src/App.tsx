@@ -43,6 +43,7 @@ import { NoteIcon } from './components/NoteIcon';
 import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { PageBoundary } from './components/PageBoundary';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
 import { NoteFindBar, type FindMatchSpan } from './components/NoteFindBar';
@@ -1661,8 +1662,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeNotes, secondaryNoteId],
   );
 
+  const closedTabs = useRef<string[]>([]);
+  const reopenTab = useCallback(() => {
+    while (closedTabs.current.length) {
+      const id = closedTabs.current.pop()!;
+      if (activeNotes.some(note => note.id === id) && !openTabIds.includes(id)) {
+        handleSelectNote(id);
+        return;
+      }
+    }
+    showFeedback('Nenhuma aba para reabrir');
+  }, [activeNotes, handleSelectNote, openTabIds, showFeedback]);
+
   const handleCloseTab = useCallback(
     (id: string) => {
+      if (openTabIds.includes(id)) closedTabs.current = [...closedTabs.current.slice(-19), id];
       if (secondaryNoteId === id) {
         setSecondaryNoteId(null);
       }
@@ -2205,6 +2219,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         return;
       }
 
+      if (mod && e.shiftKey && !e.altKey && key === 't') {
+        e.preventDefault();
+        reopenTab();
+        return;
+      }
+
       if (e.altKey && !mod && !e.shiftKey && key === 'w') {
         if (activeNote) {
           e.preventDefault();
@@ -2308,6 +2328,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleOpenCalendar,
     handleCloseTab,
     handleCreateNote,
+    reopenTab,
     handleGlobalRedo,
     handleGlobalUndo,
     handleNavBack,
@@ -2859,7 +2880,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const buildTabMenu = (noteId: string): MenuEntry[] => {
     const idx = openTabIds.indexOf(noteId);
     return [
-      { label: 'Fechar aba', shortcut: 'Ctrl+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Fechar aba', shortcut: 'Alt+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Reabrir aba fechada', shortcut: 'Ctrl+Shift+T', onSelect: reopenTab },
       {
         label: 'Fechar outras abas',
         disabled: openTabIds.length <= 1,
@@ -3281,6 +3303,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
         <div className={`workspace-stage-split${showSecondaryPane || showStudyPdfPane ? ' has-secondary' : ''}`}>
           <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
+          <PageBoundary key={stageMotionKey} onExport={handleExportBackup}>
           <Suspense fallback={stageFallback}>
             {myDayOpen ? (
               <MyDayView
@@ -3617,6 +3640,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               </>
             )}
           </Suspense>
+          </PageBoundary>
         </div>
 
         {showStudyPdfPane && studyPdfTarget && (

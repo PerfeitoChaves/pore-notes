@@ -119,6 +119,7 @@ const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
   { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
   { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
@@ -200,10 +201,15 @@ export function AppSettingsModal({
 
   const loadMediaDiagnostics = useCallback(async () => {
     setMediaBusy(true);
-    const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
-    setMediaReport(report);
-    setMediaBusy(false);
-  }, [allNotes, unlockedIds]);
+    try {
+      setMediaReport(await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set()));
+    } catch {
+      setMediaReport(null);
+      onNotify('Não foi possível ler o armazenamento de mídias.');
+    } finally {
+      setMediaBusy(false);
+    }
+  }, [allNotes, unlockedIds, onNotify]);
 
   useEffect(() => {
     if (open && section === 'data') {
