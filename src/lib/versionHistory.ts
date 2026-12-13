@@ -330,7 +330,6 @@ export async function putUpdatedSnapshots(updated: StoredVersionSnapshot[]): Pro
     }
   });
 }
-}
 
 /**
  * Encrypts all plaintext snapshots belonging to a note when PIN protection is enabled,
