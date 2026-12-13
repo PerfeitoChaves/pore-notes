@@ -30,6 +30,11 @@ test('Chrome: persistence, rollback, backup, PIN rotation and private copies', {
   const server = createServer(async (req, res) => {
     if (req.url === '/') res.end('<script type="module" src="/test.js"></script>');
     else if (req.url === '/test.js') res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(code);
+    else if (req.url.startsWith('/assets/')) {
+      const asset = bundle.output.find(x => '/' + x.fileName === req.url);
+      if (asset) res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(asset.source ?? asset.code);
+      else res.writeHead(404).end();
+    }
     else if (req.url === '/result' && req.method === 'POST') {
       let body = '';
       for await (const chunk of req) body += chunk;

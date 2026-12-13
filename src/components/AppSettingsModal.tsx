@@ -117,6 +117,41 @@ const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
   data: 'data',
 };
 
+const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
+  ['appearance', 'Tema do aplicativo', 'claro escuro sistema'],
+  ['appearance', 'Paleta de cores', 'cor fundo'],
+  ['appearance', 'Destaque dos ícones', 'cor'],
+  ['appearance', 'Fonte da interface', 'tipografia'],
+  ['appearance', 'Densidade visual', 'compacto espaçamento'],
+  ['appearance', 'Barra de abas abertas', 'guias'],
+  ['appearance', 'Movimento e cursor', 'animação física digitação'],
+  ['editor', 'Modo padrão das notas', 'markdown blocos leitura'],
+  ['editor', 'Fonte padrão das notas', 'tipografia'],
+  ['editor', 'Tamanho do texto', 'zoom'],
+  ['editor', 'Altura de linha', 'espaçamento'],
+  ['editor', 'Largura padrão das páginas', 'margem'],
+  ['editor', 'Estilo padrão da folha', 'papel'],
+  ['editor', 'Corretor ortográfico', 'sublinhado'],
+  ['editor', 'Idioma do corretor', 'linguagem'],
+  ['editor', 'Revisão automática online', 'gramática LanguageTool nuvem privacidade'],
+  ['editor', 'Bloquear extensões em páginas com PIN', 'grammarly'],
+  ['editor', 'Barra de formatação', 'ferramentas'],
+  ['editor', 'Barra inferior de status', 'rodapé'],
+  ['editor', 'Foco suave ao digitar', 'escrita'],
+  ['editor', 'Ao iniciar o pore.', 'inicialização'],
+  ['editor', 'Largura da barra lateral', 'menu'],
+  ['privacy', 'Trava automática', 'bloqueio senha PIN'],
+  ['privacy', 'Trancar ao sair da aba', 'bloqueio'],
+  ['privacy', 'Sessão do cofre', 'protegidas'],
+  ['data', 'Dados & nuvem', 'sincronização backup importar exportar drive pasta'],
+  ['data', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
+  ['data', 'Atalhos de teclado', 'comandos'],
+];
+
+function searchKey(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
   { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
@@ -193,6 +228,9 @@ export function AppSettingsModal({
   const { mounted, stage } = usePresence(open, 190);
   const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
   const section = TAB_OF[rawSection];
+  const [query, setQuery] = useState('');
+  const matches = SETTINGS_INDEX.filter(([, title, keywords]) =>
+    searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -219,6 +257,7 @@ export function AppSettingsModal({
 
   useEffect(() => {
     if (open) {
+      setQuery('');
       setSection(initialSection);
     }
   }, [initialSection, open]);
@@ -301,7 +340,7 @@ export function AppSettingsModal({
                 key={item.id}
                 type="button"
                 className={`app-settings-nav-btn${section === item.id ? ' is-active' : ''}`}
-                onClick={() => setSection(item.id)}
+                onClick={() => { setQuery(''); setSection(item.id); }}
               >
                 {renderNavIcon(item.id)}
                 <span>{item.label}</span>
@@ -310,6 +349,32 @@ export function AppSettingsModal({
           </nav>
 
           <div className="app-settings-content">
+            <input type="search" aria-label="Buscar configuração" placeholder="Buscar configuração…"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 10, font: 'inherit',
+                fontSize: 14, color: 'inherit', border: '1px solid #8885', background: 'transparent', marginBottom: 12 }}
+              value={query} onChange={event => setQuery(event.target.value)} />
+            {query.trim() ? (
+              <div className="page-settings-body">
+                {!matches.length && <p role="status">Nenhuma configuração encontrada.</p>}
+                {matches.map(([id, title]) => (
+                  <button type="button" className="app-settings-nav-btn" key={title}
+                    onClick={() => {
+                      setQuery('');
+                      setSection(id);
+                      requestAnimationFrame(() => {
+                        const pane = dialogRef.current?.querySelector('.app-settings-content');
+                        const match = Array.from(pane?.querySelectorAll('.page-settings-row-title, .app-settings-subhead, .cascade-section-label') ?? [])
+                          .find(el => el.textContent?.trim().startsWith(title));
+                        if (match) match.scrollIntoView({ block: 'center' });
+                        else pane?.scrollTo(0, 0);
+                      });
+                    }}>
+                    {renderNavIcon(id)} {title}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
             {section === 'appearance' && (
               <div className="page-settings-body">
                 <div className="page-settings-card">
@@ -1310,6 +1375,8 @@ export function AppSettingsModal({
                   )}
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

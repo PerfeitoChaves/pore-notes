@@ -1,10 +1,32 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8 } from 'fflate';
 import { sha256, verifyArchive } from './archiveIntegrity';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { listAllRawMediaRecords, type StoredMediaRecord } from './mediaStore';
 import { isWebCryptoAvailable } from './noteLock';
 import { parseWorkspaceBackup, redactLockedNotesForExport } from './storage';
 import { normalizeStudySyncData, readStudySyncData, type StudySyncData } from './studySystem';
+
+function runArchiveWorker<T>(job: object, buffers: Transferable[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./archive.worker.ts', import.meta.url), { type: 'module' });
+    const fail = () => {
+      worker.terminate();
+      reject(new Error('Falha no processamento do backup.'));
+    };
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }) => {
+      worker.terminate();
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.value);
+    };
+    try {
+      worker.postMessage(job, buffers);
+    } catch {
+      fail();
+    }
+  });
+}
 
 const ENCRYPTED_MAGIC = 'POREENC1';
 const BACKUP_PBKDF2_ITERATIONS = 600_000;
@@ -212,7 +234,8 @@ export async function createBackupBlob(params: {
   if (total + files['workspace.json'].length + files['checksums.json'].length > MAX_ZIP_UNCOMPRESSED_BYTES) {
     throw new Error('O backup excede o limite de restauração de 250 MB.');
   }
-  const zipped = zipSync(files, { level: 6 });
+  const zipped = await runArchiveWorker<Uint8Array>({ kind: 'zip', files },
+    Object.values(files).map(bytes => bytes.buffer));
 
   if (!password) {
     return {
@@ -258,21 +281,10 @@ export async function createBackupBlob(params: {
 
 async function parseZipBackupBytes(zipBytes: Uint8Array): Promise<RestorableBackup | null> {
   try {
-    let entriesSeen = 0;
-    let totalSize = 0;
-    const unzipped = unzipSync(zipBytes, {
-      filter(file) {
-        entriesSeen += 1;
-        if (entriesSeen > MAX_ZIP_ENTRIES) {
-          throw new Error('Backup excede o limite de arquivos.');
-        }
-        totalSize += file.originalSize ?? 0;
-        if (totalSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
-          throw new Error('Backup excede o limite de tamanho.');
-        }
-        return true;
-      },
-    });
+    const data = zipBytes.slice();
+    const unzipped = await runArchiveWorker<Record<string, Uint8Array>>({
+      kind: 'unzip', data, maxEntries: MAX_ZIP_ENTRIES, maxSize: MAX_ZIP_UNCOMPRESSED_BYTES,
+    }, [data.buffer]);
 
     if (!(await verifyArchive(unzipped))) return null;
     const wsBytes = unzipped['workspace.json'];

@@ -14,6 +14,7 @@ interface BackupModalProps {
   state: BackupModalState;
   noteCount: number;
   folderCount: number;
+  onConfirmDownload: () => void;
   onExport: (options: { includeMedia: boolean; password?: string }) => Promise<void>;
   onDecrypted: (parsed: RestorableBackup) => void;
   onConfirmRestore: (parsed: RestorableBackup) => Promise<void>;
@@ -25,6 +26,7 @@ export function BackupModal({
   noteCount,
   folderCount,
   onExport,
+  onConfirmDownload,
   onDecrypted,
   onConfirmRestore,
   onClose,
@@ -35,6 +37,7 @@ export function BackupModal({
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [decryptPassword, setDecryptPassword] = useState('');
+  const [downloadStarted, setDownloadStarted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,6 +46,7 @@ export function BackupModal({
 
   useEffect(() => {
     if (state) {
+      setDownloadStarted(false);
       setIncludeMedia(true);
       setPassword('');
       setConfirmPassword('');
@@ -55,14 +59,14 @@ export function BackupModal({
   useEffect(() => {
     if (!state) return;
     const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !busy) {
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [state, onClose]);
+  }, [state, onClose, busy]);
 
   if (!mounted || !activeState) return null;
 
@@ -83,7 +87,7 @@ export function BackupModal({
     setBusy(true);
     try {
       await onExport({ includeMedia, password: trimmed || undefined });
-      onClose();
+      setDownloadStarted(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Falha ao exportar o backup.');
     } finally {
@@ -127,7 +131,7 @@ export function BackupModal({
       className="palette-overlay"
       data-motion={stage}
       role="presentation"
-      onClick={onClose}
+      onClick={busy ? undefined : onClose}
     >
       <div
         ref={dialogRef}
@@ -152,12 +156,29 @@ export function BackupModal({
                 ? 'Backup criptografado (.pore)'
                 : 'Restaurar backup do espaço?'}
           </h2>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+          <button type="button" className="icon-btn" disabled={busy} onClick={onClose} aria-label="Fechar">
             <CloseIcon size={14} />
           </button>
         </div>
 
-        {activeState.kind === 'export' && (
+        {activeState.kind === 'export' && downloadStarted && (
+          <>
+            <p className="backup-confirm-desc" role="status">
+              Download solicitado. Verifique se o arquivo foi salvo antes de confirmar.
+              Se você cancelar o download, o lembrete de backup continuará ativo.
+            </p>
+            <div className="backup-confirm-actions">
+              <button type="button" className="spec-chip" onClick={() => setDownloadStarted(false)}>
+                Tentar novamente
+              </button>
+              <button type="button" className="primary-mono-btn" onClick={() => {
+                onConfirmDownload();
+                onClose();
+              }}>Arquivo salvo</button>
+            </div>
+          </>
+        )}
+        {activeState.kind === 'export' && !downloadStarted && (
           <form className="picker-form" onSubmit={handleExportSubmit}>
             <p className="backup-confirm-desc">
               Espaço atual: <strong>{noteCount}</strong>{' '}

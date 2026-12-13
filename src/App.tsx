@@ -961,11 +961,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      if (window.confirm('O navegador recebeu o download. O arquivo já foi salvo no seu dispositivo?')) {
-        markBackupExported();
-        setDaysSinceBackup(0);
-        showFeedback(`Backup confirmado (${mediaCount} mídias)`);
-      }
+      showFeedback(`Download solicitado (${mediaCount} mídias)`);
     },
     [getBackupSnapshot, prefs, showFeedback],
   );
@@ -4082,6 +4078,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             noteCount={notes.length}
             folderCount={folders.length}
             onExport={handleRunExportBackup}
+            onConfirmDownload={() => {
+              markBackupExported();
+              setDaysSinceBackup(0);
+              showFeedback('Backup confirmado');
+            }}
             onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
             onConfirmRestore={confirmRestoreBackup}
             onClose={() => setBackupModal(null)}
