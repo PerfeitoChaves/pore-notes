@@ -193,25 +193,31 @@ export function TopBar({
             <SidebarIcon size={19} />
           </button>
 
-          <button
-            type="button"
-            className="mobile-topbar-title"
-            onClick={() => {
-              if (!hasActiveNote && !activeFolder && !myDayOpen) {
-                onToggleSidebar();
-              } else if (activeFolder?.parentId) {
-                onSelectFolder(activeFolder.parentId);
-              } else if (activeNote?.folderId) {
-                onSelectFolder(activeNote.folderId);
-              }
-            }}
-            title={mobileHeading}
-          >
-            <span className="mobile-topbar-title-text">{mobileHeading}</span>
-            {!readOnly && saveState === 'saving' && (
-              <span className="mobile-saving-dot" aria-label="Salvando" />
-            )}
-          </button>
+          {!readOnly && saveState === 'error' ? (
+            <button type="button" className="save-error-pill" onClick={onExportBackup}>
+              <span role="alert">Falha ao salvar · Exportar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mobile-topbar-title"
+              onClick={() => {
+                if (!hasActiveNote && !activeFolder && !myDayOpen) {
+                  onToggleSidebar();
+                } else if (activeFolder?.parentId) {
+                  onSelectFolder(activeFolder.parentId);
+                } else if (activeNote?.folderId) {
+                  onSelectFolder(activeNote.folderId);
+                }
+              }}
+              title={mobileHeading}
+            >
+              <span className="mobile-topbar-title-text">{mobileHeading}</span>
+              {!readOnly && saveState === 'saving' && (
+                <span className="mobile-saving-dot" aria-label="Salvando" />
+              )}
+            </button>
+          )}
         </div>
 
         <div className="topbar-right topbar-right--mobile">

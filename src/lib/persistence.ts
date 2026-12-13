@@ -195,17 +195,35 @@ export async function drainQuickCaptures(): Promise<QuickCaptureItem[]> {
   // Only the desktop server (which also serves the disk vault) has a capture queue.
   if (!canUseNativeVaultOrigin() || !nativeVaultInfo.active) return [];
   try {
-    const res = await fetch('/__pore_quick_capture/drain', {
+    const res = await fetch('/__pore_quick_capture/pending', {
       method: 'POST',
       headers: { 'X-Pore-Client': '1' },
     });
     if (!res.ok) return [];
     const json = (await res.json()) as { ok?: boolean; items?: QuickCaptureItem[] };
-    return json.ok && Array.isArray(json.items) ? json.items : [];
+    const items = json.ok && Array.isArray(json.items) ? json.items : [];
+    items.forEach(item => pendingCaptures.add(item.id));
+    return items;
   } catch {
     return [];
   }
 }
+
+async function acknowledgeCaptures(data: unknown): Promise<void> {
+  if (!nativeVaultInfo.active || !Array.isArray(data)) return;
+  const ids = data.map(note => note.id).filter(id => pendingCaptures.has(id));
+  if (!ids.length) return;
+  try {
+    const response = await fetch('/__pore_quick_capture/ack', {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    if (response.ok) ids.forEach(id => pendingCaptures.delete(id));
+  } catch { /* Redelivered on focus with the same IDs. */ }
+}
+
+const pendingCaptures = new Set<string>();
 
 function markIdbHoldsData(): void {
   if (markerWritten) return;
@@ -550,6 +568,7 @@ export function writeRecord(
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeSnapshotIfSuperseded(key, record.savedAt);
+      if (key === 'notes') void acknowledgeCaptures(data);
       notifyWorkspaceUpdated();
       return Promise.resolve(true);
     } catch {
@@ -569,6 +588,7 @@ export function writeRecord(
     if (ok) {
       markIdbHoldsData();
       removeSnapshotIfSuperseded(key, record.savedAt);
+      if (key === 'notes') void acknowledgeCaptures(data);
       if (!suspended) notifyWorkspaceUpdated();
     }
     return ok;

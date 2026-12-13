@@ -703,7 +703,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             title,
             icon: ':icon:bolt:',
             content: rawContent,
-          });
+          }, item.id);
           importedCount += 1;
         }
         if (importedCount > 0) {
@@ -1005,7 +1005,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
       }
-      applyPrefs(parsed.prefs);
+      applyPrefs({ ...parsed.prefs, onlineGrammar: false });
       setActiveFolderId(null);
       setMyDayOpen(false);
       setBackupModal(null);
@@ -1237,10 +1237,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (!isNativeAndroid()) return;
     const timer = window.setTimeout(() => {
       const todayDow = new Date().getDay() as WeekdayIndex;
-      const pending = countMyDayPendingItems(notes, unlockedIds);
+      const publicNotes = notes.filter(n => !n.lock);
+      const pending = countMyDayPendingItems(publicNotes, unlockedIds);
       const items: string[] = [];
 
-      const calItems = collectCalendarPageItems(notes, unlockedIds, todayIso, todayIso);
+      const calItems = collectCalendarPageItems(publicNotes, unlockedIds, todayIso, todayIso);
       for (const ci of calItems) {
         if (items.length >= 3) break;
         if (ci.done) continue;
@@ -1248,7 +1249,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         items.push(`${prefix} ${ci.title || 'Compromisso'}`);
       }
 
-      const dueCards = collectWorkspaceStudyCards(notes, unlockedIds).filter((c) =>
+      const dueCards = collectWorkspaceStudyCards(publicNotes, unlockedIds).filter((c) =>
         isCardDue(c.srs),
       );
       if (dueCards.length > 0 && items.length < 3) {
@@ -1257,7 +1258,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         );
       }
 
-      for (const n of notes) {
+      for (const n of publicNotes) {
         if (items.length >= 3) break;
         if (n.trashedAt || n.archived || (n.lock && !unlockedIds.has(n.id))) continue;
         const pType = getNotePageType(n);
@@ -4321,6 +4322,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               !isEditLocked
             }
             spellLang={resolvedSpellLang}
+            allowOnline={prefs.onlineGrammar && !secondaryNote && activePageType === 'note'}
             isProtectedNote={activeProtected}
             activeNoteContent={activePageType === 'note' ? activeNote?.content : undefined}
             onApplyNoteContent={

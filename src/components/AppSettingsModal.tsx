@@ -645,7 +645,7 @@ export function AppSettingsModal({
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Corretor ortográfico</span>
                       <span className="page-settings-row-sub">
-                        Sublinhado nativo do sistema no editor
+                        Sublinhado do sistema e sugestões locais
                       </span>
                     </div>
                     <button
@@ -680,6 +680,21 @@ export function AppSettingsModal({
                       <option value="es-ES">Español</option>
                       <option value="auto">Automático do sistema</option>
                     </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Revisão automática online</span>
+                      <span className="page-settings-row-sub">
+                        Envia trechos do editor ao LanguageTool enquanto você escreve. Desativada com PIN ou em tela dividida.
+                      </span>
+                    </div>
+                    <button type="button" role="switch" aria-label="Revisão automática online"
+                      aria-checked={prefs.onlineGrammar} disabled={!prefs.spellCheck}
+                      className={`pore-switch${prefs.onlineGrammar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ onlineGrammar: !prefs.onlineGrammar })}>
+                      <span className="pore-switch-thumb" />
+                    </button>
                   </div>
 
                   <div className="page-settings-row">

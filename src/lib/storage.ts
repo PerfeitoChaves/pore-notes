@@ -64,6 +64,7 @@ const DEFAULT_PREFS: UserPrefs = {
   sidebarWidth: 268,
   showTabsBar: true,
   wordGoal: 0,
+  onlineGrammar: false,
   spellCheck: true,
   spellLang: 'pt-BR',
   blockExtensionsOnLockedNotes: true,
@@ -559,6 +560,7 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
       raw.wordGoal <= 100000
         ? Math.round(raw.wordGoal)
         : DEFAULT_PREFS.wordGoal,
+    onlineGrammar: raw.onlineGrammar === true,
     spellCheck: typeof raw.spellCheck === 'boolean' ? raw.spellCheck : DEFAULT_PREFS.spellCheck,
     spellLang:
       typeof raw.spellLang === 'string' && VALID_SPELL_LANGS.has(raw.spellLang as SpellCheckLanguage)

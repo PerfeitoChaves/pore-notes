@@ -220,6 +220,7 @@ export interface UserPrefs {
   sidebarWidth: number;
   showTabsBar: boolean;
   wordGoal: number;
+  onlineGrammar: boolean;
   spellCheck: boolean;
   spellLang: SpellCheckLanguage;
   blockExtensionsOnLockedNotes: boolean;

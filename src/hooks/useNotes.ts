@@ -787,22 +787,12 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       initial?: Partial<
         Pick<
           Note,
-          | 'title'
-          | 'content'
-          | 'pageType'
-          | 'pageWidth'
-          | 'pageTheme'
-          | 'pageSheet'
-          | 'pageCover'
-          | 'pageFont'
-          | 'lockedEdit'
-          | 'pinned'
-          | 'parentId'
-          | 'folderId'
-          | 'categoryId'
-          | 'icon'
+          | 'title' | 'content' | 'pageType' | 'pageWidth' | 'pageTheme' | 'pageSheet'
+          | 'pageCover' | 'pageFont' | 'lockedEdit' | 'pinned' | 'parentId' | 'folderId'
+          | 'categoryId' | 'icon'
         >
       >,
+      captureId?: string,
     ) => {
       if (readOnly) return null;
       let resolvedFolderId = initial?.folderId;
@@ -817,10 +807,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         folderId: resolvedFolderId ?? null,
         categoryId: resolvedCategoryId,
       });
+      if (captureId) created.id = captureId;
       if (created.title.trim()) {
         committedTitlesRef.current.set(created.id, created.title.trim());
       }
-      setNotes((prev) => [created, ...prev]);
+      setNotes((prev) => captureId && prev.some(n => n.id === captureId) ? [...prev] : [created, ...prev]);
       setActiveNoteId(created.id);
       setSearchQuery('');
       setSelectedTag(null);
