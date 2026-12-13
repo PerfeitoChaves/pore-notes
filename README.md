@@ -15,6 +15,18 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 - **Assistente de Escrita Proativo (estilo QuillBot)**: sublinhado em tempo real para ortografia, gramática e estilo com popover de correção em 1 clique nas notas do `pore.` (`src/components/ProactiveWritingOverlay.tsx` + `src/lib/writingAssistant.ts`).
 - **Desktop Nativo, Pasta Local & Backup**: inicialização leve com *code-splitting*, espelhamento automático para pasta local no PC (`Ctrl+Shift+S`, `.md` + JSON), backups em `.json`, `.zip` com mídias ou `.pore` criptografado com senha, e modo leitura sincronizado para segunda aba.
 
+## Segurança e recuperação
+
+- A revisão automática online é opcional. Em **Configurações → Escrita**, ative-a apenas se quiser enviar trechos ao LanguageTool. A revisão manual pede confirmação. Páginas protegidas ficam fora da revisão online e do widget Meu Dia.
+- O espelho compara hashes SHA-256 com o registro local desta instalação. Arquivos antigos ou editados fora do app são preservados e podem gerar cópias numeradas. Revise separadamente arquivos anteriores à ativação do PIN, inclusive snapshots e backups antigos. A proteção não é retroativa nesses arquivos.
+- Use **ZIP** ou **.pore com mídias** para transportar anexos. O JSON não inclui mídias. O limite é de 250 MiB descompactados e 4.998 anexos nos novos arquivos. Os hashes permitem detectar corrupção acidental. Use uma senha para manter o conteúdo privado.
+- Ao restaurar, exporte uma cópia antes de confirmar. A restauração substitui notas e pastas. Durante a operação, o app mantém um registro temporário para desfazer alterações incompletas nos anexos e no histórico. Reabra o app se uma gravação for interrompida.
+- Use o menu da aba para reabrir uma aba fechada. O atalho Ctrl+Shift+T também funciona onde o navegador não o reserva.
+
+## Testes
+
+Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado.
+
 ## Executar como software instalado no Windows (Desktop)
 
 ```bash

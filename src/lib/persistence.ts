@@ -78,7 +78,12 @@ export interface QuickCaptureItem {
 let backend: PersistenceStatus = 'local';
 let markerWritten = false;
 let suspended = false;
-const inFlightWrites = new Set<Promise<boolean>>();
+const inFlightWrites = new Set<Promise<unknown>>();
+export function trackPendingWrite(task: Promise<unknown>) {
+  inFlightWrites.add(task);
+  const done = () => inFlightWrites.delete(task);
+  void task.then(done, done);
+}
 let nativeVaultInfo: NativeVaultInfo = {
   active: false,
   vaultDir: null,
@@ -424,7 +429,13 @@ async function recoverPendingChange(database: IDBDatabase, readOnly: boolean) {
   await commitKv(database, store => store.delete(JOURNAL));
 }
 
-export async function commitWorkspaceChange(
+export function commitWorkspaceChange(...args: Parameters<typeof runWorkspaceChange>) {
+  const task = runWorkspaceChange(...args);
+  trackPendingWrite(task);
+  return task;
+}
+
+async function runWorkspaceChange(
   changes: { notes: unknown; workspace?: unknown; media: StoredMediaRecord[]; versions: StoredVersionSnapshot[] },
   stillCurrent: () => boolean,
 ) {
@@ -463,6 +474,7 @@ export async function commitWorkspaceChange(
       removeLocalCopiesIfSuperseded(key, record.savedAt);
       if (nativeVaultInfo.active) queueDiskWrite(key, record);
     }
+    void acknowledgeCaptures(changes.notes);
     notifyWorkspaceUpdated();
   } catch (error) {
     if (journaled) {
@@ -715,7 +727,7 @@ export function writeRecord(
 
 /** Resolves once every write started so far has committed or failed. */
 export async function whenWritesSettled(): Promise<void> {
-  await Promise.allSettled([...inFlightWrites]);
+  while (inFlightWrites.size) await Promise.allSettled([...inFlightWrites]);
 }
 
 /**

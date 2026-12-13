@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
 import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
-import { commitWorkspaceChange } from '../lib/persistence';
+import { commitWorkspaceChange, trackPendingWrite } from '../lib/persistence';
 import type { StoredMediaRecord } from '../lib/mediaStore';
 import type { StoredVersionSnapshot } from '../lib/versionHistory';
 import type { SessionNoteKey } from '../lib/noteLock';
@@ -306,7 +306,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     const structure = { folders: latestFoldersRef.current, categories: latestCategoriesRef.current };
     const notes = await Promise.all(serializeForStorage(snapshot).map(async (stored, i) => {
       const n = snapshot[i];
-      if (!n.lock || !unlockedIdsRef.current.has(n.id)) return stored;
+      if (!n.lock || !unlockedIdsRef.current.has(n.id) || encryptedSources.current.has(n)) return stored;
       const sk = getActiveSessionKey(n.id);
       if (!sk) throw new Error('Sessão encerrada durante a cópia. Tente novamente.');
       const lock = await encryptWithSessionKey({ content: n.content, title: n.title, icon: n.icon }, sk);
@@ -338,7 +338,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       }
       hasPendingSaveRef.current = false;
       hasPendingStructureSaveRef.current = false;
-
+      pendingEncryptRef.current = null;
+      for (const old of current) if (old.lock) revokeNoteMediaBlobUrls(old.id);
       clearAllSessionKeys();
       encryptedLocksRef.current.clear();
       committedTitlesRef.current.clear();
@@ -507,7 +508,21 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       saveTimerRef.current = null;
     }
     if (hasPendingSaveRef.current || noteWritesInFlightRef.current > 0) {
-      persistNow(latestNotesRef.current, { urgent: true });
+      const pending = pendingEncryptRef.current;
+      if (!pending) {
+        persistNow(latestNotesRef.current, { urgent: true });
+      } else {
+        // Never pair a newly edited timestamp with ciphertext from the previous edit.
+        trackPendingWrite(pending.then(ok => {
+          if (pendingEncryptRef.current !== pending) return;
+          if (!ok) {
+            setSaveState('error');
+            return;
+          }
+          pendingEncryptRef.current = null;
+          persistNow(latestNotesRef.current, { urgent: true });
+        }));
+      }
     }
     if (hasPendingStructureSaveRef.current || structureWritesInFlightRef.current > 0) {
       persistStructureNow(
@@ -581,11 +596,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       }
       void pendingEnc.then((ok) => {
         if (pendingEncryptRef.current !== pendingEnc) return;
-        pendingEncryptRef.current = null;
         if (!ok) {
           setSaveState('error');
           return;
         }
+        pendingEncryptRef.current = null;
         persistNow(latestNotesRef.current);
       });
     }, 150);
@@ -658,7 +673,13 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
   useEffect(() => {
     if (readOnly) return;
-    const handleBeforeUnload = () => flushSaveSync();
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      flushSaveSync();
+      if (pendingEncryptRef.current || hasPendingSaveRef.current || hasPendingStructureSaveRef.current) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushSaveSync();

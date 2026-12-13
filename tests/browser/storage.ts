@@ -5,7 +5,7 @@ import { useNotes } from '../../src/hooks/useNotes';
 import { createNote, saveNotes, getDefaultPrefs, normalizeNote } from '../../src/lib/storage';
 import { noteHash } from '../../src/lib/driveSync';
 import { createBackupBlob, inspectBackupFile, decryptEncryptedBackup } from '../../src/lib/backupArchive';
-import { commitWorkspaceChange, initPersistence, readRecord } from '../../src/lib/persistence';
+import { commitWorkspaceChange, initPersistence, readRecord, whenWritesSettled } from '../../src/lib/persistence';
 import { putRawMediaRecords, listAllRawMediaRecords, getMediaRecord } from '../../src/lib/mediaStore';
 import { decryptNotePayload } from '../../src/lib/noteLock';
 
@@ -38,6 +38,11 @@ async function run() {
   const locked = snap.notes.find(n => n.id === note.id)!;
   check(locked.lock && !locked.content && !locked.title, 'Plaintext in protected note');
   check((await listAllRawMediaRecords())[0].encrypted, 'Unprotected attachment');
+  flushSync(() => app.updateNote(note.id, { content: note.content + ' edited' }));
+  window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  await whenWritesSettled();
+  const stored = (readRecord('notes') as typeof note[]).find(n => n.id === note.id)!;
+  check((await decryptNotePayload(stored.lock!, '123456'))?.content === note.content + ' edited', 'Last edit flush');
   await app.duplicateNote(note.id);
   await settle();
   const copy = (await app.getBackupSnapshot()).notes.find(n => n.id !== note.id)!;
@@ -49,7 +54,7 @@ async function run() {
   const updated = await app.getBackupSnapshot();
   const rotated = updated.notes.find(n => n.id === note.id)!;
   check(noteHash(rotated, normalizeNote) !== noteHash(locked, normalizeNote), 'Drive revision unchanged');
-  check((await decryptNotePayload(rotated.lock!, '654321'))?.content === note.content, 'New PIN');
+  check((await decryptNotePayload(rotated.lock!, '654321'))?.content === note.content + ' edited', 'New PIN');
   check(await (await getMediaRecord(media.id))!.blob!.text() === 'text', 'Rotated attachment');
   const backup = await createBackupBlob({ ...updated, prefs: getDefaultPrefs(), includeMedia: true, password: 'backup-test' });
   const file = await inspectBackupFile(await backup.blob.arrayBuffer());
@@ -59,6 +64,14 @@ async function run() {
   await app.restoreWorkspaceBackup(restored!);
   await settle();
   check(app.notes.every(n => n.lock && !n.content), 'Restored protected notes');
+  let preserved = false;
+  try {
+    await app.applyRemoteChanges({
+      upserts: [], deletes: [note.id], media: [],
+      expected: new Map([[note.id, 'stale revision']]), expectedStructure: '',
+    });
+  } catch { preserved = true; }
+  check(preserved && app.notes.some(n => n.id === note.id), 'Stale Drive deletion must be rejected');
   root.unmount();
 }
 
