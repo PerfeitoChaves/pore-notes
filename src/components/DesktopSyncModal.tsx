@@ -248,7 +248,7 @@ export function DesktopSyncModal({
               </div>
               <p className="desktop-sync-hint">
                 Grava <code>pore-workspace.json</code> e arquivos <code>.md</code> na subpasta{' '}
-                <code>notas/</code>. Notas protegidas por PIN permanecem criptografadas.
+                <code>notas/</code>. Arquivos anteriores ou editados fora do pore. são preservados e podem conter texto anterior ao PIN. Em caso de conflito, procure a cópia numerada.
               </p>
               <div className="backup-confirm-actions">
                 <button

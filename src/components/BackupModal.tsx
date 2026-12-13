@@ -115,8 +115,8 @@ export function BackupModal({
     try {
       await onConfirmRestore(activeState.parsed);
       onClose();
-    } catch {
-      setError('Não foi possível restaurar o backup.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível restaurar o backup.');
     } finally {
       setBusy(false);
     }

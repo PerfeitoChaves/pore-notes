@@ -100,6 +100,7 @@ async function getRawSnapshotsForNote(
 export async function saveNoteVersionSnapshot(
   note: Note,
   reason: VersionSnapshotReason = 'auto',
+  serialized = false,
 ): Promise<boolean> {
   try {
     const database = await openVersionDb();
@@ -107,7 +108,10 @@ export async function saveNoteVersionSnapshot(
     let storedContent = note.content;
     let storedLock: NoteLockPayload | undefined;
 
-    if (note.lock) {
+    if (serialized && note.lock) {
+      storedLock = note.lock;
+      storedContent = '';
+    } else if (note.lock) {
       const sk = getActiveSessionKey(note.id);
       if (!sk) {
         // Never persist plaintext or unverified snapshot for a locked note
@@ -301,21 +305,31 @@ function collectMediaIdsFromPlainText(text: string, out: Set<string>): void {
   }
 }
 
-async function putUpdatedSnapshots(
-  database: IDBDatabase,
-  updated: StoredVersionSnapshot[],
-): Promise<void> {
-  if (updated.length === 0) return;
-  await new Promise<void>((resolve) => {
+export async function originalsForSnapshots(updated: StoredVersionSnapshot[]) {
+  if (!updated.length) return [];
+  const database = await openVersionDb();
+  const ids = new Set(updated.map(s => s.id));
+  const notes = [...new Set(updated.map(s => s.noteId))];
+  const originals = (await Promise.all(notes.map(id => getRawSnapshotsForNote(database, id)))).flat();
+  return originals.filter(s => ids.has(s.id));
+}
+
+export async function putUpdatedSnapshots(updated: StoredVersionSnapshot[]): Promise<void> {
+  if (!updated.length) return;
+  const database = await openVersionDb();
+  await new Promise<void>((resolve, reject) => {
     const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
     const store = tx.objectStore(VERSION_STORE_NAME);
-    for (const snap of updated) {
-      store.put(snap);
-    }
     tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
-    tx.onabort = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Não foi possível atualizar o histórico.'));
+    try {
+      for (const snap of updated) store.put(snap);
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
   });
+}
 }
 
 /**
@@ -325,34 +339,29 @@ async function putUpdatedSnapshots(
 export async function encryptNoteVersionSnapshots(
   noteId: string,
   sk: SessionNoteKey,
+  updated: StoredVersionSnapshot[],
 ): Promise<string[]> {
   const foundMedia = new Set<string>();
-  try {
-    const database = await openVersionDb();
-    const rawList = await getRawSnapshotsForNote(database, noteId);
-    const encSk: SessionNoteKey = { ...sk, hideTitle: true };
-    const updated: StoredVersionSnapshot[] = [];
+  const database = await openVersionDb();
+  const rawList = await getRawSnapshotsForNote(database, noteId);
+  const encSk: SessionNoteKey = { ...sk, hideTitle: true };
 
-    for (const item of rawList) {
-      if (item.lock) continue;
-      collectMediaIdsFromPlainText(item.content, foundMedia);
-      const lock = await encryptWithSessionKey(
-        { content: item.content, title: item.title },
-        encSk,
-      );
-      updated.push({
-        ...item,
-        wordCount: 0,
-        title: '',
-        content: '',
-        lock,
-      });
-    }
-
-    await putUpdatedSnapshots(database, updated);
-  } catch {
-    // Ignore IDB errors
+  for (const item of rawList) {
+    if (item.lock) continue;
+    collectMediaIdsFromPlainText(item.content, foundMedia);
+    const lock = await encryptWithSessionKey(
+      { content: item.content, title: item.title },
+      encSk,
+    );
+    updated.push({
+      ...item,
+      wordCount: 0,
+      title: '',
+      content: '',
+      lock,
+    });
   }
+
   return Array.from(foundMedia);
 }
 
@@ -363,39 +372,34 @@ export async function reencryptNoteVersionSnapshots(
   noteId: string,
   oldSk: SessionNoteKey,
   newSk: SessionNoteKey,
+  updated: StoredVersionSnapshot[],
 ): Promise<void> {
-  try {
-    const database = await openVersionDb();
-    const rawList = await getRawSnapshotsForNote(database, noteId);
-    const encSk: SessionNoteKey = { ...newSk, hideTitle: true };
-    const updated: StoredVersionSnapshot[] = [];
+  const database = await openVersionDb();
+  const rawList = await getRawSnapshotsForNote(database, noteId);
+  const encSk: SessionNoteKey = { ...newSk, hideTitle: true };
 
-    for (const item of rawList) {
-      let plainTitle = item.title;
-      let plainContent = item.content;
-      if (item.lock) {
-        const decrypted = await decryptSnapshotWithKey(item.lock, oldSk);
-        if (!decrypted) continue;
-        plainTitle = decrypted.title;
-        plainContent = decrypted.content;
-      }
-      const lock = await encryptWithSessionKey(
-        { content: plainContent, title: plainTitle },
-        encSk,
-      );
-      updated.push({
-        ...item,
-        wordCount: 0,
-        title: '',
-        content: '',
-        lock,
-      });
+  for (const item of rawList) {
+    let plainTitle = item.title;
+    let plainContent = item.content;
+    if (item.lock) {
+      const decrypted = await decryptSnapshotWithKey(item.lock, oldSk);
+      if (!decrypted) throw new Error('Uma versão não pôde ser aberta. A proteção foi mantida.');
+      plainTitle = decrypted.title;
+      plainContent = decrypted.content;
     }
-
-    await putUpdatedSnapshots(database, updated);
-  } catch {
-    // Ignore IDB errors
+    const lock = await encryptWithSessionKey(
+      { content: plainContent, title: plainTitle },
+      encSk,
+    );
+    updated.push({
+      ...item,
+      wordCount: 0,
+      title: '',
+      content: '',
+      lock,
+    });
   }
+
 }
 
 /**
@@ -404,33 +408,28 @@ export async function reencryptNoteVersionSnapshots(
 export async function decryptNoteVersionSnapshotsToPlain(
   noteId: string,
   sk: SessionNoteKey,
+  updated: StoredVersionSnapshot[],
 ): Promise<void> {
-  try {
-    const database = await openVersionDb();
-    const rawList = await getRawSnapshotsForNote(database, noteId);
-    const updated: StoredVersionSnapshot[] = [];
+  const database = await openVersionDb();
+  const rawList = await getRawSnapshotsForNote(database, noteId);
 
-    for (const item of rawList) {
-      if (!item.lock) continue;
-      const decrypted = await decryptSnapshotWithKey(item.lock, sk);
-      if (!decrypted) continue;
-      const cleanSnap: StoredVersionSnapshot = {
-        id: item.id,
-        noteId: item.noteId,
-        createdAt: item.createdAt,
-        reason: item.reason,
-        pageType: item.pageType,
-        wordCount: countWords(decrypted.title, decrypted.content),
-        title: decrypted.title,
-        content: decrypted.content,
-      };
-      updated.push(cleanSnap);
-    }
-
-    await putUpdatedSnapshots(database, updated);
-  } catch {
-    // Ignore IDB errors
+  for (const item of rawList) {
+    if (!item.lock) continue;
+    const decrypted = await decryptSnapshotWithKey(item.lock, sk);
+    if (!decrypted) throw new Error('Uma versão não pôde ser aberta. A proteção foi mantida.');
+    const cleanSnap: StoredVersionSnapshot = {
+      id: item.id,
+      noteId: item.noteId,
+      createdAt: item.createdAt,
+      reason: item.reason,
+      pageType: item.pageType,
+      wordCount: countWords(decrypted.title, decrypted.content),
+      title: decrypted.title,
+      content: decrypted.content,
+    };
+    updated.push(cleanSnap);
   }
+
 }
 
 export async function deleteVersionSnapshotsForNotes(

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { commitWorkspaceChange } from '../lib/persistence';
+import type { StoredMediaRecord } from '../lib/mediaStore';
+import type { StoredVersionSnapshot } from '../lib/versionHistory';
+import type { SessionNoteKey } from '../lib/noteLock';
 import type { ImportedVaultResult } from '../lib/vaultImporter';
 import {
+  getMediaRecord,
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
   encryptNoteMediaRecords,
@@ -18,6 +23,7 @@ import {
   clearSessionKey,
   createLockedNoteSession,
   decryptNotePayload,
+  encryptBytesWithSessionKey,
   encryptWithSessionKey,
   getActiveSessionKey,
   getPinLockoutRemainingMs,
@@ -127,6 +133,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   const latestFoldersRef = useRef<WorkspaceFolder[]>(folders);
   const latestCategoriesRef = useRef<WorkspaceCategory[]>(categories);
   const unlockedIdsRef = useRef<Set<string>>(unlockedIds);
+  const encryptedSources = useRef(new WeakSet<Note>());
   const encryptedLocksRef = useRef<Map<string, NoteLockPayload>>(new Map());
   const pendingEncryptRef = useRef<Promise<boolean> | null>(null);
   const committedTitlesRef = useRef<Map<string, string>>(new Map());
@@ -294,39 +301,31 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     structure: WorkspaceStructure;
   }> => {
     const snapshot = latestNotesRef.current;
-    const unlockedWithKey = snapshot.filter(
-      (n) => n.lock && unlockedIdsRef.current.has(n.id) && hasActiveSessionKey(n.id),
-    );
-    if (unlockedWithKey.length > 0) {
-      const results = await Promise.all(
-        unlockedWithKey.map(async (n) => {
-          const sk = getActiveSessionKey(n.id);
-          if (!sk) return null;
-          const payload = await encryptWithSessionKey(
-            { content: n.content, title: n.title, icon: n.icon },
-            sk,
-          );
-          return { id: n.id, payload };
-        }),
-      );
-      for (const res of results) {
-        if (res) {
-          encryptedLocksRef.current.set(res.id, res.payload);
-        }
-      }
-    }
-    return {
-      notes: serializeForStorage(latestNotesRef.current),
-      structure: {
-        folders: latestFoldersRef.current,
-        categories: latestCategoriesRef.current,
-      },
-    };
+    const structure = { folders: latestFoldersRef.current, categories: latestCategoriesRef.current };
+    const notes = await Promise.all(serializeForStorage(snapshot).map(async (stored, i) => {
+      const n = snapshot[i];
+      if (!n.lock || !unlockedIdsRef.current.has(n.id)) return stored;
+      const sk = getActiveSessionKey(n.id);
+      if (!sk) throw new Error('Sessão encerrada durante a cópia. Tente novamente.');
+      const lock = await encryptWithSessionKey({ content: n.content, title: n.title, icon: n.icon }, sk);
+      return { ...stored, lock };
+    }));
+    return { notes, structure };
   }, [serializeForStorage]);
 
   const restoreWorkspaceBackup = useCallback(
-    (backup: { notes: Note[]; structure: WorkspaceStructure }) => {
-      if (readOnly) return;
+    async (backup: { notes: Note[]; structure: WorkspaceStructure; mediaRecords: StoredMediaRecord[] }) => {
+      if (readOnly) throw new Error('Somente leitura.');
+      const current = latestNotesRef.current;
+      const folders = latestFoldersRef.current;
+      const categories = latestCategoriesRef.current;
+      await commitWorkspaceChange({
+        notes: backup.notes, workspace: backup.structure, media: backup.mediaRecords, versions: [],
+      }, () => latestNotesRef.current === current && latestFoldersRef.current === folders &&
+        latestCategoriesRef.current === categories);
+      latestNotesRef.current = backup.notes;
+      latestFoldersRef.current = backup.structure.folders;
+      latestCategoriesRef.current = backup.structure.categories;
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -358,8 +357,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       setFolders(backup.structure.folders);
       setCategories(backup.structure.categories);
 
-      persistNow(backup.notes);
-      persistStructureNow(backup.structure);
+      setStructureSaveFailed(false);
+      setSaveState('saved');
 
       const archFolderIds = getArchivedFolderIdSet(backup.structure.folders);
       const firstActive = sortNotes(
@@ -376,7 +375,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       )[0];
       setActiveNoteId(firstActive?.id ?? null);
     },
-    [persistNow, persistStructureNow, readOnly],
+    [readOnly],
   );
 
   /** Merges notes and structure that arrived from cloud sync, keeping unlocked sessions when unchanged. */
@@ -515,11 +514,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     hasPendingSaveRef.current = true;
     setSaveState('saving');
 
-    // Immediately kick off fast (<1ms) AES-GCM encryption for unlocked protected notes
-    // so `encryptedLocksRef` stays current even if the tab closes before the 150ms timer.
-    const unlockedWithKey = notes.filter(
-      (n) => n.lock && unlockedIdsRef.current.has(n.id) && hasActiveSessionKey(n.id),
-    );
+    // Reuse the last ciphertext for protected notes that did not change.
+    const unlockedWithKey = notes.filter(n => n.lock && unlockedIdsRef.current.has(n.id)
+      && hasActiveSessionKey(n.id) && !encryptedSources.current.has(n));
     if (unlockedWithKey.length > 0) {
       const encPromise = Promise.all(
         unlockedWithKey.map(async (n) => {
@@ -534,8 +531,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       )
         .then((results) => {
           for (const res of results) {
-            if (res) {
+            if (!res) continue;
+            const source = notes.find(n => n.id === res.id);
+            if (source && latestNotesRef.current.find(n => n.id === res.id) === source) {
               encryptedLocksRef.current.set(res.id, res.payload);
+              encryptedSources.current.add(source);
             }
           }
           return true;
@@ -558,9 +558,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         return;
       }
       void pendingEnc.then((ok) => {
-        if (pendingEncryptRef.current === pendingEnc) {
-          pendingEncryptRef.current = null;
-        }
+        if (pendingEncryptRef.current !== pendingEnc) return;
+        pendingEncryptRef.current = null;
         if (!ok) {
           setSaveState('error');
           return;
@@ -1067,6 +1066,24 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     if (!readOnly) persistNow(nextList);
   }, [persistNow, readOnly]);
 
+  const commitProtection = useCallback(async (
+    current: Note[], changed: Map<string, Note>, media: StoredMediaRecord[], versions: StoredVersionSnapshot[],
+  ) => {
+    const snapshot = await getBackupSnapshot();
+    const stored = snapshot.notes.map(n => {
+      const update = changed.get(n.id);
+      if (!update?.lock) return update ?? n;
+      return {
+        ...update, content: '',
+        ...(update.lock.hideTitle ? { title: '', icon: undefined } : {}),
+      };
+    });
+    await commitWorkspaceChange({ notes: stored, media, versions }, () => latestNotesRef.current === current);
+    const next = current.map(n => changed.get(n.id) ?? n);
+    latestNotesRef.current = next;
+    setNotes(next);
+  }, [getBackupSnapshot]);
+
   const setPinForNote = useCallback(
     async (
       id: string,
@@ -1084,40 +1101,39 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
       const current = latestNotesRef.current;
       const targetIds = [id, ...(includeSubpages ? getDescendantIds(current, id) : [])];
-      const updates = new Map<string, NoteLockPayload>();
+      const updates = new Map<string, Note>();
+      const keys = new Map<string, SessionNoteKey>();
+      const media: StoredMediaRecord[] = [];
+      const versions: StoredVersionSnapshot[] = [];
       const unlockedNew = new Set<string>(unlockedIdsRef.current);
 
       for (const targetId of targetIds) {
         const target = current.find((n) => n.id === targetId);
         if (!target) continue;
-        if (target.lock && !unlockedIdsRef.current.has(targetId)) {
-          continue;
-        }
+        if (target.lock) continue; // Existing protected children retain their own key.
         const { payload, sessionKey } = await createLockedNoteSession(
           { content: target.content, title: target.title, icon: target.icon },
           secret,
           { mode, hideTitle },
         );
-        setActiveSessionKey(targetId, sessionKey);
-        encryptedLocksRef.current.set(targetId, payload);
+        keys.set(targetId, sessionKey);
         unlockedNew.add(targetId);
-        updates.set(targetId, payload);
-        const snapMediaIds = await encryptNoteVersionSnapshots(targetId, sessionKey);
+        updates.set(targetId, { ...target, lock: payload, updatedAt: Math.max(Date.now(), target.updatedAt + 1) });
+        const snapMediaIds = await encryptNoteVersionSnapshots(targetId, sessionKey, versions);
         const allMediaIds = Array.from(
           new Set([...extractMediaIdsFromContent(target.content), ...snapMediaIds]),
         );
-        await encryptNoteMediaRecords(targetId, allMediaIds, sessionKey);
+        await encryptNoteMediaRecords(targetId, allMediaIds, sessionKey, media);
       }
 
+      await commitProtection(current, updates, media, versions);
+      for (const [targetId, sk] of keys) {
+        setActiveSessionKey(targetId, sk);
+        encryptedLocksRef.current.set(targetId, updates.get(targetId)!.lock!);
+      }
       setUnlockedIds(unlockedNew);
-      const nextList = current.map((n) => {
-        const payload = updates.get(n.id);
-        return payload ? { ...n, lock: payload } : n;
-      });
-      setNotes(nextList);
-      persistNow(nextList);
     },
-    [persistNow, readOnly],
+    [commitProtection, readOnly],
   );
 
   const changePinForNote = useCallback(
@@ -1162,8 +1178,18 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         { mode: newMode, hideTitle },
       );
 
-      await reencryptNoteMediaRecords(id, verified.sessionKey, newSessionKey);
-      await reencryptNoteVersionSnapshots(id, verified.sessionKey, newSessionKey);
+      const current = latestNotesRef.current;
+      if (!current.includes(target)) throw new Error('Página alterada. Tente novamente.');
+      const media: StoredMediaRecord[] = [];
+      const versions: StoredVersionSnapshot[] = [];
+      await reencryptNoteMediaRecords(id, verified.sessionKey, newSessionKey, media);
+      await reencryptNoteVersionSnapshots(id, verified.sessionKey, newSessionKey, versions);
+      const updated = {
+        ...target, title: hideTitle && !isUnlocked ? '' : effectiveTitle,
+        icon: hideTitle && !isUnlocked ? undefined : effectiveIcon,
+        updatedAt: Math.max(Date.now(), target.updatedAt + 1), lock: freshLock,
+      };
+      await commitProtection(current, new Map([[id, updated]]), media, versions);
 
       encryptedLocksRef.current.set(id, freshLock);
       if (isUnlocked) {
@@ -1172,20 +1198,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         clearSessionKey(id);
       }
 
-      const nextList = latestNotesRef.current.map((n) =>
-        n.id === id
-          ? {
-              ...n,
-              ...(hideTitle && !isUnlocked ? { title: '', icon: undefined } : {}),
-              lock: freshLock,
-            }
-          : n,
-      );
-      setNotes(nextList);
-      persistNow(nextList);
       return true;
     },
-    [persistNow, readOnly],
+    [commitProtection, readOnly],
   );
 
   const removePinForNote = useCallback(
@@ -1215,8 +1230,15 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
           ? verified.icon || undefined
           : target.icon;
 
-      await decryptNoteMediaRecordsToPlain(id, verified.sessionKey);
-      await decryptNoteVersionSnapshotsToPlain(id, verified.sessionKey);
+      const current = latestNotesRef.current;
+      if (!current.includes(target)) throw new Error('Página alterada. Tente novamente.');
+      const media: StoredMediaRecord[] = [];
+      const versions: StoredVersionSnapshot[] = [];
+      await decryptNoteMediaRecordsToPlain(id, verified.sessionKey, media);
+      await decryptNoteVersionSnapshotsToPlain(id, verified.sessionKey, versions);
+      const updated = { ...target, lock: undefined, title: plainTitle, content: plainContent,
+        icon: plainIcon, updatedAt: Math.max(Date.now(), target.updatedAt + 1) };
+      await commitProtection(current, new Map([[id, updated]]), media, versions);
 
       clearSessionKey(id);
       encryptedLocksRef.current.delete(id);
@@ -1229,22 +1251,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         committedTitlesRef.current.set(id, plainTitle.trim());
       }
 
-      const nextList = latestNotesRef.current.map((n) =>
-        n.id === id
-          ? {
-              ...n,
-              content: plainContent,
-              title: plainTitle,
-              icon: plainIcon,
-              lock: undefined,
-            }
-          : n,
-      );
-      setNotes(nextList);
-      persistNow(nextList);
       return true;
     },
-    [persistNow, readOnly],
+    [commitProtection, readOnly],
   );
 
   /** Soft-deletes notes (moves to 30-day Trash) with quick 6s Undo toast. */
@@ -1523,7 +1532,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   );
 
   const duplicateNote = useCallback(
-    (id: string) => {
+    async (id: string) => {
       if (readOnly) return null;
       const original = notes.find((n) => n.id === id);
       if (!original) return null;
@@ -1547,11 +1556,46 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         categoryId: original.categoryId ?? null,
         icon: original.icon,
       });
+      const key = getActiveSessionKey(id);
+      if (original.lock && !key) throw new Error('Desbloqueie a página antes de duplicar.');
+      const media: StoredMediaRecord[] = [];
+      const replacements = new Map<string, string>();
+      for (const mediaId of extractMediaIdsFromContent(copy.content + '\n' + (copy.icon ?? ''))) {
+        if (!mediaId.startsWith('media_')) continue;
+        const record = await getMediaRecord(mediaId);
+        if (!record?.blob) throw new Error('Um anexo está indisponível. Cópia cancelada.');
+        const nextId = 'media_' + crypto.randomUUID().replaceAll('-', '');
+        replacements.set(mediaId, nextId);
+        const item: StoredMediaRecord = {
+          id: nextId, name: record.name, size: record.size, mime: record.mime,
+          ownerNoteId: copy.id, createdAt: Date.now(),
+        };
+        if (original.lock && key) {
+          item.encrypted = { noteId: copy.id, ...await encryptBytesWithSessionKey(await record.blob.arrayBuffer(), key) };
+        } else item.blob = record.blob;
+        media.push(item);
+      }
+      const remap = (raw: string) => raw.replace(/media:([a-zA-Z0-9_-]+)/g,
+        (token, source) => replacements.has(source) ? 'media:' + replacements.get(source) : token);
+      copy.content = remap(copy.content);
+      copy.icon = copy.icon && remap(copy.icon);
+      if (original.lock && key) {
+        copy.lock = await encryptWithSessionKey(copy, key);
+        copy.content = '';
+        if (key.hideTitle) { copy.title = ''; copy.icon = undefined; }
+      }
+      if (original.lock || media.length) {
+        const current = latestNotesRef.current;
+        const snapshot = await getBackupSnapshot();
+        await commitWorkspaceChange({ notes: [copy, ...snapshot.notes], media, versions: [] },
+          () => current === latestNotesRef.current && current.includes(original) &&
+            (!original.lock || key === getActiveSessionKey(id)));
+      }
       setNotes((prev) => [copy, ...prev]);
       setActiveNoteId(copy.id);
       return copy;
     },
-    [notes, readOnly, unlockedIds],
+    [notes, readOnly, unlockedIds, getBackupSnapshot],
   );
 
   const importNote = useCallback(

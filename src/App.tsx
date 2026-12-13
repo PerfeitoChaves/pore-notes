@@ -86,7 +86,7 @@ import {
   syncWorkspaceToDirectory,
 } from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
-import { putRawMediaRecords, saveMediaFile } from './lib/mediaStore';
+import { saveMediaFile } from './lib/mediaStore';
 import {
   countMyDayPendingItems,
   createDefaultPageContent,
@@ -113,7 +113,7 @@ import {
   readStudySyncData,
   writeStudySyncData,
 } from './lib/studySystem';
-import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
+import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
   base64ToBlob,
   drainInboundNativeActions,
@@ -400,6 +400,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     future: { title: string; content: string }[];
   }>({ noteId: null, past: [], future: [] });
   const [mirrorConnected, setMirrorConnected] = useState(false);
+  const [vaultFailed, setVaultFailed] = useState(hasVaultFailure);
+  const [mirrorWarning, setMirrorWarning] = useState('');
+  useEffect(() => {
+    const refresh = () => setVaultFailed(hasVaultFailure());
+    refresh();
+    window.addEventListener('pore:vault-status', refresh);
+    return () => window.removeEventListener('pore:vault-status', refresh);
+  }, []);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [lastSyncCount, setLastSyncCount] = useState<number | null>(null);
   const [proactiveMounted, setProactiveMounted] = useState(false);
@@ -571,6 +579,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const refreshMirrorConnection = useCallback(async () => {
     const info = await getSavedMirrorDirectory();
     setMirrorConnected(Boolean(info.handle && info.permission === 'granted'));
+    if (!info.handle) setMirrorWarning('');
   }, []);
 
   useEffect(() => {
@@ -584,6 +593,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       structure: snap.structure,
       prefs,
     });
+    setMirrorWarning(!res.ok ? 'Falha ao espelhar na pasta' : res.preserved ? 'Arquivos externos preservados' : '');
     if (res.ok) {
       setLastSyncedAt(res.syncedAt);
       setLastSyncCount(res.writtenCount);
@@ -594,7 +604,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     if (readOnly || !mirrorConnected) return;
     const timer = window.setTimeout(() => {
-      void handleSyncDirectoryNow();
+      void handleSyncDirectoryNow().catch(() => setMirrorWarning('Falha ao espelhar na pasta'));
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
@@ -950,14 +960,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      markBackupExported();
-      setDaysSinceBackup(0);
-      if (options.password) {
-        showFeedback(`Backup criptografado exportado (${mediaCount} mídias)`);
-      } else if (options.includeMedia) {
-        showFeedback(`Backup completo (.zip) exportado (${mediaCount} mídias)`);
-      } else {
-        showFeedback('Backup (.json) exportado');
+      if (window.confirm('O navegador recebeu o download. O arquivo já foi salvo no seu dispositivo?')) {
+        markBackupExported();
+        setDaysSinceBackup(0);
+        showFeedback(`Backup confirmado (${mediaCount} mídias)`);
       }
     },
     [getBackupSnapshot, prefs, showFeedback],
@@ -995,13 +1001,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const confirmRestoreBackup = useCallback(
     async (parsed: RestorableBackup) => {
       if (readOnly) return;
-      if (parsed.mediaRecords.length > 0) {
-        await putRawMediaRecords(parsed.mediaRecords);
-      }
-      restoreWorkspaceBackup({
-        notes: parsed.notes,
-        structure: parsed.structure,
-      });
+      await restoreWorkspaceBackup(parsed);
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
       }
@@ -1317,7 +1317,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       getSnapshot: getBackupSnapshot,
       apply: applyRemoteChanges,
       keepConflictCopy: async (note) => {
-        await saveNoteVersionSnapshot(note, 'pre-restore');
+        if (!(await saveNoteVersionSnapshot(note, 'pre-restore', true))) {
+          throw new Error('Conflito pendente. Não foi possível preservar as duas versões.');
+        }
       },
       normalize: normalizeNote,
       normalizeStructure: normalizeWorkspaceStructure,
@@ -2806,12 +2808,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ),
       },
       editable && !isLocked && {
-        label: 'Duplicar',
+        label: note.lock ? 'Duplicar com proteção' : 'Duplicar',
         icon: <CopyIcon size={13} />,
         onSelect: () => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(note.id);
+          void duplicateNote(note.id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         },
       },
       !isLocked && {
@@ -3041,6 +3043,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           </button>
         )}
 
+        {!readOnly && (vaultFailed || mirrorWarning) && (
+          <button type="button" className="save-error-pill" onClick={() => setDesktopSyncOpen(true)}>
+            <span role="status">{vaultFailed ? 'Falha no cofre em disco' : mirrorWarning} · Ver detalhes</span>
+          </button>
+        )}
         <TopBar
           isMobile={isMobileScreen}
           sidebarOpen={effectiveSidebarOpen}
@@ -3763,7 +3770,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onExportNote={handleExportNote}
         onImportNote={handleTriggerImport}
@@ -4125,7 +4132,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onLockNote={handleLockNoteWithFeedback}
         onOpenPinModal={(noteId, mode) => setPinModal({ noteId, mode })}
@@ -4158,7 +4165,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onPickIcon={(targetNoteId) => {
           setEmojiPicker({

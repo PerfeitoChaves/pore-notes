@@ -16,6 +16,8 @@
  */
 
 import { Capacitor } from '@capacitor/core';
+import { listAllRawMediaRecords, putRawMediaRecords, type StoredMediaRecord } from './mediaStore';
+import { originalsForSnapshots, putUpdatedSnapshots, type StoredVersionSnapshot } from './versionHistory';
 import { notifyWorkspaceUpdated } from './tabLock';
 
 const DB_NAME = 'pore.data.v1';
@@ -384,8 +386,123 @@ function idbPutIfNewer(
   });
 }
 
+// Notes, history and attachments live in different databases. Keep the previous
+// affected records until the notes transaction commits, including across crashes.
+interface Rollback {
+  media: StoredMediaRecord[];
+  added: string[];
+  versions: StoredVersionSnapshot[];
+}
+const JOURNAL = 'workspace-change.v1';
+let changingWorkspace = false;
+
+function commitKv(database: IDBDatabase, work: (store: IDBObjectStore) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Transação cancelada.'));
+    try {
+      work(tx.objectStore(STORE_NAME));
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
+
+async function recoverPendingChange(database: IDBDatabase, readOnly: boolean) {
+  const undo = await new Promise<Rollback | undefined>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readonly');
+    const request = tx.objectStore(STORE_NAME).get(JOURNAL);
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error);
+  });
+  if (!undo) return;
+  if (readOnly) throw new Error('Recuperação pendente na aba principal.');
+  await putRawMediaRecords(undo.media, undo.added);
+  await putUpdatedSnapshots(undo.versions);
+  await commitKv(database, store => store.delete(JOURNAL));
+}
+
+export async function commitWorkspaceChange(
+  changes: { notes: unknown; workspace?: unknown; media: StoredMediaRecord[]; versions: StoredVersionSnapshot[] },
+  stillCurrent: () => boolean,
+) {
+  const database = db;
+  if (!database || backend !== 'idb' || suspended || changingWorkspace) {
+    throw new Error('Armazenamento indisponível ou ocupado. Tente novamente.');
+  }
+  changingWorkspace = true;
+  let journaled = false;
+  const check = () => {
+    if (suspended || !stillCurrent()) throw new Error('As notas mudaram durante a operação. Tente novamente.');
+  };
+  try {
+    const ids = new Set(changes.media.map(r => r.id));
+    if (ids.size || changes.versions.length) {
+      const media = ids.size ? (await listAllRawMediaRecords()).filter(r => ids.has(r.id)) : [];
+      for (const old of media) ids.delete(old.id);
+      const undo: Rollback = { media, added: [...ids], versions: await originalsForSnapshots(changes.versions) };
+      check();
+      await commitKv(database, store => store.add(undo, JOURNAL));
+      journaled = true;
+      await putRawMediaRecords(changes.media);
+      await putUpdatedSnapshots(changes.versions);
+    }
+    check();
+    const entries: [RecordKey, StoredRecord][] = [['notes', { data: changes.notes, savedAt: nextSavedAt() }]];
+    if (changes.workspace) entries.push(['workspace', { data: changes.workspace, savedAt: nextSavedAt() }]);
+    await commitKv(database, store => {
+      for (const [key, value] of entries) store.put(value, key);
+      if (journaled) store.delete(JOURNAL);
+    });
+    journaled = false;
+    markIdbHoldsData();
+    for (const [key, record] of entries) {
+      loaded[key] = record.data;
+      removeLocalCopiesIfSuperseded(key, record.savedAt);
+      if (nativeVaultInfo.active) queueDiskWrite(key, record);
+    }
+    notifyWorkspaceUpdated();
+  } catch (error) {
+    if (journaled) {
+      try {
+        await recoverPendingChange(database, false);
+      } catch {
+        backend = 'unavailable';
+        throw new Error('Recuperação pendente. Libere espaço e reabra o pore.');
+      }
+    }
+    throw error;
+  } finally {
+    changingWorkspace = false;
+  }
+}
+
+const vaultFailures = new Set<RecordKey>();
+const diskSeq = { notes: 0, workspace: 0 };
+export function hasVaultFailure() { return vaultFailures.size > 0; }
+function queueDiskWrite(key: RecordKey, record: StoredRecord, urgent = false) {
+  const seq = ++diskSeq[key];
+  const task = pushRecordToNativeVault(key, record, urgent);
+  inFlightWrites.add(task);
+  void task.then(ok => {
+    inFlightWrites.delete(task);
+    if (seq !== diskSeq[key]) return;
+    if (ok) vaultFailures.delete(key);
+    else vaultFailures.add(key);
+    window.dispatchEvent(new Event('pore:vault-status'));
+  });
+}
+
 async function initIdb(readOnly = false): Promise<void> {
   const [database, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
+  try {
+    await recoverPendingChange(database, readOnly);
+  } catch {
+    backend = 'unavailable';
+    return;
+  }
   const keys: RecordKey[] = ['notes', 'workspace'];
   const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
 
@@ -415,7 +532,7 @@ async function initIdb(readOnly = false): Promise<void> {
         const winner = winners[key];
         const diskRec = diskVault.records?.[key] ?? null;
         if (winner && (!diskRec || diskRec.savedAt < winner.savedAt)) {
-          void pushRecordToNativeVault(key, winner);
+          queueDiskWrite(key, winner);
         }
       }
     }
@@ -550,16 +667,14 @@ export function writeRecord(
 ): Promise<boolean> {
   // Saved data exists but is unreachable: writing anything now could later replace it.
   // Suspended: another tab owns the workspace now, and this tab's data may be stale.
-  if (backend === 'unavailable' || suspended) return Promise.resolve(false);
+  if (backend === 'unavailable' || suspended || changingWorkspace) return Promise.resolve(false);
 
   loaded[key] = data;
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
   if (nativeVaultInfo.active) {
-    const diskWrite = pushRecordToNativeVault(key, record, Boolean(options.urgent));
-    inFlightWrites.add(diskWrite);
-    void diskWrite.finally(() => inFlightWrites.delete(diskWrite));
+    queueDiskWrite(key, record, Boolean(options.urgent));
   }
 
   if (backend === 'local' || !db) {
