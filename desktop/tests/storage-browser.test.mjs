@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { makeDriveFixture } from './drive-fixture.mjs';
 import assert from 'node:assert/strict';
 import { build } from 'vite';
 import { spawn } from 'node:child_process';
@@ -13,22 +14,31 @@ const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/ch
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
 
-test('Chrome: persistence, rollback, backup, PIN rotation and private copies', {
+for (const [entry, title] of [
+  ['storage', 'migration, 10k note delta, rollback, backup and PIN rotation'],
+  ['drive', 'two clients, encrypted Drive, offline conflicts and rotated media'],
+]) test('Chrome: ' + title, {
   skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 60000,
 }, async t => {
   assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
   const bundle = await build({
     configFile: false, logLevel: 'error', publicDir: false,
     build: { write: false, minify: false, rollupOptions: {
-      input: 'tests/browser/storage.ts', output: { inlineDynamicImports: true },
+      input: 'tests/browser/' + entry + '.ts', output: { inlineDynamicImports: true },
     } },
   });
   const code = bundle.output.find(x => x.type === 'chunk' && x.isEntry).code;
   const profile = mkdtempSync(join(tmpdir(), 'pore-browser-'));
   let complete;
   const result = new Promise(resolve => { complete = resolve; });
-  const server = createServer(async (req, res) => {
-    if (req.url === '/') res.end('<script type="module" src="/test.js"></script>');
+  const drive = makeDriveFixture();
+  const handle = async (req, res) => {
+    if (req.url.startsWith('/mock/')) {
+      try { await drive(req, res); } catch (error) { res.writeHead(500).end(); complete(error.stack); }
+    }
+    else if (req.url === '/' || req.url === '/peer') {
+      res.end('<body data-peer="http://127.0.0.1:' + peer.address().port + '"><script type="module" src="/test.js"></script>');
+    }
     else if (req.url === '/test.js') res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(code);
     else if (req.url.startsWith('/assets/')) {
       const asset = bundle.output.find(x => '/' + x.fileName === req.url);
@@ -41,7 +51,11 @@ test('Chrome: persistence, rollback, backup, PIN rotation and private copies', {
       res.end();
       complete(body);
     } else res.writeHead(404).end();
-  });
+  };
+  const server = createServer(handle);
+  const peer = createServer(handle);
+  peer.listen(0, '127.0.0.1');
+  await once(peer, 'listening');
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const child = spawn(chrome, ['--headless', '--disable-gpu', '--no-first-run', '--disable-background-networking',
@@ -53,6 +67,8 @@ test('Chrome: persistence, rollback, backup, PIN rotation and private copies', {
     clearTimeout(timer);
     server.close();
     server.closeAllConnections();
+    peer.close();
+    peer.closeAllConnections();
     if (child.exitCode === null && child.kill()) await once(child, 'exit');
     await rm(profile, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
   });

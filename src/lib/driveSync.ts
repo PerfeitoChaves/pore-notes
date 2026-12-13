@@ -764,12 +764,15 @@ async function listFiles(): Promise<DriveFile[]> {
     const q = new URLSearchParams({
       spaces: 'appDataFolder',
       pageSize: '1000',
-      fields: 'nextPageToken,files(id,name,trashed,appProperties)',
+      fields: 'nextPageToken,incompleteSearch,files(id,name,trashed,appProperties)',
     });
     if (pageToken) q.set('pageToken', pageToken);
     const res = await driveFetch(`${API}/files?${q}`);
-    const body = (await res.json()) as { files?: DriveFile[]; nextPageToken?: string };
-    out.push(...(body.files ?? []));
+    const body = (await res.json()) as { incompleteSearch?: boolean; files?: DriveFile[]; nextPageToken?: string };
+    if (body.incompleteSearch || !Array.isArray(body.files)) {
+      throw new Error('O Drive retornou uma lista incompleta. A sincronização foi interrompida.');
+    }
+    out.push(...body.files);
     pageToken = body.nextPageToken ?? '';
   } while (pageToken);
   return out;
@@ -805,7 +808,10 @@ async function listChanges(
       nextPageToken?: string;
       newStartPageToken?: string;
     };
-    if (body.changes?.length) changes.push(...body.changes);
+    if (!Array.isArray(body.changes) || (!body.nextPageToken && !body.newStartPageToken)) {
+      throw new Error('O Drive não confirmou todas as alterações. Tente novamente.');
+    }
+    if (body.changes.length) changes.push(...body.changes);
     if (body.newStartPageToken) newStartPageToken = body.newStartPageToken;
     pageToken = body.nextPageToken;
   }
@@ -1354,11 +1360,16 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       const plain = enc.encode(JSON.stringify(n));
       return key ? seal(key, plain) : plain;
     };
-    const fetchNote = async (f: DriveFile): Promise<Note | null> => {
+    const fetchNote = async (f: DriveFile): Promise<Note> => {
       const bytes = await downloadFile(f.id);
-      if (!bytes) return null;
+      if (!bytes) throw new Error('Página indisponível no Drive. Tente novamente.');
       const plain = await open(key, new Uint8Array(bytes));
-      return adapter.normalize(JSON.parse(dec.decode(plain)));
+      const raw = JSON.parse(dec.decode(plain));
+      const note = adapter.normalize(raw);
+      if (!note || note.id !== f.appProperties?.id || (raw.lock && !note.lock)) {
+        throw new Error('Página inválida no Drive. A cópia local foi mantida.');
+      }
+      return note;
     };
     const push = async (n: Note, h: string, fileId?: string) => {
       const f = await uploadFile(
@@ -1565,7 +1576,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       for (const id of pendingDeletes) {
         const initialL = local.get(id);
         const currentL = latestLocal.get(id);
-        if (currentL && initialL && currentL.updatedAt !== initialL.updatedAt) {
+        if (currentL && initialL && noteHash(currentL, adapter.normalize) !== noteHash(initialL, adapter.normalize)) {
           needsFollowUp = true;
           continue;
         }
