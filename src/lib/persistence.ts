@@ -20,16 +20,11 @@ import { listAllRawMediaRecords, putRawMediaRecords, type StoredMediaRecord } fr
 import { originalsForSnapshots, putUpdatedSnapshots, type StoredVersionSnapshot } from './versionHistory';
 import { notifyWorkspaceUpdated } from './tabLock';
 
-const DB_NAME = 'pore.data.v1';
+import { commitRecords, DatabaseUnavailable, openDb, readWorkspace,
+  type RecordKey, type StoredRecord } from './noteDatabase';
+export type { RecordKey } from './noteDatabase';
+
 const STORE_NAME = 'kv';
-const DB_VERSION = 1;
-
-export type RecordKey = 'notes' | 'workspace';
-
-interface StoredRecord {
-  savedAt: number;
-  data: unknown;
-}
 
 /**
  * Pre-IndexedDB location of each record (plain JSON, format unchanged). Also where the
@@ -314,82 +309,6 @@ function removeLocalCopiesIfSuperseded(key: RecordKey, committedSavedAt: number)
   removeSnapshotIfSuperseded(key, committedSavedAt);
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível neste navegador.'));
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
-        request.result.createObjectStore(STORE_NAME);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Erro ao abrir o banco de notas.'));
-  });
-}
-
-function idbGet(database: IDBDatabase, key: RecordKey): Promise<StoredRecord | undefined> {
-  return new Promise((resolve, reject) => {
-    const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
-    request.onsuccess = () => resolve(request.result as StoredRecord | undefined);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/** Resolves true once the transaction commits; false on error or abort (e.g. quota). */
-function idbPut(database: IDBDatabase, entries: [RecordKey, StoredRecord][]): Promise<boolean> {
-  return new Promise((resolve) => {
-    try {
-      const tx = database.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const [key, record] of entries) store.put(record, key);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-      tx.onabort = () => resolve(false);
-    } catch {
-      resolve(false);
-    }
-  });
-}
-
-/**
- * Writes each record only if it is newer than what IndexedDB holds *now*, checked inside the same
- * read-write transaction so another tab cannot commit in between. Resolves to the record that
- * IndexedDB holds per key afterwards (the candidate, or a newer one already there), or null if
- * the transaction failed.
- */
-function idbPutIfNewer(
-  database: IDBDatabase,
-  entries: [RecordKey, StoredRecord][],
-): Promise<Partial<Record<RecordKey, StoredRecord>> | null> {
-  return new Promise((resolve) => {
-    try {
-      const tx = database.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const result: Partial<Record<RecordKey, StoredRecord>> = {};
-      for (const [key, candidate] of entries) {
-        const request = store.get(key);
-        request.onsuccess = () => {
-          const current = request.result as StoredRecord | undefined;
-          if (current && current.savedAt >= candidate.savedAt) {
-            result[key] = current;
-          } else {
-            store.put(candidate, key);
-            result[key] = candidate;
-          }
-        };
-      }
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
 
 // Notes, history and attachments live in different databases. Keep the previous
 // affected records until the notes transaction commits, including across crashes.
@@ -463,10 +382,7 @@ async function runWorkspaceChange(
     check();
     const entries: [RecordKey, StoredRecord][] = [['notes', { data: changes.notes, savedAt: nextSavedAt() }]];
     if (changes.workspace) entries.push(['workspace', { data: changes.workspace, savedAt: nextSavedAt() }]);
-    await commitKv(database, store => {
-      for (const [key, value] of entries) store.put(value, key);
-      if (journaled) store.delete(JOURNAL);
-    });
+    await commitRecords(database, entries, journaled ? JOURNAL : undefined, () => !suspended && stillCurrent());
     journaled = false;
     markIdbHoldsData();
     for (const [key, record] of entries) {
@@ -516,55 +432,46 @@ async function initIdb(readOnly = false): Promise<void> {
     return;
   }
   const keys: RecordKey[] = ['notes', 'workspace'];
-  const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
+  const stored = await readWorkspace(database);
 
   const toWrite: [RecordKey, StoredRecord][] = [];
   const winners: Partial<Record<RecordKey, StoredRecord>> = {};
 
-  keys.forEach((key, i) => {
+  keys.forEach((key) => {
     // Native disk vault, IndexedDB, legacy localStorage and close snapshot compete; newest wins.
     const diskRec = diskVault?.records?.[key] ?? null;
     const legacy = readLegacy(key);
     const pending = readPending(key);
-    const best = newest(diskRec, stored[i], legacy, pending);
-    if (best && best !== stored[i]) toWrite.push([key, best]);
+    const best = newest(stored[key], diskRec, legacy, pending);
+    if (best && best !== stored[key]) toWrite.push([key, best]);
     if (best) {
       loaded[key] = best.data;
       winners[key] = best;
     }
-    for (const rec of [diskRec, stored[i], legacy, pending]) {
+    for (const rec of [diskRec, stored[key], legacy, pending]) {
       if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
   });
 
   if (!readOnly) {
-    // Push any local winner to disk vault if disk didn't have it or had an older copy
-    if (diskVault?.ok) {
-      for (const key of keys) {
-        const winner = winners[key];
-        const diskRec = diskVault.records?.[key] ?? null;
-        if (winner && (!diskRec || diskRec.savedAt < winner.savedAt)) {
-          queueDiskWrite(key, winner);
-        }
+    // Reconcile legacy or pending records before publishing a snapshot to disk.
+    // If the database changed during the read, stop instead of using stale data.
+    if (toWrite.length) {
+      try {
+        await commitRecords(database, toWrite);
+      } catch {
+        throw new DatabaseUnavailable('Não foi possível consolidar as notas.');
       }
     }
-
-    // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
-    // winner fails; the newest data is in memory and the next save retries. localStorage copies
-    // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
-    const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
-    if (committed) {
-      for (const key of keys) {
-        // Another tab may have committed something newer since the reads above: load that instead.
-        const winner = committed[key] ?? winners[key];
-        if (!winner) continue;
-        loaded[key] = winner.data;
-        lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
-        removeLocalCopiesIfSuperseded(key, winner.savedAt);
-      }
-    }
-    if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
+    for (const key of keys) {
+      const winner = winners[key];
+      if (!winner) continue;
       markIdbHoldsData();
+      removeLocalCopiesIfSuperseded(key, winner.savedAt);
+      const diskRec = diskVault?.records?.[key];
+      if (diskVault?.ok && (!diskRec || diskRec.savedAt < winner.savedAt)) {
+        queueDiskWrite(key, winner);
+      }
     }
   }
 
@@ -616,7 +523,10 @@ export function initPersistence(options?: { readOnly?: boolean }): Promise<void>
     suspended = true;
   }
   if (!initPromise) {
-    initPromise = initIdb(readOnly).catch(() => initLocal(readOnly));
+    initPromise = initIdb(readOnly).catch(error => {
+      if (error instanceof DatabaseUnavailable) backend = 'unavailable';
+      else initLocal(readOnly);
+    });
   }
   return initPromise;
 }
@@ -629,11 +539,11 @@ export async function reloadReadOnlyRecords(): Promise<boolean> {
     if (backend === 'idb' || db) {
       const database = db ?? (await openDb());
       db = database;
-      const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
-      keys.forEach((key, i) => {
+      const stored = await readWorkspace(database);
+      keys.forEach((key) => {
         const best = newest(
+          stored[key],
           diskVault?.records?.[key] ?? null,
-          stored[i],
           readLegacy(key),
           readPending(key),
         );
@@ -685,9 +595,6 @@ export function writeRecord(
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
-  if (nativeVaultInfo.active) {
-    queueDiskWrite(key, record, Boolean(options.urgent));
-  }
 
   if (backend === 'local' || !db) {
     try {
@@ -695,6 +602,7 @@ export function writeRecord(
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeSnapshotIfSuperseded(key, record.savedAt);
+      if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
       if (key === 'notes') void acknowledgeCaptures(data);
       notifyWorkspaceUpdated();
       return Promise.resolve(true);
@@ -711,17 +619,15 @@ export function writeRecord(
     }
   }
 
-  const write = idbPut(db, [[key, record]]).then((ok) => {
-    if (ok) {
-      markIdbHoldsData();
-      removeSnapshotIfSuperseded(key, record.savedAt);
-      if (key === 'notes') void acknowledgeCaptures(data);
-      if (!suspended) notifyWorkspaceUpdated();
-    }
-    return ok;
-  });
-  inFlightWrites.add(write);
-  void write.finally(() => inFlightWrites.delete(write));
+  const write = commitRecords(db, [[key, record]], undefined, () => !suspended).then(() => {
+    markIdbHoldsData();
+    removeSnapshotIfSuperseded(key, record.savedAt);
+    if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
+    if (key === 'notes') void acknowledgeCaptures(data);
+    if (!suspended) notifyWorkspaceUpdated();
+    return true;
+  }, () => false);
+  trackPendingWrite(write);
   return write;
 }
 

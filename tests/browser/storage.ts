@@ -1,3 +1,4 @@
+import { testIncrementalStore } from './incremental';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -14,6 +15,7 @@ function check(value: unknown, message: string) {
 }
 
 async function run() {
+  await testIncrementalStore();
   await initPersistence();
   const note = createNote({ title: 'Private', content: 'example media:media_sample' });
   const media = { id: 'media_sample', name: 'example.txt', ownerNoteId: note.id,

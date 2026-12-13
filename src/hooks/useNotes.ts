@@ -225,16 +225,21 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     }
   }, [activeNoteId, readOnly]);
 
+  const serializedLocks = useRef(new WeakMap<Note, Note>());
   const serializeForStorage = useCallback((list: Note[]): Note[] => {
     return list.map((note) => {
       if (!note.lock) return note;
       const latestLock = encryptedLocksRef.current.get(note.id) ?? note.lock;
-      return {
+      const cached = serializedLocks.current.get(note);
+      if (cached?.lock === latestLock) return cached;
+      const stored = {
         ...note,
         content: '',
         ...(latestLock.hideTitle ? { title: '', icon: undefined } : {}),
         lock: latestLock,
       };
+      serializedLocks.current.set(note, stored);
+      return stored;
     });
   }, []);
 
