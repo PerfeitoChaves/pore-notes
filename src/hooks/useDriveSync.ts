@@ -85,9 +85,14 @@ export function useDriveSync(
 
   const wrappedAdapterRef = useRef<SyncAdapter>({
     getSnapshot: () => adapterRef.current.getSnapshot(),
-    apply: (changes) => {
+    apply: async (changes) => {
       suppressNextLocalEffectRef.current = true;
-      adapterRef.current.apply(changes);
+      try {
+        await adapterRef.current.apply(changes);
+      } catch (error) {
+        suppressNextLocalEffectRef.current = false;
+        throw error;
+      }
     },
     keepConflictCopy: (note) => adapterRef.current.keepConflictCopy(note),
     normalize: (raw) => adapterRef.current.normalize(raw),

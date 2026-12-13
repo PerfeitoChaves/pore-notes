@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
+import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
 import { commitWorkspaceChange } from '../lib/persistence';
 import type { StoredMediaRecord } from '../lib/mediaStore';
 import type { StoredVersionSnapshot } from '../lib/versionHistory';
@@ -379,11 +381,31 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   );
 
   /** Merges notes and structure that arrived from cloud sync, keeping unlocked sessions when unchanged. */
-  const applyRemoteChanges = useCallback(
-    (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure }) => {
-      if (readOnly) return;
+  const applyRemoteChanges = useCallback<SyncAdapter['apply']>(
+    async (changes) => {
+      if (readOnly) throw new Error('Somente leitura.');
+      const current = latestNotesRef.current;
+      const folders = latestFoldersRef.current;
+      const categories = latestCategoriesRef.current;
+      const old = await getBackupSnapshot();
+      const byId = new Map(old.notes.map(n => [n.id, n]));
+      for (const [id, expected] of changes.expected) {
+        const n = byId.get(id);
+        if ((n ? noteHash(n, normalizeNote) : '') !== expected) {
+          throw new Error('Edição local preservada. A sincronização será repetida.');
+        }
+      }
+      if (changes.structure && structureHash(normalizeWorkspaceStructure(old.structure) ?? old.structure) !== changes.expectedStructure) {
+        throw new Error('Pastas alteradas durante a sincronização. Tente novamente.');
+      }
       const incoming = new Map(changes.upserts.map((n) => [n.id, n]));
       const removed = new Set(changes.deletes);
+      for (const id of removed) byId.delete(id);
+      for (const note of incoming.values()) byId.set(note.id, note);
+      await commitWorkspaceChange({
+        notes: [...byId.values()], workspace: changes.structure, media: changes.media, versions: [],
+      }, () => current === latestNotesRef.current && folders === latestFoldersRef.current &&
+        categories === latestCategoriesRef.current);
       const relock: string[] = [];
       for (const n of changes.upserts) {
         if (n.lock) {
@@ -425,7 +447,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       }
       setActiveNoteId((prevId) => (prevId && removed.has(prevId) ? null : prevId));
     },
-    [readOnly],
+    [readOnly, getBackupSnapshot],
   );
 
   const reloadFromStorage = useCallback(() => {
