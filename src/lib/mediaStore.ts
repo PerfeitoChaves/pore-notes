@@ -1,4 +1,5 @@
 import type { AttachmentKind } from '../types/note';
+import { readMediaHistory } from './versionHistory';
 import {
   decryptBytesWithSessionKey,
   encryptBytesWithSessionKey,
@@ -517,12 +518,17 @@ export async function deleteOrphanMediaForNotes(
   referencedInActiveUnlocked: Set<string>,
   deletedMediaIds?: Set<string>,
   hasOtherLockedNotes = false,
+  stillCurrent: () => boolean = () => true,
 ): Promise<number> {
   try {
-    const all = await listAllRawMediaRecords();
+    const [all, history] = await Promise.all([listAllRawMediaRecords(), readMediaHistory()]);
+    if (!stillCurrent()) return 0;
     const toDelete: string[] = [];
 
     for (const rec of all) {
+      if (history.references.has(rec.id)) continue;
+      if ((hasOtherLockedNotes || history.protectedOwners.size) &&
+          (!rec.encrypted || !deletedNoteIds.has(rec.encrypted.noteId))) continue;
       const owner = rec.ownerNoteId ?? rec.encrypted?.noteId;
       if (owner && deletedNoteIds.has(owner) && !referencedInActiveUnlocked.has(rec.id)) {
         toDelete.push(rec.id);
@@ -557,13 +563,11 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      for (const id of unique) {
-        evictMediaUrl(id);
-        store.delete(id);
-      }
+      for (const id of unique) store.delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
+      tx.onabort = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
     });
+    for (const id of unique) evictMediaUrl(id);
     return unique.length;
   } catch {
     return 0;
@@ -575,7 +579,7 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
  */
 export function extractAllMediaIdsFromText(text: string): string[] {
   if (!text) return [];
-  const matches = text.matchAll(/media:(media_[a-zA-Z0-9_]+)/g);
+  const matches = text.matchAll(/media:([a-zA-Z0-9_-]+)/g);
   const found = new Set<string>();
   for (const m of matches) {
     if (m[1]) found.add(m[1]);

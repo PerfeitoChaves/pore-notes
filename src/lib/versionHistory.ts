@@ -299,10 +299,34 @@ export async function unlockVersionSnapshotsWithSecret(
 
 function collectMediaIdsFromPlainText(text: string, out: Set<string>): void {
   if (!text) return;
-  const matches = text.matchAll(/media:(media_[a-zA-Z0-9_]+)/g);
+  const matches = text.matchAll(/media:([a-zA-Z0-9_-]+)/g);
   for (const m of matches) {
     if (m[1]) out.add(m[1]);
   }
+}
+
+/** Read history through the same connection used by the editor. If the scan
+ * fails, callers must not conclude that an attachment is unreferenced. */
+export async function readMediaHistory() {
+  const db = await openVersionDb();
+  return new Promise<{ count: number; references: Set<string>; protectedOwners: Set<string> }>((resolve, reject) => {
+    const tx = db.transaction(VERSION_STORE_NAME, 'readonly');
+    const req = tx.objectStore(VERSION_STORE_NAME).openCursor();
+    const protectedOwners = new Set<string>();
+    const references = new Set<string>();
+    let count = 0;
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const row = cursor.value as StoredVersionSnapshot;
+      count++;
+      if (row.lock) protectedOwners.add(row.noteId);
+      else collectMediaIdsFromPlainText(row.content, references);
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve({ count, references, protectedOwners });
+    tx.onabort = () => reject(tx.error ?? new Error('Histórico indisponível.'));
+  });
 }
 
 export async function originalsForSnapshots(updated: StoredVersionSnapshot[]) {

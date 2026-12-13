@@ -51,6 +51,7 @@ export function openDb(): Promise<IDBDatabase> {
         const previous = legacy.result as StoredRecord | undefined;
         if (previous === undefined) return;
         try {
+          if (!Number.isFinite(previous.savedAt)) throw Error('Revisão inválida.');
           const notes = indexNotes(previous.data);
           for (const note of notes.values()) rows.add(note);
           meta.put([...notes.keys()], ORDER);
@@ -69,7 +70,7 @@ export function openDb(): Promise<IDBDatabase> {
     };
     request.onerror = () => {
       if (['AbortError', 'VersionError', 'QuotaExceededError'].includes(request.error?.name ?? '')) {
-        reject(new DatabaseUnavailable('Não foi possível atualizar a base de notas.'));
+        reject(new DatabaseUnavailable('Não foi possível atualizar a base de notas. Verifique o espaço livre e se o app está atualizado.'));
       } else reject(request.error);
     };
   });

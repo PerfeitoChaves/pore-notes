@@ -423,13 +423,19 @@ function queueDiskWrite(key: RecordKey, record: StoredRecord, urgent = false) {
   });
 }
 
+let startupProblem: string | null = null;
+
+export function getStartupProblem(): string | null {
+  return startupProblem;
+}
+
 async function initIdb(readOnly = false): Promise<void> {
   const [database, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
   try {
     await recoverPendingChange(database, readOnly);
   } catch {
-    backend = 'unavailable';
-    return;
+    database.close();
+    throw new DatabaseUnavailable('A recuperação de uma alteração interrompida ainda não terminou.');
   }
   const keys: RecordKey[] = ['notes', 'workspace'];
   const stored = await readWorkspace(database);
@@ -513,7 +519,7 @@ export function getPersistenceStatus(): PersistenceStatus {
  * Only for an explicit user choice: if IndexedDB comes back, the new data may replace the old.
  */
 export function forgetUnreachableWorkspace(): void {
-  removeLocal(IDB_MARKER_KEY);
+  if (!startupProblem) removeLocal(IDB_MARKER_KEY);
 }
 
 /** Loads notes and workspace into memory. Call once and await it before rendering. */
@@ -524,8 +530,10 @@ export function initPersistence(options?: { readOnly?: boolean }): Promise<void>
   }
   if (!initPromise) {
     initPromise = initIdb(readOnly).catch(error => {
-      if (error instanceof DatabaseUnavailable) backend = 'unavailable';
-      else initLocal(readOnly);
+      if (error instanceof DatabaseUnavailable) {
+        backend = 'unavailable';
+        startupProblem = error.message;
+      } else initLocal(readOnly);
     });
   }
   return initPromise;

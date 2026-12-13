@@ -8,6 +8,8 @@ import { noteHash } from '../../src/lib/driveSync';
 import { createBackupBlob, inspectBackupFile, decryptEncryptedBackup } from '../../src/lib/backupArchive';
 import { commitWorkspaceChange, initPersistence, readRecord, whenWritesSettled } from '../../src/lib/persistence';
 import { putRawMediaRecords, listAllRawMediaRecords, getMediaRecord } from '../../src/lib/mediaStore';
+import { inspectWorkspaceMedia, purgeOrphanMedia } from '../../src/lib/mediaDiagnostics';
+import { saveNoteVersionSnapshot } from '../../src/lib/versionHistory';
 import { decryptNotePayload } from '../../src/lib/noteLock';
 
 function check(value: unknown, message: string) {
@@ -22,6 +24,19 @@ async function run() {
     mime: 'text/plain', size: 4, createdAt: 1, blob: new Blob(['text']) };
   check(await saveNotes([note]), 'Initial save');
   await putRawMediaRecords([media]);
+  const iconOnly = { ...note, content: '', icon: 'media:' + media.id };
+  const spare = { ...media, id: 'media_spare-1' };
+  await putRawMediaRecords([spare]);
+  const report = await inspectWorkspaceMedia([iconOnly], new Set());
+  check(report.orphanCount === 1 && report.items.find(item => item.id === spare.id)?.isOrphan, 'Icon reference');
+  const purge = (id: string, current = true) => purgeOrphanMedia([id], [iconOnly], new Set(), () => current);
+  await purge(media.id).then(() => { throw Error('Deleted icon'); }, () => {});
+  await purge(spare.id, false).then(() => { throw Error('Stale selection'); }, () => {});
+  check((await listAllRawMediaRecords()).length === 2, 'Unsafe deletion');
+  check(await purge(spare.id) === 1 && (await listAllRawMediaRecords()).length === 1, 'Selective cleanup');
+  check(await saveNoteVersionSnapshot(note, 'manual'), 'Create history');
+  const historical = await inspectWorkspaceMedia([{ ...note, content: '' }], new Set());
+  check(historical.items[0].referencedInSnapshots && !historical.orphanCount, 'History reference');
   let checks = 0;
   await commitWorkspaceChange({ notes: [], versions: [], media: [{ ...media, blob: new Blob(['oops']) }] },
     () => ++checks < 2).then(() => { throw Error('Expected rollback'); }, () => {});
@@ -66,6 +81,8 @@ async function run() {
   await app.restoreWorkspaceBackup(restored!);
   await settle();
   check(app.notes.every(n => n.lock && !n.content), 'Restored protected notes');
+  const hidden = await inspectWorkspaceMedia(app.notes, new Set());
+  check(hidden.hasLockedNotes && !hidden.orphanCount && hidden.items.every(item => item.name === 'Anexo protegido'), 'Protected filenames');
   let preserved = false;
   try {
     await app.applyRemoteChanges({

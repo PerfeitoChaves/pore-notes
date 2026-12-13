@@ -1,4 +1,4 @@
-import { openDb, commitRecords, readWorkspace } from '../../src/lib/noteDatabase';
+import { openDb, commitRecords, readWorkspace, DatabaseUnavailable } from '../../src/lib/noteDatabase';
 import { createNote } from '../../src/lib/storage';
 
 function check(value: unknown, message: string) {
@@ -8,16 +8,36 @@ function check(value: unknown, message: string) {
 export async function testIncrementalStore() {
   const sample = createNote({ title: 'migration', content: 'a'.repeat(1024) });
   const notes = Array.from({ length: 10000 }, (_, id) => ({ ...sample, id: 'id-' + id }));
-  // Reproduce the previous release's schema before opening the production module.
-  await new Promise<void>((resolve, reject) => {
+  // An older tab must block the upgrade, and a malformed v1 list must roll back.
+  const legacyConnection = () => new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('pore.data.v1', 1);
     req.onupgradeneeded = () => {
-      const store = req.result.createObjectStore('kv');
+      req.result.createObjectStore('kv').put({ data: [sample, sample], savedAt: 10 }, 'notes');
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const oldTab = await legacyConnection();
+  const expectUnavailable = () => openDb().then(
+    () => { throw Error('Unsafe migration succeeded'); },
+    err => { check(err instanceof DatabaseUnavailable, 'Expected safe startup failure'); return err.message; },
+  );
+  check((await expectUnavailable()).includes('abas'), 'Blocked upgrade instructions');
+  oldTab.close();
+  await expectUnavailable();
+  const preserved = await legacyConnection();
+  check(preserved.version === 1 && !preserved.objectStoreNames.contains('noteRows'), 'Schema rollback');
+  await new Promise<void>((resolve, reject) => {
+    const tx = preserved.transaction('kv', 'readwrite');
+    const store = tx.objectStore('kv');
+    const before = store.get('notes');
+    before.onsuccess = () => {
+      if (before.result?.data?.length !== 2) { tx.abort(); return; }
       store.put({ data: notes, savedAt: 10 }, 'notes');
       store.put({ data: { folders: [], categories: [] }, savedAt: 11 }, 'workspace');
     };
-    req.onsuccess = () => { req.result.close(); resolve(); };
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => { preserved.close(); resolve(); };
+    tx.onabort = () => reject(Error('Legacy data lost'));
   });
   const db = await openDb();
   const stale = await openDb();

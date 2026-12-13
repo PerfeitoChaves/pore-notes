@@ -23,9 +23,15 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 - Ao restaurar, exporte uma cópia antes de confirmar. A restauração substitui notas e pastas. Durante a operação, o app mantém um registro temporário para desfazer alterações incompletas nos anexos e no histórico. Reabra o app se uma gravação for interrompida.
 - Use o menu da aba para reabrir uma aba fechada. O atalho Ctrl+Shift+T também funciona onde o navegador não o reserva.
 
+## Atualização do banco local
+
+Antes de atualizar, exporte um backup com os anexos e feche outras abas ou janelas do Pore. Na primeira abertura, a versão 2 do IndexedDB migra as notas em uma transação e conserva a ordem. Depois, uma edição simples grava apenas a nota alterada e os metadados do conjunto. Versões antigas que abrem o banco na versão 1 não conseguem ler o banco atualizado. Guarde o backup para poder voltar à versão anterior em um perfil separado.
+
+Em Configurações, o filtro de mídias órfãs permite selecionar e confirmar a exclusão. Notas na lixeira, ícones e versões anteriores também contam como referências. Quando o histórico criptografado ou uma nota bloqueada impede a verificação completa, a limpeza manual fica pausada.
+
 ## Testes
 
-Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado.
+Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado. Os testes cobrem a migração de 10 mil notas, gravação incremental, conflitos entre duas instâncias com Drive simulado, proteção por PIN, restauração de backup e limpeza seletiva de anexos.
 
 ## Executar como software instalado no Windows (Desktop)
 

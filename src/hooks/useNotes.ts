@@ -158,32 +158,28 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   latestCategoriesRef.current = categories;
   unlockedIdsRef.current = unlockedIds;
 
-  // Purge expired trash notes & orphan media once at startup
-  useEffect(() => {
-    if (readOnly || initialSetup.expired.length === 0) return;
-    void saveNotes(initialSetup.kept);
-    const activeMediaIds = new Set<string>();
-    let hasLocked = false;
-    for (const n of initialSetup.kept) {
-      if (n.lock) hasLocked = true;
-      for (const mid of extractMediaIdsFromContent(n.content)) {
-        activeMediaIds.add(mid);
-      }
+  // Keep IDs until the deletion is durable. A failed save must leave attachments
+  // and history available to the last version that can be reopened.
+  const pendingCleanup = useRef(new Map(initialSetup.expired.map(n => [n.id, n])));
+  const cleanupAfterSave = useCallback(async (saved: Note[]) => {
+    const pending = pendingCleanup.current;
+    if (!pending.size || latestNotesRef.current !== saved) return;
+    const activeMedia = new Set<string>();
+    for (const n of saved) {
+      pending.delete(n.id);
+      for (const id of extractMediaIdsFromContent(n.content + '\n' + (n.icon ?? ''))) activeMedia.add(id);
     }
-    const deletedMediaIds = new Set<string>();
-    for (const n of initialSetup.expired) {
-      for (const mid of extractMediaIdsFromContent(n.content)) {
-        deletedMediaIds.add(mid);
-      }
+    if (!pending.size) return;
+    const removed = new Set(pending.keys());
+    const removedMedia = new Set<string>();
+    for (const n of pending.values()) {
+      for (const id of extractMediaIdsFromContent(n.content + '\n' + (n.icon ?? ''))) removedMedia.add(id);
     }
-    void deleteOrphanMediaForNotes(
-      initialSetup.expiredIds,
-      activeMediaIds,
-      deletedMediaIds,
-      hasLocked,
-    );
-    void deleteVersionSnapshotsForNotes(initialSetup.expiredIds);
-  }, [initialSetup, readOnly]);
+    pending.clear();
+    await deleteVersionSnapshotsForNotes(removed);
+    await deleteOrphanMediaForNotes(removed, activeMedia, removedMedia, saved.some(n => !!n.lock),
+      () => latestNotesRef.current === saved);
+  }, []);
 
   useEffect(() => {
     for (const n of initialSetup.kept) {
@@ -259,6 +255,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
         if (!hasPendingSaveRef.current) {
           setSaveState('saved');
+          void cleanupAfterSave(list);
           const now = Date.now();
           for (const note of list) {
             if (note.trashedAt) continue;
@@ -284,8 +281,15 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
       });
     },
-    [readOnly, serializeForStorage],
+    [cleanupAfterSave, readOnly, serializeForStorage],
   );
+
+  const expiredSaveStarted = useRef(false);
+  useEffect(() => {
+    if (readOnly || expiredSaveStarted.current || !initialSetup.expired.length) return;
+    expiredSaveStarted.current = true;
+    persistNow(initialSetup.kept);
+  }, [initialSetup, persistNow, readOnly]);
 
   const persistStructureNow = useCallback(
     (structure: WorkspaceStructure, options?: { urgent?: boolean }) => {
@@ -1169,7 +1173,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         updates.set(targetId, { ...target, lock: payload, updatedAt: Math.max(Date.now(), target.updatedAt + 1) });
         const snapMediaIds = await encryptNoteVersionSnapshots(targetId, sessionKey, versions);
         const allMediaIds = Array.from(
-          new Set([...extractMediaIdsFromContent(target.content), ...snapMediaIds]),
+          new Set([...extractMediaIdsFromContent(target.content + '\n' + (target.icon ?? '')), ...snapMediaIds]),
         );
         await encryptNoteMediaRecords(targetId, allMediaIds, sessionKey, media);
       }
@@ -1457,22 +1461,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       });
 
       const remainingList = current.filter((n) => !toRemoveSet.has(n.id));
-      const activeMediaIds = new Set<string>();
-      let hasLocked = false;
-      for (const n of remainingList) {
-        if (n.lock) hasLocked = true;
-        for (const mid of extractMediaIdsFromContent(n.content)) {
-          activeMediaIds.add(mid);
-        }
-      }
-      const deletedMediaIds = new Set<string>();
-      for (const rem of removedNotes) {
-        for (const mid of extractMediaIdsFromContent(rem.content)) {
-          deletedMediaIds.add(mid);
-        }
-      }
-      void deleteOrphanMediaForNotes(toRemoveSet, activeMediaIds, deletedMediaIds, hasLocked);
-      void deleteVersionSnapshotsForNotes(toRemoveSet);
+      for (const note of removedNotes) pendingCleanup.current.set(note.id, note);
 
       const wasActiveRemoved = activeNoteId !== null && toRemoveSet.has(activeNoteId);
       const remainingActive = sortNotes(
