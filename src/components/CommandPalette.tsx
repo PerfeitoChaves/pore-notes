@@ -44,6 +44,7 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   AudioIcon,
+  BookOpenIcon,
   CalendarIcon,
   CalendarGridIcon,
   CanvasBoardIcon,
@@ -220,6 +221,7 @@ interface PaletteEntry {
     | 'checklist'
     | 'routine'
     | 'calendar'
+    | 'book'
     | 'stream'
     | 'canvas'
     | 'myday'
@@ -1469,6 +1471,8 @@ export function CommandPalette({
         return <HashFeedIcon size={14} />;
       case 'canvas':
         return <CanvasBoardIcon size={14} />;
+      case 'book':
+        return <BookOpenIcon size={14} />;
       case 'calendar':
         return <CalendarGridIcon size={14} />;
       case 'myday':
@@ -1496,7 +1500,7 @@ export function CommandPalette({
       case 'spellcheck':
         return <SpellCheckIcon size={14} />;
       case 'note':
-        return <span aria-hidden="true">·</span>;
+        return <FileDocIcon size={14} />;
     }
   };
 

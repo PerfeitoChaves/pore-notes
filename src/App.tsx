@@ -43,6 +43,7 @@ import { NoteIcon } from './components/NoteIcon';
 import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { AppRail } from './components/AppRail';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
 import { NoteFindBar, type FindMatchSpan } from './components/NoteFindBar';
@@ -151,6 +152,9 @@ const DatabasePage = lazy(() =>
 );
 const FlashcardsPage = lazy(() =>
   import('./components/pages/FlashcardsPage').then((m) => ({ default: m.FlashcardsPage })),
+);
+const BookPage = lazy(() =>
+  import('./components/pages/BookPage').then((m) => ({ default: m.BookPage })),
 );
 const ActiveRecallNoteView = lazy(() =>
   import('./components/ActiveRecallNoteView').then((m) => ({ default: m.ActiveRecallNoteView })),
@@ -2917,8 +2921,60 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ].filter(Boolean) as MenuEntry[];
   });
 
+  const driveCloudTitle =
+    driveStatus.phase === 'syncing'
+      ? 'Sincronizando com o Google Drive…'
+      : driveStatus.phase === 'needs-auth'
+        ? 'Google Drive: clique para reconectar'
+        : driveStatus.phase === 'error'
+          ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
+          : driveStatus.lastSyncAt
+            ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+            : 'Google Drive';
+  const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
+  // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
+  // bottom nav, and focus mode hides all chrome.
+  const showRail = !isMobileScreen && !focusMode;
+  // With the rail, the galaxy fills the stage card like any other view, so
+  // going anywhere else from the rail closes it first.
+  const leaveGalaxy = (go: () => void) => () => {
+    setGraphOpen(false);
+    go();
+  };
+
   return (
-    <div className="app-shell" lang={resolvedSpellLang} spellCheck={prefs.spellCheck}>
+    <div
+      className={`app-shell${showRail ? ' app-shell--rail' : ''}`}
+      lang={resolvedSpellLang}
+      spellCheck={prefs.spellCheck}
+    >
+      {showRail && (
+        <AppRail
+          panelOpen={effectiveSidebarOpen && !graphOpen}
+          readOnly={readOnly}
+          theme={prefs.theme}
+          myDayOpen={myDayOpen && !graphOpen}
+          myDayPendingCount={myDayPendingCount}
+          calendarActive={calendarActive && !graphOpen}
+          galaxyOpen={graphOpen}
+          unlockedProtectedCount={unlockedProtectedCount}
+          cloudPhase={driveStatus.phase}
+          cloudTitle={driveCloudTitle}
+          onTogglePanel={
+            graphOpen ? leaveGalaxy(() => setSidebarOpen(true)) : handleToggleSidebar
+          }
+          onOpenSearch={leaveGalaxy(() => setPaletteOpen(true))}
+          onCreateNote={leaveGalaxy(() => handleCreateNote())}
+          onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
+          onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
+          onOpenGraph={() => setGraphOpen((prev) => !prev)}
+          onToggleTheme={handleThemeToggle}
+          onOpenSettings={leaveGalaxy(() => setAppSettingsOpen(true))}
+          onOpenSync={() => setDesktopSyncOpen(true)}
+          onLockAll={handleLockAllWithFeedback}
+        />
+      )}
+      <div className="app-stage">
       <Sidebar
         open={effectiveSidebarOpen}
         readOnly={readOnly}
@@ -2941,19 +2997,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         createPromptTrigger={sidebarCreatePrompt}
         onOpenMyDay={handleOpenMyDay}
         onOpenCalendar={handleOpenCalendar}
-        calendarActive={!myDayOpen && getNotePageType(activeNote) === 'calendar'}
+        calendarActive={calendarActive}
         cloudPhase={driveStatus.phase}
-        cloudTitle={
-          driveStatus.phase === 'syncing'
-            ? 'Sincronizando com o Google Drive…'
-            : driveStatus.phase === 'needs-auth'
-              ? 'Google Drive: clique para reconectar'
-              : driveStatus.phase === 'error'
-                ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-                : driveStatus.lastSyncAt
-                  ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-                  : 'Google Drive'
-        }
+        cloudTitle={driveCloudTitle}
         onOpenSync={() => setDesktopSyncOpen(true)}
         onOpenTemplates={() => {
           setPageCreateTab('templates');
@@ -3042,6 +3088,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
         <TopBar
           isMobile={isMobileScreen}
+          railMode={showRail}
           sidebarOpen={effectiveSidebarOpen}
           saveState={saveState}
           backupDueDays={
@@ -3106,7 +3153,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           !focusMode &&
           !myDayOpen &&
           !activeFolder &&
-          openTabs.length > 0 && (
+          openTabs.length > 1 && (
             <WorkspaceTabsBar
               tabs={openTabs}
               activeNoteId={activeNoteId}
@@ -3359,6 +3406,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateOtherNoteContent={(id, content) => !readOnly && updateNote(id, { content })}
                 onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
                 onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+              />
+            ) : activePageType === 'book' ? (
+              <BookPage
+                key={activeNote.id}
+                note={activeNote}
+                readOnly={readOnly || isEditLocked}
+                canSaveProgress={!readOnly}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !readOnly && updateNote(activeNote.id, { content })}
                 onNotify={showFeedback}
               />
             ) : activePageType === 'database' ? (
@@ -3721,6 +3778,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           />
         )}
       </main>
+      </div>
 
       {lazyLoaded.palette && (
         <Suspense fallback={null}>

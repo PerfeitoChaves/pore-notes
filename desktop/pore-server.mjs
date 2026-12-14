@@ -33,7 +33,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
 
 function findDesktopChromium() {
   if (process.platform === 'win32') {

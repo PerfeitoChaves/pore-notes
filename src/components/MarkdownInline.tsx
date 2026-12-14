@@ -141,7 +141,7 @@ function renderInlineList(
             key={key}
             code={node.code}
             fallback={node.fallback}
-            size={22}
+            size={18}
           />
         );
       case 'poreIcon':
@@ -149,7 +149,7 @@ function renderInlineList(
           <NoteIcon
             key={key}
             value={formatPoreIconToken(node.iconId, node.tint)}
-            size={24}
+            size={22}
             className="md-inline-pore-icon"
           />
         );

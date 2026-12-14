@@ -621,7 +621,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       const el = lineRefs.current[focusedBlockId];
       if (!el) return;
       el.style.height = 'auto';
-      el.style.height = `${Math.max(28, el.scrollHeight)}px`;
+      // scrollHeight already holds one full line plus padding, so the edited
+      // line keeps the exact height of its rendered preview (no jump on click).
+      el.style.height = `${el.scrollHeight}px`;
     }, [focusedBlockId, blocks, font, fontSize]);
 
     const getInsertionIndex = useCallback((): number => {

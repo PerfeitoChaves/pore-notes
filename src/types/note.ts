@@ -21,7 +21,8 @@ export type PageType =
   | 'stream'
   | 'canvas'
   | 'routine'
-  | 'calendar';
+  | 'calendar'
+  | 'book';
 
 export type PageWidth = 'normal' | 'wide' | 'full';
 
@@ -232,6 +233,8 @@ export interface UserPrefs {
   startupView: StartupView;
   autoLockMinutes: number;
   lockOnHide: boolean;
+  /** Layout defaults revision already applied to these prefs (see storage.ts). */
+  layoutRev: number;
 }
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';

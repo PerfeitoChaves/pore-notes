@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  addReadWeight,
+  addReadingTime,
+  bookProgress,
+  createDefaultBookData,
+  dayKey,
+  estimateSecondsLeft,
+  formatDuration,
+  getBookExcerpt,
+  parseBookData,
+  progressToLocation,
+  readingStreak,
+} from '../src/lib/bookData.ts';
+import { findZipKey, isExternalHref, resolveZipPath, splitFragment } from '../src/lib/epubPaths.ts';
+import {
+  DEFAULT_READER_PREFS,
+  countPages,
+  fractionForPage,
+  normalizeReaderPrefs,
+  pageForFraction,
+} from '../src/lib/readerPrefs.ts';
+
+const DAY = 86_400_000;
+
+describe('epub paths', () => {
+  it('resolves links relative to the file they are written in', () => {
+    assert.equal(resolveZipPath('OEBPS/text/c1.xhtml', '../images/fig%201.png'), 'OEBPS/images/fig 1.png');
+    assert.equal(resolveZipPath('OEBPS/text/c1.xhtml', './c4.xhtml#nota1'), 'OEBPS/text/c4.xhtml');
+    assert.equal(resolveZipPath('OEBPS/text/c1.xhtml', '/OEBPS/css/book.css?v=2'), 'OEBPS/css/book.css');
+    assert.equal(resolveZipPath('OEBPS/text/c1.xhtml', '#nota1'), 'OEBPS/text/c1.xhtml');
+  });
+
+  it('leaves links out of the book alone', () => {
+    assert.equal(isExternalHref('https://example.com'), true);
+    assert.equal(isExternalHref('mailto:a@b.c'), true);
+    assert.equal(isExternalHref('c2.xhtml'), false);
+    assert.equal(resolveZipPath('OEBPS/c1.xhtml', 'https://example.com/x'), '');
+  });
+
+  it('splits fragments and finds entries whatever their case', () => {
+    assert.deepEqual(splitFragment('c4.xhtml#nota1'), { path: 'c4.xhtml', fragment: 'nota1' });
+    assert.deepEqual(splitFragment('c4.xhtml'), { path: 'c4.xhtml', fragment: '' });
+    assert.equal(findZipKey({ 'OEBPS/Images/Cover.JPG': 1 }, 'OEBPS/images/cover.jpg'), 'OEBPS/Images/Cover.JPG');
+    assert.equal(findZipKey({ 'a.xhtml': 1 }, 'b.xhtml'), null);
+  });
+});
+
+describe('book progress', () => {
+  const weights = [100, 300, 600];
+
+  it('weighs chapters by their size', () => {
+    assert.equal(bookProgress(weights, 3, { spineIndex: 0, fraction: 1 }), 0.1);
+    assert.equal(bookProgress(weights, 3, { spineIndex: 2, fraction: 0.5 }), 0.7);
+    assert.equal(bookProgress(weights, 3, { spineIndex: 2, fraction: 1 }), 1);
+  });
+
+  it('turns a share of the book back into a place', () => {
+    assert.deepEqual(progressToLocation(weights, 3, 0.7), { spineIndex: 2, fraction: 0.5 });
+    assert.deepEqual(progressToLocation(weights, 3, 0), { spineIndex: 0, fraction: 0 });
+    for (const p of [0.05, 0.25, 0.4, 0.99]) {
+      assert.ok(Math.abs(bookProgress(weights, 3, progressToLocation(weights, 3, p)) - p) < 1e-9);
+    }
+  });
+
+  it('pages and fractions round-trip', () => {
+    assert.equal(countPages(5872, 592), 10);
+    assert.equal(countPages(592, 592), 1);
+    for (let p = 0; p < 10; p++) assert.equal(pageForFraction(fractionForPage(p, 10), 10), p);
+    assert.equal(pageForFraction(1, 10), 9);
+  });
+});
+
+describe('reading stats', () => {
+  it('counts reading time per day and starts the book once', () => {
+    const now = new Date(2026, 11, 13, 20).getTime();
+    let stats = createDefaultBookData().stats;
+    stats = addReadingTime(stats, 30, now);
+    stats = addReadingTime(stats, 30, now + 60_000);
+    assert.equal(stats.totalSeconds, 60);
+    assert.equal(stats.days[dayKey(now)], 60);
+    assert.equal(stats.startedAt, now);
+  });
+
+  it('only counts steady forward reading, at a pace a person can read', () => {
+    const base = createDefaultBookData().stats;
+    assert.equal(addReadWeight(base, 100, 120, 1000).readWeight, 20);
+    assert.equal(addReadWeight(base, 120, 100, 1000).readWeight, 0, 'backwards');
+    assert.equal(addReadWeight(base, 100, 500, 1000).readWeight, 0, 'a jump');
+    assert.equal(addReadWeight(base, 100, 120, 1000, 0.03, 5).readWeight, 5, 'a skim');
+  });
+
+  it('estimates time left only after enough reading', () => {
+    const stats = { ...createDefaultBookData().stats, totalSeconds: 60, readWeight: 600 };
+    assert.equal(estimateSecondsLeft(stats, 1000), null);
+    assert.equal(estimateSecondsLeft({ ...stats, totalSeconds: 600 }, 1000), 1000);
+    assert.equal(formatDuration(30), 'menos de 1 min');
+    assert.equal(formatDuration(125 * 60), '2 h 05 min');
+  });
+
+  it('counts a streak that ends today or yesterday', () => {
+    const now = new Date(2026, 11, 13, 12).getTime();
+    const days = { [dayKey(now - DAY)]: 60, [dayKey(now - 2 * DAY)]: 60, [dayKey(now - 4 * DAY)]: 60 };
+    assert.equal(readingStreak(days, now), 2);
+    assert.equal(readingStreak({ ...days, [dayKey(now)]: 10 }, now), 3);
+    assert.equal(readingStreak({ [dayKey(now - 3 * DAY)]: 60 }, now), 0);
+  });
+});
+
+describe('book data', () => {
+  it('survives broken or partial content', () => {
+    assert.deepEqual(parseBookData(''), createDefaultBookData());
+    assert.deepEqual(parseBookData('{not json'), createDefaultBookData());
+    const data = parseBookData(
+      JSON.stringify({
+        src: 'media:abc',
+        title: 'O Mapa do Vento',
+        location: { spineIndex: 2, fraction: 7 },
+        bookmarks: [{ id: 'b1', spineIndex: 1, fraction: 0.5, label: 'x' }, { label: 'no id' }],
+        stats: { days: { '2026-12-13': 90, junk: 5 } },
+      }),
+    );
+    assert.equal(data.src, 'media:abc');
+    assert.equal(data.location.fraction, 1);
+    assert.equal(data.bookmarks.length, 1);
+    assert.deepEqual(data.stats.days, { '2026-12-13': 90 });
+  });
+
+  it('describes the book in the page list', () => {
+    const data = { ...createDefaultBookData(), src: 'media:x', author: 'Autora', spineWeights: [1, 1] };
+    assert.equal(getBookExcerpt(data), 'Autora · Não iniciado');
+    assert.equal(getBookExcerpt({ ...data, location: { spineIndex: 1, fraction: 0 } }), 'Autora · 50% lido');
+  });
+});
+
+describe('reader prefs', () => {
+  it('keeps known values and clamps or drops the rest', () => {
+    const prefs = normalizeReaderPrefs({ theme: 'sepia', fontSize: 400, layout: 'carousel', ruler: 'focus' });
+    assert.equal(prefs.theme, 'sepia');
+    assert.equal(prefs.ruler, 'focus');
+    assert.equal(prefs.layout, DEFAULT_READER_PREFS.layout);
+    assert.ok(prefs.fontSize < 400);
+    assert.deepEqual(normalizeReaderPrefs(null), DEFAULT_READER_PREFS);
+  });
+});

@@ -587,7 +587,8 @@ export function ProactiveWritingOverlay({
         )),
       )}
 
-      {badgePos && controlSummary && controlSummary.text.trim().length > 0 && (
+      {/* Only speak up when there is something to fix: a "✓" on every line is noise. */}
+      {badgePos && controlSummary && controlSummary.issues.length > 0 && (
         <button
           type="button"
           className={`pore-quill-badge${

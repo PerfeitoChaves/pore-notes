@@ -1547,6 +1547,7 @@ export function Sidebar({
         <div className="sidebar-inner">
           <div className="sidebar-header">
             <span className="wordmark">pore.</span>
+            <span className="sidebar-panel-title">Páginas</span>
             <div className="sidebar-header-actions">
               {!readOnly && (
                 <button
@@ -2248,7 +2249,7 @@ export function Sidebar({
               {unlockedProtectedCount > 0 && (
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn sidebar-footer-railed"
                   onClick={onLockAll}
                   title={`Trancar tudo (${unlockedProtectedCount})`}
                   aria-label={
@@ -2264,7 +2265,7 @@ export function Sidebar({
               {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
                 <button
                   type="button"
-                  className={`icon-btn sidebar-cloud sidebar-cloud--${cloudPhase}`}
+                  className={`icon-btn sidebar-cloud sidebar-cloud--${cloudPhase} sidebar-footer-railed`}
                   onClick={onOpenSync}
                   title={cloudTitle ?? 'Sincronização'}
                   aria-label={cloudTitle ?? 'Sincronização'}
@@ -2275,7 +2276,7 @@ export function Sidebar({
               )}
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn sidebar-footer-railed"
                 onClick={onOpenAppSettings}
                 title="Configurações (Ctrl+,)"
                 aria-label="Configurações"

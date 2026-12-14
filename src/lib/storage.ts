@@ -47,6 +47,13 @@ export { getPlainExcerpt } from './plainExcerpt';
 
 export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
 
+/**
+ * Bumped when the app's layout defaults change in a way existing users should
+ * get once. Rev 1, the calm note page: the fixed formatting toolbar is off
+ * (the selection toolbar and the "/" menu cover it); Settings turns it back on.
+ */
+const LAYOUT_REV = 1;
+
 const DEFAULT_PREFS: UserPrefs = {
   theme: 'light',
   themePreference: 'light',
@@ -68,7 +75,7 @@ const DEFAULT_PREFS: UserPrefs = {
   spellLang: 'pt-BR',
   blockExtensionsOnLockedNotes: true,
   dimChromeWhenTyping: true,
-  showFormatToolbar: true,
+  showFormatToolbar: false,
   showFooterBar: true,
   motionLevel: 'fluid',
   typingAnimation: true,
@@ -76,6 +83,7 @@ const DEFAULT_PREFS: UserPrefs = {
   startupView: 'last',
   autoLockMinutes: 15,
   lockOnHide: false,
+  layoutRev: LAYOUT_REV,
 };
 
 export function getDefaultPrefs(): UserPrefs {
@@ -501,6 +509,7 @@ export function normalizeAutoLockMinutes(val: unknown): number {
 }
 
 function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
+  const layoutRev = typeof raw.layoutRev === 'number' ? raw.layoutRev : 0;
   const themePref: ThemePreference =
     raw.themePreference === 'system' || raw.themePreference === 'light' || raw.themePreference === 'dark'
       ? raw.themePreference
@@ -573,7 +582,7 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
         ? raw.dimChromeWhenTyping
         : DEFAULT_PREFS.dimChromeWhenTyping,
     showFormatToolbar:
-      typeof raw.showFormatToolbar === 'boolean'
+      layoutRev >= 1 && typeof raw.showFormatToolbar === 'boolean'
         ? raw.showFormatToolbar
         : DEFAULT_PREFS.showFormatToolbar,
     showFooterBar:
@@ -597,6 +606,7 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
         : DEFAULT_PREFS.startupView,
     autoLockMinutes: normalizeAutoLockMinutes(raw.autoLockMinutes),
     lockOnHide: Boolean(raw.lockOnHide),
+    layoutRev: LAYOUT_REV,
   };
 }
 
