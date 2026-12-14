@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { createMirrorWriter, type MirrorManifest } from './mirrorWriter';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { exportPageToMarkdown, getNotePageType } from './pageTypes';
 import { redactLockedNotesForExport } from './storage';
@@ -15,11 +16,13 @@ interface WritableStreamLike {
 interface FileHandleLike {
   kind: 'file';
   name: string;
+  getFile: () => Promise<File>;
   createWritable: () => Promise<WritableStreamLike>;
 }
 
 interface DirectoryHandleLike {
   kind: 'directory';
+  isSameEntry: (other: DirectoryHandleLike) => Promise<boolean>;
   name: string;
   queryPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
   requestPermission?: (desc: { mode: 'read' | 'readwrite' }) => Promise<'granted' | 'denied' | 'prompt'>;
@@ -180,25 +183,40 @@ function sanitizeFileBaseName(raw: string): string {
   return (clean || 'sem-titulo').slice(0, 64);
 }
 
-async function writeTextFile(
-  dir: DirectoryHandleLike,
-  filename: string,
-  content: string,
-): Promise<void> {
-  const fh = await dir.getFileHandle(filename, { create: true });
-  const writable = await fh.createWritable();
-  await writable.write(content);
-  await writable.close();
+async function mirrorOwnership(handle: DirectoryHandleLike, manifest?: MirrorManifest): Promise<MirrorManifest> {
+  const db = await openDesktopDb();
+  try {
+    const saved = await new Promise<{ handle: DirectoryHandleLike; files: MirrorManifest } | undefined>((resolve, reject) => {
+      const tx = db.transaction(HANDLE_STORE, manifest ? 'readwrite' : 'readonly');
+      const store = tx.objectStore(HANDLE_STORE);
+      const key = 'mirrorOwnership.v1';
+      const read = store.get(key);
+      if (manifest) store.put({ handle, files: manifest }, key);
+      tx.oncomplete = () => resolve(read.result);
+      tx.onabort = () => reject(tx.error);
+    });
+    if (!manifest && saved && await handle.isSameEntry(saved.handle)) return saved.files;
+    return {};
+  } finally {
+    db.close();
+  }
+}
+
+let mirrorQueue = Promise.resolve();
+export function syncWorkspaceToDirectory(params: Parameters<typeof runMirror>[0]) {
+  const task = mirrorQueue.then(() => runMirror(params));
+  mirrorQueue = task.then(() => {}, () => {});
+  return task;
 }
 
 /**
  * Mirrors workspace JSON + plaintext active notes (redacting locked ones) to the chosen PC folder.
  */
-export async function syncWorkspaceToDirectory(params: {
+async function runMirror(params: {
   notes: Note[];
   structure: WorkspaceStructure;
   prefs: UserPrefs;
-}): Promise<{ ok: boolean; writtenCount: number; syncedAt: number; error?: string }> {
+}): Promise<{ ok: boolean; writtenCount: number; syncedAt: number; error?: string; preserved?: boolean }> {
   try {
     const info = await getSavedMirrorDirectory();
     if (!info.handle) {
@@ -227,11 +245,9 @@ export async function syncWorkspaceToDirectory(params: {
       null,
       2,
     );
-    await writeTextFile(info.handle, 'pore-workspace.json', workspaceJson);
-
+    const writer = createMirrorWriter(await mirrorOwnership(info.handle));
+    await writer.write(info.handle, 'pore-workspace.json', workspaceJson);
     const notesDir = await info.handle.getDirectoryHandle('notas', { create: true });
-    const expectedFiles = new Set<string>();
-    const usedNames = new Set<string>();
     let writtenCount = 0;
 
     for (const note of safeNotes) {
@@ -239,18 +255,11 @@ export async function syncWorkspaceToDirectory(params: {
       const baseTitle = note.lock?.hideTitle
         ? `pagina-privada-${note.id.slice(0, 6)}`
         : sanitizeFileBaseName(note.title);
-      let candidate = baseTitle;
-      let suffix = 2;
-      while (usedNames.has(candidate.toLowerCase())) {
-        candidate = `${baseTitle} (${suffix})`;
-        suffix += 1;
-      }
-      usedNames.add(candidate.toLowerCase());
+      const candidate = baseTitle;
 
       if (note.lock) {
         const filename = `${candidate}.porelock.json`;
-        expectedFiles.add(filename);
-        await writeTextFile(
+        await writer.write(
           notesDir,
           filename,
           JSON.stringify(
@@ -268,29 +277,17 @@ export async function syncWorkspaceToDirectory(params: {
         writtenCount += 1;
       } else {
         const filename = `${candidate}.md`;
-        expectedFiles.add(filename);
         const body =
           getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
         const heading = note.title.trim() ? `# ${note.title.trim()}\n\n` : '';
-        await writeTextFile(notesDir, filename, `${heading}${body}`);
+        await writer.write(notesDir, filename, `${heading}${body}`);
         writtenCount += 1;
       }
     }
 
-    // Remove stale mirrored note files no longer present in active workspace
-    if (typeof notesDir.values === 'function' && typeof notesDir.removeEntry === 'function') {
-      const toRemove: string[] = [];
-      for await (const entry of notesDir.values()) {
-        if (entry.kind === 'file' && !expectedFiles.has(entry.name)) {
-          toRemove.push(entry.name);
-        }
-      }
-      for (const staleName of toRemove) {
-        await notesDir.removeEntry(staleName).catch(() => {});
-      }
-    }
-
-    return { ok: true, writtenCount, syncedAt };
+    const { manifest, preserved } = await writer.finish(notesDir);
+    await mirrorOwnership(info.handle, manifest);
+    return { ok: true, writtenCount, syncedAt, preserved };
   } catch (err) {
     return {
       ok: false,

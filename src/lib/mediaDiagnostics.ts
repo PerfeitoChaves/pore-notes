@@ -3,6 +3,7 @@ import {
   extractAllMediaIdsFromText,
   listAllRawMediaRecords,
 } from './mediaStore';
+import { readMediaHistory } from './versionHistory';
 import { getSafeActivityNoteLabel } from './activityLog';
 import type { Note } from '../types/note';
 
@@ -24,6 +25,7 @@ export interface MediaDiagnosticItem {
 
 export interface MediaDiagnosticsReport {
   items: MediaDiagnosticItem[];
+  historyCount: number;
   totalCount: number;
   totalBytes: number;
   imageBytes: number;
@@ -46,43 +48,6 @@ function classifyMime(mime: string, name: string): MediaDiagKind {
   return 'document';
 }
 
-async function collectMediaIdsFromVersionHistory(): Promise<Set<string>> {
-  const found = new Set<string>();
-  if (typeof indexedDB === 'undefined') return found;
-  try {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('pore.versions.v1', 1);
-      req.onupgradeneeded = () => {
-        const d = req.result;
-        if (!d.objectStoreNames.contains('snapshots')) {
-          const store = d.createObjectStore('snapshots', { keyPath: 'id' });
-          store.createIndex('byNote', 'noteId', { unique: false });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-
-    const rows = await new Promise<{ content?: string }[]>((resolve, reject) => {
-      const tx = db.transaction('snapshots', 'readonly');
-      const req = tx.objectStore('snapshots').getAll();
-      req.onsuccess = () => resolve((req.result as { content?: string }[]) ?? []);
-      req.onerror = () => reject(req.error);
-    });
-
-    for (const row of rows) {
-      if (typeof row?.content === 'string') {
-        for (const id of extractAllMediaIdsFromText(row.content)) {
-          found.add(id);
-        }
-      }
-    }
-  } catch {
-    // Ignore IDB errors
-  }
-  return found;
-}
-
 /**
  * Inspects all persisted media blobs against active notes, trash/archive, locked notes, and version snapshots.
  */
@@ -90,9 +55,9 @@ export async function inspectWorkspaceMedia(
   notes: Note[],
   unlockedIds: Set<string>,
 ): Promise<MediaDiagnosticsReport> {
-  const [rawRecords, snapshotMediaIds] = await Promise.all([
+  const [rawRecords, history] = await Promise.all([
     listAllRawMediaRecords(),
-    collectMediaIdsFromVersionHistory(),
+    readMediaHistory(),
   ]);
 
   const noteRefsByMedia = new Map<string, { id: string; title: string }[]>();
@@ -104,7 +69,7 @@ export async function inspectWorkspaceMedia(
       continue;
     }
     const label = getSafeActivityNoteLabel(n, unlockedIds);
-    for (const mediaId of extractAllMediaIdsFromText(n.content)) {
+    for (const mediaId of extractAllMediaIdsFromText(n.content + '\n' + (n.icon ?? ''))) {
       const arr = noteRefsByMedia.get(mediaId) ?? [];
       arr.push({ id: n.id, title: label });
       noteRefsByMedia.set(mediaId, arr);
@@ -122,15 +87,11 @@ export async function inspectWorkspaceMedia(
     .map((rec) => {
       const kind = classifyMime(rec.mime, rec.name);
       const refs = noteRefsByMedia.get(rec.id) ?? [];
-      const inSnap = snapshotMediaIds.has(rec.id);
+      const inSnap = history.references.has(rec.id);
       const ownerId = rec.ownerNoteId ?? rec.encrypted?.noteId;
-      const ownedByLocked = Boolean(ownerId && !unlockedIds.has(ownerId) && notes.some((n) => n.id === ownerId && Boolean(n.lock)));
-      // Never flag an item as orphan if locked notes exist without clear ownership or if encrypted for locked note
-      const isOrphan =
-        refs.length === 0 &&
-        !inSnap &&
-        !ownedByLocked &&
-        !(hasLockedNotes && !ownerId);
+      const isOrphan = refs.length === 0 && !inSnap && !rec.encrypted &&
+        !hasLockedNotes && !history.protectedOwners.size;
+      const hidden = Boolean(rec.encrypted && (!ownerId || !unlockedIds.has(ownerId)));
 
       totalBytes += rec.size;
       if (kind === 'image') imageBytes += rec.size;
@@ -145,7 +106,7 @@ export async function inspectWorkspaceMedia(
       return {
         id: rec.id,
         src: `media:${rec.id}`,
-        name: rec.name,
+        name: hidden ? 'Anexo protegido' : rec.name,
         mime: rec.mime,
         kind,
         size: rec.size,
@@ -172,6 +133,7 @@ export async function inspectWorkspaceMedia(
 
   return {
     items,
+    historyCount: history.count,
     totalCount: items.length,
     totalBytes,
     imageBytes,
@@ -179,12 +141,23 @@ export async function inspectWorkspaceMedia(
     docBytes,
     orphanCount,
     orphanBytes,
-    hasLockedNotes,
+    hasLockedNotes: hasLockedNotes || history.protectedOwners.size > 0,
     quotaUsedBytes,
     quotaTotalBytes,
   };
 }
 
-export async function purgeOrphanMedia(ids: string[]): Promise<number> {
-  return deleteMediaRecordsByIds(ids);
+export async function purgeOrphanMedia(
+  ids: string[], notes: Note[], unlocked: Set<string>, stillCurrent: () => boolean,
+): Promise<number> {
+  // Never delete based only on the report that was visible when the panel opened.
+  const report = await inspectWorkspaceMedia(notes, unlocked);
+  const selected = new Set(ids);
+  const safe = report.items.filter(item => item.isOrphan && selected.has(item.id));
+  if (!stillCurrent() || safe.length !== selected.size) {
+    throw new Error('O uso dos anexos mudou. Confira a lista novamente.');
+  }
+  const count = await deleteMediaRecordsByIds(safe.map(item => item.id));
+  if (count !== safe.length) throw new Error('Não foi possível remover os anexos.');
+  return count;
 }

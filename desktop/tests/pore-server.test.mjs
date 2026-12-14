@@ -69,6 +69,26 @@ describe('pore-server', () => {
     fs.rmSync(vaultDir, { recursive: true, force: true });
   });
 
+  it('keeps captures until acknowledged and preserves concurrent arrivals', async () => {
+    const post = async (suffix, body = {}) => {
+      const origin = 'http://127.0.0.1:' + port;
+      const res = await fetch(origin + '/__pore_quick_capture' + suffix, {
+        method: 'POST', headers: { Origin: origin, 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+    const first = (await post('', { content: 'a' })).item;
+    for (const endpoint of ['/pending', '/pending', '/drain']) {
+      assert.deepEqual((await post(endpoint)).items, [first]);
+    }
+    const second = (await post('', { content: 'b' })).item;
+    await post('/ack', { ids: [first.id] });
+    await post('/ack', { ids: [first.id] });
+    assert.deepEqual((await post('/pending')).items, [second]);
+  });
+
   it('survives malformed percent-encoding in the path', async () => {
     const res = await get(port, '/%E0');
     assert.notEqual(res.status, 200);

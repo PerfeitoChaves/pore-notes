@@ -1,6 +1,7 @@
 const CACHE_NAME = 'pore-shell-v3';
 const FONT_CACHE_NAME = 'pore-fonts-v1';
 const PRECACHE_URLS = [
+  /* build-assets */
   '/',
   '/index.html',
   '/theme-init.js',
@@ -11,7 +12,7 @@ const PRECACHE_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting()),
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)),
   );
 });
 
@@ -21,7 +22,7 @@ self.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((key) => !keep.has(key)).map((key) => caches.delete(key))),
+        Promise.all(keys.filter((key) => key.startsWith('pore-shell-') && !keep.has(key)).map((key) => caches.delete(key))),
       )
       .then(() => self.clients.claim()),
   );
@@ -78,6 +79,14 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/@react-refresh') ||
     url.pathname.startsWith('/src/')
   ) {
+    return;
+  }
+
+  // Keep navigations and chunks on the same build until all old tabs close.
+  if (req.mode === 'navigate' || PRECACHE_URLS.includes(url.pathname)) {
+    event.respondWith(caches.open(CACHE_NAME).then(async cache =>
+      (await cache.match(req.mode === 'navigate' ? '/index.html' : url.pathname)) ?? fetch(req)
+    ));
     return;
   }
 

@@ -15,7 +15,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
 import {
   listAllRawMediaRecords,
-  putRawMediaRecords,
+
   extractAllMediaIdsFromText,
   type StoredMediaRecord,
 } from './mediaStore';
@@ -79,6 +79,7 @@ export interface DriveSyncState {
   media: Record<string, string>;
   /** mediaId → Drive file id known to exist on Drive (even before local download). */
   remoteMedia?: Record<string, string>;
+  mediaVersions?: Record<string, { owner: string; rev: string }>;
 }
 
 export function loadDriveState(): DriveSyncState {
@@ -107,6 +108,7 @@ export function loadDriveState(): DriveSyncState {
         studyScanned: raw.studyScanned === true,
         media: raw.media && typeof raw.media === 'object' ? raw.media : {},
         remoteMedia: raw.remoteMedia && typeof raw.remoteMedia === 'object' ? raw.remoteMedia : undefined,
+        mediaVersions: raw.mediaVersions,
       };
     }
   } catch {
@@ -762,12 +764,15 @@ async function listFiles(): Promise<DriveFile[]> {
     const q = new URLSearchParams({
       spaces: 'appDataFolder',
       pageSize: '1000',
-      fields: 'nextPageToken,files(id,name,trashed,appProperties)',
+      fields: 'nextPageToken,incompleteSearch,files(id,name,trashed,appProperties)',
     });
     if (pageToken) q.set('pageToken', pageToken);
     const res = await driveFetch(`${API}/files?${q}`);
-    const body = (await res.json()) as { files?: DriveFile[]; nextPageToken?: string };
-    out.push(...(body.files ?? []));
+    const body = (await res.json()) as { incompleteSearch?: boolean; files?: DriveFile[]; nextPageToken?: string };
+    if (body.incompleteSearch || !Array.isArray(body.files)) {
+      throw new Error('O Drive retornou uma lista incompleta. A sincronização foi interrompida.');
+    }
+    out.push(...body.files);
     pageToken = body.nextPageToken ?? '';
   } while (pageToken);
   return out;
@@ -803,7 +808,10 @@ async function listChanges(
       nextPageToken?: string;
       newStartPageToken?: string;
     };
-    if (body.changes?.length) changes.push(...body.changes);
+    if (!Array.isArray(body.changes) || (!body.nextPageToken && !body.newStartPageToken)) {
+      throw new Error('O Drive não confirmou todas as alterações. Tente novamente.');
+    }
+    if (body.changes.length) changes.push(...body.changes);
     if (body.newStartPageToken) newStartPageToken = body.newStartPageToken;
     pageToken = body.nextPageToken;
   }
@@ -1066,7 +1074,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function noteHash(raw: Note, normalize: SyncAdapter['normalize']): string {
+export function noteHash(raw: Note, normalize: SyncAdapter['normalize']): string {
   const n = normalize(raw) ?? raw;
   // Protected notes are re-encrypted with a fresh IV on every save, so their ciphertext
   // changes without edits; updatedAt (inside the rest of the note) tracks real changes.
@@ -1075,14 +1083,15 @@ function noteHash(raw: Note, normalize: SyncAdapter['normalize']): string {
 function studyHash(d: StudySyncData): string {
   return hashText(canonical(d));
 }
-function structureHash(s: WorkspaceStructure): string {
+export function structureHash(s: WorkspaceStructure): string {
   const strip = (x: { collapsed?: boolean }) => ({ ...x, collapsed: undefined });
   return hashText(canonical({ f: s.folders.map(strip), c: s.categories.map(strip) }));
 }
 
 export interface SyncAdapter {
   getSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
-  apply: (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure }) => void;
+  apply: (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure;
+    media: StoredMediaRecord[]; expected: Map<string, string>; expectedStructure: string }) => Promise<void>;
   /** Keeps the losing side of a conflict in the note's version history. */
   keepConflictCopy: (note: Note) => Promise<void>;
   normalize: (raw: unknown) => Note | null;
@@ -1233,6 +1242,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       !state.changePageToken ||
       !state.metaFileId ||
       !state.remoteMedia ||
+      !state.mediaVersions ||
       !state.studyScanned ||
       Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
 
@@ -1243,6 +1253,13 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     let remoteStudyFull: DriveFile | undefined;
     let changedRemoteStudy: DriveFile | 'removed' | undefined;
     let remoteMediaMap = new Map<string, string>(Object.entries(state.remoteMedia ?? {}));
+    let mediaVersions = { ...state.mediaVersions };
+    const noteUploads = new Set<string>();
+    function trackMedia(file: DriveFile) {
+      const p = file.appProperties!;
+      remoteMediaMap.set(p.id, file.id);
+      mediaVersions[p.id] = { owner: p.owner ?? '', rev: p.rev ?? '' };
+    }
     let nextPageToken = state.changePageToken ?? '';
 
     if (!useFull) {
@@ -1279,7 +1296,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
             } else if (p.k === 'study') {
               changedRemoteStudy = change.file;
             } else if (p.k === 'media' && p.id) {
-              remoteMediaMap.set(p.id, change.file.id);
+              trackMedia(change.file);
               mediaByFileId.set(change.file.id, p.id);
             }
           } else {
@@ -1305,11 +1322,12 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       }
       state.metaFileId = metaFile.id;
       remoteMediaMap = new Map<string, string>();
+      mediaVersions = {};
       for (const f of files) {
         if (f.trashed) continue;
         const p = f.appProperties ?? {};
         if (p.k === 'note' && p.id) remoteNotesFull.set(p.id, f);
-        else if (p.k === 'media' && p.id) remoteMediaMap.set(p.id, f.id);
+        else if (p.k === 'media' && p.id) trackMedia(f);
         else if (p.k === 'ws') remoteStructureFull = f;
         // Two devices may each create study.json before seeing the other's; both stay in step
         // because merging is order-independent, so any fixed pick works.
@@ -1342,11 +1360,16 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       const plain = enc.encode(JSON.stringify(n));
       return key ? seal(key, plain) : plain;
     };
-    const fetchNote = async (f: DriveFile): Promise<Note | null> => {
+    const fetchNote = async (f: DriveFile): Promise<Note> => {
       const bytes = await downloadFile(f.id);
-      if (!bytes) return null;
+      if (!bytes) throw new Error('Página indisponível no Drive. Tente novamente.');
       const plain = await open(key, new Uint8Array(bytes));
-      return adapter.normalize(JSON.parse(dec.decode(plain)));
+      const raw = JSON.parse(dec.decode(plain));
+      const note = adapter.normalize(raw);
+      if (!note || note.id !== f.appProperties?.id || (raw.lock && !note.lock)) {
+        throw new Error('Página inválida no Drive. A cópia local foi mantida.');
+      }
+      return note;
     };
     const push = async (n: Note, h: string, fileId?: string) => {
       const f = await uploadFile(
@@ -1356,6 +1379,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         fileId,
       );
       state.notes[n.id] = { h, f };
+      noteUploads.add(n.id);
       result.uploaded += 1;
     };
 
@@ -1383,7 +1407,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           const remote = await fetchNote(R);
           if (S) result.conflicts += 1;
           if (remote && (!S || remote.updatedAt > L.updatedAt)) {
-            if (S) await adapter.keepConflictCopy(L);
+            await adapter.keepConflictCopy(L);
             pendingUpserts.push({ note: remote, rh, fileId: R.id });
           } else {
             if (remote) await adapter.keepConflictCopy(remote);
@@ -1538,8 +1562,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         const initialL = local.get(item.note.id);
         const currentL = latestLocal.get(item.note.id);
         const editedMidFlight =
-          (currentL && !initialL) ||
-          (currentL && initialL && currentL.updatedAt !== initialL.updatedAt);
+          Boolean(initialL) !== Boolean(currentL) ||
+          (currentL && initialL && noteHash(currentL, adapter.normalize) !== noteHash(initialL, adapter.normalize));
         if (editedMidFlight) {
           needsFollowUp = true;
           continue;
@@ -1552,7 +1576,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       for (const id of pendingDeletes) {
         const initialL = local.get(id);
         const currentL = latestLocal.get(id);
-        if (currentL && initialL && currentL.updatedAt !== initialL.updatedAt) {
+        if (currentL && initialL && noteHash(currentL, adapter.normalize) !== noteHash(initialL, adapter.normalize)) {
           needsFollowUp = true;
           continue;
         }
@@ -1582,48 +1606,77 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       for (const m of extractAllMediaIdsFromText(`${n.content}\n${n.icon ?? ''}`)) referenced.add(m);
     }
 
-    const mightNeedDownload = [...referenced].some((id) => !state.media[id] && remoteMediaMap.has(id));
-    const mightNeedUpload = [...referenced].some((id) => !remoteMediaMap.has(id));
-
-    if (useFull || mightNeedDownload || mightNeedUpload) {
+    // IDs survive PIN changes. Track the encryption revision as well as the owner.
+    const incoming = new Set(finalUpserts.map(n => n.id));
+    const changedMedia = new Set<string>();
+    for (const [id, meta] of Object.entries(mediaVersions)) {
+      if (meta.owner && finalNotes.has(meta.owner)) referenced.add(id);
+      if (meta.rev && state.mediaVersions?.[id]?.rev !== meta.rev) changedMedia.add(id);
+    }
+    const fetched: StoredMediaRecord[] = [];
+    const owner = (r: StoredMediaRecord) => r.encrypted?.noteId ?? r.ownerNoteId ?? '';
+    if (useFull || noteUploads.size || incoming.size || changedMedia.size ||
+        [...referenced].some(id => !state.media[id] || !remoteMediaMap.has(id))) {
       const records = await listAllRawMediaRecords();
-      const localMedia = new Map(records.map((r) => [r.id, r]));
-
-      // Mark already-present local+remote media so future incremental passes skip IDB scans.
-      for (const r of records) {
-        const existingRemote = remoteMediaMap.get(r.id);
-        if (existingRemote) state.media[r.id] = existingRemote;
-      }
-
-      const toUpload = records.filter((r) => !remoteMediaMap.has(r.id) && (r.blob || r.encrypted));
-      await pool(toUpload, 3, async (r) => {
-        const payload = r.encrypted
-          ? new Uint8Array(r.encrypted.ciphertext)
-          : new Uint8Array(await r.blob!.arrayBuffer());
+      const localMedia = new Map(records.map(r => [r.id, r]));
+      const revision = (r: StoredMediaRecord) => r.encrypted ? hashText(r.encrypted.iv) : 'plain';
+      const toUpload = records.filter(r => {
+        const oid = owner(r);
+        if (!referenced.has(r.id) && !finalNotes.has(oid)) return false;
+        if (incoming.has(oid) || (!r.blob && !r.encrypted)) return false;
+        if (!remoteMediaMap.has(r.id)) return true;
+        const remote = mediaVersions[r.id];
+        if (remote?.rev === revision(r)) return false;
+        if (changedMedia.has(r.id) && !noteUploads.has(oid)) return false;
+        return !remote?.rev || noteUploads.has(oid) || Boolean(r.encrypted && remote.rev === 'plain');
+      });
+      await pool(toUpload, 3, async r => {
+        const oid = owner(r);
+        if (finalNotes.get(oid)?.lock && !r.encrypted) throw new Error('Anexo sem proteção. Envio interrompido.');
+        const payload = r.encrypted ? new Uint8Array(r.encrypted.ciphertext) : new Uint8Array(await r.blob!.arrayBuffer());
         const packed = packMedia(r, payload);
-        const fid = await uploadFile(
-          `media-${r.id}.bin`,
-          { k: 'media', id: r.id },
-          key ? await seal(key, packed) : packed,
-        );
-        state.media[r.id] = fid;
+        const rev = revision(r);
+        const fid = await uploadFile('media-' + r.id + '.bin',
+          { k: 'media', id: r.id, rev, ...(oid ? { owner: oid } : {}) },
+          key ? await seal(key, packed) : packed, remoteMediaMap.get(r.id));
+        mediaVersions[r.id] = { owner: oid, rev };
         remoteMediaMap.set(r.id, fid);
+        state.media[r.id] = fid;
       });
 
-      const toDownload = [...referenced].filter((id) => !localMedia.has(id) && remoteMediaMap.has(id));
-      const fetched: StoredMediaRecord[] = [];
-      await pool(toDownload, 3, async (id) => {
+      const toDownload = [...referenced].filter(id => {
+        if (!remoteMediaMap.has(id)) return false;
+        const record = localMedia.get(id);
+        if (!record) return true;
+        const remote = mediaVersions[id];
+        return Boolean(remote?.rev && remote.rev !== revision(record) &&
+          (incoming.has(remote.owner) || changedMedia.has(id)));
+      });
+      await pool(toDownload, 3, async id => {
         const fileId = remoteMediaMap.get(id)!;
         const bytes = await downloadFile(fileId);
-        if (!bytes) return;
-        fetched.push(unpackMedia(await open(key, new Uint8Array(bytes))));
+        if (!bytes) throw new Error('Anexo ausente no Drive. Tente sincronizar novamente.');
+        const rec = unpackMedia(await open(key, new Uint8Array(bytes)));
+        if (rec.id !== id || (finalNotes.get(owner(rec))?.lock && !rec.encrypted)) {
+          throw new Error('Anexo incompatível com a página. Sincronização interrompida.');
+        }
+        fetched.push(rec);
         state.media[id] = fileId;
       });
-      await putRawMediaRecords(fetched);
+      for (const id of referenced) {
+        const fid = remoteMediaMap.get(id);
+        if (fid && localMedia.has(id)) state.media[id] = fid;
+      }
     }
-
-    if (finalUpserts.length || finalDeletes.length || finalStructure) {
-      adapter.apply({ upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure });
+    state.mediaVersions = mediaVersions;
+    if (finalUpserts.length || finalDeletes.length || finalStructure || fetched.length) {
+      const expected = new Map<string, string>();
+      for (const id of [...finalUpserts.map(n => n.id), ...finalDeletes, ...fetched.map(owner)]) {
+        const n = local.get(id);
+        expected.set(id, n ? noteHash(n, adapter.normalize) : '');
+      }
+      await adapter.apply({ upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure,
+        media: fetched, expected, expectedStructure: lsh });
     }
 
     state.remoteMedia = Object.fromEntries(remoteMediaMap.entries());

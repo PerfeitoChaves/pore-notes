@@ -117,8 +117,44 @@ const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
   data: 'data',
 };
 
+const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
+  ['appearance', 'Tema do aplicativo', 'claro escuro sistema'],
+  ['appearance', 'Paleta de cores', 'cor fundo'],
+  ['appearance', 'Destaque dos ícones', 'cor'],
+  ['appearance', 'Fonte da interface', 'tipografia'],
+  ['appearance', 'Densidade visual', 'compacto espaçamento'],
+  ['appearance', 'Barra de abas abertas', 'guias'],
+  ['appearance', 'Movimento e cursor', 'animação física digitação'],
+  ['editor', 'Modo padrão das notas', 'markdown blocos leitura'],
+  ['editor', 'Fonte padrão das notas', 'tipografia'],
+  ['editor', 'Tamanho do texto', 'zoom'],
+  ['editor', 'Altura de linha', 'espaçamento'],
+  ['editor', 'Largura padrão das páginas', 'margem'],
+  ['editor', 'Estilo padrão da folha', 'papel'],
+  ['editor', 'Corretor ortográfico', 'sublinhado'],
+  ['editor', 'Idioma do corretor', 'linguagem'],
+  ['editor', 'Revisão automática online', 'gramática LanguageTool nuvem privacidade'],
+  ['editor', 'Bloquear extensões em páginas com PIN', 'grammarly'],
+  ['editor', 'Barra de formatação', 'ferramentas'],
+  ['editor', 'Barra inferior de status', 'rodapé'],
+  ['editor', 'Foco suave ao digitar', 'escrita'],
+  ['editor', 'Ao iniciar o pore.', 'inicialização'],
+  ['editor', 'Largura da barra lateral', 'menu'],
+  ['privacy', 'Trava automática', 'bloqueio senha PIN'],
+  ['privacy', 'Trancar ao sair da aba', 'bloqueio'],
+  ['privacy', 'Sessão do cofre', 'protegidas'],
+  ['data', 'Dados & nuvem', 'sincronização backup importar exportar drive pasta'],
+  ['data', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
+  ['data', 'Atalhos de teclado', 'comandos'],
+];
+
+function searchKey(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
   { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
   { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
@@ -141,6 +177,8 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + Shift + F', desc: 'Entrar / sair do modo foco (Zen)' },
   { keys: 'Ctrl + Alt + N', desc: 'Captura rápida global (app desktop na bandeja)' },
 ];
+
+const EMPTY_NOTES: Note[] = [];
 
 function MediaThumb({ item }: { item: MediaDiagnosticItem }) {
   const { url } = useMediaUrl(item.kind === 'image' && !item.encrypted ? item.src : '');
@@ -169,7 +207,7 @@ export function AppSettingsModal({
   prefs,
   readOnly = false,
   stats,
-  allNotes = [],
+  allNotes = EMPTY_NOTES,
   unlockedIds,
   pwaCanInstall,
   pwaInstalled,
@@ -192,27 +230,72 @@ export function AppSettingsModal({
   const { mounted, stage } = usePresence(open, 190);
   const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
   const section = TAB_OF[rawSection];
+  const [query, setQuery] = useState('');
+  const matches = SETTINGS_INDEX.filter(([, title, keywords]) =>
+    searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [selectedMedia, setSelectedMedia] = useState<Set<string>>(() => new Set());
+  const [mediaPageSize, setMediaPageSize] = useState(30);
+  const scanSeq = useRef(0);
+  const latestNotes = useRef(allNotes);
+  latestNotes.current = allNotes;
+  const visibleMedia = (mediaReport?.items ?? []).filter(item => {
+    if (mediaFilter === 'all') return true;
+    if (mediaFilter === 'orphan') return item.isOrphan;
+    if (mediaFilter === 'audio') return item.kind === 'audio' || item.kind === 'video';
+    return item.kind === mediaFilter;
+  });
+  const selectedItems = visibleMedia.filter(item => item.isOrphan && selectedMedia.has(item.id));
+  const selectedSize = formatFileSize(selectedItems.reduce((sum, item) => sum + item.size, 0));
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
 
   const loadMediaDiagnostics = useCallback(async () => {
+    const seq = ++scanSeq.current;
     setMediaBusy(true);
-    const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
-    setMediaReport(report);
-    setMediaBusy(false);
-  }, [allNotes, unlockedIds]);
+    setMediaReport(null);
+    setSelectedMedia(new Set());
+    setMediaPageSize(30);
+    try {
+      const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
+      if (seq === scanSeq.current) setMediaReport(report);
+    } catch {
+      if (seq === scanSeq.current) onNotify('Não foi possível ler o armazenamento de mídias.');
+    } finally {
+      if (seq === scanSeq.current) setMediaBusy(false);
+    }
+  }, [allNotes, unlockedIds, onNotify]);
 
   useEffect(() => {
     if (open && section === 'data') {
       void loadMediaDiagnostics();
     }
+    return () => { scanSeq.current++; };
   }, [loadMediaDiagnostics, open, section]);
+
+  const removeSelectedMedia = async () => {
+    if (mediaBusy || readOnly || mediaFilter !== 'orphan' || !selectedItems.length) return;
+    if (!window.confirm(`Excluir permanentemente ${selectedItems.length} arquivo(s) (${selectedSize})? Essa ação não pode ser desfeita.`)) return;
+    const seq = scanSeq.current;
+    setMediaBusy(true);
+    try {
+      const deleted = await purgeOrphanMedia(
+        selectedItems.map(item => item.id), allNotes, unlockedIds ?? new Set(),
+        () => seq === scanSeq.current && latestNotes.current === allNotes,
+      );
+      onNotify(`${deleted} arquivo(s) removido(s).`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Falha ao remover os arquivos.');
+    } finally {
+      if (seq === scanSeq.current) void loadMediaDiagnostics();
+    }
+  };
 
   useEffect(() => {
     if (open) {
+      setQuery('');
       setSection(initialSection);
     }
   }, [initialSection, open]);
@@ -295,7 +378,7 @@ export function AppSettingsModal({
                 key={item.id}
                 type="button"
                 className={`app-settings-nav-btn${section === item.id ? ' is-active' : ''}`}
-                onClick={() => setSection(item.id)}
+                onClick={() => { setQuery(''); setSection(item.id); }}
               >
                 {renderNavIcon(item.id)}
                 <span>{item.label}</span>
@@ -304,6 +387,32 @@ export function AppSettingsModal({
           </nav>
 
           <div className="app-settings-content">
+            <input type="search" aria-label="Buscar configuração" placeholder="Buscar configuração…"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 10, font: 'inherit',
+                fontSize: 14, color: 'inherit', border: '1px solid #8885', background: 'transparent', marginBottom: 12 }}
+              value={query} onChange={event => setQuery(event.target.value)} />
+            {query.trim() ? (
+              <div className="page-settings-body">
+                {!matches.length && <p role="status">Nenhuma configuração encontrada.</p>}
+                {matches.map(([id, title]) => (
+                  <button type="button" className="app-settings-nav-btn" key={title}
+                    onClick={() => {
+                      setQuery('');
+                      setSection(id);
+                      requestAnimationFrame(() => {
+                        const pane = dialogRef.current?.querySelector('.app-settings-content');
+                        const match = Array.from(pane?.querySelectorAll('.page-settings-row-title, .app-settings-subhead, .cascade-section-label') ?? [])
+                          .find(el => el.textContent?.trim().startsWith(title));
+                        if (match) match.scrollIntoView({ block: 'center' });
+                        else pane?.scrollTo(0, 0);
+                      });
+                    }}>
+                    {renderNavIcon(id)} {title}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
             {section === 'appearance' && (
               <div className="page-settings-body">
                 <div className="page-settings-card">
@@ -645,7 +754,7 @@ export function AppSettingsModal({
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Corretor ortográfico</span>
                       <span className="page-settings-row-sub">
-                        Sublinhado nativo do sistema no editor
+                        Sublinhado do sistema e sugestões locais
                       </span>
                     </div>
                     <button
@@ -680,6 +789,21 @@ export function AppSettingsModal({
                       <option value="es-ES">Español</option>
                       <option value="auto">Automático do sistema</option>
                     </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Revisão automática online</span>
+                      <span className="page-settings-row-sub">
+                        Envia trechos do editor ao LanguageTool enquanto você escreve. Desativada com PIN ou em tela dividida.
+                      </span>
+                    </div>
+                    <button type="button" role="switch" aria-label="Revisão automática online"
+                      aria-checked={prefs.onlineGrammar} disabled={!prefs.spellCheck}
+                      className={`pore-switch${prefs.onlineGrammar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ onlineGrammar: !prefs.onlineGrammar })}>
+                      <span className="pore-switch-thumb" />
+                    </button>
                   </div>
 
                   <div className="page-settings-row">
@@ -1151,6 +1275,14 @@ export function AppSettingsModal({
                       <strong>{mediaReport?.orphanCount ?? 0}</strong>
                       <span>Órfãs removíveis</span>
                     </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.audioVideoBytes ?? 0)}</strong>
+                      <span>Áudio e vídeo</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.docBytes ?? 0)}</strong>
+                      <span>Documentos</span>
+                    </div>
                   </div>
                   {mediaReport?.quotaUsedBytes !== undefined && mediaReport.quotaTotalBytes ? (
                     <div className="media-diag-quota">
@@ -1158,6 +1290,14 @@ export function AppSettingsModal({
                       {formatFileSize(mediaReport.quotaTotalBytes)}
                     </div>
                   ) : null}
+                  {mediaReport && (
+                    <div className="media-diag-quota" role="status">
+                      {mediaReport.historyCount} versões no histórico.{' '}
+                      {mediaReport.hasLockedNotes
+                        ? 'Limpeza pausada. Há notas ou versões protegidas que podem usar estes arquivos.'
+                        : 'Arquivos usados no histórico e na lixeira são preservados.'}
+                    </div>
+                  )}
                 </div>
 
                 <div className="page-settings-card">
@@ -1176,49 +1316,39 @@ export function AppSettingsModal({
                           key={id}
                           type="button"
                           className={`spec-chip${mediaFilter === id ? ' is-active' : ''}`}
-                          onClick={() => setMediaFilter(id)}
+                          aria-pressed={mediaFilter === id}
+                          onClick={() => {
+                            setMediaFilter(id);
+                            setSelectedMedia(new Set());
+                            setMediaPageSize(30);
+                          }}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
 
-                    {!readOnly && (mediaReport?.orphanCount ?? 0) > 0 && (
-                      <button
-                        type="button"
-                        className="spec-chip"
-                        disabled={mediaBusy}
-                        onClick={() => {
-                          if (!mediaReport) return;
-                          const orphanIds = mediaReport.items
-                            .filter((it) => it.isOrphan)
-                            .map((it) => it.id);
-                          void purgeOrphanMedia(orphanIds).then((deleted) => {
-                            void loadMediaDiagnostics();
-                            onNotify(`${deleted} mídia(s) órfã(s) removida(s)`);
-                          });
-                        }}
-                      >
+                    {!readOnly && mediaFilter === 'orphan' && !!mediaReport?.orphanCount && (
+                      <button type="button" className="spec-chip"
+                        disabled={mediaBusy || !selectedItems.length}
+                        onClick={() => void removeSelectedMedia()}>
                         <TrashIcon size={12} />
-                        <span>Limpar órfãs ({formatFileSize(mediaReport?.orphanBytes ?? 0)})</span>
+                        <span>Excluir selecionados ({selectedItems.length} · {selectedSize})</span>
                       </button>
                     )}
                   </div>
 
-                  {mediaBusy && !mediaReport ? (
-                    <div className="picker-empty">Analisando armazenamento de mídias…</div>
+                  {!mediaReport ? (
+                    <div className="picker-empty" role="status">
+                      {mediaBusy ? 'Analisando armazenamento de mídias…' : (
+                        <button type="button" className="spec-chip" onClick={() => void loadMediaDiagnostics()}>
+                          Falha ao analisar mídias. Tentar novamente
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <div className="media-diag-list">
-                      {(mediaReport?.items ?? [])
-                        .filter((it) => {
-                          if (mediaFilter === 'all') return true;
-                          if (mediaFilter === 'orphan') return it.isOrphan;
-                          if (mediaFilter === 'audio') {
-                            return it.kind === 'audio' || it.kind === 'video';
-                          }
-                          return it.kind === mediaFilter;
-                        })
-                        .map((item) => {
+                      {visibleMedia.slice(0, mediaPageSize).map((item) => {
                           const firstNote = item.referencedByNotes[0];
                           return (
                             <div key={item.id} className="media-diag-row">
@@ -1232,7 +1362,7 @@ export function AppSettingsModal({
                                     <span className="media-diag-badge is-orphan">Órfã</span>
                                   )}
                                   {item.referencedInSnapshots && item.referencedByNotes.length === 0 && (
-                                    <span className="media-diag-badge">Em snapshot</span>
+                                    <span className="media-diag-badge">No histórico</span>
                                   )}
                                 </div>
                                 <div className="media-diag-meta">
@@ -1245,6 +1375,17 @@ export function AppSettingsModal({
                                 </div>
                               </div>
                               <div className="media-diag-actions">
+                                {mediaFilter === 'orphan' && item.isOrphan && !readOnly && (
+                                  <input type="checkbox" disabled={mediaBusy}
+                                    aria-label={`Selecionar ${item.name} para excluir`}
+                                    checked={selectedMedia.has(item.id)}
+                                    onChange={() => setSelectedMedia(prev => {
+                                      const next = new Set(prev);
+                                      if (next.has(item.id)) next.delete(item.id);
+                                      else next.add(item.id);
+                                      return next;
+                                    })} />
+                                )}
                                 {firstNote && onSelectNote && (
                                   <button
                                     type="button"
@@ -1270,25 +1411,35 @@ export function AppSettingsModal({
                                     <CropIcon size={11} />
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  className="spec-chip"
-                                  onClick={() => void downloadMediaSrc(item.src, item.name)}
-                                  aria-label={`Baixar ${item.name}`}
-                                >
-                                  <DownloadIcon size={11} />
-                                </button>
+                                {(!item.encrypted || firstNote) && (
+                                  <button
+                                    type="button"
+                                    className="spec-chip"
+                                    onClick={() => void downloadMediaSrc(item.src, item.name)}
+                                    aria-label={`Baixar ${item.name}`}
+                                  >
+                                    <DownloadIcon size={11} />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
                         })}
-                      {(mediaReport?.items ?? []).length === 0 && (
-                        <div className="picker-empty">Nenhuma mídia local armazenada.</div>
+                      {visibleMedia.length === 0 && (
+                        <div className="picker-empty">Nenhum arquivo neste filtro.</div>
+                      )}
+                      {visibleMedia.length > mediaPageSize && (
+                        <button type="button" className="spec-chip"
+                          onClick={() => setMediaPageSize(limit => limit + 30)}>
+                          Mostrar mais ({visibleMedia.length - mediaPageSize} restantes)
+                        </button>
                       )}
                     </div>
                   )}
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

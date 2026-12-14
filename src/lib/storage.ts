@@ -71,6 +71,7 @@ const DEFAULT_PREFS: UserPrefs = {
   sidebarWidth: 268,
   showTabsBar: true,
   wordGoal: 0,
+  onlineGrammar: false,
   spellCheck: true,
   spellLang: 'pt-BR',
   blockExtensionsOnLockedNotes: true,
@@ -568,6 +569,7 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
       raw.wordGoal <= 100000
         ? Math.round(raw.wordGoal)
         : DEFAULT_PREFS.wordGoal,
+    onlineGrammar: raw.onlineGrammar === true,
     spellCheck: typeof raw.spellCheck === 'boolean' ? raw.spellCheck : DEFAULT_PREFS.spellCheck,
     spellLang:
       typeof raw.spellLang === 'string' && VALID_SPELL_LANGS.has(raw.spellLang as SpellCheckLanguage)
@@ -1104,15 +1106,16 @@ export function parseWorkspaceBackup(
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object') return null;
 
-    const hasNotes = Array.isArray(parsed.notes);
-    const hasStructure = parsed.structure && typeof parsed.structure === 'object';
-    if (!hasNotes && !hasStructure) return null;
+    if (!Array.isArray(parsed.notes) || !parsed.structure || typeof parsed.structure !== 'object') return null;
+    const notes: Note[] = [];
+    for (const item of parsed.notes) {
+      const note = normalizeNote(item);
+      if (!note || !note.id || (item.lock && !note.lock)) return null;
+      notes.push(note);
+    }
 
-    const notes = hasNotes
-      ? (parsed.notes as unknown[]).map(normalizeNote).filter((n): n is Note => n !== null)
-      : [];
-
-    const rawStruct = (hasStructure ? parsed.structure : {}) as Record<string, unknown>;
+    const rawStruct = parsed.structure as Record<string, unknown>;
+    if (!Array.isArray(rawStruct.folders) || !Array.isArray(rawStruct.categories)) return null;
     const rawFolders = Array.isArray(rawStruct.folders)
       ? rawStruct.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
       : [];
@@ -1135,6 +1138,8 @@ export function parseWorkspaceBackup(
 
     const noteIds = new Set(notes.map((n) => n.id));
     const catIds = new Set(rawCats.map((c) => c.id));
+    if (noteIds.size !== notes.length || folderIds.size !== rawStruct.folders.length ||
+        catIds.size !== rawStruct.categories.length) return null;
     const catFolderMap = new Map(rawCats.map((c) => [c.id, c.folderId]));
     const safeNotes = notes.map((n) => {
       const validCatId = n.categoryId && catIds.has(n.categoryId) ? n.categoryId : null;

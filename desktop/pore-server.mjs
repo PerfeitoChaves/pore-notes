@@ -477,16 +477,29 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (url.pathname === '/__pore_quick_capture/drain' && req.method === 'POST') {
+  if (['/__pore_quick_capture/drain', '/__pore_quick_capture/pending', '/__pore_quick_capture/ack'].includes(url.pathname) && req.method === 'POST') {
     if (!isTrustedLocalRequest(req, true)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
       return;
     }
+    // Read the queue after awaiting the body so concurrent captures aren't lost.
+    if (url.pathname.endsWith('/ack')) {
+      const body = await readJsonBody(req).catch(() => null);
+      if (!Array.isArray(body?.ids) || !body.ids.every(id => typeof id === 'string')) {
+        sendJson(res, 400, { ok: false, error: 'IDs inválidos' });
+        return;
+      }
+      const ids = new Set(body.ids);
+      const queue = readJsonSafe(QUICK_CAPTURE_PATH);
+      if (Array.isArray(queue)) {
+        const remaining = queue.filter(item => !ids.has(item.id));
+        if (queue.length !== remaining.length) writeJsonAtomic(QUICK_CAPTURE_PATH, remaining);
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
     const existing = readJsonSafe(QUICK_CAPTURE_PATH);
     const items = Array.isArray(existing) ? existing : [];
-    if (items.length > 0) {
-      writeJsonAtomic(QUICK_CAPTURE_PATH, []);
-    }
     sendJson(res, 200, { ok: true, items });
     return;
   }
