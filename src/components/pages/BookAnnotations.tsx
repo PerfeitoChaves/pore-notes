@@ -23,6 +23,8 @@ import {
 import {
   CopyIcon,
   EditIcon,
+  FileDocIcon,
+  FlashcardsIcon,
   HighlightIcon,
   SmileIcon,
   StarIcon,
@@ -165,9 +167,15 @@ export function MarkToolbar({
   onSticky,
   onSticker,
   onCopy,
+  onSendToNotes,
+  onFlashcard,
   onDelete,
 }: {
   anchor: PopAnchor;
+  /** Sends the passage to the book's reading note (absent when unavailable). */
+  onSendToNotes?: () => void;
+  /** Makes a fill-in-the-blank study card from the passage. */
+  onFlashcard?: () => void;
   /** The mark being edited, or null for a fresh selection. */
   mark: BookMark | null;
   color: MarkColor;
@@ -212,6 +220,17 @@ export function MarkToolbar({
             <SmileIcon size={16} />
           </ToolButton>
         </>
+      )}
+      {(onSendToNotes || onFlashcard) && <span className="book-tool-sep" />}
+      {onSendToNotes && (
+        <ToolButton label="Enviar ao fichamento" onClick={onSendToNotes}>
+          <FileDocIcon size={15} />
+        </ToolButton>
+      )}
+      {onFlashcard && (
+        <ToolButton label="Criar flashcard (lacuna)" onClick={onFlashcard}>
+          <FlashcardsIcon size={15} />
+        </ToolButton>
       )}
       <ToolButton label="Copiar trecho" onClick={onCopy}>
         <CopyIcon size={15} />

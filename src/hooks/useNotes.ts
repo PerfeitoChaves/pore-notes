@@ -874,7 +874,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   const createSubpage = useCallback(
     (
       parentId: string,
-      options?: { title?: string; linkInParent?: boolean; pageType?: PageType },
+      options?: { title?: string; linkInParent?: boolean; pageType?: PageType; activate?: boolean },
     ) => {
       if (readOnly) return null;
       const parentNote = latestNotesRef.current.find((n) => n.id === parentId);
@@ -926,9 +926,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         });
       }
 
-      setActiveNoteId(subpage.id);
-      setSearchQuery('');
-      setSelectedTag(null);
+      if (options?.activate !== false) {
+        setActiveNoteId(subpage.id);
+        setSearchQuery('');
+        setSelectedTag(null);
+      }
       return subpage;
     },
     [readOnly],

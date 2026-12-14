@@ -62,6 +62,7 @@ import {
   type PopAnchor,
 } from './BookAnnotations';
 import { EmojiPicker } from '../EmojiPicker';
+import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
 import { extractMediaId, formatFileSize, getMediaRecord, saveMediaFile } from '../../lib/mediaStore';
 import { useMediaUrl } from '../../hooks/useMediaUrl';
 import {
@@ -87,6 +88,7 @@ import {
   ChevronRightIcon,
   CloseIcon,
   HighlightIcon,
+  FileDocIcon,
   ListTreeIcon,
   MaximizeIcon,
   RulerLineIcon,
@@ -104,6 +106,14 @@ interface BookPageProps {
   canSaveProgress: boolean;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
+  /**
+   * Opens (making it if needed) the book's reading note beside the reader and
+   * appends `markdown` to it. Returns the note's id, or null when it cannot.
+   */
+  onReadingNote?: (existingId: string, intro: string, markdown: string | null, open?: boolean) => string | null;
+  /** The page open beside the reader, if any. */
+  sideNoteId?: string | null;
+  onCloseReadingNote?: () => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -221,6 +231,9 @@ export function BookPage({
   canSaveProgress,
   onUpdateTitle,
   onUpdateContent,
+  onReadingNote,
+  sideNoteId = null,
+  onCloseReadingNote,
   onNotify,
 }: BookPageProps) {
   /* ───────────── Stored data ───────────── */
@@ -1292,6 +1305,53 @@ export function BookPage({
     setPickerTarget(null);
   };
 
+  /* ───────────── Reading note (fichamento) and study cards ───────────── */
+  const canUseReadingNote = Boolean(onReadingNote) && canAnnotate;
+  const readingNoteShown = Boolean(sideNoteId && data.notesNoteId && sideNoteId === data.notesNoteId);
+
+  /** Appends to the reading note (making it on first use); returns false when it could not. */
+  const writeReadingNote = (markdown: string | null, open: boolean): boolean => {
+    if (!onReadingNote) return false;
+    const d = dataRef.current;
+    const id = onReadingNote(d.notesNoteId, readingNoteIntro(note.title, d.author), markdown, open);
+    if (!id) return false;
+    if (id !== d.notesNoteId) commit((prev) => ({ ...prev, notesNoteId: id }), true);
+    return true;
+  };
+
+  const toggleReadingNote = () => {
+    if (readingNoteShown) onCloseReadingNote?.();
+    else writeReadingNote(null, true);
+  };
+
+  /** A passage (and its note) into the reading note, opened beside the book. */
+  const sendPassage = (passage: Pick<BookMark, 'quote' | 'note' | 'chapter' | 'favorite'>) => {
+    const md = passageToMarkdown(passage, note.title);
+    if (md && writeReadingNote(md, true)) onNotify?.('Trecho enviado ao fichamento');
+    setPopover(null);
+  };
+
+  /**
+   * A fill-in-the-blank card from a passage: the sentence around it with the
+   * passage hidden, written to the reading note, where Estudos collects it.
+   */
+  const makeFlashcard = (start: number, end: number, chapter: string, quote = '') => {
+    const doc = frameDoc();
+    if (!doc?.body) return;
+    const text = collectText(doc.body).text;
+    const at = quote ? resolveAnchor(text, start, end, quote) : { start, end };
+    const line = at ? buildClozeLine(text, at.start, at.end) : null;
+    if (!line) {
+      onNotify?.('Selecione uma palavra ou expressão curta, dentro de um parágrafo');
+      return;
+    }
+    const source = [chapter.trim(), wikiLinkTo(note.title)].filter(Boolean).join(' · ');
+    const md = source ? `${line}\n_— ${source}_` : line;
+    if (writeReadingNote(md, false)) onNotify?.('Flashcard criado no fichamento: já aparece em Estudos');
+    clearFrameSelection();
+    setPopover(null);
+  };
+
   /** Called from inside the frame: selection settled, or a mark tapped. */
   const selectionHandlersRef = useRef({
     check: () => {},
@@ -1572,6 +1632,15 @@ export function BookPage({
           <BarButton label="Marcações e notas" active={panel === 'notes'} onClick={() => togglePanel('notes')}>
             <HighlightIcon size={17} />
           </BarButton>
+          {canUseReadingNote && (
+            <BarButton
+              label={readingNoteShown ? 'Fechar fichamento' : 'Fichamento ao lado'}
+              active={readingNoteShown}
+              onClick={toggleReadingNote}
+            >
+              <FileDocIcon size={17} />
+            </BarButton>
+          )}
           <BarButton label="Buscar no livro" active={panel === 'search'} onClick={() => togglePanel('search')}>
             <SearchIcon size={17} />
           </BarButton>
@@ -1751,6 +1820,21 @@ export function BookPage({
               copyText(quoteForCopy(popover.sel.quote));
               setPopover(null);
             }}
+            onSendToNotes={
+              canUseReadingNote
+                ? () => {
+                    // What goes to the notes stays marked in the book.
+                    const sel = popover.sel;
+                    addMark(sel);
+                    sendPassage({ quote: sel.quote, note: '', chapter: chapterLabelRef.current, favorite: false });
+                  }
+                : undefined
+            }
+            onFlashcard={
+              canUseReadingNote
+                ? () => makeFlashcard(popover.sel.start, popover.sel.end, chapterLabelRef.current)
+                : undefined
+            }
             onDelete={() => setPopover(null)}
           />
         )}
@@ -1787,6 +1871,12 @@ export function BookPage({
                   copyText(quoteForCopy(mark.quote));
                   setPopover(null);
                 }}
+                onSendToNotes={canUseReadingNote ? () => sendPassage(mark) : undefined}
+                onFlashcard={
+                  canUseReadingNote
+                    ? () => makeFlashcard(mark.start, mark.end, mark.chapter, mark.quote)
+                    : undefined
+                }
                 onDelete={() => removeAnnotation(mark)}
               />
             );

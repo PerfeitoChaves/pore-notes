@@ -23,7 +23,23 @@ export function usePrefs() {
     ds.motion = prefs.motionLevel;
     ds.lineHeight = prefs.lineHeight;
     ds.sheet = prefs.defaultSheetStyle;
-    document.documentElement.style.setProperty('--sidebar-width', `${prefs.sidebarWidth}px`);
+    ds.contrast = prefs.contrast;
+    ds.transparency = prefs.reduceTransparency ? 'off' : 'on';
+    ds.caret = prefs.caretAccent ? 'accent' : 'ink';
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--sidebar-width', `${prefs.sidebarWidth}px`);
+    // A custom accent is any colour the user picks, so it is set inline
+    // rather than through one of the preset [data-icon-accent] rules.
+    if (prefs.iconAccent === 'custom') {
+      rootStyle.setProperty('--icon-accent', prefs.customAccent);
+      rootStyle.setProperty(
+        '--icon-accent-soft',
+        `color-mix(in srgb, ${prefs.customAccent} ${prefs.theme === 'dark' ? 20 : 15}%, transparent)`,
+      );
+    } else {
+      rootStyle.removeProperty('--icon-accent');
+      rootStyle.removeProperty('--icon-accent-soft');
+    }
     savePrefs(prefs);
   }, [prefs]);
 

@@ -614,9 +614,10 @@ export const ICON_ACCENT_OPTIONS: IconAccentOption[] = [
   },
 ];
 
-export const VALID_ICON_ACCENTS: ReadonlySet<IconAccent> = new Set(
-  ICON_ACCENT_OPTIONS.map((x) => x.id),
-);
+export const VALID_ICON_ACCENTS: ReadonlySet<IconAccent> = new Set<IconAccent>([
+  ...ICON_ACCENT_OPTIONS.map((x) => x.id),
+  'custom',
+]);
 
 export const SURFACE_DEFAULT_ICON_ACCENT: Record<SurfaceTone, { light: string; dark: string; lightSoft: string; darkSoft: string }> = {
   pure: { light: '#2563eb', dark: '#60a5fa', lightSoft: 'rgba(37, 99, 235, 0.14)', darkSoft: 'rgba(96, 165, 250, 0.18)' },

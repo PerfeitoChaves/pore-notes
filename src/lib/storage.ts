@@ -12,12 +12,15 @@ import type {
   IconAccent,
   LockSecretMode,
   MotionLevel,
+  MyDaySection,
   Note,
   NoteLockPayload,
   PageCoverId,
   PageTheme,
   PageType,
   PageWidth,
+  RailItem,
+  SideView,
   SheetStyle,
   SpellCheckLanguage,
   StartupView,
@@ -84,11 +87,67 @@ const DEFAULT_PREFS: UserPrefs = {
   startupView: 'last',
   autoLockMinutes: 15,
   lockOnHide: false,
+  customAccent: '#7c3aed',
+  contrast: 'normal',
+  reduceTransparency: false,
+  caretAccent: false,
+  railLabels: false,
+  railHidden: [],
+  railBadge: true,
+  myDayHidden: [],
+  sideView: 'pages',
   layoutRev: LAYOUT_REV,
 };
 
+const VALID_RAIL_ITEMS: ReadonlySet<RailItem> = new Set<RailItem>([
+  'gallery', 'files', 'myday', 'calendar', 'graph', 'theme',
+]);
+const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'gallery', 'files']);
+const VALID_MY_DAY_SECTIONS: ReadonlySet<MyDaySection> = new Set<MyDaySection>([
+  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights',
+]);
+
+/** Keeps only known, unique entries of a string list. */
+function pickList<T extends string>(val: unknown, valid: ReadonlySet<T>): T[] {
+  if (!Array.isArray(val)) return [];
+  return [...new Set(val.filter((x): x is T => typeof x === 'string' && valid.has(x as T)))];
+}
+
+/** A 6-digit hex colour, lower-cased, or null. */
+export function normalizeHexColor(val: unknown): string | null {
+  if (typeof val !== 'string') return null;
+  const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(val.trim());
+  if (!m) return null;
+  const hex = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
+  return `#${hex.toLowerCase()}`;
+}
+
 export function getDefaultPrefs(): UserPrefs {
-  return { ...DEFAULT_PREFS };
+  return { ...DEFAULT_PREFS, railHidden: [], myDayHidden: [] };
+}
+
+/**
+ * Reads a settings file written by `serializePrefs` (or a full backup's
+ * `prefs` object). Unknown keys are dropped and bad values fall back to
+ * defaults, so a file from an older or newer version still loads.
+ */
+export function parsePrefsJson(text: string): UserPrefs | null {
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const obj = parsed as Record<string, unknown>;
+    const raw =
+      obj.prefs && typeof obj.prefs === 'object' && !Array.isArray(obj.prefs)
+        ? (obj.prefs as Record<string, unknown>)
+        : obj;
+    return normalizeUserPrefs(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function serializePrefs(prefs: UserPrefs): string {
+  return JSON.stringify({ app: 'pore.', kind: 'settings', version: 1, prefs }, null, 2);
 }
 
 export function resolveSystemTheme(): ThemeMode {
@@ -608,6 +667,18 @@ function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
         : DEFAULT_PREFS.startupView,
     autoLockMinutes: normalizeAutoLockMinutes(raw.autoLockMinutes),
     lockOnHide: Boolean(raw.lockOnHide),
+    customAccent: normalizeHexColor(raw.customAccent) ?? DEFAULT_PREFS.customAccent,
+    contrast: raw.contrast === 'high' ? 'high' : 'normal',
+    reduceTransparency: raw.reduceTransparency === true,
+    caretAccent: raw.caretAccent === true,
+    railLabels: raw.railLabels === true,
+    railHidden: pickList(raw.railHidden, VALID_RAIL_ITEMS),
+    railBadge: typeof raw.railBadge === 'boolean' ? raw.railBadge : DEFAULT_PREFS.railBadge,
+    myDayHidden: pickList(raw.myDayHidden, VALID_MY_DAY_SECTIONS),
+    sideView:
+      typeof raw.sideView === 'string' && VALID_SIDE_VIEWS.has(raw.sideView as SideView)
+        ? (raw.sideView as SideView)
+        : DEFAULT_PREFS.sideView,
     layoutRev: LAYOUT_REV,
   };
 }

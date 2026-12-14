@@ -1408,3 +1408,141 @@ export function WavyLineIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+/* ───────────── Rail icons ─────────────
+ * One family for the app rail: a single 1.5 stroke, no fills, rounded ends,
+ * shapes kept inside the same 3–21 box so every icon carries the same weight.
+ */
+function RailSvg({ size = 20, children, ...rest }: IconProps) {
+  return (
+    <SvgBase size={size} strokeWidth={1.5} {...rest}>
+      {children}
+    </SvgBase>
+  );
+}
+
+export function RailPanelIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <path d="M9.5 4.5v15" />
+    </RailSvg>
+  );
+}
+
+export function RailSearchIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16 16 4 4" />
+    </RailSvg>
+  );
+}
+
+export function RailNewIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M12 5v14M5 12h14" />
+    </RailSvg>
+  );
+}
+
+export function RailTodayIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m8.5 12.3 2.4 2.4 4.6-4.9" />
+    </RailSvg>
+  );
+}
+
+export function RailCalendarIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
+      <path d="M3.5 10h17M8 3v4M16 3v4" />
+    </RailSvg>
+  );
+}
+
+export function RailGraphIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <circle cx="6" cy="12" r="2.3" />
+      <circle cx="18" cy="6" r="2.3" />
+      <circle cx="18" cy="18" r="2.3" />
+      <path d="m8.1 10.9 7.8-3.8M8.1 13.1l7.8 3.8" />
+    </RailSvg>
+  );
+}
+
+export function RailLockIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <rect x="5" y="10.5" width="14" height="10" rx="3" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    </RailSvg>
+  );
+}
+
+export function RailCloudIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M7.5 18.5h9.5a4 4 0 0 0 .5-7.97A5.5 5.5 0 0 0 7 11.1a3.7 3.7 0 0 0 .5 7.4Z" />
+    </RailSvg>
+  );
+}
+
+export function RailMoonIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M19.5 14.6A7.8 7.8 0 0 1 9.4 4.5a7.8 7.8 0 1 0 10.1 10.1Z" />
+    </RailSvg>
+  );
+}
+
+export function RailSunIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <circle cx="12" cy="12" r="3.8" />
+      <path d="M12 3.5v1.8M12 18.7v1.8M3.5 12h1.8M18.7 12h1.8M6 6l1.3 1.3M16.7 16.7 18 18M6 18l1.3-1.3M16.7 7.3 18 6" />
+    </RailSvg>
+  );
+}
+
+export function RailSettingsIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M4 8h2.8M11.2 8H20M4 16h8.8M17.2 16H20" />
+      <circle cx="9" cy="8" r="2.2" />
+      <circle cx="15" cy="16" r="2.2" />
+    </RailSvg>
+  );
+}
+
+export function RailPagesIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M14 3.5H8a2.5 2.5 0 0 0-2.5 2.5v12A2.5 2.5 0 0 0 8 20.5h8a2.5 2.5 0 0 0 2.5-2.5V8Z" />
+      <path d="M14 3.5V8h4.5M9 12.5h6M9 16h4" />
+    </RailSvg>
+  );
+}
+
+export function RailGalleryIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <rect x="3.5" y="4.5" width="17" height="15" rx="3" />
+      <circle cx="9" cy="9.5" r="1.6" />
+      <path d="m20.5 15.5-4.6-4.6a1.5 1.5 0 0 0-2.1 0L5 19.5" />
+    </RailSvg>
+  );
+}
+
+export function RailFilesIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3.6l2 2.2H18a2.5 2.5 0 0 1 2.5 2.5v7.8A2.5 2.5 0 0 1 18 20H6a2.5 2.5 0 0 1-2.5-2.5Z" />
+    </RailSvg>
+  );
+}

@@ -52,6 +52,8 @@ interface TopBarProps {
   category: WorkspaceCategory | null;
   activeFolder: WorkspaceFolder | null;
   myDayOpen?: boolean;
+  /** Title for a full-page view shown in the Meu Dia slot (Galeria, Arquivos). */
+  screenTitle?: string;
   unlockedProtectedCount?: number;
   isPinned: boolean;
   isProtected: boolean;
@@ -106,6 +108,7 @@ export function TopBar({
   category,
   activeFolder,
   myDayOpen = false,
+  screenTitle,
   unlockedProtectedCount = 0,
   isPinned,
   isProtected,
@@ -178,7 +181,7 @@ export function TopBar({
   const savedQuietly = !isLocked && saveState !== 'saving';
 
   const mobileHeading = myDayOpen
-    ? 'Meu Dia'
+    ? screenTitle ?? 'Meu Dia'
     : activeFolder
       ? activeFolder.name
       : hasActiveNote
@@ -348,7 +351,7 @@ export function TopBar({
 
         {myDayOpen ? (
           <nav className="breadcrumbs" aria-label="Visão atual">
-            <span className="breadcrumb-current">Meu Dia</span>
+            <span className="breadcrumb-current">{screenTitle ?? 'Meu Dia'}</span>
           </nav>
         ) : showFolderCrumbs && activeFolder ? (
           <nav className="breadcrumbs" aria-label="Caminho da pasta">

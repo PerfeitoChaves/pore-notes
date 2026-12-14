@@ -1,26 +1,30 @@
 import type { MouseEvent, ReactNode } from 'react';
-import type { ThemeMode } from '../types/note';
+import type { RailItem, SideView, ThemeMode } from '../types/note';
 import {
-  CalendarGridIcon,
-  CloudIcon,
-  FilePlusIcon,
-  GraphNetworkIcon,
-  LockIcon,
-  MoonIcon,
-  SearchIcon,
-  SettingsIcon,
-  SidebarIcon,
-  SunHorizonIcon,
-  SunIcon,
+  RailCalendarIcon,
+  RailCloudIcon,
+  RailFilesIcon,
+  RailGalleryIcon,
+  RailGraphIcon,
+  RailLockIcon,
+  RailMoonIcon,
+  RailPagesIcon,
+  RailSearchIcon,
+  RailSettingsIcon,
+  RailSunIcon,
+  RailTodayIcon,
 } from './Icons';
 
 /**
- * Desktop navigation rail: a slim dark strip that holds the app's main
- * destinations as icons, so the notes tree can stay tucked away until it
- * is wanted. Phones keep MobileBottomNav instead; the rail is hidden there.
+ * Desktop navigation rail, laid out like an editor's activity bar. The top
+ * group picks what the side panel shows (pages, search, gallery, files);
+ * clicking the view that is already open hides the panel. The middle group
+ * opens full-page destinations. Phones keep MobileBottomNav instead.
  */
 interface AppRailProps {
   panelOpen: boolean;
+  sideView: SideView;
+  onSelectSideView: (view: SideView) => void;
   readOnly: boolean;
   theme: ThemeMode;
   myDayOpen: boolean;
@@ -30,9 +34,6 @@ interface AppRailProps {
   unlockedProtectedCount: number;
   cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
   cloudTitle?: string;
-  onTogglePanel: () => void;
-  onOpenSearch: () => void;
-  onCreateNote: () => void;
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
   onOpenGraph: () => void;
@@ -40,12 +41,34 @@ interface AppRailProps {
   onOpenSettings: () => void;
   onOpenSync?: () => void;
   onLockAll: () => void;
+  /** Show short names under the icons. */
+  showLabels?: boolean;
+  hiddenItems?: readonly RailItem[];
+  showBadge?: boolean;
 }
 
+const SIDE_VIEWS: {
+  id: SideView;
+  name: string;
+  label: string;
+  shortcut?: string;
+  icon: ReactNode;
+  always?: boolean;
+}[] = [
+  { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <RailPagesIcon />, always: true },
+  { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <RailSearchIcon />, always: true },
+  { id: 'gallery', name: 'Galeria', label: 'Galeria de imagens', icon: <RailGalleryIcon /> },
+  { id: 'files', name: 'Arquivos', label: 'Arquivos anexados', icon: <RailFilesIcon /> },
+];
+
 interface RailButtonProps {
+  /** Short name shown under the icon when the rail shows labels. */
+  name?: string;
   label: string;
   shortcut?: string;
   active?: boolean;
+  /** Marks the button as the current page or view for assistive tech. */
+  current?: boolean;
   pressed?: boolean;
   badge?: number;
   className?: string;
@@ -54,9 +77,11 @@ interface RailButtonProps {
 }
 
 function RailButton({
+  name,
   label,
   shortcut,
   active,
+  current,
   pressed,
   badge,
   className,
@@ -70,10 +95,11 @@ function RailButton({
       onClick={onClick}
       aria-label={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={pressed}
-      aria-current={active && pressed === undefined ? 'page' : undefined}
+      aria-current={current ?? (active && pressed === undefined) ? 'page' : undefined}
       data-tip={shortcut ? `${label} · ${shortcut}` : label}
     >
       {children}
+      {name && <span className="app-rail-label">{name}</span>}
       {badge !== undefined && badge > 0 && (
         <span className="app-rail-badge" aria-hidden="true">
           {badge > 9 ? '9+' : badge}
@@ -85,7 +111,8 @@ function RailButton({
 
 export function AppRail({
   panelOpen,
-  readOnly,
+  sideView,
+  onSelectSideView,
   theme,
   myDayOpen,
   myDayPendingCount,
@@ -94,9 +121,6 @@ export function AppRail({
   unlockedProtectedCount,
   cloudPhase,
   cloudTitle,
-  onTogglePanel,
-  onOpenSearch,
-  onCreateNote,
   onOpenMyDay,
   onOpenCalendar,
   onOpenGraph,
@@ -104,68 +128,88 @@ export function AppRail({
   onOpenSettings,
   onOpenSync,
   onLockAll,
+  showLabels = false,
+  hiddenItems = [],
+  showBadge = true,
 }: AppRailProps) {
+  const shows = (item: RailItem) => !hiddenItems.includes(item);
+  const nameOf = (text: string) => (showLabels ? text : undefined);
   return (
-    <nav className="app-rail" aria-label="Navegação principal">
+    <nav
+      className={`app-rail${showLabels ? ' app-rail--labels' : ''}`}
+      aria-label="Navegação principal"
+    >
       <div className="app-rail-logo" aria-hidden="true">
         p<span className="app-rail-logo-dot">.</span>
       </div>
 
-      <div className="app-rail-group">
-        <RailButton
-          label={panelOpen ? 'Esconder páginas' : 'Mostrar páginas'}
-          shortcut="Ctrl+\"
-          active={panelOpen}
-          pressed={panelOpen}
-          onClick={onTogglePanel}
-        >
-          <SidebarIcon size={20} />
-        </RailButton>
-        <RailButton label="Buscar e comandos" shortcut="Ctrl+K" onClick={onOpenSearch}>
-          <SearchIcon size={20} />
-        </RailButton>
-        {!readOnly && (
-          <RailButton label="Nova nota" shortcut="Alt+N" onClick={onCreateNote}>
-            <FilePlusIcon size={20} />
-          </RailButton>
-        )}
+      {/* Side panel views */}
+      <div className="app-rail-group" role="group" aria-label="Painel lateral">
+        {SIDE_VIEWS.filter((v) => v.always || shows(v.id as RailItem)).map((v) => {
+          const open = panelOpen && sideView === v.id;
+          return (
+            <RailButton
+              key={v.id}
+              name={nameOf(v.name)}
+              label={open ? `${v.label} · esconder painel` : v.label}
+              shortcut={v.shortcut}
+              active={open}
+              current={open}
+              onClick={() => onSelectSideView(v.id)}
+            >
+              {v.icon}
+            </RailButton>
+          );
+        })}
       </div>
 
       <span className="app-rail-sep" aria-hidden="true" />
 
+      {/* Places */}
       <div className="app-rail-group">
-        <RailButton
-          label="Meu Dia"
-          shortcut="Alt+H"
-          active={myDayOpen}
-          badge={myDayPendingCount}
-          onClick={onOpenMyDay}
-        >
-          <SunHorizonIcon size={20} />
-        </RailButton>
-        <RailButton
-          label="Calendário"
-          shortcut="Alt+C"
-          active={calendarActive}
-          onClick={onOpenCalendar}
-        >
-          <CalendarGridIcon size={20} />
-        </RailButton>
-        <RailButton
-          label="Galáxia de notas"
-          shortcut="Ctrl+Shift+G"
-          active={galaxyOpen}
-          onClick={onOpenGraph}
-        >
-          <GraphNetworkIcon size={20} />
-        </RailButton>
+        {shows('myday') && (
+          <RailButton
+            name={nameOf('Hoje')}
+            label="Meu Dia"
+            shortcut="Alt+H"
+            active={myDayOpen}
+            badge={showBadge ? myDayPendingCount : undefined}
+            onClick={onOpenMyDay}
+          >
+            <RailTodayIcon />
+          </RailButton>
+        )}
+        {shows('calendar') && (
+          <RailButton
+            name={nameOf('Agenda')}
+            label="Calendário"
+            shortcut="Alt+C"
+            active={calendarActive}
+            onClick={onOpenCalendar}
+          >
+            <RailCalendarIcon />
+          </RailButton>
+        )}
+        {shows('graph') && (
+          <RailButton
+            name={nameOf('Galáxia')}
+            label="Galáxia de notas"
+            shortcut="Ctrl+Shift+G"
+            active={galaxyOpen}
+            onClick={onOpenGraph}
+          >
+            <RailGraphIcon />
+          </RailButton>
+        )}
       </div>
 
       <span className="app-rail-spacer" />
 
+      {/* Layout, status and app controls */}
       <div className="app-rail-group">
         {unlockedProtectedCount > 0 && (
           <RailButton
+            name={nameOf('Trancar')}
             label={
               unlockedProtectedCount === 1
                 ? 'Trancar 1 página protegida'
@@ -173,33 +217,37 @@ export function AppRail({
             }
             onClick={onLockAll}
           >
-            <LockIcon size={20} />
+            <RailLockIcon />
           </RailButton>
         )}
         {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
           <RailButton
+            name={nameOf('Nuvem')}
             label={cloudTitle ?? 'Sincronização'}
             className={`app-rail-cloud app-rail-cloud--${cloudPhase}`}
             onClick={onOpenSync}
           >
-            <CloudIcon size={20} />
+            <RailCloudIcon />
           </RailButton>
         )}
-        <RailButton
-          label={theme === 'light' ? 'Modo escuro' : 'Modo claro'}
-          shortcut="Ctrl+Shift+D"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            onToggleTheme({
-              x: Math.round(rect.left + rect.width / 2),
-              y: Math.round(rect.top + rect.height / 2),
-            });
-          }}
-        >
-          {theme === 'light' ? <MoonIcon size={20} /> : <SunIcon size={20} />}
-        </RailButton>
-        <RailButton label="Configurações" shortcut="Ctrl+," onClick={onOpenSettings}>
-          <SettingsIcon size={20} />
+        {shows('theme') && (
+          <RailButton
+            name={nameOf('Tema')}
+            label={theme === 'light' ? 'Modo escuro' : 'Modo claro'}
+            shortcut="Ctrl+Shift+D"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onToggleTheme({
+                x: Math.round(rect.left + rect.width / 2),
+                y: Math.round(rect.top + rect.height / 2),
+              });
+            }}
+          >
+            {theme === 'light' ? <RailMoonIcon /> : <RailSunIcon />}
+          </RailButton>
+        )}
+        <RailButton name={nameOf('Ajustes')} label="Configurações" shortcut="Ctrl+," onClick={onOpenSettings}>
+          <RailSettingsIcon />
         </RailButton>
       </div>
     </nav>

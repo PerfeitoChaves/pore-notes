@@ -129,7 +129,8 @@ export type IconAccent =
   | 'violet'
   | 'rose'
   | 'cyan'
-  | 'mono';
+  | 'mono'
+  | 'custom';
 
 export type PageTheme =
   | 'light'
@@ -161,6 +162,24 @@ export type MotionLevel = 'fluid' | 'snappy' | 'minimal';
 export type TypingAnimationStyle = 'comet' | 'glide';
 
 export type StartupView = 'last' | 'myday' | 'new';
+
+export type UiContrast = 'normal' | 'high';
+
+/** Rail destinations that can be hidden from the desktop icon rail. */
+export type RailItem = 'gallery' | 'files' | 'myday' | 'calendar' | 'graph' | 'theme';
+
+/** What the side panel shows next to the icon rail, as in an editor's activity bar. */
+export type SideView = 'pages' | 'search' | 'gallery' | 'files';
+
+/** Cards of the Meu Dia overview that can be hidden. */
+export type MyDaySection =
+  | 'overdue'
+  | 'reading'
+  | 'study'
+  | 'agenda'
+  | 'routine'
+  | 'matrix'
+  | 'highlights';
 
 export type HighlightColor =
   | 'amarelo'
@@ -234,6 +253,20 @@ export interface UserPrefs {
   startupView: StartupView;
   autoLockMinutes: number;
   lockOnHide: boolean;
+  /** Hex colour used when iconAccent is 'custom'. */
+  customAccent: string;
+  contrast: UiContrast;
+  /** Solid menus and panels instead of frosted glass. */
+  reduceTransparency: boolean;
+  /** Text cursor in the accent colour instead of the ink colour. */
+  caretAccent: boolean;
+  /** Short names under the rail icons. */
+  railLabels: boolean;
+  railHidden: RailItem[];
+  /** Pending-count badge on the Meu Dia rail icon. */
+  railBadge: boolean;
+  myDayHidden: MyDaySection[];
+  sideView: SideView;
   /** Layout defaults revision already applied to these prefs (see storage.ts). */
   layoutRev: number;
 }

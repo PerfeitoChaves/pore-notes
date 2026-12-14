@@ -25,9 +25,12 @@ import {
   isCardDue,
   type StudyMetricsSummary,
 } from '../lib/studySystem';
-import type { Note } from '../types/note';
+import { formatDuration } from '../lib/bookData';
+import { listReadingNow } from '../lib/bookLinks';
+import type { MyDaySection, Note } from '../types/note';
 import { EmptyStateArt } from './EmptyStateArt';
 import {
+  BookOpenIcon,
   CalendarGridIcon,
   CalendarIcon,
   CheckIcon,
@@ -40,7 +43,7 @@ import {
   LockIcon,
   PlusIcon,
   QuadrantIcon,
-  SunHorizonIcon,
+  RailTodayIcon,
 } from './Icons';
 
 interface MyDayViewProps {
@@ -53,6 +56,8 @@ interface MyDayViewProps {
   onOpenCalendar?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
+  /** Cards the user turned off in Settings. */
+  hiddenSections?: readonly MyDaySection[];
 }
 
 const WEEKDAYS_PT = [
@@ -143,7 +148,9 @@ export function MyDayView({
   onOpenCalendar,
   onOpenStudyDeck,
   onNotify,
+  hiddenSections = [],
 }: MyDayViewProps) {
+  const shows = (section: MyDaySection) => !hiddenSections.includes(section);
   const todayIso = useMemo(() => getTodayIso(), []);
   const [studyMetrics, setStudyMetrics] = useState<StudyMetricsSummary>(() =>
     getStudyMetricsSummary(),
@@ -165,6 +172,20 @@ export function MyDayView({
     const due = all.filter((c) => isCardDue(c.srs));
     return { total: all.length, dueCount: due.length, preview: due.slice(0, 3) };
   }, [notes, studyTick, unlockedIds]);
+  const readingNow = useMemo(
+    () =>
+      listReadingNow(
+        notes.filter(
+          (n) =>
+            !n.archived &&
+            !n.trashedAt &&
+            getNotePageType(n) === 'book' &&
+            (!n.lock || unlockedIds.has(n.id)),
+        ),
+        3,
+      ),
+    [notes, unlockedIds],
+  );
   const todayDow = useMemo(
     () => parseIsoLocal(todayIso).getDay() as WeekdayIndex,
     [todayIso],
@@ -492,7 +513,7 @@ export function MyDayView({
         <header className="myday-header">
           <div>
             <div className="folder-eyebrow">
-              <SunHorizonIcon size={13} />
+              <RailTodayIcon size={13} />
               <span>VISÃO DIÁRIA</span>
             </div>
             <h1 className="myday-title">Meu Dia</h1>
@@ -560,7 +581,7 @@ export function MyDayView({
         )}
 
         <div className="myday-grid">
-          {summary.overdueTasks.length > 0 && (
+          {shows('overdue') && summary.overdueTasks.length > 0 && (
             <section className="myday-card myday-card--overdue">
               <div className="myday-card-head">
                 <span className="myday-card-title">
@@ -589,304 +610,352 @@ export function MyDayView({
             </section>
           )}
 
-          <section className="myday-card myday-card--study">
-            <div className="myday-card-head">
-              <span className="myday-card-title">
-                <GraduationCapIcon size={13} />
-                <span>Estudos &amp; Repetição Espaçada</span>
-              </span>
-              <span className="ws-tree-count">
-                {studyCardsSummary.dueCount > 0
-                  ? `${studyCardsSummary.dueCount} p/ revisar`
-                  : studyMetrics.streakDays > 0
-                    ? `${studyMetrics.streakDays}d ofensiva`
-                    : 'Em dia'}
-              </span>
-            </div>
-
-            <div className="myday-study-body">
-              <div className="myday-study-stats">
-                <span>
-                  Meta diária:{' '}
-                  <strong>
-                    {formatStudyDuration(studyMetrics.todayMinutes)} /{' '}
-                    {formatStudyDuration(studyMetrics.dailyGoalMin)}
-                  </strong>
+          {shows('reading') && readingNow.length > 0 && (
+            <section className="myday-card myday-card--reading">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <BookOpenIcon size={13} />
+                  <span>Lendo agora</span>
                 </span>
-                <span>
-                  7 dias: <strong>{formatStudyDuration(studyMetrics.weekMinutes)}</strong>
-                </span>
-                <span>
-                  Acervo SRS: <strong>{studyCardsSummary.total} cartões</strong>
+                <span className="ws-tree-count">
+                  {readingNow.length} {readingNow.length === 1 ? 'livro' : 'livros'}
                 </span>
               </div>
+              <div className="myday-list">
+                {readingNow.map((book) => (
+                  <button
+                    key={book.noteId}
+                    type="button"
+                    className="myday-row myday-reading-row"
+                    onClick={() => onSelectNote(book.noteId)}
+                    title={`Continuar ${book.title}`}
+                  >
+                    <BookOpenIcon size={12} />
+                    <span className="myday-row-text">
+                      {book.title}
+                      {book.author && <span className="myday-row-sub"> · {book.author}</span>}
+                    </span>
+                    <span className="myday-reading-meter" aria-hidden="true">
+                      <span style={{ width: `${Math.round(book.progress * 100)}%` }} />
+                    </span>
+                    <span className="myday-reading-meta">
+                      {Math.round(book.progress * 100)}%
+                      {book.secondsLeft !== null && ` · ${formatDuration(book.secondsLeft)}`}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-              {studyCardsSummary.preview.length > 0 && (
-                <div className="myday-list">
-                  {studyCardsSummary.preview.map((card) => (
-                    <div key={card.key} className="myday-row">
+          {shows('study') && (
+            <section className="myday-card myday-card--study">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <GraduationCapIcon size={13} />
+                  <span>Estudos &amp; Repetição Espaçada</span>
+                </span>
+                <span className="ws-tree-count">
+                  {studyCardsSummary.dueCount > 0
+                    ? `${studyCardsSummary.dueCount} p/ revisar`
+                    : studyMetrics.streakDays > 0
+                      ? `${studyMetrics.streakDays}d ofensiva`
+                      : 'Em dia'}
+                </span>
+              </div>
+  
+              <div className="myday-study-body">
+                <div className="myday-study-stats">
+                  <span>
+                    Meta diária:{' '}
+                    <strong>
+                      {formatStudyDuration(studyMetrics.todayMinutes)} /{' '}
+                      {formatStudyDuration(studyMetrics.dailyGoalMin)}
+                    </strong>
+                  </span>
+                  <span>
+                    7 dias: <strong>{formatStudyDuration(studyMetrics.weekMinutes)}</strong>
+                  </span>
+                  <span>
+                    Acervo SRS: <strong>{studyCardsSummary.total} cartões</strong>
+                  </span>
+                </div>
+  
+                {studyCardsSummary.preview.length > 0 && (
+                  <div className="myday-list">
+                    {studyCardsSummary.preview.map((card) => (
+                      <div key={card.key} className="myday-row">
+                        <FlashcardsIcon size={12} />
+                        <span className="myday-row-text">{card.front}</span>
+                        <button
+                          type="button"
+                          className="myday-source-chip"
+                          onClick={() => onSelectNote(card.noteId)}
+                        >
+                          {card.noteTitle}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+  
+                {onOpenStudyDeck && (
+                  <div className="myday-study-actions">
+                    <button
+                      type="button"
+                      className="spec-primary-btn"
+                      onClick={onOpenStudyDeck}
+                    >
                       <FlashcardsIcon size={12} />
-                      <span className="myday-row-text">{card.front}</span>
+                      <span>
+                        {studyCardsSummary.dueCount > 0
+                          ? `Revisar ${studyCardsSummary.dueCount} flashcards agora`
+                          : 'Abrir Deck de Estudos'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
+
+          {shows('agenda') && (
+            <section className="myday-card">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <CalendarIcon size={13} />
+                  <span>Agenda de hoje</span>
+                </span>
+                <span className="ws-tree-count">{summary.dayRows.length}</span>
+              </div>
+              {summary.dayRows.length === 0 ? (
+                <div className="myday-empty myday-empty--illustrated">
+                  <EmptyStateArt kind="calm-horizon" size={74} />
+                  <span>Nenhum compromisso ou tarefa para hoje.</span>
+                </div>
+              ) : (
+                <div className="myday-list">
+                  {summary.dayRows.map((row) =>
+                    row.source === 'agenda' ? (
+                      <div
+                        key={`a-${row.item.noteId}-${row.item.eventId}`}
+                        className={`myday-row${row.item.done ? ' is-done' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className={`routine-check${row.item.done ? ' is-checked' : ''}`}
+                          onClick={() => toggleAgendaEvent(row.item.noteId, row.item.eventId)}
+                          aria-label={`Concluir compromisso ${row.item.title}`}
+                        >
+                          {row.item.done && <CheckIcon size={11} />}
+                        </button>
+                        <span className="myday-time">{row.item.startTime}</span>
+                        <span className="myday-row-text">{row.item.title}</span>
+                        <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
+                          {row.item.noteTitle}
+                        </button>
+                      </div>
+                    ) : (
+                      <div key={row.item.key} className={`myday-row${row.item.done ? ' is-done' : ''}`}>
+                        {row.item.kind === 'task' ? (
+                          <button
+                            type="button"
+                            className={`routine-check${row.item.done ? ' is-checked' : ''}`}
+                            onClick={() => toggleCalendarItem(row.item.noteId, row.item.itemId, row.item.seriesDate)}
+                            aria-label={`Concluir tarefa ${row.item.title}`}
+                          >
+                            {row.item.done && <CheckIcon size={11} />}
+                          </button>
+                        ) : (
+                          <span className="myday-color-dot" style={{ background: row.item.color }} aria-hidden="true" />
+                        )}
+                        <span className="myday-time">{row.item.allDay || !row.item.start ? 'dia todo' : row.item.start}</span>
+                        <span className="myday-row-text">
+                          {row.item.title || 'Sem título'}
+                          {row.item.location && <span className="myday-row-sub"> · {row.item.location}</span>}
+                        </span>
+                        <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
+                          {row.item.noteTitle}
+                        </button>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {shows('routine') && (
+            <section className="myday-card">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <DumbbellIcon size={13} />
+                  <span>Rotinas &amp; Treinos</span>
+                </span>
+                <span className="ws-tree-count">{summary.routineHabits.length}</span>
+              </div>
+  
+              {summary.routineWorkouts.map((wk) => (
+                <div key={wk.noteId} className="myday-workout-strip">
+                  <span className="myday-workout-label">
+                    {wk.completedToday ? (
+                      <>Treino concluído: <strong>{wk.completedSplitName}</strong></>
+                    ) : (
+                      <>Previsto hoje: <strong>{wk.scheduledSplitName}</strong></>
+                    )}
+                  </span>
+                  {wk.completedToday ? (
+                    <button
+                      type="button"
+                      className="myday-source-chip"
+                      onClick={() => onSelectNote(wk.noteId)}
+                    >
+                      Abrir
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-mono-btn routine-shortcut-checkin-btn"
+                      onClick={() =>
+                        quickWorkoutCheckIn(
+                          wk.noteId,
+                          wk.scheduledSplitId,
+                          wk.scheduledSplitName,
+                        )
+                      }
+                    >
+                      <CheckIcon size={12} />
+                      <span>Check-in</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+  
+              {summary.routineHabits.length === 0 ? (
+                <p className="myday-empty">Nenhuma rotina prevista para hoje.</p>
+              ) : (
+                <div className="myday-list">
+                  {summary.routineHabits.map((h) => (
+                    <div key={`${h.noteId}-${h.habitId}`} className={`myday-row${h.done ? ' is-done' : ''}`}>
+                      <button
+                        type="button"
+                        className={`routine-check${h.done ? ' is-checked' : ''}`}
+                        onClick={() => toggleRoutineHabit(h.noteId, h.habitId)}
+                        aria-label={`Concluir rotina ${h.title}`}
+                      >
+                        {h.done && <CheckIcon size={11} />}
+                      </button>
+                      {h.time && <span className="myday-time">{h.time}</span>}
+                      <span className="myday-row-text">{h.title}</span>
                       <button
                         type="button"
                         className="myday-source-chip"
-                        onClick={() => onSelectNote(card.noteId)}
+                        onClick={() => onSelectNote(h.noteId)}
                       >
-                        {card.noteTitle}
+                        {h.noteTitle}
                       </button>
                     </div>
                   ))}
                 </div>
               )}
+            </section>
+          )}
 
-              {onOpenStudyDeck && (
-                <div className="myday-study-actions">
-                  <button
-                    type="button"
-                    className="spec-primary-btn"
-                    onClick={onOpenStudyDeck}
-                  >
-                    <FlashcardsIcon size={12} />
-                    <span>
-                      {studyCardsSummary.dueCount > 0
-                        ? `Revisar ${studyCardsSummary.dueCount} flashcards agora`
-                        : 'Abrir Deck de Estudos'}
-                    </span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </section>
-
-          <section className="myday-card">
-            <div className="myday-card-head">
-              <span className="myday-card-title">
-                <CalendarIcon size={13} />
-                <span>Agenda de hoje</span>
-              </span>
-              <span className="ws-tree-count">{summary.dayRows.length}</span>
-            </div>
-            {summary.dayRows.length === 0 ? (
-              <div className="myday-empty myday-empty--illustrated">
-                <EmptyStateArt kind="calm-horizon" size={74} />
-                <span>Nenhum compromisso ou tarefa para hoje.</span>
+          {shows('matrix') && (
+            <section className="myday-card">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <QuadrantIcon size={13} />
+                  <span>Fazer agora (Matriz)</span>
+                </span>
+                <span className="ws-tree-count">{summary.matrixItems.length}</span>
               </div>
-            ) : (
-              <div className="myday-list">
-                {summary.dayRows.map((row) =>
-                  row.source === 'agenda' ? (
-                    <div
-                      key={`a-${row.item.noteId}-${row.item.eventId}`}
-                      className={`myday-row${row.item.done ? ' is-done' : ''}`}
-                    >
+              {summary.matrixItems.length === 0 ? (
+                <p className="myday-empty">Sem tarefas no quadrante Fazer agora.</p>
+              ) : (
+                <div className="myday-list">
+                  {summary.matrixItems.map((it) => (
+                    <div key={`${it.noteId}-${it.itemId}`} className={`myday-row${it.done ? ' is-done' : ''}`}>
                       <button
                         type="button"
-                        className={`routine-check${row.item.done ? ' is-checked' : ''}`}
-                        onClick={() => toggleAgendaEvent(row.item.noteId, row.item.eventId)}
-                        aria-label={`Concluir compromisso ${row.item.title}`}
+                        className={`routine-check${it.done ? ' is-checked' : ''}`}
+                        onClick={() => toggleMatrixItem(it.noteId, it.itemId)}
+                        aria-label={`Concluir item ${it.text}`}
                       >
-                        {row.item.done && <CheckIcon size={11} />}
+                        {it.done && <CheckIcon size={11} />}
                       </button>
-                      <span className="myday-time">{row.item.startTime}</span>
-                      <span className="myday-row-text">{row.item.title}</span>
-                      <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
-                        {row.item.noteTitle}
-                      </button>
-                    </div>
-                  ) : (
-                    <div key={row.item.key} className={`myday-row${row.item.done ? ' is-done' : ''}`}>
-                      {row.item.kind === 'task' ? (
-                        <button
-                          type="button"
-                          className={`routine-check${row.item.done ? ' is-checked' : ''}`}
-                          onClick={() => toggleCalendarItem(row.item.noteId, row.item.itemId, row.item.seriesDate)}
-                          aria-label={`Concluir tarefa ${row.item.title}`}
-                        >
-                          {row.item.done && <CheckIcon size={11} />}
-                        </button>
-                      ) : (
-                        <span className="myday-color-dot" style={{ background: row.item.color }} aria-hidden="true" />
-                      )}
-                      <span className="myday-time">{row.item.allDay || !row.item.start ? 'dia todo' : row.item.start}</span>
-                      <span className="myday-row-text">
-                        {row.item.title || 'Sem título'}
-                        {row.item.location && <span className="myday-row-sub"> · {row.item.location}</span>}
-                      </span>
-                      <button type="button" className="myday-source-chip" onClick={() => onSelectNote(row.item.noteId)}>
-                        {row.item.noteTitle}
+                      <span className="myday-row-text">{it.text}</span>
+                      <button
+                        type="button"
+                        className="myday-source-chip"
+                        onClick={() => onSelectNote(it.noteId)}
+                      >
+                        {it.noteTitle}
                       </button>
                     </div>
-                  ),
-                )}
-              </div>
-            )}
-          </section>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
-          <section className="myday-card">
-            <div className="myday-card-head">
-              <span className="myday-card-title">
-                <DumbbellIcon size={13} />
-                <span>Rotinas &amp; Treinos</span>
-              </span>
-              <span className="ws-tree-count">{summary.routineHabits.length}</span>
-            </div>
-
-            {summary.routineWorkouts.map((wk) => (
-              <div key={wk.noteId} className="myday-workout-strip">
-                <span className="myday-workout-label">
-                  {wk.completedToday ? (
-                    <>Treino concluído: <strong>{wk.completedSplitName}</strong></>
-                  ) : (
-                    <>Previsto hoje: <strong>{wk.scheduledSplitName}</strong></>
-                  )}
+          {shows('highlights') && (
+            <section className="myday-card">
+              <div className="myday-card-head">
+                <span className="myday-card-title">
+                  <ListChecksIcon size={13} />
+                  <span>Destaques (Checklists &amp; Kanban)</span>
                 </span>
-                {wk.completedToday ? (
-                  <button
-                    type="button"
-                    className="myday-source-chip"
-                    onClick={() => onSelectNote(wk.noteId)}
-                  >
-                    Abrir
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="primary-mono-btn routine-shortcut-checkin-btn"
-                    onClick={() =>
-                      quickWorkoutCheckIn(
-                        wk.noteId,
-                        wk.scheduledSplitId,
-                        wk.scheduledSplitName,
-                      )
-                    }
-                  >
-                    <CheckIcon size={12} />
-                    <span>Check-in</span>
-                  </button>
-                )}
+                <span className="ws-tree-count">
+                  {summary.checklistItems.length + summary.kanbanCards.length}
+                </span>
               </div>
-            ))}
-
-            {summary.routineHabits.length === 0 ? (
-              <p className="myday-empty">Nenhuma rotina prevista para hoje.</p>
-            ) : (
-              <div className="myday-list">
-                {summary.routineHabits.map((h) => (
-                  <div key={`${h.noteId}-${h.habitId}`} className={`myday-row${h.done ? ' is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`routine-check${h.done ? ' is-checked' : ''}`}
-                      onClick={() => toggleRoutineHabit(h.noteId, h.habitId)}
-                      aria-label={`Concluir rotina ${h.title}`}
-                    >
-                      {h.done && <CheckIcon size={11} />}
-                    </button>
-                    {h.time && <span className="myday-time">{h.time}</span>}
-                    <span className="myday-row-text">{h.title}</span>
-                    <button
-                      type="button"
-                      className="myday-source-chip"
-                      onClick={() => onSelectNote(h.noteId)}
-                    >
-                      {h.noteTitle}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="myday-card">
-            <div className="myday-card-head">
-              <span className="myday-card-title">
-                <QuadrantIcon size={13} />
-                <span>Fazer agora (Matriz)</span>
-              </span>
-              <span className="ws-tree-count">{summary.matrixItems.length}</span>
-            </div>
-            {summary.matrixItems.length === 0 ? (
-              <p className="myday-empty">Sem tarefas no quadrante Fazer agora.</p>
-            ) : (
-              <div className="myday-list">
-                {summary.matrixItems.map((it) => (
-                  <div key={`${it.noteId}-${it.itemId}`} className={`myday-row${it.done ? ' is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`routine-check${it.done ? ' is-checked' : ''}`}
-                      onClick={() => toggleMatrixItem(it.noteId, it.itemId)}
-                      aria-label={`Concluir item ${it.text}`}
-                    >
-                      {it.done && <CheckIcon size={11} />}
-                    </button>
-                    <span className="myday-row-text">{it.text}</span>
-                    <button
-                      type="button"
-                      className="myday-source-chip"
-                      onClick={() => onSelectNote(it.noteId)}
-                    >
-                      {it.noteTitle}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-
-          <section className="myday-card">
-            <div className="myday-card-head">
-              <span className="myday-card-title">
-                <ListChecksIcon size={13} />
-                <span>Destaques (Checklists &amp; Kanban)</span>
-              </span>
-              <span className="ws-tree-count">
-                {summary.checklistItems.length + summary.kanbanCards.length}
-              </span>
-            </div>
-            {summary.checklistItems.length === 0 && summary.kanbanCards.length === 0 ? (
-              <p className="myday-empty">Nenhum item prioritário ou cartão de alta prioridade.</p>
-            ) : (
-              <div className="myday-list">
-                {summary.checklistItems.map((it) => (
-                  <div key={`${it.noteId}-${it.itemId}`} className={`myday-row${it.done ? ' is-done' : ''}`}>
-                    <button
-                      type="button"
-                      className={`routine-check${it.done ? ' is-checked' : ''}`}
-                      onClick={() => toggleChecklistItem(it.noteId, it.secId, it.itemId)}
-                      aria-label={`Concluir tarefa ${it.text}`}
-                    >
-                      {it.done && <CheckIcon size={11} />}
-                    </button>
-                    <span className="myday-row-text">{it.text}</span>
-                    <button
-                      type="button"
-                      className="myday-source-chip"
-                      onClick={() => onSelectNote(it.noteId)}
-                    >
-                      {it.noteTitle}
-                    </button>
-                  </div>
-                ))}
-                {summary.kanbanCards.map((c) => (
-                  <div key={`${c.noteId}-${c.cardId}`} className="myday-row">
-                    <span className="myday-kanban-icon" aria-hidden="true">
-                      <KanbanIcon size={12} />
-                    </span>
-                    <span className="myday-row-text">
-                      {c.title}
-                      <span className="myday-submeta"> · {c.colTitle}</span>
-                    </span>
-                    <button
-                      type="button"
-                      className="myday-source-chip"
-                      onClick={() => onSelectNote(c.noteId)}
-                    >
-                      {c.noteTitle}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
+              {summary.checklistItems.length === 0 && summary.kanbanCards.length === 0 ? (
+                <p className="myday-empty">Nenhum item prioritário ou cartão de alta prioridade.</p>
+              ) : (
+                <div className="myday-list">
+                  {summary.checklistItems.map((it) => (
+                    <div key={`${it.noteId}-${it.itemId}`} className={`myday-row${it.done ? ' is-done' : ''}`}>
+                      <button
+                        type="button"
+                        className={`routine-check${it.done ? ' is-checked' : ''}`}
+                        onClick={() => toggleChecklistItem(it.noteId, it.secId, it.itemId)}
+                        aria-label={`Concluir tarefa ${it.text}`}
+                      >
+                        {it.done && <CheckIcon size={11} />}
+                      </button>
+                      <span className="myday-row-text">{it.text}</span>
+                      <button
+                        type="button"
+                        className="myday-source-chip"
+                        onClick={() => onSelectNote(it.noteId)}
+                      >
+                        {it.noteTitle}
+                      </button>
+                    </div>
+                  ))}
+                  {summary.kanbanCards.map((c) => (
+                    <div key={`${c.noteId}-${c.cardId}`} className="myday-row">
+                      <span className="myday-kanban-icon" aria-hidden="true">
+                        <KanbanIcon size={12} />
+                      </span>
+                      <span className="myday-row-text">
+                        {c.title}
+                        <span className="myday-submeta"> · {c.colTitle}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className="myday-source-chip"
+                        onClick={() => onSelectNote(c.noteId)}
+                      >
+                        {c.noteTitle}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
         </div>
       </div>
     </div>

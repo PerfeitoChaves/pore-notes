@@ -58,6 +58,8 @@ export interface BookData {
   marks: BookMark[];
   /** Post-its and stickers placed on the page. */
   pins: BookPin[];
+  /** The page holding this book's reading notes, or '' before one is made. */
+  notesNoteId: string;
   stats: BookStats;
 }
 
@@ -76,6 +78,7 @@ export function createDefaultBookData(): BookData {
     bookmarks: [],
     marks: [],
     pins: [],
+    notesNoteId: '',
     stats: {
       totalSeconds: 0,
       days: {},
@@ -157,6 +160,7 @@ export function parseBookData(raw: string): BookData {
     bookmarks,
     marks: parseMarks(parsed.marks),
     pins: parsePins(parsed.pins),
+    notesNoteId: str(parsed.notesNoteId),
     stats: {
       totalSeconds: Math.max(0, Math.round(num(stats.totalSeconds))),
       days,
