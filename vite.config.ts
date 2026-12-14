@@ -1,3 +1,6 @@
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './desktop/web-bridge.mjs';
@@ -7,7 +10,7 @@ const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:",
-  "font-src 'self' https://fonts.gstatic.com data: chrome-extension: moz-extension:",
+  "font-src 'self' https://fonts.gstatic.com data: blob: chrome-extension: moz-extension:",
   "img-src 'self' blob: data: https: http: chrome-extension: moz-extension:",
   "media-src 'self' blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:",
@@ -23,7 +26,7 @@ const ANDROID_CSP = [
   "default-src 'self' https://localhost http://localhost capacitor:",
   "script-src 'self' https://localhost http://localhost capacitor: 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline' https://localhost http://localhost https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data:",
+  "font-src 'self' https://fonts.gstatic.com data: blob:",
   "img-src 'self' https://localhost http://localhost blob: data: https: http:",
   "media-src 'self' https://localhost http://localhost blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
@@ -143,8 +146,28 @@ function productionCspPlugin(): Plugin {
   };
 }
 
+function precachePlugin(): Plugin {
+  return {
+    name: 'pore-offline-assets',
+    apply: 'build',
+    async writeBundle(output, bundle) {
+      const dir = output.dir ?? 'dist';
+      const files = Object.keys(bundle).filter(file => /\.(?:js|css|woff2?)$/.test(file)).sort();
+      const path = join(dir, 'sw.js');
+      if (!output.dir) return;
+      const template = await readFile('public/sw.js', 'utf8');
+      const version = createHash('sha256').update(template).update(JSON.stringify(files))
+        .update(await readFile(join(dir, 'index.html'))).update(await readFile(join(dir, 'theme-init.js')))
+        .digest('hex').slice(0, 16);
+      const worker = template.replace('pore-shell-v3', 'pore-shell-' + version)
+        .replace('/* build-assets */', files.map(f => JSON.stringify('/' + f) + ',').join('\n  '));
+      await writeFile(path, worker, 'utf8');
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), productionCspPlugin(), webBridgeDevPlugin()],
+  plugins: [react(), precachePlugin(), productionCspPlugin(), webBridgeDevPlugin()],
   build: {
     rollupOptions: {
       output: {

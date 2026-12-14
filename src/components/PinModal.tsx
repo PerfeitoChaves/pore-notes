@@ -176,8 +176,15 @@ export function PinModal({
         return;
       }
       setSubmitting(true);
-      const ok = await onChangePin(currentSecret, newSecret, { mode: secretMode, hideTitle });
-      setSubmitting(false);
+      let ok: boolean;
+      try {
+        ok = await onChangePin(currentSecret, newSecret, { mode: secretMode, hideTitle });
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Falha ao atualizar a proteção.');
+        return;
+      } finally {
+        setSubmitting(false);
+      }
       if (!ok) {
         const rem = getPinLockoutRemainingMs(noteId);
         setLockoutMs(rem);
@@ -205,8 +212,15 @@ export function PinModal({
         return;
       }
       setSubmitting(true);
-      const ok = await onRemovePin(currentSecret);
-      setSubmitting(false);
+      let ok: boolean;
+      try {
+        ok = await onRemovePin(currentSecret);
+      } catch (error) {
+        setError(error instanceof Error ? error.message : 'Falha ao atualizar a proteção.');
+        return;
+      } finally {
+        setSubmitting(false);
+      }
       if (!ok) {
         const rem = getPinLockoutRemainingMs(noteId);
         setLockoutMs(rem);

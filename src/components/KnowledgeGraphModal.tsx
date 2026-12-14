@@ -1041,7 +1041,7 @@ export function KnowledgeGraphModal({
   const starCount = graph.nodes.length;
 
   return (
-    <div className="page-settings-backdrop" data-motion={stage} onClick={onClose} role="presentation">
+    <div className="page-settings-backdrop galaxy-backdrop" data-motion={stage} onClick={onClose} role="presentation">
       <div
         ref={dialogRef}
         className="knowledge-graph-modal galaxy-modal"

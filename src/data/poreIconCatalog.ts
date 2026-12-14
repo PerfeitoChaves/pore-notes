@@ -23,11 +23,11 @@ export interface PoreIconDef {
   name: string;
   category: PoreIconCategoryId;
   keywords: string;
-  /** Soft luminous duotone fill paths (`--icon-tint-paint` / `--icon-accent-soft`). */
+  /** Duotone fill paths from the earlier style. Not drawn. */
   tints?: string[];
-  /** Subtle secondary detail strokes (`--icon-accent` at 48% opacity). */
+  /** Secondary detail strokes from the earlier style. Not drawn. */
   softStrokes?: string[];
-  /** Primary rounded structural stroke paths (`currentColor`). */
+  /** Primary structural stroke paths (`currentColor`). NoteIcon tightens their corners. */
   strokes: string[];
   /** Highlight accent stroke paths (`--icon-accent`). */
   accents?: string[];

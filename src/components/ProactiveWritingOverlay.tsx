@@ -13,6 +13,7 @@ import {
 interface ProactiveWritingOverlayProps {
   enabled: boolean;
   spellLang: string;
+  allowOnline: boolean;
   isProtectedNote: boolean;
   activeNoteContent?: string;
   onApplyNoteContent?: (nextContent: string) => void;
@@ -221,6 +222,7 @@ const CATEGORY_LABEL: Record<WritingIssueCategory, string> = {
 export function ProactiveWritingOverlay({
   enabled,
   spellLang,
+  allowOnline,
   isProtectedNote,
   activeNoteContent,
   onApplyNoteContent,
@@ -388,7 +390,8 @@ export function ProactiveWritingOverlay({
   // Background deep grammar analysis on active control with debounce
   const scheduleDeepGrammar = useCallback(
     (text: string) => {
-      if (!enabled || isProtectedNote || text.trim().length < 5) return;
+      if (!allowOnline || !enabled || isProtectedNote || text.trim().length < 5) return;
+      if (!document.activeElement?.closest('.editor-stage')) return;
       if (onlineResultsRef.current.has(text)) return;
       if (grammarDebounceRef.current !== null) {
         window.clearTimeout(grammarDebounceRef.current);
@@ -396,6 +399,7 @@ export function ProactiveWritingOverlay({
       grammarDebounceRef.current = window.setTimeout(() => {
         grammarDebounceRef.current = null;
         void analyzeTextProactiveCached(text, spellLang, sessionIgnored, true).then((issues) => {
+          if (onlineResultsRef.current.size >= 40) onlineResultsRef.current.clear();
           onlineResultsRef.current.set(
             text,
             issues.filter((it) => it.source === 'grammar'),
@@ -404,7 +408,7 @@ export function ProactiveWritingOverlay({
         });
       }, 760);
     },
-    [enabled, isProtectedNote, scheduleRecompute, sessionIgnored, spellLang],
+    [allowOnline, enabled, isProtectedNote, scheduleRecompute, sessionIgnored, spellLang],
   );
 
   useEffect(() => {
@@ -587,7 +591,8 @@ export function ProactiveWritingOverlay({
         )),
       )}
 
-      {badgePos && controlSummary && controlSummary.text.trim().length > 0 && (
+      {/* Only speak up when there is something to fix: a "✓" on every line is noise. */}
+      {badgePos && controlSummary && controlSummary.issues.length > 0 && (
         <button
           type="button"
           className={`pore-quill-badge${

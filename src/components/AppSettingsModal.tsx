@@ -16,18 +16,22 @@ import {
   type MediaDiagnosticsReport,
 } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { normalizeHexColor, parsePrefsJson, serializePrefs } from '../lib/storage';
 import type {
   EditorFont,
   EditorLineHeight,
   MotionLevel,
+  MyDaySection,
   Note,
   PageWidth,
+  RailItem,
   SheetStyle,
   SpellCheckLanguage,
   StartupView,
   SurfaceTone,
   ThemePreference,
   TypingAnimationStyle,
+  UiContrast,
   UiDensity,
   UserPrefs,
   ViewMode,
@@ -35,11 +39,13 @@ import type {
 import {
   AudioIcon,
   CloseIcon,
+  CommandIcon,
   CropIcon,
   DownloadIcon,
   ImageIcon,
   MonitorIcon,
   PdfIcon,
+  RailTodayIcon,
   ShieldIcon,
   SidebarIcon,
   SmartphoneIcon,
@@ -57,8 +63,10 @@ export type AppSettingsSection =
   | 'motion'
   | 'sidebar'
   | 'privacy'
+  | 'myday'
   | 'media'
-  | 'data';
+  | 'data'
+  | 'shortcuts';
 
 interface AppSettingsModalProps {
   open: boolean;
@@ -101,24 +109,134 @@ interface AppSettingsModalProps {
 
 const SECTIONS: { id: AppSettingsSection; label: string }[] = [
   { id: 'appearance', label: 'Aparência' },
+  { id: 'sidebar', label: 'Navegação' },
   { id: 'editor', label: 'Escrita' },
+  { id: 'motion', label: 'Movimento' },
+  { id: 'myday', label: 'Meu Dia' },
   { id: 'privacy', label: 'Privacidade' },
   { id: 'data', label: 'Dados & nuvem' },
+  { id: 'shortcuts', label: 'Atalhos' },
 ];
 
 /** Older section ids now live inside a broader tab. */
 const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
   appearance: 'appearance',
-  motion: 'appearance',
+  motion: 'motion',
   editor: 'editor',
-  sidebar: 'editor',
+  sidebar: 'sidebar',
+  myday: 'myday',
   privacy: 'privacy',
   media: 'data',
   data: 'data',
+  shortcuts: 'shortcuts',
 };
+
+const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
+  { id: 'gallery', label: 'Galeria' },
+  { id: 'files', label: 'Arquivos' },
+  { id: 'myday', label: 'Meu Dia' },
+  { id: 'calendar', label: 'Calendário' },
+  { id: 'graph', label: 'Galáxia' },
+  { id: 'theme', label: 'Tema claro/escuro' },
+];
+
+const MY_DAY_SECTION_OPTIONS: { id: MyDaySection; label: string }[] = [
+  { id: 'overdue', label: 'Atrasadas' },
+  { id: 'agenda', label: 'Agenda de hoje' },
+  { id: 'reading', label: 'Lendo agora' },
+  { id: 'study', label: 'Estudos' },
+  { id: 'routine', label: 'Rotinas' },
+  { id: 'matrix', label: 'Fazer agora' },
+  { id: 'highlights', label: 'Checklists e Kanban' },
+];
+
+/** Adds or removes `id` in a "hidden" list. */
+function toggleHidden<T extends string>(list: readonly T[], id: T): T[] {
+  return list.includes(id) ? list.filter((x) => x !== id) : [...list, id];
+}
+
+function VisibilityChips<T extends string>({
+  options,
+  hidden,
+  label,
+  onChange,
+}: {
+  options: { id: T; label: string }[];
+  hidden: readonly T[];
+  label: string;
+  onChange: (next: T[]) => void;
+}) {
+  return (
+    <div className="app-settings-chips" role="group" aria-label={label}>
+      {options.map((opt) => {
+        const on = !hidden.includes(opt.id);
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            role="checkbox"
+            aria-checked={on}
+            className={`app-settings-chip${on ? ' is-on' : ''}`}
+            onClick={() => onChange(toggleHidden(hidden, opt.id))}
+          >
+            <span className="app-settings-chip-box" aria-hidden="true" />
+            <span>{opt.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
+  ['appearance', 'Tema do aplicativo', 'claro escuro sistema'],
+  ['appearance', 'Paleta de cores', 'cor fundo'],
+  ['appearance', 'Cor de destaque', 'cor ícones personalizada acento'],
+  ['appearance', 'Fonte da interface', 'tipografia'],
+  ['appearance', 'Densidade visual', 'compacto espaçamento'],
+  ['appearance', 'Contraste', 'acessibilidade legibilidade texto'],
+  ['appearance', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
+  ['sidebar', 'Nomes sob os ícones', 'rótulos barra lateral ícones'],
+  ['sidebar', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário'],
+  ['sidebar', 'Contador do Meu Dia', 'badge número pendentes'],
+  ['sidebar', 'Barra de abas abertas', 'guias'],
+  ['motion', 'Animações', 'animação movimento calma rápida nenhuma'],
+  ['motion', 'Cursor na cor de destaque', 'caret cor'],
+  ['motion', 'Animação rápida de digitação', 'cursor deslizante'],
+  ['myday', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
+  ['editor', 'Modo padrão das notas', 'markdown blocos leitura'],
+  ['editor', 'Fonte padrão das notas', 'tipografia'],
+  ['editor', 'Tamanho do texto', 'zoom'],
+  ['editor', 'Altura de linha', 'espaçamento'],
+  ['editor', 'Largura padrão das páginas', 'margem'],
+  ['editor', 'Estilo padrão da folha', 'papel'],
+  ['editor', 'Corretor ortográfico', 'sublinhado'],
+  ['editor', 'Idioma do corretor', 'linguagem'],
+  ['editor', 'Revisão automática online', 'gramática LanguageTool nuvem privacidade'],
+  ['editor', 'Bloquear extensões em páginas com PIN', 'grammarly'],
+  ['editor', 'Barra de formatação', 'ferramentas'],
+  ['editor', 'Barra inferior de status', 'rodapé'],
+  ['editor', 'Foco suave ao digitar', 'escrita'],
+  ['sidebar', 'Ao iniciar o pore.', 'inicialização'],
+  ['sidebar', 'Largura da barra lateral', 'menu'],
+  ['privacy', 'Trava automática', 'bloqueio senha PIN'],
+  ['privacy', 'Trancar ao sair da aba', 'bloqueio'],
+  ['privacy', 'Sessão do cofre', 'protegidas'],
+  ['data', 'Dados & nuvem', 'sincronização backup importar exportar drive pasta'],
+  ['data', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
+  ['data', 'Exportar configurações', 'arquivo copiar outro computador'],
+  ['data', 'Importar configurações', 'arquivo restaurar'],
+  ['data', 'Restaurar padrões', 'reset'],
+  ['shortcuts', 'Atalhos de teclado', 'comandos teclas'],
+];
+
+function searchKey(text: string) {
+  return text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
   { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
   { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
@@ -126,7 +244,8 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Alt + H', desc: 'Abrir painel Meu Dia' },
   { keys: 'Alt + ← / →', desc: 'Voltar e avançar no histórico de páginas' },
   { keys: 'Alt + W', desc: 'Fechar aba aberta atual' },
-  { keys: 'Ctrl + \\', desc: 'Recolher / abrir barra lateral' },
+  { keys: 'Ctrl + \\', desc: 'Recolher / abrir painel lateral' },
+  { keys: 'Ctrl + Shift + B', desc: 'Buscar em todas as páginas (painel lateral)' },
   { keys: 'Ctrl + E', desc: 'Alternar entre Escrever e Ler' },
   { keys: 'Ctrl + Z', desc: 'Desfazer alteração' },
   {
@@ -141,6 +260,8 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + Shift + F', desc: 'Entrar / sair do modo foco (Zen)' },
   { keys: 'Ctrl + Alt + N', desc: 'Captura rápida global (app desktop na bandeja)' },
 ];
+
+const EMPTY_NOTES: Note[] = [];
 
 function MediaThumb({ item }: { item: MediaDiagnosticItem }) {
   const { url } = useMediaUrl(item.kind === 'image' && !item.encrypted ? item.src : '');
@@ -169,7 +290,7 @@ export function AppSettingsModal({
   prefs,
   readOnly = false,
   stats,
-  allNotes = [],
+  allNotes = EMPTY_NOTES,
   unlockedIds,
   pwaCanInstall,
   pwaInstalled,
@@ -192,27 +313,73 @@ export function AppSettingsModal({
   const { mounted, stage } = usePresence(open, 190);
   const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
   const section = TAB_OF[rawSection];
+  const [query, setQuery] = useState('');
+  const matches = SETTINGS_INDEX.filter(([, title, keywords]) =>
+    searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
+  const [selectedMedia, setSelectedMedia] = useState<Set<string>>(() => new Set());
+  const [mediaPageSize, setMediaPageSize] = useState(30);
+  const scanSeq = useRef(0);
+  const latestNotes = useRef(allNotes);
+  latestNotes.current = allNotes;
+  const visibleMedia = (mediaReport?.items ?? []).filter(item => {
+    if (mediaFilter === 'all') return true;
+    if (mediaFilter === 'orphan') return item.isOrphan;
+    if (mediaFilter === 'audio') return item.kind === 'audio' || item.kind === 'video';
+    return item.kind === mediaFilter;
+  });
+  const selectedItems = visibleMedia.filter(item => item.isOrphan && selectedMedia.has(item.id));
+  const selectedSize = formatFileSize(selectedItems.reduce((sum, item) => sum + item.size, 0));
   const dialogRef = useRef<HTMLDivElement>(null);
+  const prefsFileRef = useRef<HTMLInputElement>(null);
   useFocusTrap(dialogRef, open);
 
   const loadMediaDiagnostics = useCallback(async () => {
+    const seq = ++scanSeq.current;
     setMediaBusy(true);
-    const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
-    setMediaReport(report);
-    setMediaBusy(false);
-  }, [allNotes, unlockedIds]);
+    setMediaReport(null);
+    setSelectedMedia(new Set());
+    setMediaPageSize(30);
+    try {
+      const report = await inspectWorkspaceMedia(allNotes, unlockedIds ?? new Set());
+      if (seq === scanSeq.current) setMediaReport(report);
+    } catch {
+      if (seq === scanSeq.current) onNotify('Não foi possível ler o armazenamento de mídias.');
+    } finally {
+      if (seq === scanSeq.current) setMediaBusy(false);
+    }
+  }, [allNotes, unlockedIds, onNotify]);
 
   useEffect(() => {
     if (open && section === 'data') {
       void loadMediaDiagnostics();
     }
+    return () => { scanSeq.current++; };
   }, [loadMediaDiagnostics, open, section]);
+
+  const removeSelectedMedia = async () => {
+    if (mediaBusy || readOnly || mediaFilter !== 'orphan' || !selectedItems.length) return;
+    if (!window.confirm(`Excluir permanentemente ${selectedItems.length} arquivo(s) (${selectedSize})? Essa ação não pode ser desfeita.`)) return;
+    const seq = scanSeq.current;
+    setMediaBusy(true);
+    try {
+      const deleted = await purgeOrphanMedia(
+        selectedItems.map(item => item.id), allNotes, unlockedIds ?? new Set(),
+        () => seq === scanSeq.current && latestNotes.current === allNotes,
+      );
+      onNotify(`${deleted} arquivo(s) removido(s).`);
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : 'Falha ao remover os arquivos.');
+    } finally {
+      if (seq === scanSeq.current) void loadMediaDiagnostics();
+    }
+  };
 
   useEffect(() => {
     if (open) {
+      setQuery('');
       setSection(initialSection);
     }
   }, [initialSection, open]);
@@ -250,10 +417,14 @@ export function AppSettingsModal({
         return <SidebarIcon size={14} />;
       case 'privacy':
         return <ShieldIcon size={14} />;
+      case 'myday':
+        return <RailTodayIcon size={14} />;
       case 'media':
         return <ImageIcon size={14} />;
       case 'data':
         return <MonitorIcon size={14} />;
+      case 'shortcuts':
+        return <CommandIcon size={14} />;
     }
   };
 
@@ -276,7 +447,7 @@ export function AppSettingsModal({
         <div className="app-settings-head">
           <div className="app-settings-head-title">
             <h2>Configurações do pore.</h2>
-            <span>Personalize aparência, escrita, movimento, privacidade e dados locais</span>
+            <span>Deixe o pore. do seu jeito: cores, navegação, escrita, movimento e dados</span>
           </div>
           <button
             type="button"
@@ -295,7 +466,7 @@ export function AppSettingsModal({
                 key={item.id}
                 type="button"
                 className={`app-settings-nav-btn${section === item.id ? ' is-active' : ''}`}
-                onClick={() => setSection(item.id)}
+                onClick={() => { setQuery(''); setSection(item.id); }}
               >
                 {renderNavIcon(item.id)}
                 <span>{item.label}</span>
@@ -304,8 +475,44 @@ export function AppSettingsModal({
           </nav>
 
           <div className="app-settings-content">
+            <input type="search" aria-label="Buscar configuração" placeholder="Buscar configuração…"
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 10, font: 'inherit',
+                fontSize: 14, color: 'inherit', border: '1px solid #8885', background: 'transparent', marginBottom: 12 }}
+              value={query} onChange={event => setQuery(event.target.value)} />
+            {query.trim() ? (
+              <div className="page-settings-body">
+                {!matches.length && <p role="status">Nenhuma configuração encontrada.</p>}
+                {matches.map(([id, title]) => (
+                  <button type="button" className="app-settings-nav-btn" key={title}
+                    onClick={() => {
+                      setQuery('');
+                      setSection(id);
+                      requestAnimationFrame(() => {
+                        const pane = dialogRef.current?.querySelector('.app-settings-content');
+                        const match = Array.from(pane?.querySelectorAll('.page-settings-row-title, .app-settings-subhead, .cascade-section-label') ?? [])
+                          .find(el => el.textContent?.trim().startsWith(title));
+                        if (match) match.scrollIntoView({ block: 'center' });
+                        else pane?.scrollTo(0, 0);
+                      });
+                    }}>
+                    {renderNavIcon(id)} {title}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <>
             {section === 'appearance' && (
               <div className="page-settings-body">
+                <div className="app-settings-preview" aria-label="Prévia da aparência">
+                  <span className="app-settings-preview-title">Prévia do pore.</span>
+                  <span className="app-settings-preview-body">
+                    Assim ficam títulos, texto de apoio e destaques com as escolhas abaixo.
+                  </span>
+                  <span className="app-settings-preview-meta">
+                    <span className="app-settings-preview-chip">#ideias</span>
+                    <span>Editado agora</span>
+                  </span>
+                </div>
                 <div className="page-settings-card">
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
@@ -400,10 +607,11 @@ export function AppSettingsModal({
 
                   <div className="page-settings-row page-settings-row--stacked">
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Destaque dos ícones</span>
+                      <span className="page-settings-row-title">Cor de destaque</span>
                       <span className="page-settings-row-sub">
-                        {(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).label} ·{' '}
-                        {(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).desc}
+                        {prefs.iconAccent === 'custom'
+                          ? `Sua cor · ${prefs.customAccent}`
+                          : `${(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).label} · ${(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).desc}`}
                       </span>
                     </div>
                     <div className="icon-accent-pills" role="group" aria-label="Cor de destaque dos ícones">
@@ -437,6 +645,30 @@ export function AppSettingsModal({
                           </button>
                         );
                       })}
+                      <label
+                        className={`icon-accent-pill icon-accent-pill--custom${prefs.iconAccent === 'custom' ? ' is-active' : ''}`}
+                        title="Escolher qualquer cor"
+                      >
+                        <span
+                          className="icon-accent-dot"
+                          style={{ backgroundColor: prefs.customAccent }}
+                          aria-hidden="true"
+                        />
+                        <span>Sua cor</span>
+                        <input
+                          type="color"
+                          className="icon-accent-custom-input"
+                          aria-label="Escolher cor de destaque personalizada"
+                          value={prefs.customAccent}
+                          onClick={() => {
+                            if (prefs.iconAccent !== 'custom') onUpdatePrefs({ iconAccent: 'custom' });
+                          }}
+                          onChange={(e) => {
+                            const hex = normalizeHexColor(e.target.value);
+                            if (hex) onUpdatePrefs({ iconAccent: 'custom', customAccent: hex });
+                          }}
+                        />
+                      </label>
                     </div>
                   </div>
 
@@ -482,18 +714,38 @@ export function AppSettingsModal({
 
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Barra de abas abertas</span>
+                      <span className="page-settings-row-title">Contraste</span>
                       <span className="page-settings-row-sub">
-                        Alternar páginas abertas e abrir lado a lado
+                        {prefs.contrast === 'high'
+                          ? 'Texto de apoio e bordas mais fortes'
+                          : 'Tons suaves de cinza'}
+                      </span>
+                    </div>
+                    <SegmentedControl<UiContrast>
+                      options={[
+                        { value: 'normal', label: 'Normal' },
+                        { value: 'high', label: 'Alto' },
+                      ]}
+                      value={prefs.contrast}
+                      onChange={(contrast) => onUpdatePrefs({ contrast })}
+                      ariaLabel="Contraste"
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Superfícies sólidas</span>
+                      <span className="page-settings-row-sub">
+                        Menus e janelas sem efeito de vidro desfocado
                       </span>
                     </div>
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={prefs.showTabsBar}
-                      aria-label="Alternar barra de abas abertas"
-                      className={`pore-switch${prefs.showTabsBar ? ' is-on' : ''}`}
-                      onClick={() => onUpdatePrefs({ showTabsBar: !prefs.showTabsBar })}
+                      aria-checked={prefs.reduceTransparency}
+                      aria-label="Alternar superfícies sólidas"
+                      className={`pore-switch${prefs.reduceTransparency ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ reduceTransparency: !prefs.reduceTransparency })}
                     >
                       <span className="pore-switch-thumb" />
                     </button>
@@ -645,7 +897,7 @@ export function AppSettingsModal({
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Corretor ortográfico</span>
                       <span className="page-settings-row-sub">
-                        Sublinhado nativo do sistema no editor
+                        Sublinhado do sistema e sugestões locais
                       </span>
                     </div>
                     <button
@@ -680,6 +932,21 @@ export function AppSettingsModal({
                       <option value="es-ES">Español</option>
                       <option value="auto">Automático do sistema</option>
                     </select>
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Revisão automática online</span>
+                      <span className="page-settings-row-sub">
+                        Envia trechos do editor ao LanguageTool enquanto você escreve. Desativada com PIN ou em tela dividida.
+                      </span>
+                    </div>
+                    <button type="button" role="switch" aria-label="Revisão automática online"
+                      aria-checked={prefs.onlineGrammar} disabled={!prefs.spellCheck}
+                      className={`pore-switch${prefs.onlineGrammar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ onlineGrammar: !prefs.onlineGrammar })}>
+                      <span className="pore-switch-thumb" />
+                    </button>
                   </div>
 
                   <div className="page-settings-row">
@@ -774,31 +1041,50 @@ export function AppSettingsModal({
               </div>
             )}
 
-            {section === 'appearance' && (
+            {section === 'motion' && (
               <div className="page-settings-body">
                 <h4 className="app-settings-subhead">Movimento e cursor</h4>
                 <div className="page-settings-card">
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Física de animações</span>
+                      <span className="page-settings-row-title">Animações</span>
                       <span className="page-settings-row-sub">
                         {prefs.motionLevel === 'fluid'
-                          ? 'Molas HyperOS completas (60/120 Hz)'
+                          ? 'Esmaecimentos curtos, sem saltos'
                           : prefs.motionLevel === 'snappy'
-                            ? 'Transições ultrarrápidas'
-                            : 'Movimento mínimo / reduzido'}
+                            ? 'Ainda mais curtas'
+                            : 'Tudo aparece na hora'}
                       </span>
                     </div>
                     <SegmentedControl<MotionLevel>
                       options={[
-                        { value: 'fluid', label: 'Fluida' },
+                        { value: 'fluid', label: 'Calma' },
                         { value: 'snappy', label: 'Rápida' },
-                        { value: 'minimal', label: 'Mínima' },
+                        { value: 'minimal', label: 'Nenhuma' },
                       ]}
                       value={prefs.motionLevel}
                       onChange={(motionLevel) => onUpdatePrefs({ motionLevel })}
-                      ariaLabel="Física de animações"
+                      ariaLabel="Animações"
                     />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Cursor na cor de destaque</span>
+                      <span className="page-settings-row-sub">
+                        O cursor de texto usa a cor escolhida em Aparência
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.caretAccent}
+                      aria-label="Alternar cursor na cor de destaque"
+                      className={`pore-switch${prefs.caretAccent ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ caretAccent: !prefs.caretAccent })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
                   </div>
 
                   <div className="page-settings-row">
@@ -849,10 +1135,85 @@ export function AppSettingsModal({
               </div>
             )}
 
-            {section === 'editor' && (
+            {section === 'sidebar' && (
               <div className="page-settings-body">
-                <h4 className="app-settings-subhead">Barra lateral</h4>
+                <h4 className="app-settings-subhead">Barra de ícones</h4>
                 <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Nomes sob os ícones</span>
+                      <span className="page-settings-row-sub">
+                        Mostra “Hoje”, “Agenda”, “Buscar”… abaixo de cada ícone
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.railLabels}
+                      aria-label="Alternar nomes sob os ícones"
+                      className={`pore-switch${prefs.railLabels ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ railLabels: !prefs.railLabels })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Itens da barra de ícones</span>
+                      <span className="page-settings-row-sub">
+                        Os atalhos de teclado continuam funcionando para os itens escondidos
+                      </span>
+                    </div>
+                    <VisibilityChips<RailItem>
+                      options={RAIL_ITEM_OPTIONS}
+                      hidden={prefs.railHidden}
+                      label="Itens visíveis na barra de ícones"
+                      onChange={(railHidden) => onUpdatePrefs({ railHidden })}
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Contador do Meu Dia</span>
+                      <span className="page-settings-row-sub">
+                        Número de pendências sobre o ícone de Meu Dia
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.railBadge}
+                      aria-label="Alternar contador do Meu Dia"
+                      className={`pore-switch${prefs.railBadge ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ railBadge: !prefs.railBadge })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
+
+                <h4 className="app-settings-subhead">Páginas e abas</h4>
+                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Barra de abas abertas</span>
+                      <span className="page-settings-row-sub">
+                        Alternar páginas abertas e abrir lado a lado
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.showTabsBar}
+                      aria-label="Alternar barra de abas abertas"
+                      className={`pore-switch${prefs.showTabsBar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ showTabsBar: !prefs.showTabsBar })}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Ao iniciar o pore.</span>
@@ -900,6 +1261,48 @@ export function AppSettingsModal({
                       />
                       <span className="app-settings-readout">{prefs.sidebarWidth}px</span>
                     </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'myday' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="page-settings-row page-settings-row--stacked">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Cartões do Meu Dia</span>
+                      <span className="page-settings-row-sub">
+                        Escolha o que aparece na visão de hoje. Cartões vazios já ficam ocultos.
+                      </span>
+                    </div>
+                    <VisibilityChips<MyDaySection>
+                      options={MY_DAY_SECTION_OPTIONS}
+                      hidden={prefs.myDayHidden}
+                      label="Cartões visíveis no Meu Dia"
+                      onChange={(myDayHidden) => onUpdatePrefs({ myDayHidden })}
+                    />
+                  </div>
+
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Abrir o Meu Dia ao iniciar</span>
+                      <span className="page-settings-row-sub">
+                        Começa o dia pela visão geral em vez da última nota
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.startupView === 'myday'}
+                      aria-label="Abrir o Meu Dia ao iniciar"
+                      className={`pore-switch${prefs.startupView === 'myday' ? ' is-on' : ''}`}
+                      onClick={() =>
+                        onUpdatePrefs({ startupView: prefs.startupView === 'myday' ? 'last' : 'myday' })
+                      }
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -1095,19 +1498,67 @@ export function AppSettingsModal({
                   )}
                 </div>
 
+                <h4 className="app-settings-subhead">Configurações</h4>
                 <div className="page-settings-card">
-                  <div className="cascade-section-label">Atalhos de teclado</div>
-                  <div className="app-settings-shortcuts">
-                    {SHORTCUTS_LIST.map((s) => (
-                      <div key={s.keys} className="app-settings-shortcut-row">
-                        <span>{s.desc}</span>
-                        <kbd>{s.keys}</kbd>
-                      </div>
-                    ))}
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Exportar configurações</span>
+                      <span className="page-settings-row-sub">
+                        Salva só as preferências num arquivo, para levar a outro computador
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={() => {
+                        const blob = new Blob([serializePrefs(prefs)], { type: 'application/json' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'pore-configuracoes.json';
+                        a.click();
+                        setTimeout(() => URL.revokeObjectURL(url), 1000);
+                        onNotify('Configurações exportadas');
+                      }}
+                    >
+                      <span>Exportar</span>
+                    </button>
                   </div>
-                </div>
 
-                <div className="page-settings-card">
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Importar configurações</span>
+                      <span className="page-settings-row-sub">
+                        Aplica um arquivo exportado antes; suas notas não mudam
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={() => prefsFileRef.current?.click()}
+                    >
+                      <span>Importar</span>
+                    </button>
+                    <input
+                      ref={prefsFileRef}
+                      type="file"
+                      accept="application/json,.json"
+                      hidden
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        const next = parsePrefsJson(await file.text());
+                        if (!next) {
+                          onNotify('Esse arquivo não tem configurações do pore.');
+                          return;
+                        }
+                        onUpdatePrefs(next);
+                        onNotify('Configurações importadas');
+                      }}
+                    />
+                  </div>
+
                   <div className="page-settings-row">
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Restaurar padrões</span>
@@ -1125,6 +1576,22 @@ export function AppSettingsModal({
                     >
                       <span>Restaurar</span>
                     </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {section === 'shortcuts' && (
+              <div className="page-settings-body">
+                <div className="page-settings-card">
+                  <div className="cascade-section-label">Atalhos de teclado</div>
+                  <div className="app-settings-shortcuts">
+                    {SHORTCUTS_LIST.map((s) => (
+                      <div key={s.keys} className="app-settings-shortcut-row">
+                        <span>{s.desc}</span>
+                        <kbd>{s.keys}</kbd>
+                      </div>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1151,6 +1618,14 @@ export function AppSettingsModal({
                       <strong>{mediaReport?.orphanCount ?? 0}</strong>
                       <span>Órfãs removíveis</span>
                     </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.audioVideoBytes ?? 0)}</strong>
+                      <span>Áudio e vídeo</span>
+                    </div>
+                    <div className="app-settings-stat">
+                      <strong>{formatFileSize(mediaReport?.docBytes ?? 0)}</strong>
+                      <span>Documentos</span>
+                    </div>
                   </div>
                   {mediaReport?.quotaUsedBytes !== undefined && mediaReport.quotaTotalBytes ? (
                     <div className="media-diag-quota">
@@ -1158,6 +1633,14 @@ export function AppSettingsModal({
                       {formatFileSize(mediaReport.quotaTotalBytes)}
                     </div>
                   ) : null}
+                  {mediaReport && (
+                    <div className="media-diag-quota" role="status">
+                      {mediaReport.historyCount} versões no histórico.{' '}
+                      {mediaReport.hasLockedNotes
+                        ? 'Limpeza pausada. Há notas ou versões protegidas que podem usar estes arquivos.'
+                        : 'Arquivos usados no histórico e na lixeira são preservados.'}
+                    </div>
+                  )}
                 </div>
 
                 <div className="page-settings-card">
@@ -1176,49 +1659,39 @@ export function AppSettingsModal({
                           key={id}
                           type="button"
                           className={`spec-chip${mediaFilter === id ? ' is-active' : ''}`}
-                          onClick={() => setMediaFilter(id)}
+                          aria-pressed={mediaFilter === id}
+                          onClick={() => {
+                            setMediaFilter(id);
+                            setSelectedMedia(new Set());
+                            setMediaPageSize(30);
+                          }}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
 
-                    {!readOnly && (mediaReport?.orphanCount ?? 0) > 0 && (
-                      <button
-                        type="button"
-                        className="spec-chip"
-                        disabled={mediaBusy}
-                        onClick={() => {
-                          if (!mediaReport) return;
-                          const orphanIds = mediaReport.items
-                            .filter((it) => it.isOrphan)
-                            .map((it) => it.id);
-                          void purgeOrphanMedia(orphanIds).then((deleted) => {
-                            void loadMediaDiagnostics();
-                            onNotify(`${deleted} mídia(s) órfã(s) removida(s)`);
-                          });
-                        }}
-                      >
+                    {!readOnly && mediaFilter === 'orphan' && !!mediaReport?.orphanCount && (
+                      <button type="button" className="spec-chip"
+                        disabled={mediaBusy || !selectedItems.length}
+                        onClick={() => void removeSelectedMedia()}>
                         <TrashIcon size={12} />
-                        <span>Limpar órfãs ({formatFileSize(mediaReport?.orphanBytes ?? 0)})</span>
+                        <span>Excluir selecionados ({selectedItems.length} · {selectedSize})</span>
                       </button>
                     )}
                   </div>
 
-                  {mediaBusy && !mediaReport ? (
-                    <div className="picker-empty">Analisando armazenamento de mídias…</div>
+                  {!mediaReport ? (
+                    <div className="picker-empty" role="status">
+                      {mediaBusy ? 'Analisando armazenamento de mídias…' : (
+                        <button type="button" className="spec-chip" onClick={() => void loadMediaDiagnostics()}>
+                          Falha ao analisar mídias. Tentar novamente
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <div className="media-diag-list">
-                      {(mediaReport?.items ?? [])
-                        .filter((it) => {
-                          if (mediaFilter === 'all') return true;
-                          if (mediaFilter === 'orphan') return it.isOrphan;
-                          if (mediaFilter === 'audio') {
-                            return it.kind === 'audio' || it.kind === 'video';
-                          }
-                          return it.kind === mediaFilter;
-                        })
-                        .map((item) => {
+                      {visibleMedia.slice(0, mediaPageSize).map((item) => {
                           const firstNote = item.referencedByNotes[0];
                           return (
                             <div key={item.id} className="media-diag-row">
@@ -1232,7 +1705,7 @@ export function AppSettingsModal({
                                     <span className="media-diag-badge is-orphan">Órfã</span>
                                   )}
                                   {item.referencedInSnapshots && item.referencedByNotes.length === 0 && (
-                                    <span className="media-diag-badge">Em snapshot</span>
+                                    <span className="media-diag-badge">No histórico</span>
                                   )}
                                 </div>
                                 <div className="media-diag-meta">
@@ -1245,6 +1718,17 @@ export function AppSettingsModal({
                                 </div>
                               </div>
                               <div className="media-diag-actions">
+                                {mediaFilter === 'orphan' && item.isOrphan && !readOnly && (
+                                  <input type="checkbox" disabled={mediaBusy}
+                                    aria-label={`Selecionar ${item.name} para excluir`}
+                                    checked={selectedMedia.has(item.id)}
+                                    onChange={() => setSelectedMedia(prev => {
+                                      const next = new Set(prev);
+                                      if (next.has(item.id)) next.delete(item.id);
+                                      else next.add(item.id);
+                                      return next;
+                                    })} />
+                                )}
                                 {firstNote && onSelectNote && (
                                   <button
                                     type="button"
@@ -1270,25 +1754,35 @@ export function AppSettingsModal({
                                     <CropIcon size={11} />
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  className="spec-chip"
-                                  onClick={() => void downloadMediaSrc(item.src, item.name)}
-                                  aria-label={`Baixar ${item.name}`}
-                                >
-                                  <DownloadIcon size={11} />
-                                </button>
+                                {(!item.encrypted || firstNote) && (
+                                  <button
+                                    type="button"
+                                    className="spec-chip"
+                                    onClick={() => void downloadMediaSrc(item.src, item.name)}
+                                    aria-label={`Baixar ${item.name}`}
+                                  >
+                                    <DownloadIcon size={11} />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
                         })}
-                      {(mediaReport?.items ?? []).length === 0 && (
-                        <div className="picker-empty">Nenhuma mídia local armazenada.</div>
+                      {visibleMedia.length === 0 && (
+                        <div className="picker-empty">Nenhum arquivo neste filtro.</div>
+                      )}
+                      {visibleMedia.length > mediaPageSize && (
+                        <button type="button" className="spec-chip"
+                          onClick={() => setMediaPageSize(limit => limit + 30)}>
+                          Mostrar mais ({visibleMedia.length - mediaPageSize} restantes)
+                        </button>
                       )}
                     </div>
                   )}
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
         </div>

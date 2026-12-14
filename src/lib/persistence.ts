@@ -16,18 +16,15 @@
  */
 
 import { Capacitor } from '@capacitor/core';
+import { listAllRawMediaRecords, putRawMediaRecords, type StoredMediaRecord } from './mediaStore';
+import { originalsForSnapshots, putUpdatedSnapshots, type StoredVersionSnapshot } from './versionHistory';
 import { notifyWorkspaceUpdated } from './tabLock';
 
-const DB_NAME = 'pore.data.v1';
+import { commitRecords, DatabaseUnavailable, openDb, readWorkspace,
+  type RecordKey, type StoredRecord } from './noteDatabase';
+export type { RecordKey } from './noteDatabase';
+
 const STORE_NAME = 'kv';
-const DB_VERSION = 1;
-
-export type RecordKey = 'notes' | 'workspace';
-
-interface StoredRecord {
-  savedAt: number;
-  data: unknown;
-}
 
 /**
  * Pre-IndexedDB location of each record (plain JSON, format unchanged). Also where the
@@ -76,7 +73,12 @@ export interface QuickCaptureItem {
 let backend: PersistenceStatus = 'local';
 let markerWritten = false;
 let suspended = false;
-const inFlightWrites = new Set<Promise<boolean>>();
+const inFlightWrites = new Set<Promise<unknown>>();
+export function trackPendingWrite(task: Promise<unknown>) {
+  inFlightWrites.add(task);
+  const done = () => inFlightWrites.delete(task);
+  void task.then(done, done);
+}
 let nativeVaultInfo: NativeVaultInfo = {
   active: false,
   vaultDir: null,
@@ -195,17 +197,35 @@ export async function drainQuickCaptures(): Promise<QuickCaptureItem[]> {
   // Only the desktop server (which also serves the disk vault) has a capture queue.
   if (!canUseNativeVaultOrigin() || !nativeVaultInfo.active) return [];
   try {
-    const res = await fetch('/__pore_quick_capture/drain', {
+    const res = await fetch('/__pore_quick_capture/pending', {
       method: 'POST',
       headers: { 'X-Pore-Client': '1' },
     });
     if (!res.ok) return [];
     const json = (await res.json()) as { ok?: boolean; items?: QuickCaptureItem[] };
-    return json.ok && Array.isArray(json.items) ? json.items : [];
+    const items = json.ok && Array.isArray(json.items) ? json.items : [];
+    items.forEach(item => pendingCaptures.add(item.id));
+    return items;
   } catch {
     return [];
   }
 }
+
+async function acknowledgeCaptures(data: unknown): Promise<void> {
+  if (!nativeVaultInfo.active || !Array.isArray(data)) return;
+  const ids = data.map(note => note.id).filter(id => pendingCaptures.has(id));
+  if (!ids.length) return;
+  try {
+    const response = await fetch('/__pore_quick_capture/ack', {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids }),
+    });
+    if (response.ok) ids.forEach(id => pendingCaptures.delete(id));
+  } catch { /* Redelivered on focus with the same IDs. */ }
+}
+
+const pendingCaptures = new Set<string>();
 
 function markIdbHoldsData(): void {
   if (markerWritten) return;
@@ -289,135 +309,175 @@ function removeLocalCopiesIfSuperseded(key: RecordKey, committedSavedAt: number)
   removeSnapshotIfSuperseded(key, committedSavedAt);
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IndexedDB indisponível neste navegador.'));
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE_NAME)) {
-        request.result.createObjectStore(STORE_NAME);
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Erro ao abrir o banco de notas.'));
-  });
-}
 
-function idbGet(database: IDBDatabase, key: RecordKey): Promise<StoredRecord | undefined> {
-  return new Promise((resolve, reject) => {
-    const request = database.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).get(key);
-    request.onsuccess = () => resolve(request.result as StoredRecord | undefined);
-    request.onerror = () => reject(request.error);
-  });
+// Notes, history and attachments live in different databases. Keep the previous
+// affected records until the notes transaction commits, including across crashes.
+interface Rollback {
+  media: StoredMediaRecord[];
+  added: string[];
+  versions: StoredVersionSnapshot[];
 }
+const JOURNAL = 'workspace-change.v1';
+let changingWorkspace = false;
 
-/** Resolves true once the transaction commits; false on error or abort (e.g. quota). */
-function idbPut(database: IDBDatabase, entries: [RecordKey, StoredRecord][]): Promise<boolean> {
-  return new Promise((resolve) => {
+function commitKv(database: IDBDatabase, work: (store: IDBObjectStore) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Transação cancelada.'));
     try {
-      const tx = database.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const [key, record] of entries) store.put(record, key);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
-      tx.onabort = () => resolve(false);
-    } catch {
-      resolve(false);
+      work(tx.objectStore(STORE_NAME));
+    } catch (error) {
+      tx.abort();
+      reject(error);
     }
   });
 }
 
-/**
- * Writes each record only if it is newer than what IndexedDB holds *now*, checked inside the same
- * read-write transaction so another tab cannot commit in between. Resolves to the record that
- * IndexedDB holds per key afterwards (the candidate, or a newer one already there), or null if
- * the transaction failed.
- */
-function idbPutIfNewer(
-  database: IDBDatabase,
-  entries: [RecordKey, StoredRecord][],
-): Promise<Partial<Record<RecordKey, StoredRecord>> | null> {
-  return new Promise((resolve) => {
-    try {
-      const tx = database.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const result: Partial<Record<RecordKey, StoredRecord>> = {};
-      for (const [key, candidate] of entries) {
-        const request = store.get(key);
-        request.onsuccess = () => {
-          const current = request.result as StoredRecord | undefined;
-          if (current && current.savedAt >= candidate.savedAt) {
-            result[key] = current;
-          } else {
-            store.put(candidate, key);
-            result[key] = candidate;
-          }
-        };
-      }
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
+async function recoverPendingChange(database: IDBDatabase, readOnly: boolean) {
+  const undo = await new Promise<Rollback | undefined>((resolve, reject) => {
+    const tx = database.transaction(STORE_NAME, 'readonly');
+    const request = tx.objectStore(STORE_NAME).get(JOURNAL);
+    tx.oncomplete = () => resolve(request.result);
+    tx.onabort = () => reject(tx.error);
   });
+  if (!undo) return;
+  if (readOnly) throw new Error('Recuperação pendente na aba principal.');
+  await putRawMediaRecords(undo.media, undo.added);
+  await putUpdatedSnapshots(undo.versions);
+  await commitKv(database, store => store.delete(JOURNAL));
+}
+
+export function commitWorkspaceChange(...args: Parameters<typeof runWorkspaceChange>) {
+  const task = runWorkspaceChange(...args);
+  trackPendingWrite(task);
+  return task;
+}
+
+async function runWorkspaceChange(
+  changes: { notes: unknown; workspace?: unknown; media: StoredMediaRecord[]; versions: StoredVersionSnapshot[] },
+  stillCurrent: () => boolean,
+) {
+  const database = db;
+  if (!database || backend !== 'idb' || suspended || changingWorkspace) {
+    throw new Error('Armazenamento indisponível ou ocupado. Tente novamente.');
+  }
+  changingWorkspace = true;
+  let journaled = false;
+  const check = () => {
+    if (suspended || !stillCurrent()) throw new Error('As notas mudaram durante a operação. Tente novamente.');
+  };
+  try {
+    const ids = new Set(changes.media.map(r => r.id));
+    if (ids.size || changes.versions.length) {
+      const media = ids.size ? (await listAllRawMediaRecords()).filter(r => ids.has(r.id)) : [];
+      for (const old of media) ids.delete(old.id);
+      const undo: Rollback = { media, added: [...ids], versions: await originalsForSnapshots(changes.versions) };
+      check();
+      await commitKv(database, store => store.add(undo, JOURNAL));
+      journaled = true;
+      await putRawMediaRecords(changes.media);
+      await putUpdatedSnapshots(changes.versions);
+    }
+    check();
+    const entries: [RecordKey, StoredRecord][] = [['notes', { data: changes.notes, savedAt: nextSavedAt() }]];
+    if (changes.workspace) entries.push(['workspace', { data: changes.workspace, savedAt: nextSavedAt() }]);
+    await commitRecords(database, entries, journaled ? JOURNAL : undefined, () => !suspended && stillCurrent());
+    journaled = false;
+    markIdbHoldsData();
+    for (const [key, record] of entries) {
+      loaded[key] = record.data;
+      removeLocalCopiesIfSuperseded(key, record.savedAt);
+      if (nativeVaultInfo.active) queueDiskWrite(key, record);
+    }
+    void acknowledgeCaptures(changes.notes);
+    notifyWorkspaceUpdated();
+  } catch (error) {
+    if (journaled) {
+      try {
+        await recoverPendingChange(database, false);
+      } catch {
+        backend = 'unavailable';
+        throw new Error('Recuperação pendente. Libere espaço e reabra o pore.');
+      }
+    }
+    throw error;
+  } finally {
+    changingWorkspace = false;
+  }
+}
+
+const vaultFailures = new Set<RecordKey>();
+const diskSeq = { notes: 0, workspace: 0 };
+export function hasVaultFailure() { return vaultFailures.size > 0; }
+function queueDiskWrite(key: RecordKey, record: StoredRecord, urgent = false) {
+  const seq = ++diskSeq[key];
+  const task = pushRecordToNativeVault(key, record, urgent);
+  inFlightWrites.add(task);
+  void task.then(ok => {
+    inFlightWrites.delete(task);
+    if (seq !== diskSeq[key]) return;
+    if (ok) vaultFailures.delete(key);
+    else vaultFailures.add(key);
+    window.dispatchEvent(new Event('pore:vault-status'));
+  });
+}
+
+let startupProblem: string | null = null;
+
+export function getStartupProblem(): string | null {
+  return startupProblem;
 }
 
 async function initIdb(readOnly = false): Promise<void> {
   const [database, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
+  try {
+    await recoverPendingChange(database, readOnly);
+  } catch {
+    database.close();
+    throw new DatabaseUnavailable('A recuperação de uma alteração interrompida ainda não terminou.');
+  }
   const keys: RecordKey[] = ['notes', 'workspace'];
-  const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
+  const stored = await readWorkspace(database);
 
   const toWrite: [RecordKey, StoredRecord][] = [];
   const winners: Partial<Record<RecordKey, StoredRecord>> = {};
 
-  keys.forEach((key, i) => {
+  keys.forEach((key) => {
     // Native disk vault, IndexedDB, legacy localStorage and close snapshot compete; newest wins.
     const diskRec = diskVault?.records?.[key] ?? null;
     const legacy = readLegacy(key);
     const pending = readPending(key);
-    const best = newest(diskRec, stored[i], legacy, pending);
-    if (best && best !== stored[i]) toWrite.push([key, best]);
+    const best = newest(stored[key], diskRec, legacy, pending);
+    if (best && best !== stored[key]) toWrite.push([key, best]);
     if (best) {
       loaded[key] = best.data;
       winners[key] = best;
     }
-    for (const rec of [diskRec, stored[i], legacy, pending]) {
+    for (const rec of [diskRec, stored[key], legacy, pending]) {
       if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
   });
 
   if (!readOnly) {
-    // Push any local winner to disk vault if disk didn't have it or had an older copy
-    if (diskVault?.ok) {
-      for (const key of keys) {
-        const winner = winners[key];
-        const diskRec = diskVault.records?.[key] ?? null;
-        if (winner && (!diskRec || diskRec.savedAt < winner.savedAt)) {
-          void pushRecordToNativeVault(key, winner);
-        }
+    // Reconcile legacy or pending records before publishing a snapshot to disk.
+    // If the database changed during the read, stop instead of using stale data.
+    if (toWrite.length) {
+      try {
+        await commitRecords(database, toWrite);
+      } catch {
+        throw new DatabaseUnavailable('Não foi possível consolidar as notas.');
       }
     }
-
-    // IndexedDB itself works (the reads succeeded), so it stays the backend even if copying the
-    // winner fails; the newest data is in memory and the next save retries. localStorage copies
-    // are removed only once IndexedDB holds the winner, so a failed copy loses nothing.
-    const committed = toWrite.length === 0 ? {} : await idbPutIfNewer(database, toWrite);
-    if (committed) {
-      for (const key of keys) {
-        // Another tab may have committed something newer since the reads above: load that instead.
-        const winner = committed[key] ?? winners[key];
-        if (!winner) continue;
-        loaded[key] = winner.data;
-        lastSavedAt = Math.max(lastSavedAt, winner.savedAt);
-        removeLocalCopiesIfSuperseded(key, winner.savedAt);
-      }
-    }
-    if (stored.some((rec) => rec !== undefined) || (committed && toWrite.length > 0)) {
+    for (const key of keys) {
+      const winner = winners[key];
+      if (!winner) continue;
       markIdbHoldsData();
+      removeLocalCopiesIfSuperseded(key, winner.savedAt);
+      const diskRec = diskVault?.records?.[key];
+      if (diskVault?.ok && (!diskRec || diskRec.savedAt < winner.savedAt)) {
+        queueDiskWrite(key, winner);
+      }
     }
   }
 
@@ -459,7 +519,7 @@ export function getPersistenceStatus(): PersistenceStatus {
  * Only for an explicit user choice: if IndexedDB comes back, the new data may replace the old.
  */
 export function forgetUnreachableWorkspace(): void {
-  removeLocal(IDB_MARKER_KEY);
+  if (!startupProblem) removeLocal(IDB_MARKER_KEY);
 }
 
 /** Loads notes and workspace into memory. Call once and await it before rendering. */
@@ -469,7 +529,12 @@ export function initPersistence(options?: { readOnly?: boolean }): Promise<void>
     suspended = true;
   }
   if (!initPromise) {
-    initPromise = initIdb(readOnly).catch(() => initLocal(readOnly));
+    initPromise = initIdb(readOnly).catch(error => {
+      if (error instanceof DatabaseUnavailable) {
+        backend = 'unavailable';
+        startupProblem = error.message;
+      } else initLocal(readOnly);
+    });
   }
   return initPromise;
 }
@@ -482,11 +547,11 @@ export async function reloadReadOnlyRecords(): Promise<boolean> {
     if (backend === 'idb' || db) {
       const database = db ?? (await openDb());
       db = database;
-      const stored = await Promise.all(keys.map((key) => idbGet(database, key)));
-      keys.forEach((key, i) => {
+      const stored = await readWorkspace(database);
+      keys.forEach((key) => {
         const best = newest(
+          stored[key],
           diskVault?.records?.[key] ?? null,
-          stored[i],
           readLegacy(key),
           readPending(key),
         );
@@ -532,17 +597,12 @@ export function writeRecord(
 ): Promise<boolean> {
   // Saved data exists but is unreachable: writing anything now could later replace it.
   // Suspended: another tab owns the workspace now, and this tab's data may be stale.
-  if (backend === 'unavailable' || suspended) return Promise.resolve(false);
+  if (backend === 'unavailable' || suspended || changingWorkspace) return Promise.resolve(false);
 
   loaded[key] = data;
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
-  if (nativeVaultInfo.active) {
-    const diskWrite = pushRecordToNativeVault(key, record, Boolean(options.urgent));
-    inFlightWrites.add(diskWrite);
-    void diskWrite.finally(() => inFlightWrites.delete(diskWrite));
-  }
 
   if (backend === 'local' || !db) {
     try {
@@ -550,6 +610,8 @@ export function writeRecord(
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeSnapshotIfSuperseded(key, record.savedAt);
+      if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
+      if (key === 'notes') void acknowledgeCaptures(data);
       notifyWorkspaceUpdated();
       return Promise.resolve(true);
     } catch {
@@ -565,22 +627,21 @@ export function writeRecord(
     }
   }
 
-  const write = idbPut(db, [[key, record]]).then((ok) => {
-    if (ok) {
-      markIdbHoldsData();
-      removeSnapshotIfSuperseded(key, record.savedAt);
-      if (!suspended) notifyWorkspaceUpdated();
-    }
-    return ok;
-  });
-  inFlightWrites.add(write);
-  void write.finally(() => inFlightWrites.delete(write));
+  const write = commitRecords(db, [[key, record]], undefined, () => !suspended).then(() => {
+    markIdbHoldsData();
+    removeSnapshotIfSuperseded(key, record.savedAt);
+    if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
+    if (key === 'notes') void acknowledgeCaptures(data);
+    if (!suspended) notifyWorkspaceUpdated();
+    return true;
+  }, () => false);
+  trackPendingWrite(write);
   return write;
 }
 
 /** Resolves once every write started so far has committed or failed. */
 export async function whenWritesSettled(): Promise<void> {
-  await Promise.allSettled([...inFlightWrites]);
+  while (inFlightWrites.size) await Promise.allSettled([...inFlightWrites]);
 }
 
 /**

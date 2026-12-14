@@ -27,6 +27,7 @@ import {
 import { parsePromptHeader } from '../lib/markdown';
 import { getSearchSnippet, matchesSearch } from '../lib/search';
 import { getFolderPath } from '../lib/storage';
+import { listReadingNow } from '../lib/bookLinks';
 import type {
   EditorFont,
   Note,
@@ -44,6 +45,7 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   AudioIcon,
+  BookOpenIcon,
   CalendarIcon,
   CalendarGridIcon,
   CanvasBoardIcon,
@@ -86,7 +88,7 @@ import {
   SparklesIcon,
   SpellCheckIcon,
   StickyNoteIcon,
-  SunHorizonIcon,
+  RailTodayIcon,
   SunIcon,
   TableIcon,
   TrashIcon,
@@ -136,6 +138,8 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
+  /** Opens the full Gallery or Files screen. */
+  onOpenLibrary?: (screen: 'gallery' | 'files') => void;
   onOpenStudyDeck?: () => void;
   onToggleStudyRecall?: () => void;
   onOpenStudyPdfPicker?: () => void;
@@ -220,6 +224,7 @@ interface PaletteEntry {
     | 'checklist'
     | 'routine'
     | 'calendar'
+    | 'book'
     | 'stream'
     | 'canvas'
     | 'myday'
@@ -275,6 +280,7 @@ export function CommandPalette({
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
+  onOpenLibrary,
   onOpenStudyDeck,
   onToggleStudyRecall,
   onOpenStudyPdfPicker,
@@ -403,6 +409,26 @@ export function CommandPalette({
         icon: 'myday',
         run: onOpenMyDay,
       },
+      ...(onOpenLibrary
+        ? [
+            {
+              id: 'action-gallery',
+              section: 'Ações' as const,
+              label: 'Abrir Galeria (todas as imagens)',
+              keywords: 'galeria imagens fotos figuras biblioteca',
+              icon: 'image' as const,
+              run: () => onOpenLibrary('gallery'),
+            },
+            {
+              id: 'action-files',
+              section: 'Ações' as const,
+              label: 'Abrir Arquivos (livros, PDFs, áudios)',
+              keywords: 'arquivos anexos pdf epub livros audio video biblioteca',
+              icon: 'folder' as const,
+              run: () => onOpenLibrary('files'),
+            },
+          ]
+        : []),
       ...(!readOnly
         ? [
             {
@@ -1239,7 +1265,27 @@ export function CommandPalette({
           }))
         : [];
 
+    // Books in progress: pick up where you stopped, from anywhere.
+    const readingEntries: PaletteEntry[] = listReadingNow(
+      notes.filter(
+        (n) =>
+          !n.trashedAt &&
+          !n.archived &&
+          getNotePageType(n) === 'book' &&
+          (!n.lock || unlockedIds.has(n.id)),
+      ),
+      5,
+    ).map((book) => ({
+      id: `read-${book.noteId}`,
+      section: 'Ações',
+      label: `Continuar leitura: ${book.title} — ${Math.round(book.progress * 100)}%`,
+      keywords: `continuar leitura ler livro epub retomar ${book.author}`,
+      icon: 'book',
+      run: () => onSelectNote(book.noteId),
+    }));
+
     const combined = [
+      ...readingEntries,
       ...actions,
       ...templateEntries,
       ...folderEntries,
@@ -1312,6 +1358,7 @@ export function CommandPalette({
     onExportNote,
     onDeleteNote,
     onOpenMyDay,
+    onOpenLibrary,
     onOpenStudyDeck,
     onToggleStudyRecall,
     onOpenStudyPdfPicker,
@@ -1469,10 +1516,12 @@ export function CommandPalette({
         return <HashFeedIcon size={14} />;
       case 'canvas':
         return <CanvasBoardIcon size={14} />;
+      case 'book':
+        return <BookOpenIcon size={14} />;
       case 'calendar':
         return <CalendarGridIcon size={14} />;
       case 'myday':
-        return <SunHorizonIcon size={14} />;
+        return <RailTodayIcon size={14} />;
       case 'smartphone':
         return <SmartphoneIcon size={14} />;
       case 'history':
@@ -1496,7 +1545,7 @@ export function CommandPalette({
       case 'spellcheck':
         return <SpellCheckIcon size={14} />;
       case 'note':
-        return <span aria-hidden="true">·</span>;
+        return <FileDocIcon size={14} />;
     }
   };
 

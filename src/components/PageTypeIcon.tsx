@@ -1,5 +1,6 @@
 import type { PageType } from '../types/note';
 import {
+  BookOpenIcon,
   CalendarGridIcon,
   CalendarIcon,
   CanvasBoardIcon,
@@ -26,6 +27,8 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
       return <FlashcardsIcon size={size} />;
     case 'agenda':
       return <CalendarIcon size={size} />;
+    case 'book':
+      return <BookOpenIcon size={size} />;
     case 'calendar':
       return <CalendarGridIcon size={size} />;
     case 'kanban':

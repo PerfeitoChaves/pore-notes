@@ -9,12 +9,13 @@ type DocumentWithTransition = Document & {
 };
 
 /**
- * Triggers a circular reveal View Transition when switching themes (HyperOS-style),
- * falling back cleanly when unsupported or when reduced motion is preferred.
+ * Switches the theme with a short crossfade (the browser's own View
+ * Transition), or at once when motion is reduced, turned off in settings, or
+ * unsupported. `origin` is accepted for callers that pass where the click was.
  */
 export function runThemeTransition(
   toggleTheme: () => void,
-  origin?: { x: number; y: number },
+  _origin?: { x: number; y: number },
 ): void {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
     toggleTheme();
@@ -24,19 +25,13 @@ export function runThemeTransition(
   const prefersReduced =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionOff = document.documentElement.dataset.motion === 'minimal';
 
   const doc = document as DocumentWithTransition;
-  if (prefersReduced || typeof doc.startViewTransition !== 'function') {
+  if (prefersReduced || motionOff || typeof doc.startViewTransition !== 'function') {
     toggleTheme();
     return;
   }
-
-  const x = origin?.x ?? Math.round(window.innerWidth * 0.85);
-  const y = origin?.y ?? 24;
-  const maxRadius = Math.hypot(
-    Math.max(x, window.innerWidth - x),
-    Math.max(y, window.innerHeight - y),
-  );
 
   try {
     const transition = doc.startViewTransition(() => {
@@ -44,26 +39,9 @@ export function runThemeTransition(
         toggleTheme();
       });
     });
-
-    void transition.ready
-      .then(() => {
-        document.documentElement.animate(
-          {
-            clipPath: [
-              `circle(0px at ${x}px ${y}px)`,
-              `circle(${Math.ceil(maxRadius)}px at ${x}px ${y}px)`,
-            ],
-          },
-          {
-            duration: 420,
-            easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
-            pseudoElement: '::view-transition-new(root)',
-          },
-        );
-      })
-      .catch(() => {
-        // Ignore cancelled transitions
-      });
+    void transition.ready.catch(() => {
+      // A cancelled transition still switched the theme.
+    });
   } catch {
     toggleTheme();
   }

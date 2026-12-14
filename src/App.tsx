@@ -34,7 +34,9 @@ import {
   SearchIcon,
   SettingsIcon,
   SplitPaneIcon,
-  SunHorizonIcon,
+  RailFilesIcon,
+  RailGalleryIcon,
+  RailTodayIcon,
   TrashIcon,
   UnlockIcon,
 } from './components/Icons';
@@ -43,6 +45,8 @@ import { NoteIcon } from './components/NoteIcon';
 import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { AppRail } from './components/AppRail';
+import { PageBoundary } from './components/PageBoundary';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
 import { NoteFindBar, type FindMatchSpan } from './components/NoteFindBar';
@@ -55,6 +59,7 @@ import type { PageSettingsAnchor } from './components/PageSettingsPopover';
 import { PinLockView } from './components/PinLockView';
 import type { PinModalMode } from './components/PinModal';
 import { Sidebar } from './components/Sidebar';
+import { FilesView, GalleryView, SearchView } from './components/SidePanelViews';
 import { TopBar } from './components/TopBar';
 import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
@@ -86,7 +91,7 @@ import {
   syncWorkspaceToDirectory,
 } from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
-import { putRawMediaRecords, saveMediaFile } from './lib/mediaStore';
+import { saveMediaFile } from './lib/mediaStore';
 import {
   countMyDayPendingItems,
   createDefaultPageContent,
@@ -113,7 +118,7 @@ import {
   readStudySyncData,
   writeStudySyncData,
 } from './lib/studySystem';
-import { drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
+import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
   base64ToBlob,
   drainInboundNativeActions,
@@ -141,8 +146,14 @@ import {
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
-import type { Note, PageType, SheetStyle, SurfaceTone } from './types/note';
+import type { Note, PageType, SheetStyle, SideView, SurfaceTone } from './types/note';
 
+const GalleryScreen = lazy(() =>
+  import('./components/MediaLibraryScreens').then((m) => ({ default: m.GalleryScreen })),
+);
+const FilesScreen = lazy(() =>
+  import('./components/MediaLibraryScreens').then((m) => ({ default: m.FilesScreen })),
+);
 const CalendarPage = lazy(() =>
   import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
 );
@@ -151,6 +162,9 @@ const DatabasePage = lazy(() =>
 );
 const FlashcardsPage = lazy(() =>
   import('./components/pages/FlashcardsPage').then((m) => ({ default: m.FlashcardsPage })),
+);
+const BookPage = lazy(() =>
+  import('./components/pages/BookPage').then((m) => ({ default: m.BookPage })),
 );
 const ActiveRecallNoteView = lazy(() =>
   import('./components/ActiveRecallNoteView').then((m) => ({ default: m.ActiveRecallNoteView })),
@@ -242,6 +256,13 @@ const PinModal = lazy(() =>
 /** Show the backup reminder once the last export is at least this old. */
 const BACKUP_REMINDER_DAYS = 7;
 const HOUR_MS = 60 * 60 * 1000;
+
+const SIDE_VIEW_TITLES: Record<SideView, string> = {
+  pages: 'Páginas',
+  search: 'Buscar',
+  gallery: 'Galeria',
+  files: 'Arquivos',
+};
 
 interface AppProps {
   readOnly?: boolean;
@@ -352,6 +373,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [myDayOpen, setMyDayOpen] = useState(false);
+  /**
+   * Full-page Gallery or Files. They ride on the Meu Dia slot of the stage
+   * (myDayOpen stays true while one shows), so every path that leaves Meu Dia
+   * for a page or folder also leaves these screens.
+   */
+  const [libraryScreen, setLibraryScreen] = useState<'gallery' | 'files' | null>(null);
+  useEffect(() => {
+    if (!myDayOpen) setLibraryScreen(null);
+  }, [myDayOpen]);
+  const myDayShown = myDayOpen && !libraryScreen;
   const [backupModal, setBackupModal] = useState<BackupModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
@@ -400,6 +431,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     future: { title: string; content: string }[];
   }>({ noteId: null, past: [], future: [] });
   const [mirrorConnected, setMirrorConnected] = useState(false);
+  const [vaultFailed, setVaultFailed] = useState(hasVaultFailure);
+  const [mirrorWarning, setMirrorWarning] = useState('');
+  useEffect(() => {
+    const refresh = () => setVaultFailed(hasVaultFailure());
+    refresh();
+    window.addEventListener('pore:vault-status', refresh);
+    return () => window.removeEventListener('pore:vault-status', refresh);
+  }, []);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [lastSyncCount, setLastSyncCount] = useState<number | null>(null);
   const [proactiveMounted, setProactiveMounted] = useState(false);
@@ -571,6 +610,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const refreshMirrorConnection = useCallback(async () => {
     const info = await getSavedMirrorDirectory();
     setMirrorConnected(Boolean(info.handle && info.permission === 'granted'));
+    if (!info.handle) setMirrorWarning('');
   }, []);
 
   useEffect(() => {
@@ -584,6 +624,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       structure: snap.structure,
       prefs,
     });
+    setMirrorWarning(!res.ok ? 'Falha ao espelhar na pasta' : res.preserved ? 'Arquivos externos preservados' : '');
     if (res.ok) {
       setLastSyncedAt(res.syncedAt);
       setLastSyncCount(res.writtenCount);
@@ -594,7 +635,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     if (readOnly || !mirrorConnected) return;
     const timer = window.setTimeout(() => {
-      void handleSyncDirectoryNow();
+      void handleSyncDirectoryNow().catch(() => setMirrorWarning('Falha ao espelhar na pasta'));
     }, 2500);
     return () => window.clearTimeout(timer);
   }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
@@ -703,7 +744,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             title,
             icon: ':icon:bolt:',
             content: rawContent,
-          });
+          }, item.id);
           importedCount += 1;
         }
         if (importedCount > 0) {
@@ -906,11 +947,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleOpenMyDay = useCallback(() => {
     setActiveFolderId(null);
+    setLibraryScreen(null);
     setMyDayOpen(true);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setSidebarOpen(false);
     }
   }, [setSidebarOpen]);
+
+  const handleOpenLibrary = useCallback(
+    (screen: 'gallery' | 'files') => {
+      setActiveFolderId(null);
+      setLibraryScreen(screen);
+      setMyDayOpen(true);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+    },
+    [setSidebarOpen],
+  );
 
   const handleLockAllWithFeedback = useCallback(() => {
     void lockAllNotes().then(() => {
@@ -950,15 +1004,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      markBackupExported();
-      setDaysSinceBackup(0);
-      if (options.password) {
-        showFeedback(`Backup criptografado exportado (${mediaCount} mídias)`);
-      } else if (options.includeMedia) {
-        showFeedback(`Backup completo (.zip) exportado (${mediaCount} mídias)`);
-      } else {
-        showFeedback('Backup (.json) exportado');
-      }
+      showFeedback(`Download solicitado (${mediaCount} mídias)`);
     },
     [getBackupSnapshot, prefs, showFeedback],
   );
@@ -995,17 +1041,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const confirmRestoreBackup = useCallback(
     async (parsed: RestorableBackup) => {
       if (readOnly) return;
-      if (parsed.mediaRecords.length > 0) {
-        await putRawMediaRecords(parsed.mediaRecords);
-      }
-      restoreWorkspaceBackup({
-        notes: parsed.notes,
-        structure: parsed.structure,
-      });
+      await restoreWorkspaceBackup(parsed);
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
       }
-      applyPrefs(parsed.prefs);
+      applyPrefs({ ...parsed.prefs, onlineGrammar: false });
       setActiveFolderId(null);
       setMyDayOpen(false);
       setBackupModal(null);
@@ -1237,10 +1277,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (!isNativeAndroid()) return;
     const timer = window.setTimeout(() => {
       const todayDow = new Date().getDay() as WeekdayIndex;
-      const pending = countMyDayPendingItems(notes, unlockedIds);
+      const publicNotes = notes.filter(n => !n.lock);
+      const pending = countMyDayPendingItems(publicNotes, unlockedIds);
       const items: string[] = [];
 
-      const calItems = collectCalendarPageItems(notes, unlockedIds, todayIso, todayIso);
+      const calItems = collectCalendarPageItems(publicNotes, unlockedIds, todayIso, todayIso);
       for (const ci of calItems) {
         if (items.length >= 3) break;
         if (ci.done) continue;
@@ -1248,7 +1289,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         items.push(`${prefix} ${ci.title || 'Compromisso'}`);
       }
 
-      const dueCards = collectWorkspaceStudyCards(notes, unlockedIds).filter((c) =>
+      const dueCards = collectWorkspaceStudyCards(publicNotes, unlockedIds).filter((c) =>
         isCardDue(c.srs),
       );
       if (dueCards.length > 0 && items.length < 3) {
@@ -1257,7 +1298,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         );
       }
 
-      for (const n of notes) {
+      for (const n of publicNotes) {
         if (items.length >= 3) break;
         if (n.trashedAt || n.archived || (n.lock && !unlockedIds.has(n.id))) continue;
         const pType = getNotePageType(n);
@@ -1316,7 +1357,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       getSnapshot: getBackupSnapshot,
       apply: applyRemoteChanges,
       keepConflictCopy: async (note) => {
-        await saveNoteVersionSnapshot(note, 'pre-restore');
+        if (!(await saveNoteVersionSnapshot(note, 'pre-restore', true))) {
+          throw new Error('Conflito pendente. Não foi possível preservar as duas versões.');
+        }
       },
       normalize: normalizeNote,
       normalizeStructure: normalizeWorkspaceStructure,
@@ -1419,6 +1462,52 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [activeNote, isNoteLocked]);
+
+  // A book's reading note: made on first use as a subpage of the book, opened
+  // beside it, and extended with passages sent from the reader. Kept in a ref
+  // so two sends in a row both land on the latest text.
+  const notesForBooksRef = useRef(notes);
+  notesForBooksRef.current = notes;
+  const handleBookReadingNote = useCallback(
+    (
+      bookId: string,
+      existingId: string,
+      intro: string,
+      markdown: string | null,
+      open = true,
+    ): string | null => {
+      if (readOnly) return null;
+      const all = notesForBooksRef.current;
+      const book = all.find((n) => n.id === bookId);
+      if (!book) return null;
+      let target = existingId ? all.find((n) => n.id === existingId && !n.trashedAt) ?? null : null;
+      if (target && (isNoteLocked(target) || target.lockedEdit)) {
+        showFeedback('O fichamento está bloqueado');
+        return null;
+      }
+      if (!target) {
+        const title = `Fichamento — ${book.title.trim() || 'Livro'}`;
+        const sub = createSubpage(book.id, { title, pageType: 'note', linkInParent: false, activate: false });
+        if (!sub) return null;
+        const content = markdown ? `${intro}\n\n${markdown}` : `${intro}\n\n`;
+        updateNote(sub.id, { content, icon: ':icon:doc:' });
+        notesForBooksRef.current = [{ ...sub, content }, ...all];
+        target = { ...sub, content };
+      } else if (markdown) {
+        const base = target.content.trimEnd();
+        const content = base ? `${base}\n\n${markdown}` : markdown;
+        updateNote(target.id, { content });
+        notesForBooksRef.current = all.map((n) => (n.id === target!.id ? { ...n, content } : n));
+      }
+      if (open) {
+        const id = target.id;
+        setSecondaryNoteId(id);
+        setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-11), id]));
+      }
+      return target.id;
+    },
+    [createSubpage, isNoteLocked, readOnly, showFeedback, updateNote],
+  );
 
   const handleAppendStudyPdfSnippet = useCallback(
     (snippet: string) => {
@@ -1658,8 +1747,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeNotes, secondaryNoteId],
   );
 
+  const closedTabs = useRef<string[]>([]);
+  const reopenTab = useCallback(() => {
+    while (closedTabs.current.length) {
+      const id = closedTabs.current.pop()!;
+      if (activeNotes.some(note => note.id === id) && !openTabIds.includes(id)) {
+        handleSelectNote(id);
+        return;
+      }
+    }
+    showFeedback('Nenhuma aba para reabrir');
+  }, [activeNotes, handleSelectNote, openTabIds, showFeedback]);
+
   const handleCloseTab = useCallback(
     (id: string) => {
+      if (openTabIds.includes(id)) closedTabs.current = [...closedTabs.current.slice(-19), id];
       if (secondaryNoteId === id) {
         setSecondaryNoteId(null);
       }
@@ -1779,6 +1881,27 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleSidebar();
   }, [focusMode, setFocusMode, setSidebarOpen, toggleSidebar]);
 
+  /** Bumped to focus the search field when the Search view is asked for. */
+  const [sideSearchFocus, setSideSearchFocus] = useState(0);
+
+  /**
+   * Rail view buttons, editor-style: a different view opens in the side
+   * panel; the view that is already showing hides the panel.
+   */
+  const handleSelectSideView = useCallback(
+    (view: SideView, opts?: { keepOpen?: boolean }) => {
+      const showing = prefs.sidebarOpen && !focusMode && prefs.sideView === view;
+      if (focusMode) setFocusMode(false);
+      if (showing && !opts?.keepOpen) {
+        setSidebarOpen(false);
+        return;
+      }
+      updatePrefs({ sideView: view, sidebarOpen: true });
+      if (view === 'search') setSideSearchFocus((n) => n + 1);
+    },
+    [focusMode, prefs.sideView, prefs.sidebarOpen, setFocusMode, setSidebarOpen, updatePrefs],
+  );
+
   const handleCopyMarkdown = useCallback(async () => {
     if (!activeNote || isNoteLocked(activeNote)) return;
     const rawBody =
@@ -1854,14 +1977,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const handleSelectTagFromPreview = useCallback(
     (tag: string) => {
       setSelectedTag(tag);
-      if (!prefs.sidebarOpen) {
+      if (!isMobileScreen) {
+        updatePrefs({ sideView: 'search', sidebarOpen: true });
+      } else if (!prefs.sidebarOpen) {
         setSidebarOpen(true);
       }
       if (focusMode) {
         setFocusMode(false);
       }
     },
-    [setSelectedTag, prefs.sidebarOpen, setSidebarOpen, focusMode, setFocusMode],
+    [setSelectedTag, prefs.sidebarOpen, setSidebarOpen, focusMode, setFocusMode, isMobileScreen, updatePrefs],
   );
 
   const handleFormatInline = useCallback(
@@ -2065,6 +2190,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
       if (e.altKey && !mod && !e.shiftKey && key === 'h') {
         e.preventDefault();
+        if (libraryScreen) {
+          setLibraryScreen(null);
+          setActiveFolderId(null);
+          return;
+        }
         setMyDayOpen((prev) => {
           const next = !prev;
           if (next) {
@@ -2178,6 +2308,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         return;
       }
 
+      if (mod && e.shiftKey && !e.altKey && key === 'b' && !isMobileScreen) {
+        e.preventDefault();
+        handleSelectSideView('search', { keepOpen: true });
+        return;
+      }
+
       if (mod && e.shiftKey && !e.altKey && key === 'g') {
         e.preventDefault();
         setGraphOpen((prev) => !prev);
@@ -2199,6 +2335,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowRight') {
         e.preventDefault();
         handleNavForward();
+        return;
+      }
+
+      if (mod && e.shiftKey && !e.altKey && key === 't') {
+        e.preventDefault();
+        reopenTab();
         return;
       }
 
@@ -2305,11 +2447,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleOpenCalendar,
     handleCloseTab,
     handleCreateNote,
+    reopenTab,
     handleGlobalRedo,
     handleGlobalUndo,
     handleNavBack,
     handleNavForward,
     handleToggleSidebar,
+    handleSelectSideView,
+    isMobileScreen,
+    libraryScreen,
     toggleReadWrite,
     toggleFocusMode,
     handleThemeToggle,
@@ -2650,7 +2796,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     : 0;
 
   const stageMotionKey = myDayOpen
-    ? 'stage:myday'
+    ? libraryScreen
+      ? `stage:library:${libraryScreen}`
+      : 'stage:myday'
     : activeFolder
       ? `stage:folder:${activeFolder.id}`
       : !activeNote
@@ -2805,12 +2953,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ),
       },
       editable && !isLocked && {
-        label: 'Duplicar',
+        label: note.lock ? 'Duplicar com proteção' : 'Duplicar',
         icon: <CopyIcon size={13} />,
         onSelect: () => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(note.id);
+          void duplicateNote(note.id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         },
       },
       !isLocked && {
@@ -2856,7 +3004,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const buildTabMenu = (noteId: string): MenuEntry[] => {
     const idx = openTabIds.indexOf(noteId);
     return [
-      { label: 'Fechar aba', shortcut: 'Ctrl+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Fechar aba', shortcut: 'Alt+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Reabrir aba fechada', shortcut: 'Ctrl+Shift+T', onSelect: reopenTab },
       {
         label: 'Fechar outras abas',
         disabled: openTabIds.length <= 1,
@@ -2901,7 +3050,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         })),
       },
       { label: 'Buscar e comandos', icon: <SearchIcon size={13} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
-      { label: 'Meu Dia', icon: <SunHorizonIcon size={13} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      { label: 'Meu Dia', icon: <RailTodayIcon size={13} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      { label: 'Galeria', icon: <RailGalleryIcon size={13} />, onSelect: () => handleOpenLibrary('gallery') },
+      { label: 'Arquivos', icon: <RailFilesIcon size={13} />, onSelect: () => handleOpenLibrary('files') },
       pageItems.length > 0 && { kind: 'separator' },
       pageItems.length > 0 && { label: 'Esta página', submenu: pageItems },
       { kind: 'separator' },
@@ -2917,12 +3068,105 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ].filter(Boolean) as MenuEntry[];
   });
 
+  const driveCloudTitle =
+    driveStatus.phase === 'syncing'
+      ? 'Sincronizando com o Google Drive…'
+      : driveStatus.phase === 'needs-auth'
+        ? 'Google Drive: clique para reconectar'
+        : driveStatus.phase === 'error'
+          ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
+          : driveStatus.lastSyncAt
+            ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+            : 'Google Drive';
+  const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
+  // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
+  // bottom nav, and focus mode hides all chrome.
+  const showRail = !isMobileScreen && !focusMode;
+  // With the rail, the galaxy fills the stage card like any other view, so
+  // going anywhere else from the rail closes it first.
+  const leaveGalaxy = (go: () => void) => () => {
+    setGraphOpen(false);
+    go();
+  };
+
   return (
-    <div className="app-shell" lang={resolvedSpellLang} spellCheck={prefs.spellCheck}>
+    <div
+      className={`app-shell${showRail ? ' app-shell--rail' : ''}${showRail && prefs.railLabels ? ' app-shell--rail-labels' : ''}`}
+      lang={resolvedSpellLang}
+      spellCheck={prefs.spellCheck}
+    >
+      {showRail && (
+        <AppRail
+          panelOpen={effectiveSidebarOpen && !graphOpen}
+          sideView={prefs.sideView}
+          onSelectSideView={(view) =>
+            graphOpen
+              ? leaveGalaxy(() => handleSelectSideView(view, { keepOpen: true }))()
+              : handleSelectSideView(view)
+          }
+          readOnly={readOnly}
+          theme={prefs.theme}
+          myDayOpen={myDayShown && !graphOpen}
+          myDayPendingCount={myDayPendingCount}
+          calendarActive={calendarActive && !graphOpen}
+          galaxyOpen={graphOpen}
+          unlockedProtectedCount={unlockedProtectedCount}
+          cloudPhase={driveStatus.phase}
+          cloudTitle={driveCloudTitle}
+          onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
+          onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
+          onOpenGraph={() => setGraphOpen((prev) => !prev)}
+          onToggleTheme={handleThemeToggle}
+          onOpenSettings={leaveGalaxy(() => setAppSettingsOpen(true))}
+          onOpenSync={() => setDesktopSyncOpen(true)}
+          onLockAll={handleLockAllWithFeedback}
+          showLabels={prefs.railLabels}
+          hiddenItems={prefs.railHidden}
+          showBadge={prefs.railBadge}
+        />
+      )}
+      <div className="app-stage">
       <Sidebar
         open={effectiveSidebarOpen}
         readOnly={readOnly}
-        notes={filteredNotes}
+        railMode={showRail}
+        sideView={prefs.sideView}
+        sideViewTitle={SIDE_VIEW_TITLES[prefs.sideView]}
+        sideViewContent={
+          showRail && effectiveSidebarOpen ? (
+            prefs.sideView === 'search' ? (
+              <SearchView
+                results={filteredNotes}
+                query={searchQuery}
+                tag={selectedTag}
+                allTags={allTags}
+                unlockedIds={unlockedIds}
+                activeNoteId={activeNoteId}
+                focusToken={sideSearchFocus}
+                onQueryChange={setSearchQuery}
+                onTagChange={setSelectedTag}
+                onSelectNote={handleSelectNote}
+              />
+            ) : prefs.sideView === 'gallery' ? (
+              <GalleryView
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+                onOpenFull={() => handleOpenLibrary('gallery')}
+              />
+            ) : prefs.sideView === 'files' ? (
+              <FilesView
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+                onOpenFull={() => handleOpenLibrary('files')}
+              />
+            ) : null
+          ) : null
+        }
+        notes={showRail ? activeNotes : filteredNotes}
         allNotes={activeNotes}
         archivedNotes={archivedNotes}
         trashedNotes={trashedNotes}
@@ -2935,25 +3179,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         myDayPendingCount={myDayPendingCount}
         unlockedProtectedCount={unlockedProtectedCount}
         unlockedIds={unlockedIds}
-        searchQuery={searchQuery}
-        selectedTag={selectedTag}
+        searchQuery={showRail ? '' : searchQuery}
+        selectedTag={showRail ? null : selectedTag}
         allTags={allTags}
         createPromptTrigger={sidebarCreatePrompt}
         onOpenMyDay={handleOpenMyDay}
         onOpenCalendar={handleOpenCalendar}
-        calendarActive={!myDayOpen && getNotePageType(activeNote) === 'calendar'}
+        calendarActive={calendarActive}
         cloudPhase={driveStatus.phase}
-        cloudTitle={
-          driveStatus.phase === 'syncing'
-            ? 'Sincronizando com o Google Drive…'
-            : driveStatus.phase === 'needs-auth'
-              ? 'Google Drive: clique para reconectar'
-              : driveStatus.phase === 'error'
-                ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-                : driveStatus.lastSyncAt
-                  ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-                  : 'Google Drive'
-        }
+        cloudTitle={driveCloudTitle}
         onOpenSync={() => setDesktopSyncOpen(true)}
         onOpenTemplates={() => {
           setPageCreateTab('templates');
@@ -3040,8 +3274,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           </button>
         )}
 
+        {!readOnly && (vaultFailed || mirrorWarning) && (
+          <button type="button" className="save-error-pill" onClick={() => setDesktopSyncOpen(true)}>
+            <span role="status">{vaultFailed ? 'Falha no cofre em disco' : mirrorWarning} · Ver detalhes</span>
+          </button>
+        )}
         <TopBar
           isMobile={isMobileScreen}
+          railMode={showRail}
           sidebarOpen={effectiveSidebarOpen}
           saveState={saveState}
           backupDueDays={
@@ -3060,6 +3300,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           category={activeCategory}
           activeFolder={activeFolder}
           myDayOpen={myDayOpen}
+          screenTitle={
+            libraryScreen === 'gallery' ? 'Galeria' : libraryScreen === 'files' ? 'Arquivos' : undefined
+          }
           unlockedProtectedCount={unlockedProtectedCount}
           isPinned={Boolean(activeNote?.pinned)}
           isProtected={activeProtected}
@@ -3106,7 +3349,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           !focusMode &&
           !myDayOpen &&
           !activeFolder &&
-          openTabs.length > 0 && (
+          openTabs.length > 1 && (
             <WorkspaceTabsBar
               tabs={openTabs}
               activeNoteId={activeNoteId}
@@ -3273,8 +3516,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
         <div className={`workspace-stage-split${showSecondaryPane || showStudyPdfPane ? ' has-secondary' : ''}`}>
           <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
+          <PageBoundary key={stageMotionKey} onExport={handleExportBackup}>
           <Suspense fallback={stageFallback}>
             {myDayOpen ? (
+              libraryScreen === 'gallery' ? (
+              <GalleryScreen
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+              />
+            ) : libraryScreen === 'files' ? (
+              <FilesScreen
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+              />
+            ) : (
               <MyDayView
                 notes={activeNotes}
                 unlockedIds={unlockedIds}
@@ -3285,7 +3544,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onOpenCalendar={handleOpenCalendar}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
+                hiddenSections={prefs.myDayHidden}
               />
+            )
             ) : activeFolder ? (
               <FolderOverview
                 folder={activeFolder}
@@ -3359,6 +3620,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateOtherNoteContent={(id, content) => !readOnly && updateNote(id, { content })}
                 onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
                 onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
+              />
+            ) : activePageType === 'book' ? (
+              <BookPage
+                key={activeNote.id}
+                note={activeNote}
+                readOnly={readOnly || isEditLocked}
+                canSaveProgress={!readOnly}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !readOnly && updateNote(activeNote.id, { content })}
+                onReadingNote={(existingId, intro, markdown, open) =>
+                  handleBookReadingNote(activeNote.id, existingId, intro, markdown, open)
+                }
+                sideNoteId={showSecondaryPane ? secondaryNote?.id ?? null : null}
+                onCloseReadingNote={() => setSecondaryNoteId(null)}
                 onNotify={showFeedback}
               />
             ) : activePageType === 'database' ? (
@@ -3609,6 +3885,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               </>
             )}
           </Suspense>
+          </PageBoundary>
         </div>
 
         {showStudyPdfPane && studyPdfTarget && (
@@ -3696,7 +3973,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         {isMobileScreen && !focusMode && (
           <MobileBottomNav
             sidebarOpen={effectiveSidebarOpen}
-            myDayOpen={myDayOpen}
+            myDayOpen={myDayShown}
             myDayPendingCount={myDayPendingCount}
             studyActive={activePageType === 'flashcards' || studyRecallMode}
             readOnly={readOnly}
@@ -3721,6 +3998,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           />
         )}
       </main>
+      </div>
 
       {lazyLoaded.palette && (
         <Suspense fallback={null}>
@@ -3762,12 +4040,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onExportNote={handleExportNote}
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
+        onOpenLibrary={handleOpenLibrary}
         onOpenStudyDeck={handleOpenOrCreateStudyDeck}
         onToggleStudyRecall={
           activeNote && !activeLocked && activePageType === 'note'
@@ -4050,6 +4329,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             noteCount={notes.length}
             folderCount={folders.length}
             onExport={handleRunExportBackup}
+            onConfirmDownload={() => {
+              markBackupExported();
+              setDaysSinceBackup(0);
+              showFeedback('Backup confirmado');
+            }}
             onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
             onConfirmRestore={confirmRestoreBackup}
             onClose={() => setBackupModal(null)}
@@ -4124,7 +4408,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onLockNote={handleLockNoteWithFeedback}
         onOpenPinModal={(noteId, mode) => setPinModal({ noteId, mode })}
@@ -4157,7 +4441,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDuplicateNote={(id) => {
           setActiveFolderId(null);
           setMyDayOpen(false);
-          duplicateNote(id);
+          void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onPickIcon={(targetNoteId) => {
           setEmojiPicker({
@@ -4321,6 +4605,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               !isEditLocked
             }
             spellLang={resolvedSpellLang}
+            allowOnline={prefs.onlineGrammar && !secondaryNote && activePageType === 'note'}
             isProtectedNote={activeProtected}
             activeNoteContent={activePageType === 'note' ? activeNote?.content : undefined}
             onApplyNoteContent={

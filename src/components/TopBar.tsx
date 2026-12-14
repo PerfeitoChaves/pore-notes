@@ -35,6 +35,8 @@ import { SegmentedControl } from './SegmentedControl';
 
 interface TopBarProps {
   isMobile?: boolean;
+  /** The desktop rail is showing: it owns the sidebar, search, galaxy, theme and settings buttons. */
+  railMode?: boolean;
   sidebarOpen: boolean;
   saveState: SaveState;
   /** Days since the last backup export, when a reminder is due; null hides it. */
@@ -50,6 +52,8 @@ interface TopBarProps {
   category: WorkspaceCategory | null;
   activeFolder: WorkspaceFolder | null;
   myDayOpen?: boolean;
+  /** Title for a full-page view shown in the Meu Dia slot (Galeria, Arquivos). */
+  screenTitle?: string;
   unlockedProtectedCount?: number;
   isPinned: boolean;
   isProtected: boolean;
@@ -89,6 +93,7 @@ const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = 
 
 export function TopBar({
   isMobile = false,
+  railMode = false,
   sidebarOpen,
   saveState,
   backupDueDays = null,
@@ -103,6 +108,7 @@ export function TopBar({
   category,
   activeFolder,
   myDayOpen = false,
+  screenTitle,
   unlockedProtectedCount = 0,
   isPinned,
   isProtected,
@@ -171,9 +177,11 @@ export function TopBar({
     isLocked && activeNote?.lock?.hideTitle
       ? 'Página privada'
       : activeNote?.title.trim() || 'Sem título';
+  // "Salvo" is reassurance, not news: it only shows when the bar is hovered.
+  const savedQuietly = !isLocked && saveState !== 'saving';
 
   const mobileHeading = myDayOpen
-    ? 'Meu Dia'
+    ? screenTitle ?? 'Meu Dia'
     : activeFolder
       ? activeFolder.name
       : hasActiveNote
@@ -193,25 +201,31 @@ export function TopBar({
             <SidebarIcon size={19} />
           </button>
 
-          <button
-            type="button"
-            className="mobile-topbar-title"
-            onClick={() => {
-              if (!hasActiveNote && !activeFolder && !myDayOpen) {
-                onToggleSidebar();
-              } else if (activeFolder?.parentId) {
-                onSelectFolder(activeFolder.parentId);
-              } else if (activeNote?.folderId) {
-                onSelectFolder(activeNote.folderId);
-              }
-            }}
-            title={mobileHeading}
-          >
-            <span className="mobile-topbar-title-text">{mobileHeading}</span>
-            {!readOnly && saveState === 'saving' && (
-              <span className="mobile-saving-dot" aria-label="Salvando" />
-            )}
-          </button>
+          {!readOnly && saveState === 'error' ? (
+            <button type="button" className="save-error-pill" onClick={onExportBackup}>
+              <span role="alert">Falha ao salvar · Exportar</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mobile-topbar-title"
+              onClick={() => {
+                if (!hasActiveNote && !activeFolder && !myDayOpen) {
+                  onToggleSidebar();
+                } else if (activeFolder?.parentId) {
+                  onSelectFolder(activeFolder.parentId);
+                } else if (activeNote?.folderId) {
+                  onSelectFolder(activeNote.folderId);
+                }
+              }}
+              title={mobileHeading}
+            >
+              <span className="mobile-topbar-title-text">{mobileHeading}</span>
+              {!readOnly && saveState === 'saving' && (
+                <span className="mobile-saving-dot" aria-label="Salvando" />
+              )}
+            </button>
+          )}
         </div>
 
         <div className="topbar-right topbar-right--mobile">
@@ -298,15 +312,17 @@ export function TopBar({
   return (
     <header className="topbar chrome-fade">
       <div className="topbar-left">
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={onToggleSidebar}
-          title={sidebarOpen ? 'Recolher barra lateral (Ctrl+\\)' : 'Abrir barra lateral (Ctrl+\\)'}
-          aria-label={sidebarOpen ? 'Recolher barra lateral' : 'Abrir barra lateral'}
-        >
-          <SidebarIcon size={16} />
-        </button>
+        {!railMode && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleSidebar}
+            title={sidebarOpen ? 'Recolher barra lateral (Ctrl+\\)' : 'Abrir barra lateral (Ctrl+\\)'}
+            aria-label={sidebarOpen ? 'Recolher barra lateral' : 'Abrir barra lateral'}
+          >
+            <SidebarIcon size={16} />
+          </button>
+        )}
 
         {(onGoBack || onGoForward) && (
           <div className="topbar-history" aria-label="Navegação entre páginas">
@@ -335,7 +351,7 @@ export function TopBar({
 
         {myDayOpen ? (
           <nav className="breadcrumbs" aria-label="Visão atual">
-            <span className="breadcrumb-current">Meu Dia</span>
+            <span className="breadcrumb-current">{screenTitle ?? 'Meu Dia'}</span>
           </nav>
         ) : showFolderCrumbs && activeFolder ? (
           <nav className="breadcrumbs" aria-label="Caminho da pasta">
@@ -419,7 +435,7 @@ export function TopBar({
               <span className="breadcrumb-current">{activeTitleDisplay}</span>
             </nav>
             {!readOnly && saveState !== 'error' && (
-              <span className="save-indicator save-indicator--inline" aria-live="polite">
+              <span className={`save-indicator save-indicator--inline${savedQuietly ? ' save-indicator--saved' : ''}`} aria-live="polite">
                 {isLocked ? 'Protegida' : saveState === 'saving' ? 'Salvando…' : 'Salvo'}
               </span>
             )}
@@ -428,7 +444,7 @@ export function TopBar({
           !readOnly &&
           hasActiveNote &&
           saveState !== 'error' && (
-            <span className="save-indicator" aria-live="polite">
+            <span className={`save-indicator${savedQuietly ? ' save-indicator--saved' : ''}`} aria-live="polite">
               {isLocked ? 'Protegida' : saveState === 'saving' ? 'Salvando…' : 'Salvo'}
             </span>
           )
@@ -465,6 +481,9 @@ export function TopBar({
       </div>
 
       <div className="topbar-right">
+        {/* Secondary page tools stay out of sight until the pointer reaches the
+            bar (or focus does); a tool that is switched on stays visible. */}
+        <div className="topbar-quiet">
         {showNoteControls && (
           <>
             {activePageType === 'note' ? (
@@ -594,20 +613,6 @@ export function TopBar({
           </>
         )}
 
-        {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings && (
-          <button
-            type="button"
-            className={`icon-btn${isPageSettingsOpen ? ' icon-btn--active' : ''}`}
-            data-page-dots-trigger={activeNote.id}
-            onClick={(e) => onOpenPageSettings(e.currentTarget.getBoundingClientRect())}
-            title="Opções e configurações da página (Ctrl+Shift+P)"
-            aria-label="Opções da página"
-            aria-expanded={isPageSettingsOpen}
-          >
-            <MoreHorizontalIcon size={16} />
-          </button>
-        )}
-
         {showStudyTimer && (
           <PomodoroPill
             defaultSubject={
@@ -632,8 +637,23 @@ export function TopBar({
             <HistoryIcon size={15} />
           </button>
         )}
+        </div>
 
-        {onOpenGraph && (
+        {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings && (
+          <button
+            type="button"
+            className={`icon-btn${isPageSettingsOpen ? ' icon-btn--active' : ''}`}
+            data-page-dots-trigger={activeNote.id}
+            onClick={(e) => onOpenPageSettings(e.currentTarget.getBoundingClientRect())}
+            title="Opções e configurações da página (Ctrl+Shift+P)"
+            aria-label="Opções da página"
+            aria-expanded={isPageSettingsOpen}
+          >
+            <MoreHorizontalIcon size={16} />
+          </button>
+        )}
+
+        {!railMode && onOpenGraph && (
           <button
             type="button"
             className="icon-btn"
@@ -645,38 +665,42 @@ export function TopBar({
           </button>
         )}
 
-        <button
-          type="button"
-          className="icon-btn"
-          onClick={(e) => {
-            const rect = e.currentTarget.getBoundingClientRect();
-            onToggleTheme({
-              x: Math.round(rect.left + rect.width / 2),
-              y: Math.round(rect.top + rect.height / 2),
-            });
-          }}
-          title={
-            theme === 'light'
-              ? 'Modo escuro (Ctrl+Shift+D)'
-              : 'Modo claro (Ctrl+Shift+D)'
-          }
-          aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
-        >
-          {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-        </button>
+        {!railMode && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onToggleTheme({
+                x: Math.round(rect.left + rect.width / 2),
+                y: Math.round(rect.top + rect.height / 2),
+              });
+            }}
+            title={
+              theme === 'light'
+                ? 'Modo escuro (Ctrl+Shift+D)'
+                : 'Modo claro (Ctrl+Shift+D)'
+            }
+            aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
+          >
+            {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+          </button>
+        )}
 
-        <button
-          type="button"
-          className="cmd-trigger"
-          onClick={onOpenPalette}
-          title={`Paleta de comandos (${cmdHint})`}
-          aria-label="Abrir paleta de comandos"
-        >
-          <CommandIcon size={13} />
-          <span className="kbd-hint">{cmdHint}</span>
-        </button>
+        {!railMode && (
+          <button
+            type="button"
+            className="cmd-trigger"
+            onClick={onOpenPalette}
+            title={`Paleta de comandos (${cmdHint})`}
+            aria-label="Abrir paleta de comandos"
+          >
+            <CommandIcon size={13} />
+            <span className="kbd-hint">{cmdHint}</span>
+          </button>
+        )}
 
-        {onOpenAppSettings && (
+        {!railMode && onOpenAppSettings && (
           <button
             type="button"
             className="icon-btn"

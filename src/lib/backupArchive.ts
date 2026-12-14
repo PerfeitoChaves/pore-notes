@@ -1,9 +1,32 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8 } from 'fflate';
+import { sha256, verifyArchive } from './archiveIntegrity';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { listAllRawMediaRecords, type StoredMediaRecord } from './mediaStore';
 import { isWebCryptoAvailable } from './noteLock';
 import { parseWorkspaceBackup, redactLockedNotesForExport } from './storage';
 import { normalizeStudySyncData, readStudySyncData, type StudySyncData } from './studySystem';
+
+function runArchiveWorker<T>(job: object, buffers: Transferable[]): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./archive.worker.ts', import.meta.url), { type: 'module' });
+    const fail = () => {
+      worker.terminate();
+      reject(new Error('Falha no processamento do backup.'));
+    };
+    worker.onerror = fail;
+    worker.onmessageerror = fail;
+    worker.onmessage = ({ data }) => {
+      worker.terminate();
+      if (data.error) reject(new Error(data.error));
+      else resolve(data.value);
+    };
+    try {
+      worker.postMessage(job, buffers);
+    } catch {
+      fail();
+    }
+  });
+}
 
 const ENCRYPTED_MAGIC = 'POREENC1';
 const BACKUP_PBKDF2_ITERATIONS = 600_000;
@@ -153,6 +176,14 @@ export async function createBackupBlob(params: {
   const mediaManifest: BackupMediaManifestItem[] = [];
   const files: Record<string, Uint8Array> = {};
 
+  let total = 0;
+  for (const rec of rawMedia) {
+    total += rec.encrypted?.ciphertext.byteLength ?? rec.blob?.size ?? 0;
+    if (!rec.encrypted && !rec.blob) throw new Error('Anexo indisponível. Exportação interrompida.');
+  }
+  if (rawMedia.length + 2 > MAX_ZIP_ENTRIES || total > MAX_ZIP_UNCOMPRESSED_BYTES) {
+    throw new Error('O backup excede 250 MB ou 4.998 anexos. Exporte sem mídias.');
+  }
   for (const rec of rawMedia) {
     let bin: Uint8Array | null = null;
     if (rec.encrypted) {
@@ -197,7 +228,14 @@ export async function createBackupBlob(params: {
   };
   files['workspace.json'] = strToU8(JSON.stringify(workspacePayload, null, 2));
 
-  const zipped = zipSync(files, { level: 6 });
+  const hashes: Record<string, string> = {};
+  for (const [name, bytes] of Object.entries(files)) hashes[name] = await sha256(bytes);
+  files['checksums.json'] = strToU8(JSON.stringify(hashes));
+  if (total + files['workspace.json'].length + files['checksums.json'].length > MAX_ZIP_UNCOMPRESSED_BYTES) {
+    throw new Error('O backup excede o limite de restauração de 250 MB.');
+  }
+  const zipped = await runArchiveWorker<Uint8Array>({ kind: 'zip', files },
+    Object.values(files).map(bytes => bytes.buffer));
 
   if (!password) {
     return {
@@ -241,24 +279,14 @@ export async function createBackupBlob(params: {
   };
 }
 
-function parseZipBackupBytes(zipBytes: Uint8Array): RestorableBackup | null {
+async function parseZipBackupBytes(zipBytes: Uint8Array): Promise<RestorableBackup | null> {
   try {
-    let entriesSeen = 0;
-    let totalSize = 0;
-    const unzipped = unzipSync(zipBytes, {
-      filter(file) {
-        entriesSeen += 1;
-        if (entriesSeen > MAX_ZIP_ENTRIES) {
-          throw new Error('Backup excede o limite de arquivos.');
-        }
-        totalSize += file.originalSize ?? 0;
-        if (totalSize > MAX_ZIP_UNCOMPRESSED_BYTES) {
-          throw new Error('Backup excede o limite de tamanho.');
-        }
-        return true;
-      },
-    });
+    const data = zipBytes.slice();
+    const unzipped = await runArchiveWorker<Record<string, Uint8Array>>({
+      kind: 'unzip', data, maxEntries: MAX_ZIP_ENTRIES, maxSize: MAX_ZIP_UNCOMPRESSED_BYTES,
+    }, [data.buffer]);
 
+    if (!(await verifyArchive(unzipped))) return null;
     const wsBytes = unzipped['workspace.json'];
     if (!wsBytes) return null;
     const rawJson = strFromU8(wsBytes);
@@ -266,13 +294,17 @@ function parseZipBackupBytes(zipBytes: Uint8Array): RestorableBackup | null {
     if (!parsed) return null;
 
     const rawObj = JSON.parse(rawJson) as Partial<WorkspaceBackupV2Payload>;
-    const manifest = Array.isArray(rawObj.mediaManifest) ? rawObj.mediaManifest : [];
+    const manifest = rawObj.mediaManifest ?? [];
+    if (!Array.isArray(manifest)) return null;
+    const seen = new Set<string>();
     const mediaRecords: StoredMediaRecord[] = [];
 
     for (const item of manifest) {
-      if (!item || typeof item !== 'object' || typeof item.id !== 'string') continue;
+      if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) return null;
+      seen.add(item.id);
       const bin = unzipped[`media/${item.id}.bin`];
-      if (!bin) continue;
+      if (!bin || (item.encrypted && (!item.encrypted.noteId || !item.encrypted.iv))) return null;
+      if (typeof item.size === 'number' && bin.length !== item.size + (item.encrypted ? 16 : 0)) return null;
       const buf = toArrayBuffer(bin);
       if (item.encrypted && typeof item.encrypted.noteId === 'string' && typeof item.encrypted.iv === 'string') {
         mediaRecords.push({
@@ -331,7 +363,7 @@ export async function inspectBackupFile(
     }
 
     if (isZipMagic(bytes)) {
-      const parsed = parseZipBackupBytes(bytes);
+      const parsed = await parseZipBackupBytes(bytes);
       return parsed ? { kind: 'ready', parsed } : { kind: 'invalid' };
     }
 

@@ -1,9 +1,27 @@
-import { useId } from 'react';
 import { PORE_ICON_MAP, parsePoreIconToken } from '../data/poreIconCatalog';
+import { squareCorners } from '../lib/squareCorners';
 import { AnimatedEmoji } from './AnimatedEmoji';
 import { FileDocIcon } from './Icons';
 
 const ANIM_TOKEN_RE = /^:anim:([0-9a-f_]{1,24}):([^:\n]+):$/i;
+
+/**
+ * Callers size page icons for the slot they sit in (a tree row, a callout
+ * chip, the page title). The glyph itself is drawn a step smaller so it reads
+ * at the weight of the text and UI icons beside it rather than above them.
+ */
+const ICON_SCALE = 0.8;
+
+/** The catalog is drawn with soft, generous corners; tighten them once per path. */
+const crispCache = new Map<string, string>();
+function crisp(d: string): string {
+  let out = crispCache.get(d);
+  if (out === undefined) {
+    out = squareCorners(d);
+    crispCache.set(d, out);
+  }
+  return out;
+}
 
 interface NoteIconProps {
   value?: string | null;
@@ -15,7 +33,7 @@ interface NoteIconProps {
 
 /**
  * Universal renderer for page, folder, template, callout and inline icons:
- * - `:icon:<id>:` / `:icon:<id>:<tint>:` -> proprietary pore. rounded 32x32 Hi-DPI SVG
+ * - `:icon:<id>:` / `:icon:<id>:<tint>:` -> pore. catalog SVG, thin line, crisp corners
  * - `:anim:<code>:<fallback>:` -> animated emoji
  * - plain string -> legacy Unicode emoji
  */
@@ -25,14 +43,13 @@ export function NoteIcon({
   className,
   fallbackDoc = false,
 }: NoteIconProps) {
-  const rawUid = useId();
-  const uid = `pgn-${rawUid.replace(/[^a-zA-Z0-9]/g, '')}`;
-
   const parsed = parsePoreIconToken(value);
   if (parsed) {
     const def = PORE_ICON_MAP.get(parsed.id);
     if (def) {
-      const svgSize = Math.round(size * 1.38);
+      // Drawn like the UI icons: thin lines with crisp corners, no tint fills
+      // or soft second strokes. Only the accent detail keeps a touch of colour.
+      const svgSize = Math.round(size * ICON_SCALE);
       const tintCls =
         parsed.tint && parsed.tint !== 'theme' ? ` pore-icon-tint--${parsed.tint}` : '';
       return (
@@ -46,43 +63,17 @@ export function NoteIcon({
             viewBox="2.2 2.2 27.6 27.6"
             fill="none"
             stroke="currentColor"
-            strokeWidth={2.15}
+            strokeWidth={1.55}
             strokeLinecap="round"
             strokeLinejoin="round"
             shapeRendering="geometricPrecision"
-            style={{ ['--icon-tint-paint' as string]: `url(#${uid})` }}
             className="pore-svg-icon pore-catalog-icon"
           >
-            <defs>
-              <linearGradient
-                id={uid}
-                x1="4"
-                y1="4"
-                x2="28"
-                y2="28"
-                gradientUnits="userSpaceOnUse"
-              >
-                <stop
-                  offset="0%"
-                  style={{ stopColor: 'var(--icon-accent)', stopOpacity: 0.28 }}
-                />
-                <stop
-                  offset="100%"
-                  style={{ stopColor: 'var(--icon-accent)', stopOpacity: 0.06 }}
-                />
-              </linearGradient>
-            </defs>
-            {def.tints?.map((d, i) => (
-              <path key={`t${i}`} d={d} className="pore-ico-tint" />
-            ))}
-            {def.softStrokes?.map((d, i) => (
-              <path key={`ss${i}`} d={d} className="pore-ico-soft-stroke" />
-            ))}
             {def.strokes.map((d, i) => (
-              <path key={`s${i}`} d={d} />
+              <path key={`s${i}`} d={crisp(d)} />
             ))}
             {def.accents?.map((d, i) => (
-              <path key={`a${i}`} d={d} className="pore-ico-accent" />
+              <path key={`a${i}`} d={crisp(d)} className="pore-ico-accent" />
             ))}
             {def.dots?.map(([cx, cy, r], i) => (
               <circle key={`d${i}`} cx={cx} cy={cy} r={r} className="pore-ico-accent-fill" />
@@ -101,7 +92,11 @@ export function NoteIcon({
           className={`pore-note-icon-wrap${className ? ` ${className}` : ''}`}
           aria-hidden="true"
         >
-          <AnimatedEmoji code={anim[1].toLowerCase()} fallback={anim[2]} size={size} />
+          <AnimatedEmoji
+            code={anim[1].toLowerCase()}
+            fallback={anim[2]}
+            size={Math.round(size * ICON_SCALE)}
+          />
         </span>
       );
     }
@@ -109,7 +104,7 @@ export function NoteIcon({
       return (
         <span
           className={`pore-note-icon-wrap pore-note-icon-emoji${className ? ` ${className}` : ''}`}
-          style={{ fontSize: `${Math.round(size * 1.2)}px` }}
+          style={{ fontSize: `${Math.round(size * ICON_SCALE)}px` }}
           aria-hidden="true"
         >
           {value}
@@ -124,7 +119,7 @@ export function NoteIcon({
         className={`pore-note-icon-wrap${className ? ` ${className}` : ''}`}
         aria-hidden="true"
       >
-        <FileDocIcon size={size} />
+        <FileDocIcon size={Math.round(size * ICON_SCALE)} />
       </span>
     );
   }

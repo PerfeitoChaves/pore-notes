@@ -108,13 +108,14 @@ export function PageTypeModal({
                 key={meta.type}
                 type="button"
                 className="page-type-card"
+                title={meta.description}
                 onClick={() => {
                   onSelect(meta.type);
                   onClose();
                 }}
               >
                 <span className="page-type-card-icon">
-                  <PageTypeIcon type={meta.type} size={20} />
+                  <PageTypeIcon type={meta.type} size={18} />
                 </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{meta.label}</span>
@@ -130,13 +131,14 @@ export function PageTypeModal({
                 key={tpl.id}
                 type="button"
                 className="page-type-card"
+                title={tpl.description}
                 onClick={() => {
                   onSelectTemplate(tpl);
                   onClose();
                 }}
               >
                 <span className="page-type-card-icon page-type-card-emoji">
-                  <NoteIcon value={tpl.icon} size={23} />
+                  <NoteIcon value={tpl.icon} size={20} />
                 </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{tpl.label}</span>

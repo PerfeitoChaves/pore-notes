@@ -1,4 +1,5 @@
 import type { AttachmentKind } from '../types/note';
+import { readMediaHistory } from './versionHistory';
 import {
   decryptBytesWithSessionKey,
   encryptBytesWithSessionKey,
@@ -53,7 +54,10 @@ function openMediaDb(): Promise<IDBDatabase> {
       }
     };
     request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('Erro ao abrir banco de mídia.'));
+    request.onerror = () => {
+      dbPromise = null;
+      reject(request.error ?? new Error('Erro ao abrir banco de mídia.'));
+    };
   });
 
   return dbPromise;
@@ -224,6 +228,7 @@ async function writeRawMediaRecord(db: IDBDatabase, record: StoredMediaRecord): 
     tx.objectStore(STORE_NAME).put(record);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar mídia.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Gravação cancelada.'));
   });
 }
 
@@ -388,32 +393,27 @@ export async function encryptNoteMediaRecords(
   noteId: string,
   mediaIds: string[],
   sk: SessionNoteKey,
+  staged: StoredMediaRecord[],
 ): Promise<void> {
-  try {
-    const idSet = new Set(mediaIds);
-    const all = await listAllRawMediaRecords();
-    if (all.length === 0) return;
-    const db = await openMediaDb();
-    for (const rec of all) {
-      if (!rec || rec.encrypted || !rec.blob) continue;
-      const shouldEncrypt =
-        rec.ownerNoteId === noteId || (!rec.ownerNoteId && idSet.has(rec.id));
-      if (!shouldEncrypt) continue;
-      const plainBuf = await rec.blob.arrayBuffer();
-      const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, sk);
-      await writeRawMediaRecord(db, {
-        id: rec.id,
-        name: rec.name,
-        mime: rec.mime,
-        size: rec.size,
-        createdAt: rec.createdAt,
-        ownerNoteId: noteId,
-        encrypted: { noteId, iv, ciphertext },
-      });
-      blobOwnerMap.set(rec.id, noteId);
-    }
-  } catch {
-    // Ignore IDB errors when unavailable
+  const idSet = new Set(mediaIds);
+  const all = await listAllRawMediaRecords();
+  if (all.length === 0) return;
+  for (const rec of all) {
+    if (!rec || rec.encrypted || !rec.blob) continue;
+    const shouldEncrypt =
+      rec.ownerNoteId === noteId || (!rec.ownerNoteId && idSet.has(rec.id));
+    if (!shouldEncrypt) continue;
+    const plainBuf = await rec.blob.arrayBuffer();
+    const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, sk);
+    staged.push({
+      id: rec.id,
+      name: rec.name,
+      mime: rec.mime,
+      size: rec.size,
+      createdAt: rec.createdAt,
+      ownerNoteId: noteId,
+      encrypted: { noteId, iv, ciphertext },
+    });
   }
 }
 
@@ -424,31 +424,27 @@ export async function reencryptNoteMediaRecords(
   noteId: string,
   oldSk: SessionNoteKey,
   newSk: SessionNoteKey,
+  staged: StoredMediaRecord[],
 ): Promise<void> {
-  try {
-    const all = await listAllRawMediaRecords();
-    const db = await openMediaDb();
-    for (const rec of all) {
-      if (rec.encrypted?.noteId !== noteId) continue;
-      const plainBuf = await decryptBytesWithSessionKey(
-        rec.encrypted.iv,
-        rec.encrypted.ciphertext,
-        oldSk,
-      );
-      if (!plainBuf) continue;
-      const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, newSk);
-      await writeRawMediaRecord(db, {
-        id: rec.id,
-        name: rec.name,
-        mime: rec.mime,
-        size: rec.size,
-        createdAt: rec.createdAt,
-        ownerNoteId: noteId,
-        encrypted: { noteId, iv, ciphertext },
-      });
-    }
-  } catch {
-    // Ignore IDB errors
+  const all = await listAllRawMediaRecords();
+  for (const rec of all) {
+    if (rec.encrypted?.noteId !== noteId) continue;
+    const plainBuf = await decryptBytesWithSessionKey(
+      rec.encrypted.iv,
+      rec.encrypted.ciphertext,
+      oldSk,
+    );
+    if (!plainBuf) throw new Error('Não foi possível abrir um anexo. Proteção mantida.');
+    const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, newSk);
+    staged.push({
+      id: rec.id,
+      name: rec.name,
+      mime: rec.mime,
+      size: rec.size,
+      createdAt: rec.createdAt,
+      ownerNoteId: noteId,
+      encrypted: { noteId, iv, ciphertext },
+    });
   }
 }
 
@@ -458,70 +454,59 @@ export async function reencryptNoteMediaRecords(
 export async function decryptNoteMediaRecordsToPlain(
   noteId: string,
   sk: SessionNoteKey,
+  staged: StoredMediaRecord[],
 ): Promise<void> {
-  try {
-    const all = await listAllRawMediaRecords();
-    const db = await openMediaDb();
-    for (const rec of all) {
-      if (rec.encrypted?.noteId !== noteId) continue;
-      const plainBuf = await decryptBytesWithSessionKey(
-        rec.encrypted.iv,
-        rec.encrypted.ciphertext,
-        sk,
-      );
-      if (!plainBuf) continue;
-      const blob = new Blob([plainBuf], { type: rec.mime || 'application/octet-stream' });
-      await writeRawMediaRecord(db, {
-        id: rec.id,
-        name: rec.name,
-        mime: rec.mime,
-        size: rec.size,
-        createdAt: rec.createdAt,
-        ownerNoteId: noteId,
-        blob,
-      });
-    }
-  } catch {
-    // Ignore IDB errors
+  const all = await listAllRawMediaRecords();
+  for (const rec of all) {
+    if (rec.encrypted?.noteId !== noteId) continue;
+    const plainBuf = await decryptBytesWithSessionKey(
+      rec.encrypted.iv,
+      rec.encrypted.ciphertext,
+      sk,
+    );
+    if (!plainBuf) throw new Error('Não foi possível abrir um anexo. Proteção mantida.');
+    const blob = new Blob([plainBuf], { type: rec.mime || 'application/octet-stream' });
+    staged.push({
+      id: rec.id,
+      name: rec.name,
+      mime: rec.mime,
+      size: rec.size,
+      createdAt: rec.createdAt,
+      ownerNoteId: noteId,
+      blob,
+    });
   }
 }
 
 export async function listAllRawMediaRecords(): Promise<StoredMediaRecord[]> {
-  try {
-    const db = await openMediaDb();
-    return await new Promise<StoredMediaRecord[]>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => resolve((req.result as StoredMediaRecord[] | undefined) ?? []);
-      req.onerror = () => reject(req.error ?? new Error('Erro ao listar mídias.'));
-    });
-  } catch {
-    return [];
-  }
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAll();
+    tx.oncomplete = () => resolve(req.result);
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao listar mídias.'));
+  });
 }
 
-export async function putRawMediaRecords(records: StoredMediaRecord[]): Promise<void> {
-  if (records.length === 0) return;
-  try {
-    const db = await openMediaDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      for (const rec of records) {
-        evictMediaUrl(rec.id);
-        store.put(rec);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('Erro ao gravar mídias.'));
-    });
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('pore:media-updated', { detail: { ids: records.map((r) => r.id) } }),
-      );
+export async function putRawMediaRecords(records: StoredMediaRecord[], remove: string[] = []): Promise<void> {
+  if (!records.length && !remove.length) return;
+  const db = await openMediaDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao gravar mídias.'));
+    try {
+      for (const rec of records) store.put(rec);
+      for (const id of remove) store.delete(id);
+    } catch (error) {
+      tx.abort();
+      reject(error);
     }
-  } catch {
-    // Ignore IDB errors
-  }
+  });
+  const ids = records.map(r => r.id).concat(remove);
+  ids.forEach(evictMediaUrl);
+  window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids } }));
 }
 
 /**
@@ -533,12 +518,17 @@ export async function deleteOrphanMediaForNotes(
   referencedInActiveUnlocked: Set<string>,
   deletedMediaIds?: Set<string>,
   hasOtherLockedNotes = false,
+  stillCurrent: () => boolean = () => true,
 ): Promise<number> {
   try {
-    const all = await listAllRawMediaRecords();
+    const [all, history] = await Promise.all([listAllRawMediaRecords(), readMediaHistory()]);
+    if (!stillCurrent()) return 0;
     const toDelete: string[] = [];
 
     for (const rec of all) {
+      if (history.references.has(rec.id)) continue;
+      if ((hasOtherLockedNotes || history.protectedOwners.size) &&
+          (!rec.encrypted || !deletedNoteIds.has(rec.encrypted.noteId))) continue;
       const owner = rec.ownerNoteId ?? rec.encrypted?.noteId;
       if (owner && deletedNoteIds.has(owner) && !referencedInActiveUnlocked.has(rec.id)) {
         toDelete.push(rec.id);
@@ -573,13 +563,11 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      for (const id of unique) {
-        evictMediaUrl(id);
-        store.delete(id);
-      }
+      for (const id of unique) store.delete(id);
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
+      tx.onabort = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
     });
+    for (const id of unique) evictMediaUrl(id);
     return unique.length;
   } catch {
     return 0;
@@ -591,7 +579,7 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
  */
 export function extractAllMediaIdsFromText(text: string): string[] {
   if (!text) return [];
-  const matches = text.matchAll(/media:(media_[a-zA-Z0-9_]+)/g);
+  const matches = text.matchAll(/media:([a-zA-Z0-9_-]+)/g);
   const found = new Set<string>();
   for (const m of matches) {
     if (m[1]) found.add(m[1]);

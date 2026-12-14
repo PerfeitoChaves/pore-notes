@@ -10,6 +10,13 @@ import {
 } from './calendar';
 import { getPlainExcerpt } from './plainExcerpt';
 import {
+  createDefaultBookData,
+  exportBookToMarkdown,
+  getBookExcerpt,
+  getBookSearchText,
+  parseBookData,
+} from './bookData';
+import {
   collectWorkspaceStudyCards,
   createDefaultFlashcardsData,
   isCardDue,
@@ -45,6 +52,13 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Flashcards',
     description: 'Repetição espaçada (SRS) com código, LaTeX e extração automática das notas',
     defaultTitle: 'Deck de Estudos',
+  },
+  {
+    type: 'book',
+    label: 'Livro (EPUB)',
+    shortLabel: 'Livro',
+    description: 'Leitor de EPUB com progresso, marcadores, régua, fontes e temas',
+    defaultTitle: 'Livro',
   },
   {
     type: 'calendar',
@@ -1758,6 +1772,8 @@ export function createDefaultPageContent(pageType: PageType): string {
       return JSON.stringify(createDefaultChecklistData());
     case 'routine':
       return JSON.stringify(createDefaultRoutineData());
+    case 'book':
+      return JSON.stringify(createDefaultBookData());
     case 'calendar':
       return serializeCalendarData(createDefaultCalendarData());
     case 'stream':
@@ -1789,6 +1805,10 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
     const rowLabel = `${data.rows.length} ${data.rows.length === 1 ? 'registro' : 'registros'}`;
     const colLabel = `${data.columns.length} ${data.columns.length === 1 ? 'coluna' : 'colunas'}`;
     return `${rowLabel} · ${colLabel}`;
+  }
+
+  if (pageType === 'book') {
+    return getBookExcerpt(parseBookData(note.content));
   }
 
   if (pageType === 'calendar') {
@@ -1892,6 +1912,7 @@ export function getNoteSearchableText(note: Note): string {
       .join('\n');
     return `${colNames}\n${cellLines}`;
   }
+  if (pageType === 'book') return getBookSearchText(parseBookData(note.content));
   if (pageType === 'calendar') return getCalendarSearchText(note.content);
 
   if (pageType === 'agenda') {
@@ -1996,6 +2017,10 @@ export function exportPageToMarkdown(note: Note): string {
           .join(' | ')} |`,
     );
     return [head, sep, ...body].join('\n');
+  }
+
+  if (pageType === 'book') {
+    return exportBookToMarkdown(parseBookData(note.content));
   }
 
   if (pageType === 'calendar') {

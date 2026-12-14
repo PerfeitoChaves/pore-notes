@@ -99,7 +99,7 @@ export function WritingAssistantModal({
   );
 
   const handleRunGrammar = useCallback(async () => {
-    if (isProtected) return;
+    if (isProtected || !window.confirm('Enviar o texto desta página ao LanguageTool para revisão online?')) return;
     setGrammarChecking(true);
     setGrammarStatus(null);
     try {
@@ -216,10 +216,10 @@ export function WritingAssistantModal({
                 className="spec-ghost-btn"
                 disabled={grammarChecking || !content.trim()}
                 onClick={() => void handleRunGrammar()}
-                title="Verifica crase, concordância verbal/nominal e estilo via ponte segura"
+                title="Verifica crase, concordância verbal/nominal e estilo via LanguageTool"
               >
                 <SparklesIcon size={12} />
-                <span>{grammarChecking ? 'Analisando…' : 'Gramática completa'}</span>
+                <span>{grammarChecking ? 'Analisando…' : 'Revisar online · LanguageTool'}</span>
               </button>
             ) : (
               <span className="writing-assistant-pin-badge" title="Notas com PIN permanecem 100% offline">

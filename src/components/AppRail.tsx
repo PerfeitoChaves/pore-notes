@@ -1,0 +1,255 @@
+import type { MouseEvent, ReactNode } from 'react';
+import type { RailItem, SideView, ThemeMode } from '../types/note';
+import {
+  RailCalendarIcon,
+  RailCloudIcon,
+  RailFilesIcon,
+  RailGalleryIcon,
+  RailGraphIcon,
+  RailLockIcon,
+  RailMoonIcon,
+  RailPagesIcon,
+  RailSearchIcon,
+  RailSettingsIcon,
+  RailSunIcon,
+  RailTodayIcon,
+} from './Icons';
+
+/**
+ * Desktop navigation rail, laid out like an editor's activity bar. The top
+ * group picks what the side panel shows (pages, search, gallery, files);
+ * clicking the view that is already open hides the panel. The middle group
+ * opens full-page destinations. Phones keep MobileBottomNav instead.
+ */
+interface AppRailProps {
+  panelOpen: boolean;
+  sideView: SideView;
+  onSelectSideView: (view: SideView) => void;
+  readOnly: boolean;
+  theme: ThemeMode;
+  myDayOpen: boolean;
+  myDayPendingCount: number;
+  calendarActive: boolean;
+  galaxyOpen: boolean;
+  unlockedProtectedCount: number;
+  cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
+  cloudTitle?: string;
+  onOpenMyDay: () => void;
+  onOpenCalendar: () => void;
+  onOpenGraph: () => void;
+  onToggleTheme: (origin?: { x: number; y: number }) => void;
+  onOpenSettings: () => void;
+  onOpenSync?: () => void;
+  onLockAll: () => void;
+  /** Show short names under the icons. */
+  showLabels?: boolean;
+  hiddenItems?: readonly RailItem[];
+  showBadge?: boolean;
+}
+
+const SIDE_VIEWS: {
+  id: SideView;
+  name: string;
+  label: string;
+  shortcut?: string;
+  icon: ReactNode;
+  always?: boolean;
+}[] = [
+  { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <RailPagesIcon />, always: true },
+  { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <RailSearchIcon />, always: true },
+  { id: 'gallery', name: 'Galeria', label: 'Galeria de imagens', icon: <RailGalleryIcon /> },
+  { id: 'files', name: 'Arquivos', label: 'Arquivos anexados', icon: <RailFilesIcon /> },
+];
+
+interface RailButtonProps {
+  /** Short name shown under the icon when the rail shows labels. */
+  name?: string;
+  label: string;
+  shortcut?: string;
+  active?: boolean;
+  /** Marks the button as the current page or view for assistive tech. */
+  current?: boolean;
+  pressed?: boolean;
+  badge?: number;
+  className?: string;
+  onClick: (e: MouseEvent<HTMLButtonElement>) => void;
+  children: ReactNode;
+}
+
+function RailButton({
+  name,
+  label,
+  shortcut,
+  active,
+  current,
+  pressed,
+  badge,
+  className,
+  onClick,
+  children,
+}: RailButtonProps) {
+  return (
+    <button
+      type="button"
+      className={`app-rail-btn${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
+      onClick={onClick}
+      aria-label={shortcut ? `${label} (${shortcut})` : label}
+      aria-pressed={pressed}
+      aria-current={current ?? (active && pressed === undefined) ? 'page' : undefined}
+      data-tip={shortcut ? `${label} · ${shortcut}` : label}
+    >
+      {children}
+      {name && <span className="app-rail-label">{name}</span>}
+      {badge !== undefined && badge > 0 && (
+        <span className="app-rail-badge" aria-hidden="true">
+          {badge > 9 ? '9+' : badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+export function AppRail({
+  panelOpen,
+  sideView,
+  onSelectSideView,
+  theme,
+  myDayOpen,
+  myDayPendingCount,
+  calendarActive,
+  galaxyOpen,
+  unlockedProtectedCount,
+  cloudPhase,
+  cloudTitle,
+  onOpenMyDay,
+  onOpenCalendar,
+  onOpenGraph,
+  onToggleTheme,
+  onOpenSettings,
+  onOpenSync,
+  onLockAll,
+  showLabels = false,
+  hiddenItems = [],
+  showBadge = true,
+}: AppRailProps) {
+  const shows = (item: RailItem) => !hiddenItems.includes(item);
+  const nameOf = (text: string) => (showLabels ? text : undefined);
+  return (
+    <nav
+      className={`app-rail${showLabels ? ' app-rail--labels' : ''}`}
+      aria-label="Navegação principal"
+    >
+      <div className="app-rail-logo" aria-hidden="true">
+        p<span className="app-rail-logo-dot">.</span>
+      </div>
+
+      {/* Side panel views */}
+      <div className="app-rail-group" role="group" aria-label="Painel lateral">
+        {SIDE_VIEWS.filter((v) => v.always || shows(v.id as RailItem)).map((v) => {
+          const open = panelOpen && sideView === v.id;
+          return (
+            <RailButton
+              key={v.id}
+              name={nameOf(v.name)}
+              label={open ? `${v.label} · esconder painel` : v.label}
+              shortcut={v.shortcut}
+              active={open}
+              current={open}
+              onClick={() => onSelectSideView(v.id)}
+            >
+              {v.icon}
+            </RailButton>
+          );
+        })}
+      </div>
+
+      <span className="app-rail-sep" aria-hidden="true" />
+
+      {/* Places */}
+      <div className="app-rail-group">
+        {shows('myday') && (
+          <RailButton
+            name={nameOf('Hoje')}
+            label="Meu Dia"
+            shortcut="Alt+H"
+            active={myDayOpen}
+            badge={showBadge ? myDayPendingCount : undefined}
+            onClick={onOpenMyDay}
+          >
+            <RailTodayIcon />
+          </RailButton>
+        )}
+        {shows('calendar') && (
+          <RailButton
+            name={nameOf('Agenda')}
+            label="Calendário"
+            shortcut="Alt+C"
+            active={calendarActive}
+            onClick={onOpenCalendar}
+          >
+            <RailCalendarIcon />
+          </RailButton>
+        )}
+        {shows('graph') && (
+          <RailButton
+            name={nameOf('Galáxia')}
+            label="Galáxia de notas"
+            shortcut="Ctrl+Shift+G"
+            active={galaxyOpen}
+            onClick={onOpenGraph}
+          >
+            <RailGraphIcon />
+          </RailButton>
+        )}
+      </div>
+
+      <span className="app-rail-spacer" />
+
+      {/* Layout, status and app controls */}
+      <div className="app-rail-group">
+        {unlockedProtectedCount > 0 && (
+          <RailButton
+            name={nameOf('Trancar')}
+            label={
+              unlockedProtectedCount === 1
+                ? 'Trancar 1 página protegida'
+                : `Trancar ${unlockedProtectedCount} páginas protegidas`
+            }
+            onClick={onLockAll}
+          >
+            <RailLockIcon />
+          </RailButton>
+        )}
+        {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
+          <RailButton
+            name={nameOf('Nuvem')}
+            label={cloudTitle ?? 'Sincronização'}
+            className={`app-rail-cloud app-rail-cloud--${cloudPhase}`}
+            onClick={onOpenSync}
+          >
+            <RailCloudIcon />
+          </RailButton>
+        )}
+        {shows('theme') && (
+          <RailButton
+            name={nameOf('Tema')}
+            label={theme === 'light' ? 'Modo escuro' : 'Modo claro'}
+            shortcut="Ctrl+Shift+D"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              onToggleTheme({
+                x: Math.round(rect.left + rect.width / 2),
+                y: Math.round(rect.top + rect.height / 2),
+              });
+            }}
+          >
+            {theme === 'light' ? <RailMoonIcon /> : <RailSunIcon />}
+          </RailButton>
+        )}
+        <RailButton name={nameOf('Ajustes')} label="Configurações" shortcut="Ctrl+," onClick={onOpenSettings}>
+          <RailSettingsIcon />
+        </RailButton>
+      </div>
+    </nav>
+  );
+}

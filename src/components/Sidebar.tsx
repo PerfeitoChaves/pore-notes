@@ -20,6 +20,7 @@ import { formatRelativeTime, getFolderDescendantIds } from '../lib/storage';
 import type {
   Note,
   PageType,
+  SideView,
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
@@ -48,7 +49,7 @@ import {
   SearchIcon,
   SettingsIcon,
   SparklesIcon,
-  SunHorizonIcon,
+  RailTodayIcon,
   TrashIcon,
   UnlockIcon,
   CloudIcon,
@@ -123,6 +124,15 @@ interface SidebarProps {
   onCloseMobile: () => void;
   /** Right-click menu for a page, built by the app (same actions everywhere). */
   buildNoteMenu?: (noteId: string) => MenuEntry[];
+  /**
+   * Desktop with the icon rail: the rail owns search, so the panel drops its
+   * own search field, and `sideView` picks what the panel shows.
+   */
+  railMode?: boolean;
+  sideView?: SideView;
+  sideViewTitle?: string;
+  /** Body for views other than the pages tree. */
+  sideViewContent?: ReactNode;
 }
 
 interface CreateDraft {
@@ -220,7 +230,12 @@ export function Sidebar({
   onMoveNote,
   onCloseMobile,
   buildNoteMenu,
+  railMode = false,
+  sideView = 'pages',
+  sideViewTitle,
+  sideViewContent,
 }: SidebarProps) {
+  const pagesView = !railMode || sideView === 'pages';
   const ctx = useContextMenu();
   const [collapsedNoteIds, setCollapsedNoteIds] = useState<Set<string>>(() => new Set());
   const [looseCollapsed, setLooseCollapsed] = useState<boolean>(() => {
@@ -1547,8 +1562,23 @@ export function Sidebar({
         <div className="sidebar-inner">
           <div className="sidebar-header">
             <span className="wordmark">pore.</span>
+            <span className="sidebar-panel-title">
+              {pagesView ? 'Páginas' : sideViewTitle}
+            </span>
             <div className="sidebar-header-actions">
-              {!readOnly && (
+              {railMode && pagesView && !readOnly && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => onCreateNote()}
+                  title="Nova página (Alt+N)"
+                  aria-label="Nova página"
+                  tabIndex={open ? 0 : -1}
+                >
+                  <PlusIcon size={15} />
+                </button>
+              )}
+              {pagesView && !readOnly && (
                 <button
                   type="button"
                   className={`icon-btn${selectionMode ? ' icon-btn--active' : ''}`}
@@ -1575,6 +1605,7 @@ export function Sidebar({
             </div>
           </div>
 
+          {!railMode && (<>
           <div className="sidebar-search-wrap">
             <div className="sidebar-search">
               <span className="sidebar-search-icon">
@@ -1636,6 +1667,9 @@ export function Sidebar({
             </Collapsible>
           )}
 
+          </>)}
+
+          {pagesView ? (<>
           <nav className="sidebar-nav" aria-label="Atalhos">
             {!readOnly && (
               <button
@@ -1657,7 +1691,7 @@ export function Sidebar({
               title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
             >
-              <SunHorizonIcon size={14} />
+              <RailTodayIcon size={14} />
               <span className="sidebar-nav-label">Meu Dia</span>
               {myDayPendingCount > 0 && (
                 <span className="sidebar-nav-badge">{myDayPendingCount}</span>
@@ -2248,7 +2282,7 @@ export function Sidebar({
               {unlockedProtectedCount > 0 && (
                 <button
                   type="button"
-                  className="icon-btn"
+                  className="icon-btn sidebar-footer-railed"
                   onClick={onLockAll}
                   title={`Trancar tudo (${unlockedProtectedCount})`}
                   aria-label={
@@ -2264,7 +2298,7 @@ export function Sidebar({
               {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
                 <button
                   type="button"
-                  className={`icon-btn sidebar-cloud sidebar-cloud--${cloudPhase}`}
+                  className={`icon-btn sidebar-cloud sidebar-cloud--${cloudPhase} sidebar-footer-railed`}
                   onClick={onOpenSync}
                   title={cloudTitle ?? 'Sincronização'}
                   aria-label={cloudTitle ?? 'Sincronização'}
@@ -2275,7 +2309,7 @@ export function Sidebar({
               )}
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn sidebar-footer-railed"
                 onClick={onOpenAppSettings}
                 title="Configurações (Ctrl+,)"
                 aria-label="Configurações"
@@ -2285,6 +2319,9 @@ export function Sidebar({
               </button>
             </div>
           </div>
+          </>) : (
+            <div className="side-view-body">{sideViewContent}</div>
+          )}
         </div>
       </aside>
 
