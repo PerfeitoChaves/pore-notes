@@ -319,6 +319,8 @@ interface Rollback {
 }
 const JOURNAL = 'workspace-change.v1';
 let workspaceChangePromise: Promise<void> | null = null;
+/** Counts committed workspace changes per record, so a write that waited on one can tell it is stale. */
+const committedChanges: Record<RecordKey, number> = { notes: 0, workspace: 0 };
 
 function commitKv(database: IDBDatabase, work: (store: IDBObjectStore) => void) {
   return new Promise<void>((resolve, reject) => {
@@ -390,6 +392,7 @@ async function runWorkspaceChange(
     journaled = false;
     markIdbHoldsData();
     for (const [key, record] of entries) {
+      committedChanges[key] += 1;
       loaded[key] = record.data;
       removeLocalCopiesIfSuperseded(key, record.savedAt);
       if (nativeVaultInfo.active) queueDiskWrite(key, record);
@@ -609,8 +612,15 @@ export async function writeRecord(
   // Saved data exists but is unreachable: writing anything now could later replace it.
   // Suspended: another tab owns the workspace now, and this tab's data may be stale.
   if (isPersistenceBlocked()) return false;
-  while (workspaceChangePromise) {
-    await workspaceChangePromise;
+  if (workspaceChangePromise) {
+    const committedBefore = committedChanges[key];
+    while (workspaceChangePromise) {
+      await workspaceChangePromise;
+    }
+    // A change that committed meanwhile passed its stillCurrent() check, so it was built from
+    // the same data this write carries: writing it now would undo a restore or a sync.
+    // Report "not saved" so the caller keeps its save pending and writes its latest state.
+    if (committedChanges[key] !== committedBefore) return false;
   }
   if (isPersistenceBlocked()) return false;
 

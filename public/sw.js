@@ -10,13 +10,10 @@ const PRECACHE_URLS = [
   '/icon-512.png',
 ];
 
+// No skipWaiting(): a new build waits until every tab of the old one closes. Activating it at
+// once would delete the old cache while an open tab still lazy-loads that build's chunks.
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE_NAME)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)));
 });
 
 self.addEventListener('activate', (event) => {
