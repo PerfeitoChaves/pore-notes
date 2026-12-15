@@ -1,6 +1,6 @@
 import type { AttachmentKind } from '../types/note';
 import { isNativeAndroid, saveNativeFile } from './poreNative';
-import { hasPdfMagic, isSvgMedia, normalizeMimeType } from './mediaSafety';
+import { hasPdfMagic, isSafeLinkUrl, isSvgMedia, normalizeMimeType } from './mediaSafety';
 import { readMediaHistory } from './versionHistory';
 export { hasPdfMagic, isSvgMedia, normalizeMimeType };
 import {
@@ -714,12 +714,24 @@ export async function downloadMediaSrc(src: string, filename: string): Promise<v
   }
 
   if (isNativeAndroid()) {
-    const res = await fetch(src);
-    if (!res.ok) throw new Error('Falha ao baixar arquivo.');
-    const blob = await res.blob();
-    const ok = await downloadBlob(blob, filename || 'arquivo');
-    if (!ok) throw new Error('Falha ao salvar o arquivo.');
-    return;
+    let blob: Blob | null = null;
+    try {
+      const res = await fetch(src);
+      if (res.ok) blob = await res.blob();
+    } catch {
+      // Most file servers do not allow cross-origin reads from the app's origin.
+    }
+    if (blob) {
+      const ok = await downloadBlob(blob, filename || 'arquivo');
+      if (!ok) throw new Error('Falha ao salvar o arquivo.');
+      return;
+    }
+    if (/^https?:/i.test(src.trim()) && isSafeLinkUrl(src)) {
+      // The system browser downloads it without the app's CORS limits.
+      window.open(src.trim(), '_blank', 'noopener,noreferrer');
+      return;
+    }
+    throw new Error('Falha ao baixar arquivo.');
   }
 
   const link = document.createElement('a');
