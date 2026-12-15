@@ -32,7 +32,9 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             def ksPath = System.getenv("PORE_KEYSTORE_PATH")
-            signingConfig (ksPath && file(ksPath).exists() ? signingConfigs.release : signingConfigs.debug)
+            if (ksPath && file(ksPath).exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

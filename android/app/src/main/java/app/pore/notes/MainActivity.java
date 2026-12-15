@@ -1,13 +1,13 @@
 package app.pore.notes;
 
 import android.os.Bundle;
-import android.view.View;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebView;
 
-import androidx.core.graphics.Insets;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
+import androidx.activity.OnBackPressedCallback;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 
 public class MainActivity extends BridgeActivity {
     @Override
@@ -16,15 +16,51 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PoreNativePlugin.class);
         super.onCreate(savedInstanceState);
 
-        View content = findViewById(android.R.id.content);
-        if (content != null) {
-            ViewCompat.setOnApplyWindowInsetsListener(content, (v, windowInsets) -> {
-                Insets bars = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime()
-                );
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return WindowInsetsCompat.CONSUMED;
+        if (getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    boolean handled = super.onRenderProcessGone(view, detail);
+                    if (!handled && view != null) {
+                        view.post(() -> {
+                            try {
+                                view.reload();
+                            } catch (Exception ignored) {
+                            }
+                        });
+                    }
+                    return true;
+                }
             });
         }
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView == null) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                    return;
+                }
+                final OnBackPressedCallback self = this;
+                webView.evaluateJavascript(
+                    "(function(){var e=new CustomEvent('pore:android-back',{cancelable:true});return !window.dispatchEvent(e);})();",
+                    value -> {
+                        if ("true".equals(value)) {
+                            return;
+                        }
+                        if (webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            self.setEnabled(false);
+                            getOnBackPressedDispatcher().onBackPressed();
+                            self.setEnabled(true);
+                        }
+                    }
+                );
+            }
+        });
     }
 }

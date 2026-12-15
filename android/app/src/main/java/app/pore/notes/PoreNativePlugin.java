@@ -4,12 +4,15 @@ import android.Manifest;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
@@ -36,13 +39,18 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -76,6 +84,7 @@ public class PoreNativePlugin extends Plugin {
     private static final int MAX_SHARED_IMAGES = 6;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
 
@@ -87,6 +96,12 @@ public class PoreNativePlugin extends Plugin {
         if (activity != null && activity.getIntent() != null) {
             consumeInboundIntent(activity.getIntent());
         }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        super.handleOnDestroy();
+        ioExecutor.shutdownNow();
     }
 
     @Override
@@ -167,25 +182,38 @@ public class PoreNativePlugin extends Plugin {
                 }
             }
 
-            JSArray imagesArray = new JSArray();
-            ContentResolver resolver = getContext().getContentResolver();
-            for (Uri uri : uris) {
-                JSObject img = readSharedImage(resolver, uri);
-                if (img != null) {
-                    imagesArray.put(img);
-                }
-            }
-
             boolean hasText = (sharedText != null && !sharedText.trim().isEmpty())
                 || (subject != null && !subject.trim().isEmpty());
-            if (!hasText && imagesArray.length() == 0) return;
+            if (!hasText && uris.isEmpty()) return;
 
-            JSObject shareObj = new JSObject();
-            shareObj.put("kind", "share");
-            if (subject != null) shareObj.put("title", subject);
-            if (sharedText != null) shareObj.put("text", sharedText);
-            shareObj.put("images", imagesArray);
-            enqueueOrEmit(shareObj);
+            if (uris.isEmpty()) {
+                JSObject shareObj = new JSObject();
+                shareObj.put("kind", "share");
+                if (subject != null) shareObj.put("title", subject);
+                if (sharedText != null) shareObj.put("text", sharedText);
+                shareObj.put("images", new JSArray());
+                enqueueOrEmit(shareObj);
+                return;
+            }
+
+            final ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
+            final List<Uri> uriList = new ArrayList<>(uris);
+            ioExecutor.execute(() -> {
+                JSArray imagesArray = new JSArray();
+                for (Uri uri : uriList) {
+                    JSObject img = readSharedImage(resolver, uri);
+                    if (img != null) {
+                        imagesArray.put(img);
+                    }
+                }
+                if (!hasText && imagesArray.length() == 0) return;
+                JSObject shareObj = new JSObject();
+                shareObj.put("kind", "share");
+                if (subject != null) shareObj.put("title", subject);
+                if (sharedText != null) shareObj.put("text", sharedText);
+                shareObj.put("images", imagesArray);
+                enqueueOrEmit(shareObj);
+            });
         }
     }
 
@@ -246,6 +274,110 @@ public class PoreNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("items", arr);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void saveFile(PluginCall call) {
+        final String rawBase64 = call.getString("dataBase64", "");
+        if (rawBase64 == null || rawBase64.isEmpty()) {
+            call.reject("Conteúdo do arquivo vazio.");
+            return;
+        }
+        final String rawName = call.getString("filename", "arquivo");
+        final String rawMime = call.getString("mimeType", "application/octet-stream");
+        final Context appCtx = getContext().getApplicationContext();
+
+        ioExecutor.execute(() -> {
+            try {
+                String cleanB64 = rawBase64;
+                int comma = cleanB64.indexOf(',');
+                if (cleanB64.startsWith("data:") && comma >= 0) {
+                    cleanB64 = cleanB64.substring(comma + 1);
+                }
+                byte[] bytes = Base64.decode(cleanB64, Base64.DEFAULT);
+                String safeName = sanitizeFilename(rawName);
+                String safeMime = (rawMime != null && !rawMime.trim().isEmpty())
+                    ? rawMime.trim()
+                    : "application/octet-stream";
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = appCtx.getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, safeMime);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                    values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+                    Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (itemUri == null) {
+                        call.reject("Não foi possível criar arquivo em Downloads.");
+                        return;
+                    }
+                    boolean written = false;
+                    try (OutputStream os = resolver.openOutputStream(itemUri)) {
+                        if (os == null) {
+                            call.reject("Não foi possível abrir o arquivo de destino.");
+                            return;
+                        }
+                        os.write(bytes);
+                        os.flush();
+                        written = true;
+                    } finally {
+                        if (written) {
+                            ContentValues done = new ContentValues();
+                            done.put(MediaStore.Downloads.IS_PENDING, 0);
+                            resolver.update(itemUri, done, null, null);
+                        } else {
+                            resolver.delete(itemUri, null, null);
+                        }
+                    }
+
+                    JSObject ret = new JSObject();
+                    ret.put("saved", true);
+                    ret.put("filename", safeName);
+                    ret.put("uri", itemUri.toString());
+                    call.resolve(ret);
+                    return;
+                }
+
+                File baseDir = appCtx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                File exportsDir = baseDir != null ? baseDir : new File(appCtx.getCacheDir(), "exports");
+                if (!exportsDir.exists()) exportsDir.mkdirs();
+                File outFile = uniqueTargetFile(exportsDir, safeName);
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(bytes);
+                    fos.flush();
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("filename", outFile.getName());
+                ret.put("uri", Uri.fromFile(outFile).toString());
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(e.getMessage() != null ? e.getMessage() : "Falha ao salvar arquivo.");
+            }
+        });
+    }
+
+    private static String sanitizeFilename(String raw) {
+        if (raw == null) return "arquivo";
+        String base = new File(raw).getName().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_").trim();
+        while (base.startsWith(".")) base = base.substring(1).trim();
+        return base.isEmpty() ? "arquivo" : base;
+    }
+
+    private static File uniqueTargetFile(File dir, String name) {
+        File candidate = new File(dir, name);
+        if (!candidate.exists()) return candidate;
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; i < 1000; i++) {
+            File alt = new File(dir, stem + "-" + i + ext);
+            if (!alt.exists()) return alt;
+        }
+        return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
     }
 
     /* ─────────────────────────── Audio & Notification Permissions ─────────────────────────── */
