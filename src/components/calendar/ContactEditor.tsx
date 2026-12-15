@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import type { CalContact } from '../../lib/calendar';
 import { CloseIcon, TrashIcon } from '../Icons';
 import { Avatar } from './CalendarBits';
@@ -33,6 +34,8 @@ export function ContactEditor({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
+  // Android's back closes the sheet, like Escape.
+  useBackLayer(true, onClose);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();

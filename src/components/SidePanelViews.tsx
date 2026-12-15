@@ -391,8 +391,6 @@ export function Lightbox({
   onNotify?: (msg: string) => void;
 }) {
   const item = items[index];
-  // Android's back closes the lightbox (through its Escape handler below).
-  useBackLayer(Boolean(item));
   const { url } = useMediaUrl(item && !item.encrypted ? item.src : '');
   const rootRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -501,6 +499,11 @@ export function Lightbox({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [requestClose, step]);
+
+  // Android's back closes the lightbox, like Escape.
+  useBackLayer(Boolean(item), () => {
+    if (!closingRef.current) requestClose();
+  });
 
   if (!item) return null;
   return (

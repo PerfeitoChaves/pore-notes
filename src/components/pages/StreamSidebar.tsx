@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   getChannelIdsInCategory,
   getChannelIdsInFolder,
@@ -107,6 +108,8 @@ export function StreamSidebar({
   const dragItemRef = useRef<DragPayload | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  // Android's back closes the menu, like Escape.
+  useBackLayer(addMenuOpen, () => setAddMenuOpen(false));
   const addMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

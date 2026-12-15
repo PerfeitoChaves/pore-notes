@@ -64,6 +64,7 @@ import {
 import { EmojiPicker } from '../EmojiPicker';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
 import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheCleaner, saveMediaFile } from '../../lib/mediaStore';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import { useMediaUrl } from '../../hooks/useMediaUrl';
 import {
   READER_FONTS,
@@ -1077,6 +1078,12 @@ export function BookPage({
   /* ───────────── Panels ───────────── */
   const [panel, setPanel] = useState<Panel>(null);
   const togglePanel = (p: Panel) => setPanel((cur) => (cur === p ? null : p));
+  // Android's back closes what Escape closes: the panel, the picture, the card.
+  useBackLayer(Boolean(panel || lightbox || popover), () => {
+    setPanel(null);
+    setLightbox(null);
+    setPopover(null);
+  });
 
   const chapterLabel = useMemo(() => {
     if (!book) return '';

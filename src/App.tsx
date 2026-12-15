@@ -123,6 +123,7 @@ import {
 import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
   canHandleBack,
+  closeTopBackLayer,
   hasBackLayer,
   nextBackStep,
   subscribeBackLayers,
@@ -290,6 +291,9 @@ type PageCreateTarget =
   | { kind: 'subpage'; parentId: string }
   | { kind: 'folder'; folderId: string }
   | { kind: 'category'; categoryId: string; folderId: string | null };
+
+/** For stores App reads but need not re-render for. */
+const subscribeNothing = () => () => {};
 
 export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const {
@@ -2498,8 +2502,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   // Everything Android's back can undo, in one place. The handler below walks
   // it, and the native side hears whether there is anything at all: only then
   // does it take the gesture, so at the root the system plays its predictive
-  // back-to-home animation.
-  const backLayerOpen = useSyncExternalStore(subscribeBackLayers, hasBackLayer);
+  // back-to-home animation. Open layers (menus, editors inside pages) only
+  // need a re-render where there is a native side to tell; the handler reads
+  // them live.
+  const backLayerOpen = useSyncExternalStore(
+    isNativeAndroid() ? subscribeBackLayers : subscribeNothing,
+    hasBackLayer,
+  );
   const backState = useMemo<BackState>(
     () => ({
       open: {
@@ -2569,10 +2578,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     const closeOverlay = (overlay: BackOverlay) => {
       switch (overlay) {
         case 'layer':
-          // Context menus and the lightbox close themselves on Escape.
-          window.dispatchEvent(
-            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-          );
+          // A menu, the lightbox or an editor inside the page: the newest goes.
+          closeTopBackLayer();
           break;
         case 'reviewer':
           setReviewerOpen(false);
@@ -2641,7 +2648,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     };
 
     const handleAndroidBack = (e: Event) => {
-      const step = nextBackStep(backState);
+      const step = nextBackStep({ ...backState, open: { ...backState.open, layer: hasBackLayer() } });
       // Nothing left in the app: the native side hands back to the system.
       if (!step) return;
       e.preventDefault();

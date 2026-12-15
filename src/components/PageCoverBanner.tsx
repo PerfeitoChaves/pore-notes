@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { PAGE_COVER_OPTIONS, type PageCoverOption } from '../data/appearanceCatalog';
+import { useBackLayer } from '../hooks/useBackLayer';
 import type { PageCoverId } from '../types/note';
 import { CheckIcon, CloseIcon, CoverBannerIcon, SparklesIcon } from './Icons';
 
@@ -409,6 +410,8 @@ export function PageCoverBanner({
   onChangeCover,
 }: PageCoverBannerProps) {
   const [galleryOpen, setGalleryOpen] = useState(false);
+  // Android's back closes the cover gallery, like Escape.
+  useBackLayer(galleryOpen, () => setGalleryOpen(false));
   const wrapRef = useRef<HTMLDivElement>(null);
   const lastSignalRef = useRef(pickerOpenSignal);
 

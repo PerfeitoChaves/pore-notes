@@ -10,6 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import {
   PAGE_TYPE_LIST,
   getNoteExcerpt,
@@ -276,6 +277,10 @@ export function Sidebar({
   const [newMenu, setNewMenu] = useState<null | 'folders' | 'pages'>(null);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<RowMenuState>(null);
+  // Android's back closes these menus, like Escape, before the drawer.
+  useBackLayer(newMenu !== null, () => setNewMenu(null));
+  useBackLayer(moveMenuOpen, () => setMoveMenuOpen(false));
+  useBackLayer(rowMenu !== null, () => setRowMenu(null));
   const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
   const [createName, setCreateName] = useState('');
   const [renameDraft, setRenameDraft] = useState<RenameDraft | null>(null);

@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   ROUTINE_PILLARS,
   computeWorkoutVolume,
@@ -371,6 +372,8 @@ export function RoutinePage({
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
   const [areaFilter, setAreaFilter] = useState<'all' | RoutinePillar>('all');
   const [openMenu, setOpenMenu] = useState<'page' | 'area' | 'split' | null>(null);
+  // Android's back closes the open menu, like Escape.
+  useBackLayer(openMenu !== null, () => setOpenMenu(null));
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Habit create / edit states

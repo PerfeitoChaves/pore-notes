@@ -7,7 +7,10 @@
 
 /** Overlays back closes, in the order it closes them: the first open one goes. */
 export const BACK_OVERLAYS = [
-  /** A context menu or the lightbox: owned by their components, closed with Escape. */
+  /**
+   * A layer a component owns (a context menu, the lightbox, a calendar
+   * editor…), see `openBackLayer`. The newest one closes first.
+   */
   'layer',
   'reviewer',
   'imageStudio',
@@ -97,32 +100,49 @@ export function canHandleBack(state: BackState): boolean {
 /* ------------------------------------------------------------------------ */
 
 /**
- * Context menus and the lightbox live inside their own components, so App
- * cannot see them in its state. They register here while open, which lets
- * App count them as something back can close.
+ * Menus, the lightbox and the editors inside pages (calendar events, book
+ * notes…) live in their own components, so App cannot see them in its
+ * state. They register here while open, with how to close them. Back closes
+ * the newest one first, and never navigates away from a page while one is
+ * open, so an unsaved draft is not lost.
  */
-let openLayers = 0;
+interface BackLayer {
+  close: () => void;
+}
+
+const layers: BackLayer[] = [];
 const layerListeners = new Set<() => void>();
 
 function emitLayers(): void {
   for (const listener of layerListeners) listener();
 }
 
-/** Marks a layer as open until the returned function runs (once). */
-export function openBackLayer(): () => void {
-  openLayers += 1;
+/**
+ * Marks a layer as open until the returned function runs (once). `close` is
+ * what back calls while this is the newest open layer.
+ */
+export function openBackLayer(close: () => void): () => void {
+  const layer: BackLayer = { close };
+  layers.push(layer);
   emitLayers();
-  let closed = false;
   return () => {
-    if (closed) return;
-    closed = true;
-    openLayers -= 1;
+    const at = layers.indexOf(layer);
+    if (at < 0) return;
+    layers.splice(at, 1);
     emitLayers();
   };
 }
 
 export function hasBackLayer(): boolean {
-  return openLayers > 0;
+  return layers.length > 0;
+}
+
+/** Closes the newest open layer. False when none is open. */
+export function closeTopBackLayer(): boolean {
+  const top = layers[layers.length - 1];
+  if (!top) return false;
+  top.close();
+  return true;
 }
 
 export function subscribeBackLayers(listener: () => void): () => void {

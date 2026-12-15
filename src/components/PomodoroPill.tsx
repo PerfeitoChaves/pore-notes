@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { showNativeReminderNotification } from '../lib/poreNative';
 import {
   STUDY_UPDATED_EVENT,
@@ -86,6 +87,8 @@ export function PomodoroPill({
   onNotify,
 }: PomodoroPillProps) {
   const [open, setOpen] = useState(false);
+  // Android's back closes the timer popover.
+  useBackLayer(open, () => setOpen(false));
   const [metrics, setMetrics] = useState<StudyMetricsSummary>(() => getStudyMetricsSummary());
   const timer = useSyncExternalStore(subscribeStudyTimer, getStudyTimerState);
   const [nowMs, setNowMs] = useState(() => Date.now());

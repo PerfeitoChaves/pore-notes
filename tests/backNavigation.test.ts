@@ -4,6 +4,7 @@ import {
   BACK_OVERLAYS,
   DRAWER_EDGE,
   canHandleBack,
+  closeTopBackLayer,
   drawerDragStarts,
   hasBackLayer,
   nextBackStep,
@@ -64,6 +65,13 @@ describe('android back: what it undoes next', () => {
   it('closes a context menu or the lightbox before anything else', () => {
     const s = state({ open: { layer: true, palette: true, drawer: true } });
     assert.deepEqual(nextBackStep(s), { kind: 'overlay', overlay: 'layer' });
+  });
+
+  it('never leaves a page while an editor inside it is open', () => {
+    // A calendar event sheet with a draft: back closes it, not the page.
+    const s = state({ open: { layer: true }, historyBack: true });
+    assert.deepEqual(nextBackStep(s), { kind: 'overlay', overlay: 'layer' });
+    assert.equal(canHandleBack(state({ open: { layer: true }, pageBehind: false })), true);
   });
 
   it('closes the drawer and leaves focus mode before leaving a screen', () => {
@@ -134,24 +142,57 @@ describe('android back: what it undoes next', () => {
 });
 
 describe('android back: layers owned by components', () => {
-  it('counts open layers until each one closes', () => {
+  const noop = () => {};
+
+  it('counts open layers until each one unregisters', () => {
     assert.equal(hasBackLayer(), false);
-    const closeMenu = openBackLayer();
-    const closeLightbox = openBackLayer();
+    const dropMenu = openBackLayer(noop);
+    const dropLightbox = openBackLayer(noop);
     assert.equal(hasBackLayer(), true);
-    closeMenu();
+    dropMenu();
     assert.equal(hasBackLayer(), true);
-    closeLightbox();
+    dropLightbox();
     assert.equal(hasBackLayer(), false);
   });
 
-  it('ignores a second close of the same layer', () => {
-    const closeA = openBackLayer();
-    const closeB = openBackLayer();
-    closeA();
-    closeA();
+  it('closes the newest layer first, one per back', () => {
+    const closed: string[] = [];
+    const drops: Record<string, () => void> = {};
+    const open = (name: string) => {
+      drops[name] = openBackLayer(() => {
+        closed.push(name);
+        // A real layer unregisters once its component closes.
+        drops[name]();
+      });
+    };
+    open('event editor');
+    open('scope dialog');
+    assert.equal(closeTopBackLayer(), true);
+    assert.deepEqual(closed, ['scope dialog']);
+    assert.equal(closeTopBackLayer(), true);
+    assert.deepEqual(closed, ['scope dialog', 'event editor']);
+    assert.equal(closeTopBackLayer(), false);
+    assert.equal(hasBackLayer(), false);
+  });
+
+  it('keeps the order when a layer below closes on its own', () => {
+    const closed: string[] = [];
+    const dropMenu = openBackLayer(() => closed.push('menu'));
+    const dropSheet = openBackLayer(() => closed.push('sheet'));
+    dropMenu();
+    closeTopBackLayer();
+    assert.deepEqual(closed, ['sheet']);
+    dropSheet();
+    assert.equal(hasBackLayer(), false);
+  });
+
+  it('ignores a second unregister of the same layer', () => {
+    const dropA = openBackLayer(noop);
+    const dropB = openBackLayer(noop);
+    dropA();
+    dropA();
     assert.equal(hasBackLayer(), true);
-    closeB();
+    dropB();
     assert.equal(hasBackLayer(), false);
   });
 
@@ -160,10 +201,10 @@ describe('android back: layers owned by components', () => {
     const unsubscribe = subscribeBackLayers(() => {
       calls += 1;
     });
-    const close = openBackLayer();
-    close();
+    const drop = openBackLayer(noop);
+    drop();
     unsubscribe();
-    openBackLayer()();
+    openBackLayer(noop)();
     assert.equal(calls, 2);
   });
 });

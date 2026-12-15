@@ -6,6 +6,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import {
   PAGE_TYPE_LIST,
   getNoteExcerpt,
@@ -100,6 +101,8 @@ export function FolderOverview({
   const [draftMode, setDraftMode] = useState<'subfolder' | 'category' | null>(null);
   const [draftName, setDraftName] = useState('');
   const [openMenu, setOpenMenu] = useState<'add' | 'more' | 'type' | null>(null);
+  // Android's back closes the open menu, like Escape, before the folder.
+  useBackLayer(openMenu !== null, () => setOpenMenu(null));
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);
