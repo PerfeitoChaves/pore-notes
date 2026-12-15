@@ -65,7 +65,12 @@
         if (typeof prefs.uiFont === 'string' && prefs.uiFont) {
           uiFont = prefs.uiFont;
         }
-        if (prefs.motionLevel === 'fluid' || prefs.motionLevel === 'snappy' || prefs.motionLevel === 'minimal') {
+        if (
+          prefs.motionLevel === 'fluid' ||
+          prefs.motionLevel === 'snappy' ||
+          prefs.motionLevel === 'calm' ||
+          prefs.motionLevel === 'minimal'
+        ) {
           motion = prefs.motionLevel;
         }
         if (prefs.lineHeight === 'compact' || prefs.lineHeight === 'relaxed' || prefs.lineHeight === 'airy') {
@@ -85,7 +90,14 @@
   ds.iconAccent = iconAccent;
   ds.density = density;
   ds.uiFont = uiFont;
+  var reducedMotion = false;
+  try {
+    reducedMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch (e) {}
   ds.motion = motion;
+  ds.springs = !reducedMotion && (motion === 'fluid' || motion === 'snappy') ? 'on' : 'off';
   ds.lineHeight = lineHeight;
   ds.sheet = sheet;
 

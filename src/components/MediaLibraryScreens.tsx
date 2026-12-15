@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { isNativeAndroid } from '../lib/poreNative';
 import {
   FILE_GROUP_LABELS,
   MEDIA_SORT_LABELS,
@@ -139,6 +140,7 @@ function GalleryCard({
       <button
         type="button"
         className="library-card-image"
+        data-media-thumb={item.id}
         onClick={onOpen}
         aria-label={`Ver ${item.name}`}
       >
@@ -185,6 +187,11 @@ export function GalleryScreen({ notes, unlockedIds, onSelectNote, onNotify }: Sc
     () => sortMedia(filterMedia(all, query, pageId), sort),
     [all, query, pageId, sort],
   );
+  useEffect(() => {
+    if (openIndex !== null && openIndex >= visible.length) {
+      setOpenIndex(null);
+    }
+  }, [openIndex, visible.length]);
   const groups = useMemo(
     () =>
       sort === 'newest' || sort === 'oldest'
@@ -291,11 +298,36 @@ type TypeFilter = 'all' | FileGroupId;
 
 const PREVIEWABLE: ReadonlySet<FileGroupId> = new Set<FileGroupId>(['audio', 'video', 'pdf']);
 
-function FilePreview({ item }: { item: MediaDiagnosticItem }) {
-  const { url, loading, error } = useMediaUrl(item.encrypted ? '' : item.src);
+function FilePreview({
+  item,
+  onDownload,
+}: {
+  item: MediaDiagnosticItem;
+  onDownload?: () => void;
+}) {
   const group = fileGroupOf(item);
+  const { url, loading, error } = useMediaUrl(
+    item.encrypted ? '' : item.src,
+    group === 'pdf' ? { expectedMime: 'application/pdf' } : undefined,
+  );
   if (item.encrypted) {
     return <div className="library-preview-note">Arquivo protegido: abra a página para ver.</div>;
+  }
+  if (group === 'pdf' && isNativeAndroid()) {
+    return (
+      <div className="library-preview-note">
+        <span>Prévia de PDF integrada não está disponível no Android WebView.</span>{' '}
+        {onDownload && (
+          <button
+            type="button"
+            className="spec-chip"
+            onClick={onDownload}
+          >
+            Salvar PDF
+          </button>
+        )}
+      </div>
+    );
   }
   if (error) return <div className="library-preview-note">Não foi possível abrir a prévia.</div>;
   if (loading || !url) return <div className="library-preview-note">Carregando prévia…</div>;
@@ -526,7 +558,7 @@ function FileRow({
       {previewing && (
         <tr className="library-preview-row">
           <td colSpan={6}>
-            <FilePreview item={item} />
+            <FilePreview item={item} onDownload={onDownload} />
           </td>
         </tr>
       )}

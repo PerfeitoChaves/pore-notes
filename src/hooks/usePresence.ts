@@ -8,7 +8,9 @@ export function usePresence(
   exitMs = 210,
 ): { mounted: boolean; stage: 'enter' | 'exit' } {
   const [mounted, setMounted] = useState(open);
-  const [stage, setStage] = useState<'enter' | 'exit'>(open ? 'enter' : 'exit');
+  // Always start from the hidden stage, also when mounted already open (a
+  // lazily loaded dialog, a toast rendered on demand), so the entrance plays.
+  const [stage, setStage] = useState<'enter' | 'exit'>('exit');
   const exitTimerRef = useRef<number | null>(null);
   const rafRef = useRef<number | null>(null);
 

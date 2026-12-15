@@ -3,6 +3,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -91,7 +92,7 @@ import {
   syncWorkspaceToDirectory,
 } from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
-import { saveMediaFile } from './lib/mediaStore';
+import { downloadBlob, saveMediaFile } from './lib/mediaStore';
 import {
   countMyDayPendingItems,
   createDefaultPageContent,
@@ -145,6 +146,11 @@ import {
 } from './lib/versionHistory';
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
+import {
+  animatePanelToggle,
+  animateStageEntrance,
+  type StageEntrance,
+} from './lib/motion/runtime';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SideView, SurfaceTone } from './types/note';
 
@@ -494,6 +500,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const lastActivityRef = useRef<number>(Date.now());
   const editorHandleRef = useRef<EditorCommandHandle>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
+  const appStageRef = useRef<HTMLDivElement>(null);
+  /** Set by history back/forward so the next page slides in from that side. */
+  const stageNavDirRef = useRef<{ dir: 'back' | 'forward'; at: number } | null>(null);
   const didInitStartupRef = useRef(false);
 
   const handleThemeToggle = useCallback(
@@ -545,7 +554,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId]);
 
   useEdgeSwipe({
-    enabled: !focusMode && isNarrowScreen,
+    enabled: !focusMode && isMobileScreen,
     sidebarOpen: prefs.sidebarOpen,
     onOpenSidebar: () => setSidebarOpen(true),
     onCloseSidebar: () => setSidebarOpen(false),
@@ -995,14 +1004,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         includeMedia: options.includeMedia,
         password: options.password,
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const ok = await downloadBlob(blob, filename);
+      if (!ok) {
+        throw new Error('Não foi possível salvar o backup no dispositivo.');
+      }
 
       showFeedback(`Download solicitado (${mediaCount} mídias)`);
     },
@@ -1717,6 +1722,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     const targetId = navHistory.stack[validBackIndex];
     if (!targetId) return;
     isNavJumpRef.current = true;
+    stageNavDirRef.current = { dir: 'back', at: performance.now() };
     setNavHistory((prev) => ({ ...prev, index: validBackIndex }));
     setMyDayOpen(false);
     setActiveFolderId(null);
@@ -1728,6 +1734,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     const targetId = navHistory.stack[validForwardIndex];
     if (!targetId) return;
     isNavJumpRef.current = true;
+    stageNavDirRef.current = { dir: 'forward', at: performance.now() };
     setNavHistory((prev) => ({ ...prev, index: validForwardIndex }));
     setMyDayOpen(false);
     setActiveFolderId(null);
@@ -2418,8 +2425,86 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
     };
 
+    const handleAndroidBack = (e: Event) => {
+      if (document.querySelector('.side-lightbox, .ctx-menu')) {
+        window.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+        e.preventDefault();
+        return;
+      }
+      if (reviewerOpen) {
+        setReviewerOpen(false);
+        e.preventDefault();
+      } else if (imageStudioTarget) {
+        setImageStudioTarget(null);
+        e.preventDefault();
+      } else if (workspaceSearchOpen) {
+        setWorkspaceSearchOpen(false);
+        e.preventDefault();
+      } else if (graphOpen) {
+        setGraphOpen(false);
+        e.preventDefault();
+      } else if (appSettingsOpen) {
+        setAppSettingsOpen(false);
+        e.preventDefault();
+      } else if (pageQuickMenu) {
+        setPageQuickMenu(null);
+        e.preventDefault();
+      } else if (pageSettingsAnchor) {
+        setPageSettingsAnchor(null);
+        e.preventDefault();
+      } else if (desktopSyncOpen) {
+        setDesktopSyncOpen(false);
+        e.preventDefault();
+      } else if (historyOpen) {
+        setHistoryOpen(false);
+        e.preventDefault();
+      } else if (findBar.open) {
+        setFindBar((prev) => ({ ...prev, open: false }));
+        e.preventDefault();
+      } else if (backupModal) {
+        setBackupModal(null);
+        e.preventDefault();
+      } else if (paletteOpen) {
+        setPaletteOpen(false);
+        e.preventDefault();
+      } else if (pageCreateTarget !== null) {
+        setPageCreateTarget(null);
+        e.preventDefault();
+      } else if (pinModal) {
+        setPinModal(null);
+        e.preventDefault();
+      } else if (emojiPicker.open) {
+        setEmojiPicker((prev) => ({ ...prev, open: false }));
+        e.preventDefault();
+      } else if (gifPickerOpen) {
+        setGifPickerOpen(false);
+        e.preventDefault();
+      } else if (mediaModalKind) {
+        setMediaModalKind(null);
+        e.preventDefault();
+      } else if (isMobileScreen && prefs.sidebarOpen) {
+        setSidebarOpen(false);
+        e.preventDefault();
+      } else if (studyPdfTarget) {
+        setStudyPdfTarget(null);
+        e.preventDefault();
+      } else if (secondaryNoteId) {
+        setSecondaryNoteId(null);
+        e.preventDefault();
+      } else if (focusMode) {
+        setFocusMode(false);
+        e.preventDefault();
+      }
+    };
+
     window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    window.addEventListener('pore:android-back', handleAndroidBack);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+      window.removeEventListener('pore:android-back', handleAndroidBack);
+    };
   }, [
     activeFolderId,
     activeNote,
@@ -2455,11 +2540,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleToggleSidebar,
     handleSelectSideView,
     isMobileScreen,
+    prefs.sidebarOpen,
+    studyPdfTarget,
+    secondaryNoteId,
     libraryScreen,
     toggleReadWrite,
     toggleFocusMode,
     handleThemeToggle,
     setFocusMode,
+    setSidebarOpen,
   ]);
 
   const activeFolder = useMemo(
@@ -2544,6 +2633,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [pageQuickMenu, pageQuickMenuNote, pageSettingsAnchor, pageSettingsNote]);
 
   const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode;
+
+  // Desktop side panel: animate the toggle (not the focus-mode hide, which
+  // changes the whole layout at once).
+  const panelMotionRef = useRef({ open: effectiveSidebarOpen, focus: focusMode });
+  useLayoutEffect(() => {
+    const before = panelMotionRef.current;
+    panelMotionRef.current = { open: effectiveSidebarOpen, focus: focusMode };
+    if (before.open === effectiveSidebarOpen || before.focus !== focusMode) return;
+    if (isMobileScreen || !appStageRef.current) return;
+    animatePanelToggle(appStageRef.current, effectiveSidebarOpen);
+  }, [effectiveSidebarOpen, focusMode, isMobileScreen]);
   const showStudyPdfPane = Boolean(
     !focusMode && !myDayOpen && !activeFolder && studyPdfTarget && activeNote,
   );
@@ -2806,6 +2906,28 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         : activeLocked
           ? `stage:locked:${activeNote.id}`
           : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
+
+  // Each new page arrives with motion that says where it came from.
+  const shownStageKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const before = shownStageKeyRef.current;
+    shownStageKeyRef.current = stageMotionKey;
+    const nav = stageNavDirRef.current;
+    stageNavDirRef.current = null;
+    const direction = nav && performance.now() - nav.at < 1000 ? nav.dir : null;
+    const el = stageWrapRef.current;
+    if (!el || before === stageMotionKey) return;
+    const pageOf = (key: string | null) => key?.match(/^stage:(?:note|locked):([^:]+)/)?.[1] ?? null;
+    let entrance: StageEntrance = 'page';
+    if (before === null) entrance = 'launch';
+    else if (direction) entrance = direction;
+    else if (pageOf(before) !== null && pageOf(before) === pageOf(stageMotionKey)) {
+      entrance = before.startsWith('stage:locked') ? 'screen' : 'swap';
+    } else if (stageMotionKey.startsWith('stage:myday') || stageMotionKey.startsWith('stage:library')) {
+      entrance = 'screen';
+    }
+    animateStageEntrance(el, entrance);
+  }, [stageMotionKey]);
 
   const stageFallback = (
     <div className="stage-loading" aria-busy="true">
@@ -3125,7 +3247,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           showBadge={prefs.railBadge}
         />
       )}
-      <div className="app-stage">
+      <div ref={appStageRef} className="app-stage">
       <Sidebar
         open={effectiveSidebarOpen}
         readOnly={readOnly}
@@ -3188,12 +3310,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         calendarActive={calendarActive}
         cloudPhase={driveStatus.phase}
         cloudTitle={driveCloudTitle}
-        onOpenSync={() => setDesktopSyncOpen(true)}
+        onOpenSync={() => {
+          if (isMobileScreen) setSidebarOpen(false);
+          setDesktopSyncOpen(true);
+        }}
         onOpenTemplates={() => {
           setPageCreateTab('templates');
           setPageCreateTarget({ kind: 'root' });
         }}
-        onOpenAppSettings={() => setAppSettingsOpen(true)}
+        onOpenAppSettings={() => {
+          if (isMobileScreen) setSidebarOpen(false);
+          setAppSettingsOpen(true);
+        }}
         onLockAll={handleLockAllWithFeedback}
         onSearchChange={setSearchQuery}
         onSelectTag={setSelectedTag}
@@ -3889,22 +4017,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         </div>
 
         {showStudyPdfPane && studyPdfTarget && (
-          <Suspense fallback={null}>
-            <StudyPdfSplitPane
-              target={studyPdfTarget}
-              ownerNoteId={activeNote?.id}
-              canAppendToNote={Boolean(
-                !readOnly &&
-                  !isEditLocked &&
-                  activeNote &&
-                  !activeLocked &&
-                  activePageType === 'note',
-              )}
-              onChangeTarget={setStudyPdfTarget}
-              onAppendMarkdownToNote={handleAppendStudyPdfSnippet}
-              onClose={() => setStudyPdfTarget(null)}
-            />
-          </Suspense>
+          <PageBoundary key={`study-pdf-${studyPdfTarget.src}`} onExport={handleExportBackup}>
+            <Suspense fallback={null}>
+              <StudyPdfSplitPane
+                target={studyPdfTarget}
+                ownerNoteId={activeNote?.id}
+                canAppendToNote={Boolean(
+                  !readOnly &&
+                    !isEditLocked &&
+                    activeNote &&
+                    !activeLocked &&
+                    activePageType === 'note',
+                )}
+                onChangeTarget={setStudyPdfTarget}
+                onAppendMarkdownToNote={handleAppendStudyPdfSnippet}
+                onClose={() => setStudyPdfTarget(null)}
+              />
+            </Suspense>
+          </PageBoundary>
         )}
 
         {showSecondaryPane &&
@@ -3938,35 +4068,37 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               />
             </aside>
           ) : (
-            <Suspense fallback={null}>
-              <SecondaryNotePane
-                note={secondaryNote}
-                allNotes={notes}
-                unlockedIds={unlockedIds}
-                font={secondaryNote.pageFont ?? prefs.font}
-                fontSize={prefs.fontSize}
-                spellCheck={effectiveSecondarySpellCheck}
-                spellLang={resolvedSpellLang}
-                disableExtensions={secondaryNoteDisableExtensions}
-                readOnly={readOnly || Boolean(secondaryNote.lockedEdit)}
-                mode={secondaryPaneMode}
-                onChangeMode={setSecondaryPaneMode}
-                onSwapWithPrimary={handleSwapPanes}
-                onPromoteToPrimary={() => {
-                  const targetId = secondaryNote.id;
-                  setSecondaryNoteId(null);
-                  handleSelectNote(targetId);
-                }}
-                onClose={() => setSecondaryNoteId(null)}
-                onUpdateTitle={(id, title) => updateNote(id, { title })}
-                onUpdateContent={(id, content) => updateNote(id, { content })}
-                onSelectTag={handleSelectTagFromPreview}
-                onSelectNote={handleSelectNote}
-                onCreateLinkedNote={handleCreateLinkedNote}
-                onOpenNewNote={handleOpenAsNewNote}
-                onNotify={showFeedback}
-              />
-            </Suspense>
+            <PageBoundary key={`secondary-${secondaryNote.id}`} onExport={handleExportBackup}>
+              <Suspense fallback={null}>
+                <SecondaryNotePane
+                  note={secondaryNote}
+                  allNotes={notes}
+                  unlockedIds={unlockedIds}
+                  font={secondaryNote.pageFont ?? prefs.font}
+                  fontSize={prefs.fontSize}
+                  spellCheck={effectiveSecondarySpellCheck}
+                  spellLang={resolvedSpellLang}
+                  disableExtensions={secondaryNoteDisableExtensions}
+                  readOnly={readOnly || Boolean(secondaryNote.lockedEdit)}
+                  mode={secondaryPaneMode}
+                  onChangeMode={setSecondaryPaneMode}
+                  onSwapWithPrimary={handleSwapPanes}
+                  onPromoteToPrimary={() => {
+                    const targetId = secondaryNote.id;
+                    setSecondaryNoteId(null);
+                    handleSelectNote(targetId);
+                  }}
+                  onClose={() => setSecondaryNoteId(null)}
+                  onUpdateTitle={(id, title) => updateNote(id, { title })}
+                  onUpdateContent={(id, content) => updateNote(id, { content })}
+                  onSelectTag={handleSelectTagFromPreview}
+                  onSelectNote={handleSelectNote}
+                  onCreateLinkedNote={handleCreateLinkedNote}
+                  onOpenNewNote={handleOpenAsNewNote}
+                  onNotify={showFeedback}
+                />
+              </Suspense>
+            </PageBoundary>
           ))}
         </div>
 

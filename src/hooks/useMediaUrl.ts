@@ -11,39 +11,39 @@ export function useMediaUrl(
 } {
   const expectedMime = options?.expectedMime;
   const mediaId = extractMediaId(src);
-  const [url, setUrl] = useState<string | null>(() => (mediaId ? null : src || null));
-  const [loading, setLoading] = useState<boolean>(() => Boolean(mediaId));
-  const [error, setError] = useState<boolean>(() => !src);
+  const [resolvedState, setResolvedState] = useState<{
+    src: string;
+    url: string | null;
+    loading: boolean;
+    error: boolean;
+  }>(() => ({
+    src,
+    url: mediaId ? null : src || null,
+    loading: Boolean(mediaId),
+    error: !src,
+  }));
 
   useEffect(() => {
     if (!src) {
-      setUrl(null);
-      setLoading(false);
-      setError(true);
+      setResolvedState({ src, url: null, loading: false, error: true });
       return;
     }
 
     if (!mediaId) {
-      setUrl(src);
-      setLoading(false);
-      setError(false);
+      setResolvedState({ src, url: src, loading: false, error: false });
       return;
     }
 
     let cancelled = false;
     const load = () => {
-      setLoading(true);
-      setError(false);
+      setResolvedState({ src, url: null, loading: true, error: false });
       getMediaBlobUrl(mediaId, expectedMime ? { expectedMime } : undefined).then((resolved) => {
         if (cancelled) return;
         if (resolved) {
-          setUrl(resolved);
-          setError(false);
+          setResolvedState({ src, url: resolved, loading: false, error: false });
         } else {
-          setUrl(null);
-          setError(true);
+          setResolvedState({ src, url: null, loading: false, error: true });
         }
-        setLoading(false);
       });
     };
 
@@ -63,5 +63,10 @@ export function useMediaUrl(
     };
   }, [src, mediaId, expectedMime]);
 
-  return { url, loading, error };
+  const current = resolvedState.src === src;
+  return {
+    url: current ? resolvedState.url : null,
+    loading: current ? resolvedState.loading : Boolean(mediaId),
+    error: current ? resolvedState.error : !src,
+  };
 }

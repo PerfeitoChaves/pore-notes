@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { springsOn } from '../lib/motion/runtime';
 import {
   clampFontSize,
   getDefaultPrefs,
@@ -13,7 +14,7 @@ export function usePrefs() {
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
   const [focusMode, setFocusMode] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ds = document.documentElement.dataset;
     ds.theme = prefs.theme;
     ds.surface = prefs.surfaceTone;
@@ -21,6 +22,9 @@ export function usePrefs() {
     ds.density = prefs.uiDensity;
     ds.uiFont = prefs.uiFont;
     ds.motion = prefs.motionLevel;
+    // Spring-only CSS rules key off this, so the system's reduced motion
+    // switches them off even when the setting says Fluida.
+    ds.springs = springsOn() ? 'on' : 'off';
     ds.lineHeight = prefs.lineHeight;
     ds.sheet = prefs.defaultSheetStyle;
     ds.contrast = prefs.contrast;
@@ -40,8 +44,21 @@ export function usePrefs() {
       rootStyle.removeProperty('--icon-accent');
       rootStyle.removeProperty('--icon-accent-soft');
     }
+  }, [prefs]);
+
+  useEffect(() => {
     savePrefs(prefs);
   }, [prefs]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      document.documentElement.dataset.springs = springsOn() ? 'on' : 'off';
+    };
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     if (

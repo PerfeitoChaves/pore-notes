@@ -68,6 +68,11 @@ interface PoreNativePluginContract {
     title?: string;
   }): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }>;
   clearBiometricSecret(options: { noteId: string }): Promise<{ ok: boolean }>;
+  saveFile(options: {
+    filename: string;
+    mimeType: string;
+    data: string;
+  }): Promise<{ ok: boolean; error?: string }>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -258,4 +263,34 @@ export function base64ToBlob(base64: string, mimeType: string): Blob {
     bytes[i] = binary.charCodeAt(i);
   }
   return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export async function saveNativeFile(
+  blob: Blob,
+  filename: string,
+  mimeType = blob.type || 'application/octet-stream',
+): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  try {
+    const data = await blobToBase64(blob);
+    const res = await PoreNative.saveFile({
+      filename: filename || 'arquivo',
+      mimeType,
+      data,
+    });
+    return Boolean(res?.ok);
+  } catch {
+    return false;
+  }
 }

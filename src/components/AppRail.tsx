@@ -1,4 +1,4 @@
-import type { MouseEvent, ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { RailItem, SideView, ThemeMode } from '../types/note';
 import {
   RailCalendarIcon,
@@ -60,6 +60,55 @@ const SIDE_VIEWS: {
   { id: 'gallery', name: 'Galeria', label: 'Galeria de imagens', icon: <RailGalleryIcon /> },
   { id: 'files', name: 'Arquivos', label: 'Arquivos anexados', icon: <RailFilesIcon /> },
 ];
+
+/**
+ * Moves a group's indicator onto its active button. The edges travel on
+ * different springs (CSS picks them from data-dir), so a long move stretches
+ * the indicator and it gathers back up on arrival. It pops in where it is
+ * needed rather than sliding from wherever it was last hidden.
+ */
+function useGlider(groupRef: RefObject<HTMLDivElement | null>, activeKey: string | null, layoutKey: string) {
+  useLayoutEffect(() => {
+    const group = groupRef.current;
+    const glider = group?.querySelector<HTMLElement>(':scope > .app-rail-glider');
+    if (!group || !glider) return;
+
+    const place = (snap: boolean) => {
+      const active = group.querySelector<HTMLElement>(':scope > .app-rail-btn.is-active');
+      if (!active) {
+        glider.dataset.visible = 'false';
+        return;
+      }
+      const top = active.offsetTop;
+      const previous = Number(glider.dataset.top);
+      const jump = snap || glider.dataset.visible !== 'true' || Number.isNaN(previous);
+      if (jump) glider.dataset.snap = '';
+      else if (top !== previous) glider.dataset.dir = top > previous ? 'down' : 'up';
+      glider.style.setProperty('--glide-top', `${top}px`);
+      glider.style.setProperty('--glide-bottom', `${top + active.offsetHeight}px`);
+      glider.style.left = `${active.offsetLeft}px`;
+      glider.style.width = `${active.offsetWidth}px`;
+      glider.dataset.top = String(top);
+      if (jump) {
+        void glider.offsetHeight; // apply the new place before transitions return
+        delete glider.dataset.snap;
+      }
+      glider.dataset.visible = 'true';
+    };
+
+    place(false);
+    if (typeof ResizeObserver === 'undefined') return;
+    let size = `${group.offsetWidth}x${group.offsetHeight}`;
+    const observer = new ResizeObserver(() => {
+      const next = `${group.offsetWidth}x${group.offsetHeight}`;
+      if (next === size) return;
+      size = next;
+      place(true);
+    });
+    observer.observe(group);
+    return () => observer.disconnect();
+  }, [groupRef, activeKey, layoutKey]);
+}
 
 interface RailButtonProps {
   /** Short name shown under the icon when the rail shows labels. */
@@ -134,6 +183,15 @@ export function AppRail({
 }: AppRailProps) {
   const shows = (item: RailItem) => !hiddenItems.includes(item);
   const nameOf = (text: string) => (showLabels ? text : undefined);
+  const viewsRef = useRef<HTMLDivElement>(null);
+  const placesRef = useRef<HTMLDivElement>(null);
+  const layoutKey = `${showLabels}:${hiddenItems.join(',')}`;
+  useGlider(viewsRef, panelOpen ? sideView : null, layoutKey);
+  useGlider(
+    placesRef,
+    myDayOpen ? 'myday' : calendarActive ? 'calendar' : galaxyOpen ? 'graph' : null,
+    layoutKey,
+  );
   return (
     <nav
       className={`app-rail${showLabels ? ' app-rail--labels' : ''}`}
@@ -144,7 +202,13 @@ export function AppRail({
       </div>
 
       {/* Side panel views */}
-      <div className="app-rail-group" role="group" aria-label="Painel lateral">
+      <div
+        ref={viewsRef}
+        className="app-rail-group app-rail-group--glide"
+        role="group"
+        aria-label="Painel lateral"
+      >
+        <span className="app-rail-glider" aria-hidden="true" />
         {SIDE_VIEWS.filter((v) => v.always || shows(v.id as RailItem)).map((v) => {
           const open = panelOpen && sideView === v.id;
           return (
@@ -166,7 +230,8 @@ export function AppRail({
       <span className="app-rail-sep" aria-hidden="true" />
 
       {/* Places */}
-      <div className="app-rail-group">
+      <div ref={placesRef} className="app-rail-group app-rail-group--glide">
+        <span className="app-rail-glider" aria-hidden="true" />
         {shows('myday') && (
           <RailButton
             name={nameOf('Hoje')}

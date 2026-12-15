@@ -63,7 +63,7 @@ import {
 } from './BookAnnotations';
 import { EmojiPicker } from '../EmojiPicker';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
-import { extractMediaId, formatFileSize, getMediaRecord, saveMediaFile } from '../../lib/mediaStore';
+import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheCleaner, saveMediaFile } from '../../lib/mediaStore';
 import { useMediaUrl } from '../../hooks/useMediaUrl';
 import {
   READER_FONTS,
@@ -177,6 +177,7 @@ interface SearchHit {
 
 /* Opened books stay parsed for a moment, so switching pages back and forth is instant. */
 const bookCache = new Map<string, Promise<EpubBook>>();
+registerMediaCacheCleaner(() => bookCache.clear());
 function loadBook(src: string): Promise<EpubBook> {
   const cached = bookCache.get(src);
   if (cached) return cached;
@@ -341,6 +342,8 @@ export function BookPage({
 
   useEffect(
     () => () => {
+      frameCleanupRef.current?.();
+      frameCleanupRef.current = null;
       resRef.current?.dispose();
       resRef.current = null;
     },
@@ -807,7 +810,10 @@ export function BookPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [book, handleKey]);
 
+  const frameCleanupRef = useRef<(() => void) | null>(null);
   const onFrameLoad = useCallback(() => {
+    frameCleanupRef.current?.();
+    frameCleanupRef.current = null;
     const frame = frameRef.current;
     const doc = frame?.contentDocument;
     const win = frame?.contentWindow;
@@ -863,7 +869,10 @@ export function BookPage({
         e.preventDefault();
         if (a.hasAttribute('data-pore-next')) handlersRef.current.next();
         else if (a.getAttribute('data-pore-external')) {
-          window.open(a.getAttribute('data-pore-external') ?? '', '_blank', 'noopener,noreferrer');
+          const ext = (a.getAttribute('data-pore-external') ?? '').trim();
+          if (/^(https?|mailto):/i.test(ext)) {
+            window.open(ext, '_blank', 'noopener,noreferrer');
+          }
         } else if (a.getAttribute('data-pore-href')) {
           followLinkRef.current(a.getAttribute('data-pore-href') ?? '');
         }
@@ -999,6 +1008,15 @@ export function BookPage({
     void doc.fonts?.ready.then(() => {
       if (frameRef.current?.contentDocument === doc) remeasure();
     });
+
+    const cleanupFrame = () => {
+      window.clearTimeout(selTimer);
+      window.clearTimeout(scrollTimer);
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(tickRaf);
+    };
+    win.addEventListener('pagehide', cleanupFrame, { once: true });
+    frameCleanupRef.current = cleanupFrame;
 
     relayoutRef.current();
     setReadyKey(frameKeyRef.current);

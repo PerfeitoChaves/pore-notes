@@ -34,6 +34,7 @@ describe('epub paths', () => {
 
   it('leaves links out of the book alone', () => {
     assert.equal(isExternalHref('https://example.com'), true);
+    assert.equal(isExternalHref('//cdn.example.com/a.css'), true);
     assert.equal(isExternalHref('mailto:a@b.c'), true);
     assert.equal(isExternalHref('c2.xhtml'), false);
     assert.equal(resolveZipPath('OEBPS/c1.xhtml', 'https://example.com/x'), '');
@@ -44,6 +45,8 @@ describe('epub paths', () => {
     assert.deepEqual(splitFragment('c4.xhtml'), { path: 'c4.xhtml', fragment: '' });
     assert.equal(findZipKey({ 'OEBPS/Images/Cover.JPG': 1 }, 'OEBPS/images/cover.jpg'), 'OEBPS/Images/Cover.JPG');
     assert.equal(findZipKey({ 'a.xhtml': 1 }, 'b.xhtml'), null);
+    assert.equal(findZipKey({ 'a.xhtml': 1 }, 'toString'), null);
+    assert.equal(findZipKey({ 'a.xhtml': 1 }, 'constructor'), null);
   });
 });
 

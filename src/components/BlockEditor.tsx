@@ -1832,7 +1832,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         typeItems.push(...buildTextFieldMenu(field), { kind: 'separator' });
       }
       const img = target.closest('img') as HTMLImageElement | null;
-      if (img && /^(https?:|blob:|data:)/.test(img.src) && block.type !== 'linkCard') {
+      if (img && /^(https?:|blob:|data:image\/(?!svg\+xml))/i.test(img.src) && block.type !== 'linkCard') {
         typeItems.push(
           { label: 'Abrir imagem', onSelect: () => window.open(img.src, '_blank', 'noopener,noreferrer') },
           { kind: 'separator' },

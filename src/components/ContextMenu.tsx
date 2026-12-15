@@ -461,17 +461,26 @@ export function copyText(text: string): Promise<boolean> {
     .catch(() => false) ?? Promise.resolve(false);
 }
 
-/** Actions for any http(s)/mailto link. */
+import { isSafeLinkUrl } from '../lib/mediaSafety';
+export { isSafeLinkUrl };
+
+/** Actions for any safe http(s)/mailto link. */
 export function buildLinkMenu(href: string, extra: MenuEntry[] = []): MenuEntry[] {
-  const isMail = /^mailto:/i.test(href);
+  const trimmed = href.trim();
+  const isMail = /^mailto:/i.test(trimmed);
+  const safe = isSafeLinkUrl(trimmed);
   return [
-    {
-      label: isMail ? 'Escrever e-mail' : 'Abrir link',
-      onSelect: () => window.open(href, '_blank', 'noopener,noreferrer'),
-    },
+    ...(safe
+      ? [
+          {
+            label: isMail ? 'Escrever e-mail' : 'Abrir link',
+            onSelect: () => window.open(trimmed, '_blank', 'noopener,noreferrer'),
+          },
+        ]
+      : []),
     {
       label: isMail ? 'Copiar e-mail' : 'Copiar endereço do link',
-      onSelect: () => void copyText(isMail ? href.replace(/^mailto:/i, '') : href),
+      onSelect: () => void copyText(isMail ? trimmed.replace(/^mailto:/i, '') : trimmed),
     },
     ...extra,
   ];

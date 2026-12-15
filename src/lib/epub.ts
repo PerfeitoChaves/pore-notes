@@ -61,16 +61,27 @@ function unzipBook(bytes: Uint8Array): Unzipped {
   }
   let entries = 0;
   let total = 0;
-  return unzipSync(bytes, {
+  const files = unzipSync(bytes, {
     filter(file) {
+      if (file.compression !== 0 && file.compression !== 8) {
+        throw new EpubError('Formato de compressão não suportado no arquivo EPUB.');
+      }
       entries += 1;
-      total += file.originalSize ?? 0;
+      total += Math.max(file.originalSize ?? 0, file.size ?? 0);
       if (entries > MAX_ENTRIES || total > MAX_UNCOMPRESSED) {
         throw new EpubError('O arquivo é grande demais para abrir com segurança.');
       }
       return !file.name.endsWith('/');
     },
   });
+  let actualTotal = 0;
+  for (const buf of Object.values(files)) {
+    actualTotal += buf.byteLength;
+    if (actualTotal > MAX_UNCOMPRESSED) {
+      throw new EpubError('O arquivo é grande demais para abrir com segurança.');
+    }
+  }
+  return files;
 }
 
 const nextFrame = () =>
@@ -157,7 +168,7 @@ export async function openEpub(source: Blob | ArrayBuffer): Promise<EpubBook> {
   const spine: EpubSpineItem[] = [];
   for (const ref of byLocalName(opf, 'itemref')) {
     const entry = manifest.get(ref.getAttribute('idref') ?? '');
-    if (!entry || !files[entry.path]) continue;
+    if (!entry || !Object.prototype.hasOwnProperty.call(files, entry.path)) continue;
     if (!/html|xml/i.test(entry.mediaType)) continue;
     spine.push({
       path: entry.path,
@@ -305,21 +316,26 @@ export class EpubResources {
   }
 
   /** A stylesheet's text with its url(...) and @import pointing at blob URLs. */
-  css(path: string, depth = 0): string {
+  css(path: string, depth = 0, visiting: Set<string> = new Set()): string {
     const key = findZipKey(this.book.files, path);
-    if (!key) return '';
+    if (!key || visiting.has(key)) return '';
     const cached = this.cssCache.get(key);
     if (cached !== undefined) return cached;
-    const text = decodeText(this.book.files[key]);
-    const out = this.rewriteCss(text, key, depth);
-    this.cssCache.set(key, out);
-    return out;
+    visiting.add(key);
+    try {
+      const text = decodeText(this.book.files[key]);
+      const out = this.rewriteCss(text, key, depth, visiting);
+      this.cssCache.set(key, out);
+      return out;
+    } finally {
+      visiting.delete(key);
+    }
   }
 
-  rewriteCss(text: string, fromPath: string, depth = 0): string {
+  rewriteCss(text: string, fromPath: string, depth = 0, visiting: Set<string> = new Set()): string {
     let out = text.replace(/@import\s+(?:url\()?\s*['"]?([^'")]+)['"]?\s*\)?\s*([^;]*);/gi, (_m, href: string) => {
       if (depth > 3 || isExternalHref(href)) return '';
-      return this.css(resolveZipPath(fromPath, href), depth + 1);
+      return this.css(resolveZipPath(fromPath, href), depth + 1, visiting);
     });
     out = out.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, _q: string, href: string) => {
       if (href.startsWith('data:') || href.startsWith('#')) return m;
@@ -361,7 +377,7 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
   const doc = parseXml(decodeText(bytes), isHtml ? 'text/html' : 'application/xhtml+xml');
   const from = item.path;
 
-  for (const el of Array.from(doc.querySelectorAll('script, iframe, object, embed, base'))) {
+  for (const el of Array.from(doc.querySelectorAll('script, iframe, object, embed, base, meta[http-equiv], form'))) {
     el.remove();
   }
 
@@ -373,7 +389,9 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
       if (rel.includes('stylesheet') && href && !isExternalHref(href)) {
         styles.push(res.css(resolveZipPath(from, href)));
       }
-    } else if (!el.closest('svg')) {
+    } else if (el.closest('svg')) {
+      el.textContent = res.rewriteCss(el.textContent ?? '', from);
+    } else {
       styles.push(res.rewriteCss(el.textContent ?? '', from));
     }
     if (!el.closest('svg')) el.remove();
@@ -384,7 +402,7 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
 
   for (const el of Array.from(body.getElementsByTagName('*'))) {
     for (const attr of Array.from(el.attributes)) {
-      if (/^on/i.test(attr.name)) el.removeAttribute(attr.name);
+      if (/^(on|data-pore-)/i.test(attr.name)) el.removeAttribute(attr.name);
     }
     const style = el.getAttribute('style');
     if (style && /url\(/i.test(style)) el.setAttribute('style', res.rewriteCss(style, from));

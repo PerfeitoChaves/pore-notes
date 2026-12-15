@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { springTiming, springsOn } from '../lib/motion/runtime';
 
 interface UseEdgeSwipeOptions {
   enabled: boolean;
@@ -7,9 +8,68 @@ interface UseEdgeSwipeOptions {
   onCloseSidebar: () => void;
 }
 
+/** Distance from the left edge, in px, where a swipe can pull the drawer out. */
+const EDGE = 24;
+/** Travel, in px, before the gesture commits to an axis. */
+const AXIS_LOCK = 8;
+/** How far past fully open the drawer can be pulled, at most. */
+const OVERDRAG = 56;
+/** Seconds of momentum added when deciding where a flick lands. */
+const PROJECTION = 0.2;
+
+/** Rubber band: the further it is pulled, the harder it resists. */
+function rubberBand(distance: number, dimension: number): number {
+  return (1 - 1 / ((distance * 0.55) / dimension + 1)) * dimension;
+}
+
 /**
- * Enables HyperOS-style edge swipe gestures on touchscreens (< 768px)
- * to open/close the sidebar cleanly without interfering with vertical scrolling.
+ * Touches that belong to something else: typing fields, sliders, and
+ * anything that scrolls sideways itself.
+ */
+function ownsHorizontalTouch(target: EventTarget | null): boolean {
+  let el = target instanceof Element ? target : null;
+  if (
+    el?.closest(
+      'input, textarea, select, [contenteditable="true"], [data-no-drawer-swipe], [role="dialog"], [aria-modal="true"], .side-lightbox, .ctx-menu, canvas',
+    )
+  ) {
+    return true;
+  }
+  while (el && el !== document.body) {
+    if (el instanceof HTMLElement && el.scrollWidth > el.clientWidth + 1) {
+      const overflow = getComputedStyle(el).overflowX;
+      if (overflow === 'auto' || overflow === 'scroll') return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function translateXOf(el: HTMLElement): number {
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === 'none' || typeof DOMMatrixReadOnly === 'undefined') return 0;
+  return new DOMMatrixReadOnly(transform).m41;
+}
+
+interface Gesture {
+  startX: number;
+  startY: number;
+  /** Drawer position when the finger landed (0 = open, -width = closed). */
+  base: number;
+  width: number;
+  axis: 'x' | 'none' | null;
+  x: number;
+  samples: { x: number; t: number }[];
+  panel: HTMLElement;
+  backdrop: HTMLElement | null;
+  wasOpen: boolean;
+}
+
+/**
+ * Phones (< 768px): the notes drawer follows the finger. Swipe in from the
+ * left edge to pull it out, or drag it (or the dimmed page) back to close.
+ * On release it lands where the flick was heading, on a spring that starts
+ * at the finger's speed. Vertical scrolling is left alone.
  */
 export function useEdgeSwipe({
   enabled,
@@ -17,57 +77,171 @@ export function useEdgeSwipe({
   onOpenSidebar,
   onCloseSidebar,
 }: UseEdgeSwipeOptions): void {
+  // Read through a ref so an App re-render mid-drag does not reset the gesture.
+  const latest = useRef({ sidebarOpen, onOpenSidebar, onCloseSidebar });
+  latest.current = { sidebarOpen, onOpenSidebar, onCloseSidebar };
+
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
 
-    let startX = 0;
-    let startY = 0;
-    let tracking: 'open' | 'close' | null = null;
+    let gesture: Gesture | null = null;
 
-    const handleTouchStart = (e: TouchEvent) => {
-      if (window.innerWidth >= 768 || e.touches.length !== 1) {
-        tracking = null;
-        return;
+    const place = (g: Gesture, x: number) => {
+      g.x = x;
+      g.panel.style.transform = `translateX(${x}px)`;
+      if (g.backdrop) {
+        g.backdrop.style.opacity = String(Math.min(1, Math.max(0, (x + g.width) / g.width)));
       }
-      const touch = e.touches[0];
-      startX = touch.clientX;
-      startY = touch.clientY;
+    };
 
-      if (!sidebarOpen && startX <= 24) {
-        tracking = 'open';
-      } else if (sidebarOpen && startX <= 320) {
-        tracking = 'close';
+    const takeOver = (g: Gesture) => {
+      // Freeze wherever any settle animation had got to, then drive it by hand.
+      for (const animation of g.panel.getAnimations()) animation.cancel();
+      g.panel.style.transition = 'none';
+      // A closed drawer has no shadow; give it one while it is out.
+      g.panel.style.boxShadow = 'var(--shadow-elevated)';
+      if (g.backdrop) {
+        for (const animation of g.backdrop.getAnimations()) animation.cancel();
+        g.backdrop.style.transition = 'none';
+        g.backdrop.style.visibility = 'visible';
+      }
+      place(g, g.base);
+    };
+
+    const handBack = (g: Gesture) => {
+      g.panel.style.transition = '';
+      g.panel.style.boxShadow = '';
+      if (g.backdrop) {
+        g.backdrop.style.transition = '';
+        g.backdrop.style.visibility = '';
+      }
+    };
+
+    const speed = (g: Gesture): number => {
+      const recent = g.samples.filter((s) => g.samples[g.samples.length - 1].t - s.t <= 90);
+      if (recent.length < 2) return 0;
+      const first = recent[0];
+      const last = recent[recent.length - 1];
+      const dt = last.t - first.t;
+      return dt > 0 ? ((last.x - first.x) / dt) * 1000 : 0;
+    };
+
+    const settle = (g: Gesture) => {
+      const velocity = speed(g);
+      const open = g.x + velocity * PROJECTION > -g.width / 2;
+      const target = open ? 0 : -g.width;
+      const fromOpacity = Math.min(1, Math.max(0, (g.x + g.width) / g.width));
+      const animated = springsOn();
+      let landing: Animation | null = null;
+
+      if (animated) {
+        const span = target - g.x;
+        const timing = springTiming('move', Math.abs(span) > 1 ? velocity / span : 0);
+        landing = g.panel.animate(
+          [{ transform: `translateX(${g.x}px)` }, { transform: `translateX(${target}px)` }],
+          timing,
+        );
+        g.backdrop?.animate([{ opacity: fromOpacity }, { opacity: open ? 1 : 0 }], {
+          duration: Math.min(timing.duration, 360),
+          easing: 'cubic-bezier(0.2, 0, 0, 1)',
+        });
+      }
+
+      // The spring now draws the drawer; the class React is about to set
+      // holds the same resting place, so clearing the inline values is safe.
+      g.panel.style.transform = '';
+      if (g.backdrop) g.backdrop.style.opacity = '';
+
+      if (open !== g.wasOpen) {
+        if (open) latest.current.onOpenSidebar();
+        else latest.current.onCloseSidebar();
+      }
+
+      if (landing) {
+        landing.finished.then(
+          () => handBack(g),
+          () => undefined,
+        );
       } else {
-        tracking = null;
+        window.requestAnimationFrame(() => handBack(g));
       }
     };
 
-    const handleTouchEnd = (e: TouchEvent) => {
-      if (!tracking || e.changedTouches.length === 0) return;
-      const touch = e.changedTouches[0];
-      const deltaX = touch.clientX - startX;
-      const deltaY = Math.abs(touch.clientY - startY);
+    const onMove = (e: TouchEvent) => {
+      const g = gesture;
+      if (!g || e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = touch.clientX - g.startX;
+      const dy = touch.clientY - g.startY;
 
-      if (tracking === 'open' && deltaX >= 56 && deltaY <= 44) {
-        onOpenSidebar();
-      } else if (tracking === 'close' && deltaX <= -64 && deltaY <= 48) {
-        onCloseSidebar();
+      if (g.axis === null) {
+        if (Math.abs(dx) < AXIS_LOCK && Math.abs(dy) < AXIS_LOCK) return;
+        const horizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
+        const towardsUseful = g.wasOpen || dx > 0;
+        g.axis = horizontal && towardsUseful ? 'x' : 'none';
+        if (g.axis === 'none') {
+          window.removeEventListener('touchmove', onMove);
+          gesture = null;
+          return;
+        }
+        takeOver(g);
       }
-      tracking = null;
+
+      e.preventDefault();
+      let x = g.base + dx;
+      if (x > 0) x = rubberBand(x, OVERDRAG);
+      if (x < -g.width) x = -g.width;
+      place(g, x);
+      g.samples.push({ x: touch.clientX, t: e.timeStamp });
+      if (g.samples.length > 8) g.samples.shift();
     };
 
-    const handleTouchCancel = () => {
-      tracking = null;
+    const onStart = (e: TouchEvent) => {
+      if (window.innerWidth >= 768 || e.touches.length !== 1) return;
+      const panel = document.querySelector<HTMLElement>('.sidebar');
+      if (!panel) return;
+      const width = panel.offsetWidth;
+      if (width <= 0) return;
+      const touch = e.touches[0];
+      const wasOpen = latest.current.sidebarOpen;
+      if (!wasOpen && touch.clientX > EDGE) return;
+      if (ownsHorizontalTouch(e.target)) return;
+      const base = Math.min(0, Math.max(-width, translateXOf(panel)));
+      gesture = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        base,
+        width,
+        axis: null,
+        x: base,
+        samples: [{ x: touch.clientX, t: e.timeStamp }],
+        panel,
+        backdrop: document.querySelector<HTMLElement>('.sidebar-backdrop'),
+        wasOpen,
+      };
+      // Non-passive only while a drawer gesture is possible, so ordinary
+      // scrolling never waits on this listener.
+      window.addEventListener('touchmove', onMove, { passive: false });
     };
 
-    window.addEventListener('touchstart', handleTouchStart, { passive: true });
-    window.addEventListener('touchend', handleTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', handleTouchCancel, { passive: true });
+    const onEnd = () => {
+      window.removeEventListener('touchmove', onMove);
+      const g = gesture;
+      gesture = null;
+      if (g?.axis === 'x') settle(g);
+    };
+
+    window.addEventListener('touchstart', onStart, { passive: true });
+    window.addEventListener('touchend', onEnd, { passive: true });
+    window.addEventListener('touchcancel', onEnd, { passive: true });
 
     return () => {
-      window.removeEventListener('touchstart', handleTouchStart);
-      window.removeEventListener('touchend', handleTouchEnd);
-      window.removeEventListener('touchcancel', handleTouchCancel);
+      window.removeEventListener('touchstart', onStart);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+      window.removeEventListener('touchmove', onMove);
+      if (gesture?.axis === 'x') settle(gesture);
+      gesture = null;
     };
-  }, [enabled, sidebarOpen, onOpenSidebar, onCloseSidebar]);
+  }, [enabled]);
 }

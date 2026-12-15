@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { getSafeActivityNoteLabel } from '../lib/activityLog';
 import {
@@ -15,6 +15,7 @@ import {
   listGalleryImages,
   rankSearchResults,
 } from '../lib/sidePanel';
+import { fade, recentTap, springTiming, springTranslate, springsOn } from '../lib/motion/runtime';
 import type { Note } from '../types/note';
 import {
   ChevronLeftIcon,
@@ -296,6 +297,7 @@ function GalleryThumb({ item, onOpen }: { item: MediaDiagnosticItem; onOpen: () 
     <button
       type="button"
       className="side-gallery-thumb"
+      data-media-thumb={item.id}
       onClick={onOpen}
       title={`${item.name}\n${usedIn(item)}`}
       aria-label={`${item.name}, em ${usedIn(item)}`}
@@ -310,6 +312,67 @@ function GalleryThumb({ item, onOpen }: { item: MediaDiagnosticItem; onOpen: () 
     </button>
   );
 }
+
+/**
+ * The thumbnail an image was opened from: of the visible thumbnails for it
+ * (the panel and the full gallery can both show one), the nearest the tap.
+ */
+function findThumb(id: string): HTMLElement | null {
+  const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id;
+  const visible = Array.from(
+    document.querySelectorAll<HTMLElement>(`[data-media-thumb="${escaped}"]`),
+  ).filter((el) => {
+    const r = el.getBoundingClientRect();
+    return (
+      r.width > 0 &&
+      r.height > 0 &&
+      r.bottom > 0 &&
+      r.right > 0 &&
+      r.top < window.innerHeight &&
+      r.left < window.innerWidth
+    );
+  });
+  if (visible.length <= 1) return visible[0] ?? null;
+  const tap = recentTap(5000);
+  if (!tap) return visible[0];
+  let best = visible[0];
+  let bestDistance = Infinity;
+  for (const el of visible) {
+    const r = el.getBoundingClientRect();
+    const distance = Math.hypot(r.left + r.width / 2 - tap.x, r.top + r.height / 2 - tap.y);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = el;
+    }
+  }
+  return best;
+}
+
+/**
+ * Zooms the viewer's image between a thumbnail's box and its own, cropped
+ * the way the thumbnail crops it, so it reads as the same picture growing.
+ */
+function zoomImage(img: HTMLElement, thumb: DOMRect, opening: boolean): Animation | null {
+  const box = img.getBoundingClientRect();
+  if (!box.width || !box.height || !thumb.width || !thumb.height) return null;
+  const scale = Math.max(thumb.width / box.width, thumb.height / box.height);
+  const dx = thumb.left + thumb.width / 2 - (box.left + box.width / 2);
+  const dy = thumb.top + thumb.height / 2 - (box.top + box.height / 2);
+  const insetX = Math.max(0, (box.width - thumb.width / scale) / 2);
+  const insetY = Math.max(0, (box.height - thumb.height / scale) / 2);
+  const small = {
+    transform: `translate(${dx}px, ${dy}px) scale(${scale})`,
+    clipPath: `inset(${insetY}px ${insetX}px round ${8 / scale}px)`,
+  };
+  const full = { transform: 'translate(0px, 0px) scale(1)', clipPath: 'inset(0px 0px round 4px)' };
+  return img.animate(opening ? [small, full] : [full, small], {
+    ...springTiming(opening ? 'pop' : 'exit'),
+    fill: opening ? 'none' : 'forwards',
+  });
+}
+
+const BACKDROP_SHOWN = 'rgba(0, 0, 0, 0.86)';
+const BACKDROP_HIDDEN = 'rgba(0, 0, 0, 0)';
 
 export function Lightbox({
   items,
@@ -328,29 +391,135 @@ export function Lightbox({
 }) {
   const item = items[index];
   const { url } = useMediaUrl(item && !item.encrypted ? item.src : '');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const shownRef = useRef(false);
+  const closingRef = useRef(false);
+  const stepDirRef = useRef<1 | -1>(1);
+  const animated = springsOn();
+
   const step = useCallback(
-    (dir: number) => onIndex((index + dir + items.length) % items.length),
+    (dir: 1 | -1) => {
+      stepDirRef.current = dir;
+      onIndex((index + dir + items.length) % items.length);
+    },
     [index, items.length, onIndex],
   );
 
+  // The dark backdrop and the info bar come in while the picture zooms.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || !springsOn()) return;
+    root.animate([{ backgroundColor: BACKDROP_HIDDEN }, { backgroundColor: BACKDROP_SHOWN }], {
+      duration: 280,
+      easing: 'cubic-bezier(0.2, 0, 0, 1)',
+    });
+    const bar = root.querySelector<HTMLElement>('.side-lightbox-bar');
+    if (bar) {
+      springTranslate(bar, 'y', 28, 0, 'move');
+      fade(bar, 0, 1, 260);
+    }
+  }, []);
+
+  /** Shrinks the picture back into its thumbnail (or away), then closes. */
+  const requestClose = useCallback(() => {
+    if (closingRef.current) return;
+    const root = rootRef.current;
+    if (!root || !springsOn()) {
+      onClose();
+      return;
+    }
+    closingRef.current = true;
+    root.style.pointerEvents = 'none';
+    const img = imgRef.current;
+    const thumb = item ? findThumb(item.id) : null;
+    let leaving: Animation | null = null;
+    if (img && thumb) {
+      thumb.style.visibility = 'hidden';
+      leaving = zoomImage(img, thumb.getBoundingClientRect(), false);
+    } else if (img) {
+      leaving = img.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '0.9' }], {
+        ...springTiming('exit'),
+        fill: 'forwards',
+      });
+    }
+    root.animate([{ backgroundColor: BACKDROP_SHOWN }, { backgroundColor: BACKDROP_HIDDEN }], {
+      duration: 240,
+      easing: 'cubic-bezier(0.4, 0, 1, 1)',
+      fill: 'forwards',
+    });
+    root.querySelector<HTMLElement>('.side-lightbox-bar')?.animate([{ opacity: 1 }, { opacity: 0 }], {
+      duration: 160,
+      fill: 'forwards',
+    });
+    const done = () => {
+      if (thumb) thumb.style.visibility = '';
+      onClose();
+    };
+    if (leaving) leaving.finished.then(done, done);
+    else window.setTimeout(done, 240);
+  }, [item, onClose]);
+
+  const onImageReady = () => {
+    const img = imgRef.current;
+    if (!img) return;
+    delete img.dataset.pending;
+    if (!springsOn() || closingRef.current || !item) return;
+    if (!shownRef.current) {
+      shownRef.current = true;
+      const thumb = findThumb(item.id);
+      const opening = thumb ? zoomImage(img, thumb.getBoundingClientRect(), true) : null;
+      if (thumb && opening) {
+        thumb.style.visibility = 'hidden';
+        const restore = () => {
+          thumb.style.visibility = '';
+        };
+        opening.finished.then(restore, restore);
+      } else {
+        img.animate([{ scale: '0.92' }, { scale: '1' }], springTiming('pop'));
+        fade(img, 0, 1, 200);
+      }
+      return;
+    }
+    // Paging: the next picture slides in from the side it came from.
+    springTranslate(img, 'x', 56 * stepDirRef.current, 0, 'glide');
+    fade(img, 0, 1, 180);
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (closingRef.current) return;
       if (e.key === 'Escape') {
         e.stopPropagation();
-        onClose();
+        requestClose();
       } else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose, step]);
+  }, [requestClose, step]);
 
   if (!item) return null;
   return (
-    <div className="side-lightbox" role="dialog" aria-modal="true" aria-label={item.name} onClick={onClose}>
+    <div
+      ref={rootRef}
+      className="side-lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label={item.name}
+      onClick={requestClose}
+    >
       <div className="side-lightbox-stage" onClick={(e) => e.stopPropagation()}>
         {url ? (
-          <img src={url} alt={item.name} />
+          <img
+            key={item.id}
+            ref={imgRef}
+            src={url}
+            alt={item.name}
+            data-pending={animated ? '' : undefined}
+            onLoad={onImageReady}
+            onError={onImageReady}
+          />
         ) : (
           <div className="side-lightbox-locked">
             <LockIcon size={18} />
@@ -405,7 +574,7 @@ export function Lightbox({
               <DownloadIcon size={15} />
             </button>
           )}
-          <button type="button" className="side-icon-btn" onClick={onClose} aria-label="Fechar">
+          <button type="button" className="side-icon-btn" onClick={requestClose} aria-label="Fechar">
             <CloseIcon size={15} />
           </button>
         </div>
@@ -419,6 +588,12 @@ export function GalleryView({ notes, unlockedIds, onSelectNote, onNotify, onOpen
   const { items, error, reload } = useWorkspaceMedia(notes, unlockedIds);
   const images = useMemo(() => (items ? listGalleryImages(items) : []), [items]);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (openIndex !== null && openIndex >= images.length) {
+      setOpenIndex(null);
+    }
+  }, [openIndex, images.length]);
 
   if (error) return <p className="side-view-hint">Não foi possível ler as imagens.</p>;
   if (!items) return <p className="side-view-hint">Carregando imagens…</p>;
