@@ -47,7 +47,7 @@ const PORE_DESKTOP_SVG = `<?xml version="1.0" encoding="UTF-8"?>
 
 function notifyDesktop(title, body) {
   try {
-    const child = spawn('notify-send', ['-a', 'pore.', '-i', 'pore-notes', title, body], {
+    const child = spawn('notify-send', ['-a', 'pore.', '-i', 'pore-notes', '--', String(title), String(body)], {
       detached: true,
       stdio: 'ignore',
     });
@@ -109,6 +109,7 @@ async function ensureServerRunning() {
     stdio: 'ignore',
     env: { ...process.env, PORE_PORT: String(PORT) },
   });
+  child.on('error', () => {});
   child.unref();
 
   for (let i = 0; i < 25; i += 1) {
@@ -163,6 +164,7 @@ async function launchDesktopWindow(routeHash = '') {
       detached: true,
       stdio: 'ignore',
     });
+    child.on('error', () => {});
     child.unref();
     console.log(`pore. desktop iniciado (${path.basename(browser.bin)}) -> ${targetUrl}`);
     return;
@@ -174,6 +176,7 @@ async function launchDesktopWindow(routeHash = '') {
       detached: true,
       stdio: 'ignore',
     });
+    child.on('error', () => {});
     child.unref();
     console.log(`pore. desktop iniciado (Firefox) -> ${targetUrl}`);
     return;
@@ -184,6 +187,7 @@ async function launchDesktopWindow(routeHash = '') {
     detached: true,
     stdio: 'ignore',
   });
+  child.on('error', () => {});
   child.unref();
   console.log(`pore. aberto -> ${targetUrl}`);
 }
@@ -274,9 +278,23 @@ function saveQuickCaptureOffline(content, title = '') {
   queue.push(item);
   fs.mkdirSync(path.dirname(qcPath), { recursive: true });
   const tmp = `${qcPath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(queue, null, 2), 'utf8');
+  fs.writeFileSync(tmp, JSON.stringify(queue, null, 2), { encoding: 'utf8', mode: 0o600 });
+  try {
+    fs.chmodSync(tmp, 0o600);
+  } catch {}
   fs.renameSync(tmp, qcPath);
+  try {
+    fs.chmodSync(qcPath, 0o600);
+  } catch {}
   return { vaultDir, count: queue.length };
+}
+
+function escapeShDoubleQuoted(val) {
+  return String(val).replace(/([\\"$`])/g, '\\$1');
+}
+
+function escapeDesktopExecArg(val) {
+  return String(val).replace(/([\\"$`])/g, '\\$1').replace(/%/g, '%%');
 }
 
 function installLinuxDesktop() {
@@ -296,20 +314,22 @@ function installLinuxDesktop() {
 
   fs.mkdirSync(path.dirname(LOCAL_BIN_PATH), { recursive: true });
   const cliWrapper = `#!/usr/bin/env bash
-exec "${process.execPath}" "${__filename}" "$@"
+exec "${escapeShDoubleQuoted(process.execPath)}" "${escapeShDoubleQuoted(__filename)}" "$@"
 `;
   fs.writeFileSync(LOCAL_BIN_PATH, cliWrapper, { mode: 0o755 });
   fs.chmodSync(LOCAL_BIN_PATH, 0o755);
 
   const vaultDir = resolveVaultDir(ROOT_DIR);
   fs.mkdirSync(path.dirname(DESKTOP_ENTRY_PATH), { recursive: true });
+  const safeBin = escapeDesktopExecArg(LOCAL_BIN_PATH);
+  const safeVault = escapeDesktopExecArg(vaultDir);
   const desktopFile = `[Desktop Entry]
 Version=1.0
 Type=Application
 Name=pore.
 GenericName=Notas, Base de Dados e Rotina
 Comment=Espaço minimalista de escrita, bases de dados, rotina e sincronização criptografada
-Exec="${LOCAL_BIN_PATH}"
+Exec="${safeBin}"
 Icon=pore-notes
 Terminal=false
 Categories=Office;Utility;TextEditor;ProjectManagement;
@@ -320,13 +340,13 @@ Actions=QuickCapture;OpenVault;
 
 [Desktop Action QuickCapture]
 Name=Nova Captura Rápida
-Exec="${LOCAL_BIN_PATH}" --capture
+Exec="${safeBin}" --capture
 
 [Desktop Action OpenVault]
 Name=Abrir Pasta do Cofre
-Exec=xdg-open "${vaultDir}"
+Exec=xdg-open "${safeVault}"
 `;
-  fs.writeFileSync(DESKTOP_ENTRY_PATH, desktopFile, 'utf8');
+  fs.writeFileSync(DESKTOP_ENTRY_PATH, desktopFile, { encoding: 'utf8', mode: 0o644 });
 
   try {
     spawnSync('update-desktop-database', [path.dirname(DESKTOP_ENTRY_PATH)], { stdio: 'ignore' });
@@ -394,6 +414,7 @@ async function main() {
   if (args.includes('--open-vault')) {
     const vaultDir = resolveVaultDir(ROOT_DIR);
     const child = spawn('xdg-open', [vaultDir], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
     child.unref();
     return;
   }

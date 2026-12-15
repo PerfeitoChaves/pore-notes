@@ -28,6 +28,9 @@
 
   const sessionIgnored = new Set();
   const grammarCache = new Map();
+  const MAX_GRAMMAR_CACHE = 100;
+  let shadowHost = null;
+  let shadowRoot = null;
   let layer = null;
   let activeEl = null;
   let lastTypedAt = 0;
@@ -36,6 +39,109 @@
   let apiTimer = null;
   let rafId = null;
   let menuOpen = false;
+
+  const SHADOW_CSS = `
+    .pore-ext-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    .pore-ext-underline {
+      position: fixed;
+      height: 6px;
+      padding: 0;
+      margin: 0;
+      border: none;
+      background: transparent;
+      pointer-events: auto;
+      cursor: pointer;
+      border-bottom: 2px solid #ef4444;
+      border-radius: 1px;
+    }
+    .pore-ext-underline.is-grammar { border-bottom-color: #f59e0b; }
+    .pore-ext-underline.is-style { border-bottom-color: #3b82f6; }
+    .pore-ext-badge {
+      position: fixed;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      background: #ffffff;
+      color: #111827;
+      font-size: 11px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .pore-ext-badge.is-clean { background: #10b981; color: #ffffff; border-color: #059669; }
+    .pore-ext-badge.has-issues { background: #ef4444; color: #ffffff; border-color: #dc2626; }
+    .pore-ext-popover {
+      position: fixed;
+      width: 260px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid rgba(17, 24, 39, 0.14);
+      background: #141416;
+      color: #f4f4f5;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      pointer-events: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+    }
+    .pore-ext-pop-head { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+    .pore-ext-cat {
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: rgba(239, 68, 68, 0.18);
+      color: #fca5a5;
+    }
+    .pore-ext-cat.is-grammar { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+    .pore-ext-orig {
+      color: #a1a1aa;
+      text-decoration: line-through;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .pore-ext-msg { margin: 0; font-size: 12px; line-height: 1.4; color: #d4d4d8; }
+    .pore-ext-fixes { display: flex; flex-wrap: wrap; gap: 6px; }
+    .pore-ext-fix-btn {
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pore-ext-fix-btn:hover { background: rgba(16, 185, 129, 0.28); }
+    .pore-ext-foot {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-top: 4px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .pore-ext-link {
+      border: none;
+      background: transparent;
+      padding: 0;
+      color: #a1a1aa;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .pore-ext-link:hover { color: #ffffff; }
+  `;
 
   // Privacy: the online check sends the field's text to api.languagetool.org.
   // It is OFF by default and only runs on sites the person explicitly enabled
@@ -99,7 +205,8 @@
     toggle.title = onlineAllowedHere
       ? 'O texto deixa de ser enviado ao LanguageTool neste site.'
       : 'Envia o texto digitado neste site para api.languagetool.org para uma revisão mais completa.';
-    toggle.addEventListener('click', () => {
+    toggle.addEventListener('click', (e) => {
+      if (!e.isTrusted) return;
       setOnlineAllowedHere(!onlineAllowedHere);
       menuOpen = false;
       if (onlineAllowedHere && activeEl) scheduleDeepCheck(activeEl);
@@ -109,16 +216,28 @@
   }
 
   function ensureLayer() {
-    if (layer && layer.isConnected) return layer;
+    if (layer && layer.isConnected && shadowHost && shadowHost.isConnected) return layer;
+    shadowHost = document.createElement('div');
+    Object.assign(shadowHost.style, {
+      all: 'initial',
+      position: 'fixed',
+      inset: '0',
+      pointerEvents: 'none',
+      zIndex: '2147483640',
+    });
+    shadowRoot = shadowHost.attachShadow({ mode: 'closed' });
+    const styleEl = document.createElement('style');
+    styleEl.textContent = SHADOW_CSS;
     layer = document.createElement('div');
     layer.className = 'pore-ext-layer';
-    document.documentElement.appendChild(layer);
+    shadowRoot.append(styleEl, layer);
+    document.documentElement.appendChild(shadowHost);
     return layer;
   }
 
   function isEditableTarget(el) {
     if (!el || !(el instanceof HTMLElement)) return false;
-    if (el.closest('.pore-ext-layer')) return false;
+    if (el === shadowHost || el.closest('.pore-ext-layer')) return false;
     if (el instanceof HTMLTextAreaElement) return !el.readOnly && !el.disabled;
     if (el instanceof HTMLInputElement) {
       const t = (el.type || 'text').toLowerCase();
@@ -333,6 +452,7 @@
           closeTimer = setTimeout(() => { openKey = null; render(); }, 250);
         });
         u.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
           e.stopPropagation();
           if (closeTimer) clearTimeout(closeTimer);
           openKey = key;
@@ -354,7 +474,8 @@
       badge.style.top = Math.min(window.innerHeight - 32, Math.max(8, box.bottom - 24)) + 'px';
       badge.textContent = issues.length ? String(issues.length) : '✓';
       badge.addEventListener('mousedown', (e) => e.preventDefault());
-      badge.addEventListener('click', () => {
+      badge.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         if (issues.length) {
           menuOpen = false;
           openKey = openKey === issues[0].id ? null : issues[0].id;
@@ -420,7 +541,8 @@
         b.type = 'button';
         b.className = 'pore-ext-fix-btn';
         b.textContent = s;
-        b.addEventListener('click', () => {
+        b.addEventListener('click', (e) => {
+          if (!e.isTrusted) return;
           openKey = null;
           applyReplacement(activeEl, domCollected ? domCollected.nodes : [], openIssueObj.issue, s);
           scheduleRender();
@@ -434,7 +556,8 @@
       ign.type = 'button';
       ign.className = 'pore-ext-link';
       ign.textContent = 'Ignorar';
-      ign.addEventListener('click', () => {
+      ign.addEventListener('click', (e) => {
+        if (!e.isTrusted) return;
         sessionIgnored.add(openIssueObj.issue.original.toLowerCase());
         openKey = null;
         render();
@@ -488,6 +611,9 @@
               suggestions: (m.replacements || []).map((x) => x.value).filter(Boolean).slice(0, 4),
             }))
             .filter((x) => x.original && x.suggestions.length > 0);
+          if (grammarCache.size >= MAX_GRAMMAR_CACHE) {
+            grammarCache.delete(grammarCache.keys().next().value);
+          }
           grammarCache.set(text, mapped);
           scheduleRender();
         })
@@ -496,6 +622,7 @@
   }
 
   document.addEventListener('focusin', (e) => {
+    if (!e.isTrusted) return;
     if (isEditableTarget(e.target)) {
       if (activeEl !== e.target) menuOpen = false;
       activeEl = e.target;
@@ -505,6 +632,7 @@
   }, true);
 
   document.addEventListener('input', (e) => {
+    if (!e.isTrusted) return;
     if (isEditableTarget(e.target)) {
       activeEl = e.target;
       lastTypedAt = Date.now();
