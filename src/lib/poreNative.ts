@@ -68,11 +68,13 @@ interface PoreNativePluginContract {
     title?: string;
   }): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }>;
   clearBiometricSecret(options: { noteId: string }): Promise<{ ok: boolean }>;
+  /** Field names must match `PoreNativePlugin.saveFile` (checked by tests/nativeBridge.test.ts). */
   saveFile(options: {
     filename: string;
     mimeType: string;
-    data: string;
-  }): Promise<{ ok: boolean; error?: string }>;
+    dataBase64: string;
+  }): Promise<{ saved: boolean; filename?: string; uri?: string }>;
+  /** Field names must match `PoreNativePlugin.setBackHandler`. */
   setBackHandler(options: { enabled: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
@@ -301,13 +303,13 @@ export async function saveNativeFile(
 ): Promise<boolean> {
   if (!isNativeAndroid()) return false;
   try {
-    const data = await blobToBase64(blob);
+    const dataBase64 = await blobToBase64(blob);
     const res = await PoreNative.saveFile({
       filename: filename || 'arquivo',
       mimeType,
-      data,
+      dataBase64,
     });
-    return Boolean(res?.ok);
+    return res?.saved === true;
   } catch {
     return false;
   }
