@@ -263,6 +263,22 @@ public class PoreNativePlugin extends Plugin {
         }
     }
 
+    /**
+     * The page says whether it has a use for back right now. MainActivity only
+     * takes the back gesture while it does, so at the root the system handles
+     * back and can play its predictive back-to-home animation.
+     */
+    @PluginMethod
+    public void setBackHandler(PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", Boolean.TRUE));
+        final AppCompatActivity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            final MainActivity main = (MainActivity) activity;
+            main.runOnUiThread(() -> main.setPageHandlesBack(enabled));
+        }
+        call.resolve();
+    }
+
     @PluginMethod
     public synchronized void drainInboundActions(PluginCall call) {
         jsReadyForInbound = true;

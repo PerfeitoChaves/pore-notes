@@ -73,6 +73,7 @@ interface PoreNativePluginContract {
     mimeType: string;
     data: string;
   }): Promise<{ ok: boolean; error?: string }>;
+  setBackHandler(options: { enabled: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -83,6 +84,23 @@ const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+let reportedBackHandling: boolean | null = null;
+
+/**
+ * Tells Android whether the page has a use for back right now (something to
+ * close, an earlier page to return to). The app only takes the back gesture
+ * while it does; otherwise the system handles back itself and can play the
+ * predictive back-to-home animation. Sends only changes.
+ */
+export function reportNativeBackHandling(canHandle: boolean): void {
+  if (!isNativeAndroid() || reportedBackHandling === canHandle) return;
+  reportedBackHandling = canHandle;
+  PoreNative.setBackHandler({ enabled: canHandle }).catch(() => {
+    // Native keeps taking every back (the old behaviour); retry on the next change.
+    reportedBackHandling = null;
+  });
 }
 
 export async function ensureNativeAudioPermission(): Promise<boolean> {

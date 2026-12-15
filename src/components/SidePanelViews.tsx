@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { getSafeActivityNoteLabel } from '../lib/activityLog';
 import {
@@ -390,6 +391,8 @@ export function Lightbox({
   onNotify?: (msg: string) => void;
 }) {
   const item = items[index];
+  // Android's back closes the lightbox (through its Escape handler below).
+  useBackLayer(Boolean(item));
   const { url } = useMediaUrl(item && !item.encrypted ? item.src : '');
   const rootRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);

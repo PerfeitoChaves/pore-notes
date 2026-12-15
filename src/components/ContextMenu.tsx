@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { CheckIcon, ChevronRightIcon } from './Icons';
 
 /**
@@ -328,6 +329,8 @@ function MenuList({
 /** Wraps the app; renders the active menu and offers a fallback menu for unclaimed areas. */
 export function ContextMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
+  // Android's back closes an open menu (through its Escape handler below).
+  useBackLayer(menu !== null);
   /** Menu for areas no component claimed (blank space, toolbars…); the app registers it. */
   const fallbackRef = useRef<FallbackBuilder | null>(null);
   const setFallback = useCallback((build: FallbackBuilder | null) => {

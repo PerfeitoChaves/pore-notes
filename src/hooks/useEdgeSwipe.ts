@@ -1,15 +1,20 @@
 import { useEffect, useRef } from 'react';
+import { drawerDragStarts } from '../lib/backNavigation';
 import { springTiming, springsOn } from '../lib/motion/runtime';
 
 interface UseEdgeSwipeOptions {
   enabled: boolean;
+  /**
+   * Whether a swipe from the left edge pulls the closed drawer out. Off in
+   * the Android app, where that edge is the system back gesture. Dragging an
+   * open drawer shut works either way.
+   */
+  openFromEdge: boolean;
   sidebarOpen: boolean;
   onOpenSidebar: () => void;
   onCloseSidebar: () => void;
 }
 
-/** Distance from the left edge, in px, where a swipe can pull the drawer out. */
-const EDGE = 24;
 /** Travel, in px, before the gesture commits to an axis. */
 const AXIS_LOCK = 8;
 /** How far past fully open the drawer can be pulled, at most. */
@@ -67,19 +72,21 @@ interface Gesture {
 
 /**
  * Phones (< 768px): the notes drawer follows the finger. Swipe in from the
- * left edge to pull it out, or drag it (or the dimmed page) back to close.
+ * left edge to pull it out (not in the Android app, see `openFromEdge`), or
+ * drag it (or the dimmed page) back to close.
  * On release it lands where the flick was heading, on a spring that starts
  * at the finger's speed. Vertical scrolling is left alone.
  */
 export function useEdgeSwipe({
   enabled,
+  openFromEdge,
   sidebarOpen,
   onOpenSidebar,
   onCloseSidebar,
 }: UseEdgeSwipeOptions): void {
   // Read through a ref so an App re-render mid-drag does not reset the gesture.
-  const latest = useRef({ sidebarOpen, onOpenSidebar, onCloseSidebar });
-  latest.current = { sidebarOpen, onOpenSidebar, onCloseSidebar };
+  const latest = useRef({ openFromEdge, sidebarOpen, onOpenSidebar, onCloseSidebar });
+  latest.current = { openFromEdge, sidebarOpen, onOpenSidebar, onCloseSidebar };
 
   useEffect(() => {
     if (!enabled || typeof window === 'undefined') return;
@@ -204,7 +211,7 @@ export function useEdgeSwipe({
       if (width <= 0) return;
       const touch = e.touches[0];
       const wasOpen = latest.current.sidebarOpen;
-      if (!wasOpen && touch.clientX > EDGE) return;
+      if (!drawerDragStarts(wasOpen, touch.clientX, latest.current.openFromEdge)) return;
       if (ownsHorizontalTouch(e.target)) return;
       const base = Math.min(0, Math.max(-width, translateXOf(panel)));
       gesture = {

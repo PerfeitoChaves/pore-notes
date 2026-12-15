@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
 } from 'react';
 import type { BackupModalState } from './components/BackupModal';
@@ -121,9 +122,18 @@ import {
 } from './lib/studySystem';
 import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
+  canHandleBack,
+  hasBackLayer,
+  nextBackStep,
+  subscribeBackLayers,
+  type BackOverlay,
+  type BackState,
+} from './lib/backNavigation';
+import {
   base64ToBlob,
   drainInboundNativeActions,
   isNativeAndroid,
+  reportNativeBackHandling,
   subscribeInboundNativeActions,
   syncNativeHomeWidgets,
   type InboundNativeAction,
@@ -385,6 +395,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    * for a page or folder also leaves these screens.
    */
   const [libraryScreen, setLibraryScreen] = useState<'gallery' | 'files' | null>(null);
+  /** Gallery/Files was opened from Meu Dia, so Android's back returns there. */
+  const [libraryOverMyDay, setLibraryOverMyDay] = useState(false);
   useEffect(() => {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
@@ -555,6 +567,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   useEdgeSwipe({
     enabled: !focusMode && isMobileScreen,
+    // The Android app leaves the left edge to the system back gesture.
+    openFromEdge: !isNativeAndroid(),
     sidebarOpen: prefs.sidebarOpen,
     onOpenSidebar: () => setSidebarOpen(true),
     onCloseSidebar: () => setSidebarOpen(false),
@@ -965,6 +979,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleOpenLibrary = useCallback(
     (screen: 'gallery' | 'files') => {
+      // Switching between Gallery and Files keeps where the first one came from.
+      if (!libraryScreen) setLibraryOverMyDay(myDayOpen);
       setActiveFolderId(null);
       setLibraryScreen(screen);
       setMyDayOpen(true);
@@ -972,7 +988,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [setSidebarOpen],
+    [libraryScreen, myDayOpen, setSidebarOpen],
   );
 
   const handleLockAllWithFeedback = useCallback(() => {
@@ -2425,85 +2441,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
     };
 
-    const handleAndroidBack = (e: Event) => {
-      if (document.querySelector('.side-lightbox, .ctx-menu')) {
-        window.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-        );
-        e.preventDefault();
-        return;
-      }
-      if (reviewerOpen) {
-        setReviewerOpen(false);
-        e.preventDefault();
-      } else if (imageStudioTarget) {
-        setImageStudioTarget(null);
-        e.preventDefault();
-      } else if (workspaceSearchOpen) {
-        setWorkspaceSearchOpen(false);
-        e.preventDefault();
-      } else if (graphOpen) {
-        setGraphOpen(false);
-        e.preventDefault();
-      } else if (appSettingsOpen) {
-        setAppSettingsOpen(false);
-        e.preventDefault();
-      } else if (pageQuickMenu) {
-        setPageQuickMenu(null);
-        e.preventDefault();
-      } else if (pageSettingsAnchor) {
-        setPageSettingsAnchor(null);
-        e.preventDefault();
-      } else if (desktopSyncOpen) {
-        setDesktopSyncOpen(false);
-        e.preventDefault();
-      } else if (historyOpen) {
-        setHistoryOpen(false);
-        e.preventDefault();
-      } else if (findBar.open) {
-        setFindBar((prev) => ({ ...prev, open: false }));
-        e.preventDefault();
-      } else if (backupModal) {
-        setBackupModal(null);
-        e.preventDefault();
-      } else if (paletteOpen) {
-        setPaletteOpen(false);
-        e.preventDefault();
-      } else if (pageCreateTarget !== null) {
-        setPageCreateTarget(null);
-        e.preventDefault();
-      } else if (pinModal) {
-        setPinModal(null);
-        e.preventDefault();
-      } else if (emojiPicker.open) {
-        setEmojiPicker((prev) => ({ ...prev, open: false }));
-        e.preventDefault();
-      } else if (gifPickerOpen) {
-        setGifPickerOpen(false);
-        e.preventDefault();
-      } else if (mediaModalKind) {
-        setMediaModalKind(null);
-        e.preventDefault();
-      } else if (isMobileScreen && prefs.sidebarOpen) {
-        setSidebarOpen(false);
-        e.preventDefault();
-      } else if (studyPdfTarget) {
-        setStudyPdfTarget(null);
-        e.preventDefault();
-      } else if (secondaryNoteId) {
-        setSecondaryNoteId(null);
-        e.preventDefault();
-      } else if (focusMode) {
-        setFocusMode(false);
-        e.preventDefault();
-      }
-    };
-
     window.addEventListener('keydown', handleGlobalKeyDown);
-    window.addEventListener('pore:android-back', handleAndroidBack);
     return () => {
       window.removeEventListener('keydown', handleGlobalKeyDown);
-      window.removeEventListener('pore:android-back', handleAndroidBack);
     };
   }, [
     activeFolderId,
@@ -2540,15 +2480,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleToggleSidebar,
     handleSelectSideView,
     isMobileScreen,
-    prefs.sidebarOpen,
-    studyPdfTarget,
-    secondaryNoteId,
     libraryScreen,
     toggleReadWrite,
     toggleFocusMode,
     handleThemeToggle,
     setFocusMode,
-    setSidebarOpen,
   ]);
 
   const activeFolder = useMemo(
@@ -2558,6 +2494,185 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         : null,
     [activeFolderId, activeFolders],
   );
+
+  // Everything Android's back can undo, in one place. The handler below walks
+  // it, and the native side hears whether there is anything at all: only then
+  // does it take the gesture, so at the root the system plays its predictive
+  // back-to-home animation.
+  const backLayerOpen = useSyncExternalStore(subscribeBackLayers, hasBackLayer);
+  const backState = useMemo<BackState>(
+    () => ({
+      open: {
+        layer: backLayerOpen,
+        reviewer: reviewerOpen,
+        imageStudio: Boolean(imageStudioTarget),
+        workspaceSearch: workspaceSearchOpen,
+        graph: graphOpen,
+        appSettings: appSettingsOpen,
+        pageQuickMenu: Boolean(pageQuickMenu),
+        pageSettings: Boolean(pageSettingsAnchor),
+        desktopSync: desktopSyncOpen,
+        versionHistory: historyOpen,
+        findBar: findBar.open,
+        backup: Boolean(backupModal),
+        palette: paletteOpen,
+        pageCreate: pageCreateTarget !== null,
+        pinModal: Boolean(pinModal),
+        emojiPicker: emojiPicker.open,
+        gifPicker: gifPickerOpen,
+        mediaModal: Boolean(mediaModalKind),
+        drawer: isMobileScreen && prefs.sidebarOpen,
+        studyPdf: Boolean(studyPdfTarget),
+        secondaryPane: Boolean(secondaryNoteId),
+        focusMode,
+      },
+      // The same precedence the stage renders with.
+      screen: myDayOpen ? (libraryScreen ? 'library' : 'my-day') : activeFolder ? 'folder' : 'page',
+      libraryOverMyDay,
+      pageBehind: Boolean(activeNote),
+      historyBack: validBackIndex >= 0,
+    }),
+    [
+      backLayerOpen,
+      reviewerOpen,
+      imageStudioTarget,
+      workspaceSearchOpen,
+      graphOpen,
+      appSettingsOpen,
+      pageQuickMenu,
+      pageSettingsAnchor,
+      desktopSyncOpen,
+      historyOpen,
+      findBar.open,
+      backupModal,
+      paletteOpen,
+      pageCreateTarget,
+      pinModal,
+      emojiPicker.open,
+      gifPickerOpen,
+      mediaModalKind,
+      isMobileScreen,
+      prefs.sidebarOpen,
+      studyPdfTarget,
+      secondaryNoteId,
+      focusMode,
+      myDayOpen,
+      libraryScreen,
+      activeFolder,
+      libraryOverMyDay,
+      activeNote,
+      validBackIndex,
+    ],
+  );
+
+  useEffect(() => {
+    const closeOverlay = (overlay: BackOverlay) => {
+      switch (overlay) {
+        case 'layer':
+          // Context menus and the lightbox close themselves on Escape.
+          window.dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+          );
+          break;
+        case 'reviewer':
+          setReviewerOpen(false);
+          break;
+        case 'imageStudio':
+          setImageStudioTarget(null);
+          break;
+        case 'workspaceSearch':
+          setWorkspaceSearchOpen(false);
+          break;
+        case 'graph':
+          setGraphOpen(false);
+          break;
+        case 'appSettings':
+          setAppSettingsOpen(false);
+          break;
+        case 'pageQuickMenu':
+          setPageQuickMenu(null);
+          break;
+        case 'pageSettings':
+          setPageSettingsAnchor(null);
+          break;
+        case 'desktopSync':
+          setDesktopSyncOpen(false);
+          break;
+        case 'versionHistory':
+          setHistoryOpen(false);
+          break;
+        case 'findBar':
+          setFindBar((prev) => ({ ...prev, open: false }));
+          break;
+        case 'backup':
+          setBackupModal(null);
+          break;
+        case 'palette':
+          setPaletteOpen(false);
+          break;
+        case 'pageCreate':
+          setPageCreateTarget(null);
+          break;
+        case 'pinModal':
+          setPinModal(null);
+          break;
+        case 'emojiPicker':
+          setEmojiPicker((prev) => ({ ...prev, open: false }));
+          break;
+        case 'gifPicker':
+          setGifPickerOpen(false);
+          break;
+        case 'mediaModal':
+          setMediaModalKind(null);
+          break;
+        case 'drawer':
+          setSidebarOpen(false);
+          break;
+        case 'studyPdf':
+          setStudyPdfTarget(null);
+          break;
+        case 'secondaryPane':
+          setSecondaryNoteId(null);
+          break;
+        case 'focusMode':
+          setFocusMode(false);
+          break;
+      }
+    };
+
+    const handleAndroidBack = (e: Event) => {
+      const step = nextBackStep(backState);
+      // Nothing left in the app: the native side hands back to the system.
+      if (!step) return;
+      e.preventDefault();
+      if (step.kind === 'overlay') {
+        closeOverlay(step.overlay);
+        return;
+      }
+      if (step.kind === 'history') {
+        handleNavBack();
+        return;
+      }
+      // Leaving a screen: the page underneath comes in as it would from Alt+←.
+      stageNavDirRef.current = { dir: 'back', at: performance.now() };
+      if (step.kind === 'library') {
+        if (step.to === 'my-day') setLibraryScreen(null);
+        else setMyDayOpen(false);
+      } else if (step.kind === 'folder') {
+        setActiveFolderId(null);
+      } else {
+        setMyDayOpen(false);
+      }
+    };
+
+    window.addEventListener('pore:android-back', handleAndroidBack);
+    return () => window.removeEventListener('pore:android-back', handleAndroidBack);
+  }, [backState, handleNavBack, setFocusMode, setSidebarOpen]);
+
+  const backHasUse = canHandleBack(backState);
+  useEffect(() => {
+    reportNativeBackHandling(backHasUse);
+  }, [backHasUse]);
 
   const activeCategory = useMemo(() => {
     if (activeFolder || !activeNote?.categoryId) return null;
