@@ -7,6 +7,7 @@ import {
   type MutableRefObject,
 } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
+import { BackLayer } from '../BackLayer';
 import {
   ROUTINE_PILLARS,
   computeWorkoutVolume,
@@ -391,12 +392,6 @@ export function RoutinePage({
     durationMin: string;
     days: WeekdayIndex[];
   } | null>(null);
-  // Android's back closes these forms, like their Cancelar buttons, before it can leave the page.
-  useBackLayer(habitCreateOpen, () => setHabitCreateOpen(false));
-  useBackLayer(editingHabitId !== null, () => {
-    setEditingHabitId(null);
-    setEditHabitDraft(null);
-  });
 
   // Gym split, quick check-in & exercise create states
   const [checkInSplitChoice, setCheckInSplitChoice] = useState<string>('auto');
@@ -404,8 +399,6 @@ export function RoutinePage({
   const [splitCreateOpen, setSplitCreateOpen] = useState(false);
   const [newSplitName, setNewSplitName] = useState('');
   const [exerciseCreateOpen, setExerciseCreateOpen] = useState(false);
-  useBackLayer(splitCreateOpen, () => setSplitCreateOpen(false));
-  useBackLayer(exerciseCreateOpen, () => setExerciseCreateOpen(false));
   const [newExName, setNewExName] = useState('');
   const [newExMuscle, setNewExMuscle] = useState('');
   const [newExSets, setNewExSets] = useState('3');
@@ -1359,6 +1352,8 @@ export function RoutinePage({
 
             {habitCreateOpen && (
               <form className="routine-inline-panel" onSubmit={handleCreateHabit}>
+                {/* Android's back closes these forms, like Cancelar, while they are on screen. */}
+                <BackLayer onBack={() => setHabitCreateOpen(false)} />
                 <div className="routine-form-grid">
                   <input
                     type="text"
@@ -1541,6 +1536,12 @@ export function RoutinePage({
                                 className="routine-inline-panel"
                                 onSubmit={saveEditHabit}
                               >
+                                <BackLayer
+                                  onBack={() => {
+                                    setEditingHabitId(null);
+                                    setEditHabitDraft(null);
+                                  }}
+                                />
                                 <div className="routine-form-grid">
                                   <input
                                     type="text"
@@ -2152,6 +2153,7 @@ export function RoutinePage({
 
             {splitCreateOpen && (
               <form className="folder-inline-create" onSubmit={handleCreateSplit}>
+                <BackLayer onBack={() => setSplitCreateOpen(false)} />
                 <input
                   type="text"
                   autoFocus
@@ -2510,6 +2512,7 @@ export function RoutinePage({
 
                 {exerciseCreateOpen ? (
                   <form className="routine-inline-panel" onSubmit={handleAddExercise}>
+                    <BackLayer onBack={() => setExerciseCreateOpen(false)} />
                     <div className="routine-form-grid">
                       <input
                         type="text"

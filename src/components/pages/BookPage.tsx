@@ -1154,6 +1154,8 @@ export function BookPage({
   const chapterLabelRef = useRef(chapterLabel);
   chapterLabelRef.current = chapterLabel;
   const [pickerTarget, setPickerTarget] = useState<StickerTarget | null>(null);
+  // Android's back closes the sticker picker, like Escape, before the popover under it.
+  useBackLayer(pickerTarget !== null, () => setPickerTarget(null));
   const [undo, setUndo] = useState<{ label: string; restore: () => void } | null>(null);
   useEffect(() => {
     if (!undo) return;

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { getNotePageType, getPageTypeMeta } from '../lib/pageTypes';
 import { getStudyTimerState, subscribeStudyTimer } from '../lib/studyTimer';
 import type {
@@ -143,6 +144,8 @@ export function TopBar({
   const studyTimerActive = studyTimer.running || studyTimer.accumulatedSec[studyTimer.mode] > 0;
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
+  // Android's back closes the PIN menu (shown only for a protected note) before it can leave the page.
+  useBackLayer(pinMenuOpen && isProtected, () => setPinMenuOpen(false));
 
   useEffect(() => {
     setPinMenuOpen(false);

@@ -8,7 +8,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { useBackLayer } from '../../hooks/useBackLayer';
 import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
 import {
   getChannelIdsInCategory,
@@ -34,6 +33,7 @@ import {
   SendIcon,
   SidebarIcon,
 } from '../Icons';
+import { BackLayer } from '../BackLayer';
 import { StreamSidebar, type StreamScope } from './StreamSidebar';
 import { useNoteJsonState } from './useNoteJsonState';
 
@@ -240,8 +240,6 @@ export function StreamPage({
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
-  // Android's back cancels a message edit, like Escape, before it can leave the page.
-  useBackLayer(editingId !== null, () => setEditingId(null));
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 
@@ -939,6 +937,8 @@ export function StreamPage({
                               <div className="stream-msg-content">
                                 {editingId === msg.id ? (
                                   <div className="stream-edit-box">
+                                    {/* Android's back cancels the edit, like Escape, before it can leave the page. */}
+                                    <BackLayer onBack={() => setEditingId(null)} />
                                     <textarea
                                       rows={2}
                                       value={editingText}

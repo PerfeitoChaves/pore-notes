@@ -1017,8 +1017,10 @@ export function CalendarPage({
   const [pendingImport, setPendingImport] = useState<{ fileName: string; parsed: IcsImport } | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [newCalName, setNewCalName] = useState<string | null>(null);
-  // Android's back cancels the new calendar's name, like Escape, before it can leave the page.
-  useBackLayer(newCalName !== null, () => setNewCalName(null));
+  // Android's back closes the create menu and cancels the new calendar's name, like Escape,
+  // before it can leave the page. Both live in the rail, so they count only while it is open.
+  useBackLayer(createMenu && railOpen && !readOnly, () => setCreateMenu(false));
+  useBackLayer(newCalName !== null && railOpen, () => setNewCalName(null));
   const [chipDrag, setChipDrag] = useState<ChipDrag | null>(null);
   const chipDragRef = useRef<ChipDrag | null>(null);
   chipDragRef.current = chipDrag;
@@ -1525,8 +1527,8 @@ export function CalendarPage({
     setRenaming({ id, name: cal.name });
   };
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
-  // Android's back cancels the rename, like Escape.
-  useBackLayer(renaming !== null, () => setRenaming(null));
+  // Android's back cancels the rename (in the rail), like Escape.
+  useBackLayer(renaming !== null && railOpen, () => setRenaming(null));
   const commitRename = () => {
     if (!renaming) return;
     const name = renaming.name.trim();

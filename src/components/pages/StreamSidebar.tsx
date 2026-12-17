@@ -108,14 +108,15 @@ export function StreamSidebar({
   const dragItemRef = useRef<DragPayload | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [addMenuOpen, setAddMenuOpen] = useState(false);
-  // Android's back closes the menu, like Escape.
-  useBackLayer(addMenuOpen, () => setAddMenuOpen(false));
-  // It also cancels an inline create or rename, like Escape, before it can leave the page.
-  useBackLayer(createDraft !== null, () => {
+  // Android's back closes the menu, like Escape. It also cancels an inline create or
+  // rename, like Escape, before it can leave the page. A closed rail stays mounted
+  // but hidden, so nothing in it counts then.
+  useBackLayer(open && addMenuOpen, () => setAddMenuOpen(false));
+  useBackLayer(open && createDraft !== null, () => {
     setCreateDraft(null);
     setCreateName('');
   });
-  useBackLayer(renameDraft !== null, () => setRenameDraft(null));
+  useBackLayer(open && renameDraft !== null, () => setRenameDraft(null));
   const addMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
