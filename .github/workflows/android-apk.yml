@@ -6,6 +6,8 @@ on:
     branches:
       - main
       - 'feat/**'
+      # Fix branches touch the Java too; the release step below still runs only for main.
+      - 'fix/**'
 
 jobs:
   build-apk:

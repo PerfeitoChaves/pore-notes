@@ -60,8 +60,17 @@ function runArchiveWorker<T>(job: ArchiveWorkerJob, buffers: Transferable[]): Pr
       }
       return;
     }
+    // postMessage transfers these buffers, which leaves the job's arrays empty here. Falling back
+    // after that would zip or unzip nothing and could return a corrupt backup as a success.
+    const sizes = buffers.map((b) => (b instanceof ArrayBuffer ? b.byteLength : 0));
+    const transferred = () =>
+      buffers.some((b, i) => sizes[i] > 0 && b instanceof ArrayBuffer && b.byteLength === 0);
     const failWithFallback = () => {
       worker.terminate();
+      if (transferred()) {
+        reject(new Error('Falha no processamento do backup.'));
+        return;
+      }
       try {
         resolve(runArchiveSyncFallback<T>(job));
       } catch (error) {

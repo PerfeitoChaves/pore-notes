@@ -68,13 +68,16 @@ interface PoreNativePluginContract {
     title?: string;
   }): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }>;
   clearBiometricSecret(options: { noteId: string }): Promise<{ ok: boolean }>;
-  /** Field names must match `PoreNativePlugin.saveFile` (checked by tests/nativeBridge.test.ts). */
-  saveFile(options: {
+  // Field names must match PoreNativePlugin's *SaveFile methods (checked by tests/nativeBridge.test.ts).
+  beginSaveFile(): Promise<{ token: string }>;
+  appendSaveFile(options: { token: string; dataBase64: string }): Promise<void>;
+  finishSaveFile(options: {
+    token: string;
     filename: string;
     mimeType: string;
-    dataBase64: string;
-  }): Promise<{ saved: boolean; filename?: string; uri?: string }>;
-  /** Field names must match `PoreNativePlugin.setBackHandler`. */
+  }): Promise<{ saved: boolean; shared?: boolean; filename?: string; uri?: string }>;
+  cancelSaveFile(options: { token: string }): Promise<void>;
+  // Field names must match PoreNativePlugin.setBackHandler (checked by tests/nativeBridge.test.ts).
   setBackHandler(options: { enabled: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
@@ -296,21 +299,32 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return btoa(binary);
 }
 
+/** Bytes per bridge call: a backup can reach 250 MB, so it crosses in pieces this size. */
+export const SAVE_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Saves a Blob to Downloads (Android 10+) or hands it to the share sheet (Android 7–9).
+ * The Blob is streamed into a native temp file chunk by chunk, so no step holds a second
+ * full copy of it as one base64 string or one byte array.
+ */
 export async function saveNativeFile(
   blob: Blob,
   filename: string,
   mimeType = blob.type || 'application/octet-stream',
 ): Promise<boolean> {
   if (!isNativeAndroid()) return false;
+  let token: string | null = null;
   try {
-    const dataBase64 = await blobToBase64(blob);
-    const res = await PoreNative.saveFile({
-      filename: filename || 'arquivo',
-      mimeType,
-      dataBase64,
-    });
+    ({ token } = await PoreNative.beginSaveFile());
+    for (let start = 0; start < blob.size; start += SAVE_CHUNK_BYTES) {
+      const dataBase64 = await blobToBase64(blob.slice(start, start + SAVE_CHUNK_BYTES));
+      await PoreNative.appendSaveFile({ token, dataBase64 });
+    }
+    const res = await PoreNative.finishSaveFile({ token, filename: filename || 'arquivo', mimeType });
+    token = null;
     return res?.saved === true;
   } catch {
+    if (token) void PoreNative.cancelSaveFile({ token }).catch(() => {});
     return false;
   }
 }

@@ -21,21 +21,47 @@ function javaMethod(name: string): string {
   return java.slice(start, next < 0 ? undefined : next);
 }
 
-describe('Android saveFile bridge', () => {
-  const body = javaMethod('saveFile');
-  const reads = [...body.matchAll(/call\.getString\("([^"]+)"/g)].map((m) => m[1]);
-  const replies = [...body.matchAll(/ret\.put\("([^"]+)"/g)].map((m) => m[1]);
-  const call = ts.slice(ts.indexOf('export async function saveNativeFile'));
+const javaReads = (name: string) =>
+  new Set([...javaMethod(name).matchAll(/call\.getString\("([^"]+)"/g)].map((m) => m[1]));
+const javaReplies = (name: string) =>
+  new Set([...javaMethod(name).matchAll(/ret\.put\("([^"]+)"/g)].map((m) => m[1]));
 
-  it('sends every field the plugin reads', () => {
-    assert.deepEqual(new Set(reads), new Set(['dataBase64', 'filename', 'mimeType']));
-    const sent = call.slice(call.indexOf('PoreNative.saveFile({'), call.indexOf('});'));
-    for (const field of reads) assert.match(sent, new RegExp(`\\b${field}\\b`), `TS does not send ${field}`);
+/** The text of the `PoreNative.<name>(…)` call inside saveNativeFile. */
+function tsCall(name: string): string {
+  const fn = ts.slice(ts.indexOf('export async function saveNativeFile'));
+  const start = fn.indexOf(`PoreNative.${name}(`);
+  assert.ok(start >= 0, `saveNativeFile does not call ${name}`);
+  return fn.slice(start, fn.indexOf(')', start) + 1);
+}
+
+describe('Android save-file bridge', () => {
+  const sends: Record<string, string[]> = {
+    appendSaveFile: ['token', 'dataBase64'],
+    finishSaveFile: ['token', 'filename', 'mimeType'],
+    cancelSaveFile: ['token'],
+  };
+
+  for (const [method, fields] of Object.entries(sends)) {
+    it(`${method}: the web side sends exactly what the plugin reads`, () => {
+      assert.deepEqual(javaReads(method), new Set(fields));
+      const call = tsCall(method);
+      for (const field of fields) assert.match(call, new RegExp(`\\b${field}\\b`), `TS does not send ${field}`);
+    });
+  }
+
+  it('beginSaveFile returns the token the web side reads', () => {
+    assert.ok(javaReplies('beginSaveFile').has('token'));
+    assert.match(ts, /\(\{ token \} = await PoreNative\.beginSaveFile\(\)\)/);
   });
 
-  it('reads the success flag the plugin returns', () => {
-    assert.ok(replies.includes('saved'));
-    assert.match(call, /res\?\.saved === true/);
+  it('finishSaveFile returns the success flag the web side checks', () => {
+    assert.ok(javaReplies('finishSaveFile').has('saved'));
+    assert.match(ts, /res\?\.saved === true/);
+  });
+
+  it('the old single-shot saveFile is gone from both sides', () => {
+    assert.ok(!java.includes('public void saveFile(PluginCall call)'));
+    assert.ok(!/PoreNative\.saveFile\(/.test(ts));
   });
 });
 
