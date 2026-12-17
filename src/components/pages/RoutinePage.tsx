@@ -391,6 +391,12 @@ export function RoutinePage({
     durationMin: string;
     days: WeekdayIndex[];
   } | null>(null);
+  // Android's back closes these forms, like their Cancelar buttons, before it can leave the page.
+  useBackLayer(habitCreateOpen, () => setHabitCreateOpen(false));
+  useBackLayer(editingHabitId !== null, () => {
+    setEditingHabitId(null);
+    setEditHabitDraft(null);
+  });
 
   // Gym split, quick check-in & exercise create states
   const [checkInSplitChoice, setCheckInSplitChoice] = useState<string>('auto');
@@ -398,6 +404,8 @@ export function RoutinePage({
   const [splitCreateOpen, setSplitCreateOpen] = useState(false);
   const [newSplitName, setNewSplitName] = useState('');
   const [exerciseCreateOpen, setExerciseCreateOpen] = useState(false);
+  useBackLayer(splitCreateOpen, () => setSplitCreateOpen(false));
+  useBackLayer(exerciseCreateOpen, () => setExerciseCreateOpen(false));
   const [newExName, setNewExName] = useState('');
   const [newExMuscle, setNewExMuscle] = useState('');
   const [newExSets, setNewExSets] = useState('3');

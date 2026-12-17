@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
 import {
   getChannelIdsInCategory,
@@ -239,6 +240,8 @@ export function StreamPage({
   const [replyToId, setReplyToId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState('');
+  // Android's back cancels a message edit, like Escape, before it can leave the page.
+  useBackLayer(editingId !== null, () => setEditingId(null));
   const [visibleLimit, setVisibleLimit] = useState<number>(80);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
 

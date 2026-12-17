@@ -103,6 +103,11 @@ export function FolderOverview({
   const [openMenu, setOpenMenu] = useState<'add' | 'more' | 'type' | null>(null);
   // Android's back closes the open menu, like Escape, before the folder.
   useBackLayer(openMenu !== null, () => setOpenMenu(null));
+  // It also cancels the inline subfolder or category form, like Escape.
+  useBackLayer(draftMode !== null, () => {
+    setDraftMode(null);
+    setDraftName('');
+  });
 
   const titleInputRef = useRef<HTMLInputElement>(null);
   const addMenuRef = useRef<HTMLDivElement>(null);

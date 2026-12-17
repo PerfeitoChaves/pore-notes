@@ -2656,6 +2656,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         closeOverlay(step.overlay);
         return;
       }
+      // Every other step unmounts the page or screen. Blur the focused field first, as a
+      // tap elsewhere would, so a field that saves on blur (a folder's title) keeps its text.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
       if (step.kind === 'history') {
         handleNavBack();
         return;

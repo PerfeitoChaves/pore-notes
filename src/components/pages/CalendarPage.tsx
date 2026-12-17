@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { Note } from '../../types/note';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   addDays,
   addMonths,
@@ -1016,6 +1017,8 @@ export function CalendarPage({
   const [pendingImport, setPendingImport] = useState<{ fileName: string; parsed: IcsImport } | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [newCalName, setNewCalName] = useState<string | null>(null);
+  // Android's back cancels the new calendar's name, like Escape, before it can leave the page.
+  useBackLayer(newCalName !== null, () => setNewCalName(null));
   const [chipDrag, setChipDrag] = useState<ChipDrag | null>(null);
   const chipDragRef = useRef<ChipDrag | null>(null);
   chipDragRef.current = chipDrag;
@@ -1522,6 +1525,8 @@ export function CalendarPage({
     setRenaming({ id, name: cal.name });
   };
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
+  // Android's back cancels the rename, like Escape.
+  useBackLayer(renaming !== null, () => setRenaming(null));
   const commitRename = () => {
     if (!renaming) return;
     const name = renaming.name.trim();

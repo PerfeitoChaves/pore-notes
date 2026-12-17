@@ -110,6 +110,12 @@ export function StreamSidebar({
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   // Android's back closes the menu, like Escape.
   useBackLayer(addMenuOpen, () => setAddMenuOpen(false));
+  // It also cancels an inline create or rename, like Escape, before it can leave the page.
+  useBackLayer(createDraft !== null, () => {
+    setCreateDraft(null);
+    setCreateName('');
+  });
+  useBackLayer(renameDraft !== null, () => setRenameDraft(null));
   const addMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
