@@ -1078,12 +1078,12 @@ export function BookPage({
   /* ───────────── Panels ───────────── */
   const [panel, setPanel] = useState<Panel>(null);
   const togglePanel = (p: Panel) => setPanel((cur) => (cur === p ? null : p));
-  // Android's back closes what Escape closes: the panel, the picture, the card.
-  useBackLayer(Boolean(panel || lightbox || popover), () => {
-    setPanel(null);
-    setLightbox(null);
-    setPopover(null);
-  });
+  // Android's back closes one surface per press, newest first. The panel, the card and
+  // the picture each get a layer, so a picture opened over a panel closes on its own.
+  // (Escape still clears all three at once.)
+  useBackLayer(panel !== null, () => setPanel(null));
+  useBackLayer(popover !== null, () => setPopover(null));
+  useBackLayer(lightbox !== null, () => setLightbox(null));
 
   const chapterLabel = useMemo(() => {
     if (!book) return '';
