@@ -753,7 +753,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setLastArchived(null);
   }, []);
 
-  const showFeedback = useCallback((message: string) => {
+  const showFeedback = useCallback((message: string, durationMs = 2600) => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
     }
@@ -763,7 +763,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     feedbackTimerRef.current = window.setTimeout(() => {
       setFeedbackToast(null);
       feedbackTimerRef.current = null;
-    }, 2600);
+    }, durationMs);
   }, [dismissArchived]);
 
   // Drain pending quick captures queued by the desktop server (tray / --capture hotkey)
@@ -1579,6 +1579,20 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     categories,
     readOnly,
   );
+
+  // A page edited on two devices between syncs keeps the newest edit; say so, and where
+  // the other one went, instead of leaving it to the sync panel.
+  const lastDriveResult = driveStatus.lastResult;
+  useEffect(() => {
+    const n = lastDriveResult?.conflicts ?? 0;
+    if (n <= 0) return;
+    showFeedback(
+      n === 1
+        ? 'Uma página mudou em dois aparelhos: ficou a edição mais recente, a outra está no histórico da página'
+        : `${n} páginas mudaram em dois aparelhos: ficaram as edições mais recentes, as outras estão no histórico de cada página`,
+      7000,
+    );
+  }, [lastDriveResult, showFeedback]);
 
   /** Opens the first calendar page, creating one when none exists. */
   const handleOpenCalendar = useCallback(() => {
@@ -3554,9 +3568,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         ? 'Google Drive: clique para reconectar'
         : driveStatus.phase === 'error'
           ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-          : driveStatus.lastSyncAt
-            ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-            : 'Google Drive';
+          : driveStatus.pending
+            ? 'Google Drive: alterações aguardando envio'
+            : driveStatus.lastSyncAt
+              ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+              : 'Google Drive';
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
@@ -3835,6 +3851,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenAppSettings={() => setAppSettingsOpen(true)}
           studyRecallMode={studyRecallMode}
           onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
+          cloudPhase={driveStatus.phase}
+          cloudPending={driveStatus.pending}
+          cloudTitle={driveCloudTitle}
+          onOpenSync={() => setDesktopSyncOpen(true)}
         />
 
         {prefs.showTabsBar &&

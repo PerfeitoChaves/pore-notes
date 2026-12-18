@@ -135,6 +135,8 @@ function readView(): CalView {
   } catch {
     /* ignore */
   }
+  // Seven columns are too narrow to read on a phone; four days fit.
+  if (typeof window !== 'undefined' && window.matchMedia?.('(max-width: 767px)').matches) return '4day';
   return 'week';
 }
 

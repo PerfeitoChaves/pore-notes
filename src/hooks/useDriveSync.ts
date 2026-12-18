@@ -26,6 +26,8 @@ export interface DriveStatus {
   lastResult?: SyncResult;
   accountEmail?: string;
   backendAvailable?: boolean;
+  /** Local edits not yet on Drive (set by an edit, cleared by a sync that sent it). */
+  pending?: boolean;
 }
 
 const ACTIVE_POLL_MS = 10_000;
@@ -173,9 +175,13 @@ export function useDriveSync(
           lastResult: result,
           accountEmail: latestState.accountEmail ?? s.accountEmail,
           backendAvailable: s.backendAvailable,
+          // Edits made while this sync ran still wait for the next one.
+          pending: dirtyRef.current,
         }));
         return true;
       } catch (err) {
+        // What this sync was sending did not land: push it again with the next edit or pause.
+        if (statusRef.current.pending) dirtyRef.current = true;
         const message = err instanceof Error ? err.message : 'Falha ao sincronizar.';
         setStatus((s) => ({
           ...s,
@@ -310,6 +316,7 @@ export function useDriveSync(
     if (!enabled || readOnly || statusRef.current.phase === 'needs-auth') return;
 
     dirtyRef.current = true;
+    if (!statusRef.current.pending) setStatus((s) => (s.pending ? s : { ...s, pending: true }));
 
     const flush = () => {
       clearEditTimers();
