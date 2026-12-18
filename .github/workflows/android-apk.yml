@@ -38,6 +38,10 @@ jobs:
         run: npm test
 
       - name: Build web bundle & sync Capacitor Android
+        env:
+          # Shown in Configurações → Diagnóstico, matching the APK's versionName.
+          VITE_PORE_BUILD: ${{ github.run_number }}
+          VITE_PORE_COMMIT: ${{ github.sha }}
         run: npm run android:sync
 
       - name: Restore personal Android keystore (if configured)

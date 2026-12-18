@@ -25461,3 +25461,24 @@ html.vt-reveal::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
 }
+
+/* ─────────────────────────── Settings → Diagnóstico ─────────────────────────── */
+.diag-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.diag-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-muted); }
+.diag-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.diag-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--border-hairline);
+  background: var(--bg-hover);
+  font-size: 12px;
+  min-width: 0;
+}
+.diag-entry--warn { border-left-color: #e37400; }
+.diag-entry--error { border-left-color: #d93025; }
+.diag-entry-meta { display: flex; gap: 8px; color: var(--ink-muted); font-size: 11px; }
+.diag-entry-source { font-weight: 600; color: var(--ink-secondary); }
+.diag-entry-msg { color: var(--ink-primary); overflow-wrap: anywhere; }
