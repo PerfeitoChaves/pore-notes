@@ -99,19 +99,20 @@ jobs:
           path: Pore.apk
           retention-days: 30
 
-      - name: Update Pore.apk in GitHub Release
+      - name: Publish Pore.apk as a GitHub Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # One release per build, so its name, tag and date say which APK it holds.
+          # The newest is "Latest", so releases/latest/download/Pore.apk always gets it.
+          VERSION="1.0.${GITHUB_RUN_NUMBER}"
           NOTES="APK Android assinado do pore. (\`app.pore.notes\`).
 
-          Build **1.0.${GITHUB_RUN_NUMBER}** · commit \`${GITHUB_SHA::7}\` (\`${GITHUB_REF_NAME}\`) · $(date -u '+%Y-%m-%d %H:%M UTC')"
-          LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if [ -n "$LATEST_TAG" ]; then
-            gh release upload "$LATEST_TAG" Pore.apk --clobber
-            gh release edit "$LATEST_TAG" --notes "$NOTES"
-          else
-            gh release create v0.1.0 Pore.apk --target main --title "pore. v0.1.0 — Android APK" --notes "$NOTES"
-          fi
+          Build **${VERSION}** · commit \`${GITHUB_SHA::7}\` (\`${GITHUB_REF_NAME}\`) · $(date -u '+%Y-%m-%d %H:%M UTC')"
+          gh release create "v${VERSION}" Pore.apk \
+            --target "$GITHUB_SHA" \
+            --title "pore. ${VERSION} — Android APK" \
+            --notes "$NOTES" \
+            --latest
