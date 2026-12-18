@@ -118,4 +118,18 @@ describe('pore-server', () => {
     });
     assert.equal(res.status, 403);
   });
+
+  it('accepts case-insensitive local Origin, HEAD ping, and blocks unknown /__pore_ routes or spoofed Host', async () => {
+    const headRes = await fetch(`http://127.0.0.1:${port}/__pore_ping`, {
+      method: 'HEAD',
+      headers: { Origin: `HTTP://LOCALHOST:${port}` },
+    });
+    assert.equal(headRes.status, 200);
+
+    const unknownApi = await get(port, '/__pore_unknown');
+    assert.equal(unknownApi.status, 404);
+
+    const badHostStatic = await get(port, '/', { Host: 'evil.example' });
+    assert.equal(badHostStatic.status, 403);
+  });
 });

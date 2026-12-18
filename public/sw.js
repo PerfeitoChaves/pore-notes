@@ -10,10 +10,10 @@ const PRECACHE_URLS = [
   '/icon-512.png',
 ];
 
+// No skipWaiting(): a new build waits until every tab of the old one closes. Activating it at
+// once would delete the old cache while an open tab still lazy-loads that build's chunks.
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)),
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)));
 });
 
 self.addEventListener('activate', (event) => {
@@ -37,19 +37,22 @@ self.addEventListener('fetch', (event) => {
   // Cache Google Fonts stylesheets & font files for offline typography
   if (url.hostname === 'fonts.gstatic.com') {
     event.respondWith(
-      caches.open(FONT_CACHE_NAME).then(async (cache) => {
-        const cached = await cache.match(req);
-        if (cached) return cached;
-        try {
-          const res = await fetch(req);
-          if (res && (res.ok || res.type === 'opaque')) {
-            void cache.put(req, res.clone());
+      caches
+        .open(FONT_CACHE_NAME)
+        .then(async (cache) => {
+          const cached = await cache.match(req);
+          if (cached) return cached;
+          try {
+            const res = await fetch(req);
+            if (res && (res.ok || res.type === 'opaque')) {
+              void cache.put(req, res.clone()).catch(() => {});
+            }
+            return res;
+          } catch {
+            return Response.error();
           }
-          return res;
-        } catch {
-          return Response.error();
-        }
-      }),
+        })
+        .catch(() => fetch(req).catch(() => Response.error())),
     );
     return;
   }
@@ -60,12 +63,12 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && (res.ok || res.type === 'opaque')) {
             const copy = res.clone();
-            void caches.open(FONT_CACHE_NAME).then((cache) => cache.put(req, copy));
+            void caches.open(FONT_CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
         })
         .catch(async () => {
-          const cached = await caches.match(req);
+          const cached = await caches.match(req).catch(() => undefined);
           return cached ?? Response.error();
         }),
     );
@@ -82,11 +85,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Keep navigations and chunks on the same build until all old tabs close.
-  if (req.mode === 'navigate' || PRECACHE_URLS.includes(url.pathname)) {
-    event.respondWith(caches.open(CACHE_NAME).then(async cache =>
-      (await cache.match(req.mode === 'navigate' ? '/index.html' : url.pathname)) ?? fetch(req)
-    ));
+  // Network-first for HTML navigations so fresh builds take effect cleanly, with offline fallback.
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const copy = res.clone();
+            void caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(async () => {
+          const cache = await caches.open(CACHE_NAME).catch(() => null);
+          const cached = (await cache?.match('/index.html')) ?? (await caches.match('/index.html').catch(() => undefined));
+          return cached ?? Response.error();
+        }),
+    );
+    return;
+  }
+
+  if (PRECACHE_URLS.includes(url.pathname)) {
+    event.respondWith(
+      caches
+        .open(CACHE_NAME)
+        .then(async (cache) => (await cache.match(url.pathname)) ?? fetch(req).catch(() => Response.error()))
+        .catch(() => fetch(req).catch(() => Response.error())),
+    );
     return;
   }
 
@@ -96,17 +121,13 @@ self.addEventListener('fetch', (event) => {
         const cc = (res.headers.get('cache-control') || '').toLowerCase();
         if (res && res.ok && res.type === 'basic' && !cc.includes('no-store')) {
           const copy = res.clone();
-          void caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          void caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
         }
         return res;
       })
       .catch(async () => {
-        const cached = await caches.match(req);
+        const cached = await caches.match(req).catch(() => undefined);
         if (cached) return cached;
-        if (req.mode === 'navigate') {
-          const fallback = await caches.match('/index.html');
-          if (fallback) return fallback;
-        }
         return Response.error();
       }),
   );

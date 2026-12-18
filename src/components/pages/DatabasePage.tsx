@@ -6,6 +6,7 @@ import {
   type ChangeEvent,
   type DragEvent,
 } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import { isSafeLinkUrl } from '../../lib/markdown';
 import {
   convertDatabaseColumnType,
@@ -154,6 +155,8 @@ export function DatabasePage({
   const [query, setQuery] = useState('');
   const [filterOptionId, setFilterOptionId] = useState<string>('all');
   const [openColMenuId, setOpenColMenuId] = useState<string | null>(null);
+  // Android's back closes the column menu, like Escape.
+  useBackLayer(Boolean(openColMenuId), () => setOpenColMenuId(null));
   const [newOptionDraft, setNewOptionDraft] = useState('');
   const [newOptionColor, setNewOptionColor] = useState<DatabaseOptionColor>('blue');
   const [boardDrafts, setBoardDrafts] = useState<Record<string, string>>({});

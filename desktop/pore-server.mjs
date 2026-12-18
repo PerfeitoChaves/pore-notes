@@ -33,7 +33,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: https://fonts.gstatic.com chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
 
 function findDesktopChromium() {
   if (process.platform === 'win32') {
@@ -113,13 +113,14 @@ function isTrustedLocalRequest(req, requireClientHeader = true, allowVerifiedOri
   if (!ALLOWED_HOSTS.has(host)) {
     return false;
   }
-  const origin = req.headers.origin;
-  if (origin && !ALLOWED_ORIGINS.has(String(origin))) {
+  const rawOrigin = req.headers.origin;
+  const origin = rawOrigin ? String(rawOrigin).toLowerCase() : '';
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
     return false;
   }
   if (requireClientHeader) {
     const hasHeader = req.headers['x-pore-client'] === '1';
-    const hasVerifiedOrigin = Boolean(allowVerifiedOriginFallback && origin && ALLOWED_ORIGINS.has(String(origin)));
+    const hasVerifiedOrigin = Boolean(allowVerifiedOriginFallback && origin && ALLOWED_ORIGINS.has(origin));
     if (!hasHeader && !hasVerifiedOrigin) {
       return false;
     }
@@ -131,32 +132,54 @@ function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_JSON_BODY_BYTES) {
+        settled = true;
+        chunks.length = 0;
+        req.resume();
         reject(new Error('PAYLOAD_TOO_LARGE'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
       try {
         const raw = Buffer.concat(chunks).toString('utf8');
+        settled = true;
         resolve(raw ? JSON.parse(raw) : {});
       } catch {
+        settled = true;
         reject(new Error('INVALID_JSON'));
       }
     });
-    req.on('error', (err) => reject(err));
+    req.on('error', (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
 }
 
 function writeJsonAtomic(filePath, payload) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
+  fs.writeFileSync(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+  try {
+    fs.chmodSync(tmpPath, 0o600);
+  } catch {
+    // Windows / restricted FS
+  }
   fs.renameSync(tmpPath, filePath);
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // ignore
+  }
 }
 
 function readJsonSafe(filePath) {
@@ -259,9 +282,18 @@ async function handleRequest(req, res) {
     return;
   }
 
-  if (url.pathname === '/__pore_ping') {
+  if (url.pathname === '/__pore_ping' && (req.method === 'GET' || req.method === 'HEAD')) {
     if (!isTrustedLocalRequest(req, false)) {
       sendJson(res, 403, { ok: false, error: 'Host ou origem não autorizada' });
+      return;
+    }
+    if (req.method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end();
       return;
     }
     const isClient = req.headers['x-pore-client'] === '1';
@@ -380,12 +412,14 @@ async function handleRequest(req, res) {
           detached: true,
           stdio: 'ignore',
         });
+        child.on('error', () => {});
         child.unref();
       } else if (process.platform === 'darwin') {
         const child = spawn('open', [VAULT_DIR], {
           detached: true,
           stdio: 'ignore',
         });
+        child.on('error', () => {});
         child.unref();
       } else {
         const child = spawn('xdg-open', [VAULT_DIR], {
@@ -436,6 +470,7 @@ async function handleRequest(req, res) {
           ],
           { detached: true, stdio: 'ignore' },
         );
+        child.on('error', () => {});
         child.unref();
         sendJson(res, 200, { ok: true, launchedInProfile: true, url: targetUrl });
         return;
@@ -547,6 +582,20 @@ async function handleRequest(req, res) {
       return;
     }
     await handleGoogleAuthRoute(req, res, url, readJsonBody, sendJson, VAULT_DIR);
+    return;
+  }
+
+  if (url.pathname.startsWith('/__pore_')) {
+    if (!isTrustedLocalRequest(req, false)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    sendJson(res, 404, { ok: false, error: 'Rota não encontrada' });
+    return;
+  }
+
+  if (!isTrustedLocalRequest(req, false)) {
+    sendJson(res, 403, { ok: false, error: 'Host ou origem não autorizada' });
     return;
   }
 

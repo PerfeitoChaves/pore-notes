@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -20,6 +23,22 @@ final class PoreReminderScheduler {
     private static final int MAX_SCHEDULED_ALARMS = 48;
 
     private PoreReminderScheduler() {}
+
+    static int stableRequestCode(String key, int fallback) {
+        if (key != null && !key.isEmpty()) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(key.getBytes(StandardCharsets.UTF_8));
+                int code = ((digest[0] & 0x7f) << 24)
+                    | ((digest[1] & 0xff) << 16)
+                    | ((digest[2] & 0xff) << 8)
+                    | (digest[3] & 0xff);
+                if (code != 0) return code;
+            } catch (Exception ignored) {
+            }
+        }
+        return fallback > 0 ? fallback : 5000;
+    }
 
     /**
      * Cancels the previously scheduled alarms, schedules the future ones in {@code items}
@@ -64,8 +83,7 @@ final class PoreReminderScheduler {
                 if (triggerAt <= now + 2_000L) continue;
 
                 String id = item.optString("id", "");
-                int reqCode = ((id + "|" + triggerAt).hashCode() & 0x7fffffff);
-                if (reqCode == 0) reqCode = nextCodes.length() + 5000;
+                int reqCode = stableRequestCode(id + "|" + triggerAt, nextCodes.length() + 5000);
 
                 Intent alarmIntent = new Intent(ctx, PoreReminderReceiver.class);
                 alarmIntent.setAction(PoreReminderReceiver.ACTION_FIRE_REMINDER);

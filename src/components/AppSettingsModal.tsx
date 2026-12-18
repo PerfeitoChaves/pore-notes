@@ -15,7 +15,7 @@ import {
   type MediaDiagnosticItem,
   type MediaDiagnosticsReport,
 } from '../lib/mediaDiagnostics';
-import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { downloadBlob, downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { normalizeHexColor, parsePrefsJson, serializePrefs } from '../lib/storage';
 import type {
   EditorFont,
@@ -201,7 +201,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
   ['sidebar', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário'],
   ['sidebar', 'Contador do Meu Dia', 'badge número pendentes'],
   ['sidebar', 'Barra de abas abertas', 'guias'],
-  ['motion', 'Animações', 'animação movimento calma rápida nenhuma'],
+  ['motion', 'Animações', 'animação movimento fluida mola física calma rápida nenhuma'],
   ['motion', 'Cursor na cor de destaque', 'caret cor'],
   ['motion', 'Animação rápida de digitação', 'cursor deslizante'],
   ['myday', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
@@ -1051,15 +1051,18 @@ export function AppSettingsModal({
                       <span className="page-settings-row-title">Animações</span>
                       <span className="page-settings-row-sub">
                         {prefs.motionLevel === 'fluid'
-                          ? 'Esmaecimentos curtos, sem saltos'
-                          : prefs.motionLevel === 'snappy'
-                            ? 'Ainda mais curtas'
-                            : 'Tudo aparece na hora'}
+                          ? 'Física de molas: tudo segue o toque e assenta suave'
+                          : prefs.motionLevel === 'calm'
+                            ? 'Só esmaecimentos curtos, sem movimento'
+                            : prefs.motionLevel === 'snappy'
+                              ? 'As mesmas molas, mais firmes e rápidas'
+                              : 'Tudo aparece na hora'}
                       </span>
                     </div>
                     <SegmentedControl<MotionLevel>
                       options={[
-                        { value: 'fluid', label: 'Calma' },
+                        { value: 'fluid', label: 'Fluida' },
+                        { value: 'calm', label: 'Calma' },
                         { value: 'snappy', label: 'Rápida' },
                         { value: 'minimal', label: 'Nenhuma' },
                       ]}
@@ -1513,13 +1516,9 @@ export function AppSettingsModal({
                       className="spec-ghost-btn"
                       onClick={() => {
                         const blob = new Blob([serializePrefs(prefs)], { type: 'application/json' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'pore-configuracoes.json';
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(url), 1000);
-                        onNotify('Configurações exportadas');
+                        void downloadBlob(blob, 'pore-configuracoes.json').then((ok) => {
+                          onNotify(ok ? 'Configurações exportadas' : 'Não foi possível exportar as configurações');
+                        });
                       }}
                     >
                       <span>Exportar</span>
@@ -1554,7 +1553,7 @@ export function AppSettingsModal({
                           onNotify('Esse arquivo não tem configurações do pore.');
                           return;
                         }
-                        onUpdatePrefs(next);
+                        onUpdatePrefs({ ...next, onlineGrammar: false });
                         onNotify('Configurações importadas');
                       }}
                     />

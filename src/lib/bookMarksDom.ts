@@ -23,10 +23,14 @@ export function offsetOfPoint(
   }
   // An element boundary: the first text node at or after it.
   const doc = container.ownerDocument ?? (container as Document);
-  const point = doc.createRange();
-  point.setStart(container, offset);
-  for (let i = 0; i < nodes.length; i++) {
-    if (point.comparePoint(nodes[i], 0) >= 0) return starts[i];
+  try {
+    const point = doc.createRange();
+    point.setStart(container, offset);
+    for (let i = 0; i < nodes.length; i++) {
+      if (point.comparePoint(nodes[i], 0) >= 0) return starts[i];
+    }
+  } catch {
+    return text.length;
   }
   return text.length;
 }
@@ -78,13 +82,13 @@ export function clearMarks(doc: Document): void {
 
 function wrapText(doc: Document, node: Text, from: number, to: number, mark: BookMark): HTMLElement | null {
   if (to <= from) return null;
+  if (!node.nodeValue?.slice(from, to).trim()) return null;
+  const parent = node.parentElement;
+  // Text straight inside tables or SVG cannot take a <span>.
+  if (!parent || parent.closest('svg') || /^(table|tbody|thead|tfoot|tr)$/i.test(parent.localName)) return null;
   let piece = node;
   if (from > 0) piece = piece.splitText(from);
   if (to - from < piece.length) piece.splitText(to - from);
-  if (!piece.nodeValue?.trim()) return null;
-  const parent = piece.parentElement;
-  // Text straight inside tables or SVG cannot take a <span>.
-  if (!parent || parent.closest('svg') || /^(table|tbody|thead|tfoot|tr)$/i.test(parent.localName)) return null;
   const span = doc.createElement('span');
   span.setAttribute(MARK_ATTR, mark.id);
   span.className = `pore-mark pore-mark--${mark.style} pore-mark--${mark.color}`;
@@ -103,18 +107,23 @@ export function paintMarks(doc: Document, marks: BookMark[]): string[] {
   if (!body || marks.length === 0) return [];
   const missing: string[] = [];
   const resolved: Array<{ mark: BookMark; start: number; end: number }> = [];
-  const text = collectText(body).text;
+  let cached = collectText(body);
   for (const mark of marks) {
-    const at = resolveAnchor(text, mark.start, mark.end, mark.quote);
+    const at = resolveAnchor(cached.text, mark.start, mark.end, mark.quote);
     if (at) resolved.push({ mark, ...at });
     else missing.push(mark.id);
   }
   // Longer marks first, so a short mark inside a long one ends up innermost
   // and is the one a click finds.
   resolved.sort((a, b) => b.end - b.start - (a.end - a.start));
+  let dirty = false;
   for (const { mark, start, end } of resolved) {
-    // Earlier wraps split text nodes, so read the nodes afresh each time.
-    const { nodes, starts } = collectText(body);
+    // Earlier wraps split text nodes, so refresh only after a mark actually wrapped nodes.
+    if (dirty) {
+      cached = collectText(body);
+      dirty = false;
+    }
+    const { nodes, starts } = cached;
     let last: HTMLElement | null = null;
     for (let i = 0; i < nodes.length; i++) {
       const s = starts[i];
@@ -122,7 +131,10 @@ export function paintMarks(doc: Document, marks: BookMark[]): string[] {
       if (e <= start) continue;
       if (s >= end) break;
       const span = wrapText(doc, nodes[i], Math.max(0, start - s), Math.min(nodes[i].length, end - s), mark);
-      if (span) last = span;
+      if (span) {
+        last = span;
+        dirty = true;
+      }
     }
     if (last && (mark.note.trim() || mark.favorite)) {
       const tag = doc.createElement('span');

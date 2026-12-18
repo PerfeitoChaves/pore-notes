@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { persistRemoteCover, persistUploadedCover } from '../lib/bookCoverPersist';
 import { searchBooksOnline, type BookSearchResult } from '../lib/bookSearch';
 import { BookCover } from './BookCover';
@@ -126,6 +127,9 @@ export function BookCoverSearchModal({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [open, onClose]);
+
+  // Android's back closes the modal, like Escape, before leaving the page.
+  useBackLayer(open, onClose);
 
   useEffect(
     () => () => {

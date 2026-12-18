@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -25,7 +26,7 @@ namespace PoreDesktop
         private const string HeartbeatUrl = BaseUrl + "/__pore_heartbeat";
         private const string ByeUrl = BaseUrl + "/__pore_bye";
         private const string QuickCaptureUrl = BaseUrl + "/__pore_quick_capture";
-        private const string AppUrl = BaseUrl + "/?desktop=1&wv2=1";
+        private const string AppUrl = BaseUrl + "/?desktop=1";
         private const string ExtensionsStoreUrl = "https://chromewebstore.google.com/search/QuillBot";
         private const string TrayMutexName = "Local\\PoreNotesTrayApp_v1";
         private const string ShowWindowEventName = "Local\\PoreNotesShowWindow_v1";
@@ -541,9 +542,79 @@ namespace PoreDesktop
             Process.Start(new ProcessStartInfo(ExtensionsStoreUrl) { UseShellExecute = true });
         }
 
+        private static bool IsBlockedIpAddress(IPAddress rawIp)
+        {
+            if (rawIp == null) return true;
+            IPAddress ip = rawIp.IsIPv4MappedToIPv6 ? rawIp.MapToIPv4() : rawIp;
+
+            if (ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                byte[] b = ip.GetAddressBytes();
+                if (b[0] == 0 || b[0] == 10 || b[0] == 127) return true;
+                if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
+                if (b[0] == 169 && b[1] == 254) return true;
+                if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
+                if (b[0] == 192 && b[1] == 168) return true;
+                if (b[0] == 192 && b[1] == 0 && (b[2] == 0 || b[2] == 2)) return true;
+                if (b[0] == 192 && b[1] == 88 && b[2] == 99) return true;
+                if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) return true;
+                if (b[0] == 198 && b[1] == 51 && b[2] == 100) return true;
+                if (b[0] == 203 && b[1] == 0 && b[2] == 113) return true;
+                if (b[0] >= 224) return true;
+                return false;
+            }
+
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                if (IPAddress.IsLoopback(ip) ||
+                    ip.Equals(IPAddress.IPv6Any) ||
+                    ip.Equals(IPAddress.IPv6None) ||
+                    ip.IsIPv6LinkLocal ||
+                    ip.IsIPv6SiteLocal ||
+                    ip.IsIPv6Multicast ||
+                    ip.IsIPv6Teredo)
+                {
+                    return true;
+                }
+                byte[] b = ip.GetAddressBytes();
+                // ULA fc00::/7, link-local fe80::/10, multicast ff00::/8
+                if ((b[0] & 0xFE) == 0xFC) return true;
+                if (b[0] == 0xFE && (b[1] & 0xC0) == 0x80) return true;
+                if (b[0] == 0xFF) return true;
+                // 64:ff9b::/96, 64:ff9b:1::/48, 100::/64, 2001:db8::/32, 2002::/16
+                if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xFF && b[3] == 0x9B) return true;
+                if (b[0] == 0x01 && b[1] == 0x00 && b[2] == 0x00 && b[3] == 0x00 &&
+                    b[4] == 0x00 && b[5] == 0x00 && b[6] == 0x00 && b[7] == 0x00) return true;
+                if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8) return true;
+                if (b[0] == 0x20 && b[1] == 0x02) return true;
+                // IPv4-compatible ::/96
+                bool topZero = true;
+                for (int i = 0; i < 12; i++)
+                {
+                    if (b[i] != 0)
+                    {
+                        topZero = false;
+                        break;
+                    }
+                }
+                if (topZero)
+                {
+                    IPAddress v4 = new IPAddress(new byte[] { b[12], b[13], b[14], b[15] });
+                    return IsBlockedIpAddress(v4);
+                }
+                return false;
+            }
+
+            return true;
+        }
+
         internal static bool IsSafeExternalHttpUrl(string rawUrl)
         {
             if (string.IsNullOrEmpty(rawUrl)) return false;
+            for (int i = 0; i < rawUrl.Length; i++)
+            {
+                if (char.IsControl(rawUrl[i])) return false;
+            }
             Uri uri;
             if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out uri)) return false;
             if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) &&
@@ -551,15 +622,21 @@ namespace PoreDesktop
             {
                 return false;
             }
+            if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
             if (uri.IsLoopback) return false;
-            string host = uri.Host.ToLowerInvariant();
+            string host = (uri.DnsSafeHost ?? uri.Host ?? "").Trim().Trim('[', ']').TrimEnd('.').ToLowerInvariant();
             if (string.IsNullOrEmpty(host) ||
                 host == "localhost" ||
-                host.EndsWith(".localhost") ||
-                host == "127.0.0.1" ||
-                host == "::1")
+                host.EndsWith(".localhost", StringComparison.Ordinal) ||
+                host.EndsWith(".local", StringComparison.Ordinal) ||
+                host.EndsWith(".internal", StringComparison.Ordinal))
             {
                 return false;
+            }
+            IPAddress parsedIp;
+            if (IPAddress.TryParse(host, out parsedIp))
+            {
+                return !IsBlockedIpAddress(parsedIp);
             }
             return true;
         }
@@ -569,7 +646,10 @@ namespace PoreDesktop
             if (string.IsNullOrEmpty(rawUrl)) return false;
             Uri uri;
             if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out uri)) return false;
-            return string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) && uri.Port == 45771;
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)) return false;
+            return (string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase)) &&
+                   uri.Port == 45771;
         }
 
         internal static string GetAppStartUrl()
@@ -588,7 +668,17 @@ namespace PoreDesktop
                 req.Headers.Add("X-Pore-Client", "1");
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 {
-                    return resp.StatusCode == HttpStatusCode.OK;
+                    if (resp.StatusCode != HttpStatusCode.OK) return false;
+                    using (Stream stream = resp.GetResponseStream())
+                    {
+                        if (stream == null) return false;
+                        using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                        {
+                            string body = reader.ReadToEnd();
+                            return body.IndexOf("\"app\":\"pore.\"", StringComparison.Ordinal) >= 0 ||
+                                   body.IndexOf("\"app\": \"pore.\"", StringComparison.Ordinal) >= 0;
+                        }
+                    }
                 }
             }
             catch
@@ -759,46 +849,26 @@ namespace PoreDesktop
 
     internal sealed class PoreMainWindow : Form
     {
-        private const int MaxLiveTabViews = 6;
-
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
-        [DllImport("user32.dll")]
-        private static extern short GetKeyState(int nVirtKey);
 
         private readonly bool exitOnClose;
         private readonly WebView2 uiWebView;
         private readonly JavaScriptSerializer json;
-        private readonly Dictionary<string, WebView2> tabViews;
-        private readonly Dictionary<string, bool> tabLoadingStates;
-        private readonly Dictionary<string, Task<WebView2>> tabInitTasks;
-        private readonly List<string> tabOrder;
 
         private CoreWebView2Environment sharedEnv;
         private bool forceClosing;
         private bool webViewsReady;
-        private string activeTabId = "default";
-        private Rectangle lastStageRect = new Rectangle(0, 0, 100, 100);
-        private bool lastStageVisible = false;
-
-        // Applied browser settings for profile & new tabs
-        private double configuredZoom = 1.0;
-        private bool configuredJavaScript = true;
-        private bool configuredAutofill = true;
-        private bool configuredPasswordSave = true;
+        private bool isDarkTitleBar = true;
+        private bool recoveryAttempted;
 
         public PoreMainWindow(bool exitOnClose)
         {
             this.exitOnClose = exitOnClose;
             this.json = new JavaScriptSerializer();
             this.json.MaxJsonLength = 16 * 1024 * 1024;
-            this.tabViews = new Dictionary<string, WebView2>(StringComparer.Ordinal);
-            this.tabLoadingStates = new Dictionary<string, bool>(StringComparer.Ordinal);
-            this.tabInitTasks = new Dictionary<string, Task<WebView2>>(StringComparer.Ordinal);
-            this.tabOrder = new List<string>();
 
-            Text = "pore. — Notas e Navegador";
+            Text = "pore.";
             Width = 1360;
             Height = 880;
             MinimumSize = new Size(840, 540);
@@ -824,6 +894,12 @@ namespace PoreDesktop
 
             Load += (s, e) => InitializeWebViewsAsync();
             FormClosing += HandleFormClosing;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            SetImmersiveDarkTitleBar(isDarkTitleBar);
         }
 
         public void ForceShutdown()
@@ -853,6 +929,7 @@ namespace PoreDesktop
 
         private void SetImmersiveDarkTitleBar(bool dark)
         {
+            isDarkTitleBar = dark;
             try
             {
                 if (IsHandleCreated)
@@ -872,24 +949,11 @@ namespace PoreDesktop
             if (!exitOnClose && !forceClosing && e.CloseReason == CloseReason.UserClosing)
             {
                 e.Cancel = true;
-                HideAllTabViews();
                 Hide();
                 return;
             }
             try
             {
-                foreach (KeyValuePair<string, WebView2> kv in tabViews)
-                {
-                    try
-                    {
-                        kv.Value.Dispose();
-                    }
-                    catch
-                    {
-                        // ignore tab teardown
-                    }
-                }
-                tabViews.Clear();
                 uiWebView.Dispose();
             }
             catch
@@ -911,18 +975,25 @@ namespace PoreDesktop
                 Directory.CreateDirectory(userDataDir);
 
                 CoreWebView2EnvironmentOptions envOpts = new CoreWebView2EnvironmentOptions();
-                envOpts.AreBrowserExtensionsEnabled = true;
+                envOpts.AreBrowserExtensionsEnabled = false;
 
                 sharedEnv = await CoreWebView2Environment.CreateAsync(null, userDataDir, envOpts);
                 await uiWebView.EnsureCoreWebView2Async(sharedEnv);
 
-                // Security isolation: external websites NEVER get WebMessage bridge access.
+                // Security isolation: UI WebView stays locked to the local app origin and never loads extensions.
                 uiWebView.CoreWebView2.Settings.IsWebMessageEnabled = true;
                 uiWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                uiWebView.CoreWebView2.NavigationStarting += UiWebView_NavigationStarting;
+                uiWebView.CoreWebView2.NavigationCompleted += (s, ev) =>
+                {
+                    if (ev.IsSuccess && Program.IsLocalPoreHostUrl(uiWebView.CoreWebView2.Source))
+                    {
+                        recoveryAttempted = false;
+                    }
+                };
+                uiWebView.CoreWebView2.ProcessFailed += UiWebView_ProcessFailed;
                 uiWebView.CoreWebView2.WebMessageReceived += UiWebView_WebMessageReceived;
                 uiWebView.CoreWebView2.NewWindowRequested += UiWebView_NewWindowRequested;
-
-                await EnsureDefaultAssistantExtensionSeededAsync(userDataDir);
 
                 webViewsReady = true;
                 uiWebView.CoreWebView2.Navigate(Program.GetAppStartUrl());
@@ -935,64 +1006,57 @@ namespace PoreDesktop
             }
         }
 
-        private async Task EnsureDefaultAssistantExtensionSeededAsync(string userDataDir)
+        private void UiWebView_NavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
-            try
+            string target = e.Uri ?? "";
+            if (string.Equals(target, "about:blank", StringComparison.OrdinalIgnoreCase) ||
+                Program.IsLocalPoreHostUrl(target))
             {
-                // v2: the assistant now needs the "storage" permission (online review is opt-in
-                // per site), so an older install is removed and re-added from the current folder.
-                string markerPath = Path.Combine(userDataDir, ".pore-assistant-v2.seeded");
-                if (File.Exists(markerPath)) return;
-                bool upgradingFromV1 = File.Exists(Path.Combine(userDataDir, ".pore-assistant-v1.seeded"));
-
-                string assistantDir = Path.Combine(
-                    AppDomain.CurrentDomain.BaseDirectory,
-                    "desktop",
-                    "extensions",
-                    "pore-assistant"
-                );
-                if (!File.Exists(Path.Combine(assistantDir, "manifest.json"))) return;
-
-                IReadOnlyList<CoreWebView2BrowserExtension> installed =
-                    await uiWebView.CoreWebView2.Profile.GetBrowserExtensionsAsync();
-                bool alreadyInstalled = false;
-                bool removedForUpgrade = false;
-                foreach (CoreWebView2BrowserExtension ext in installed)
-                {
-                    if (ext != null &&
-                        !string.IsNullOrEmpty(ext.Name) &&
-                        ext.Name.IndexOf("Assistente de Escrita", StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
-                        if (upgradingFromV1)
-                        {
-                            await ext.RemoveAsync();
-                            removedForUpgrade = true;
-                            continue;
-                        }
-                        alreadyInstalled = true;
-                        break;
-                    }
-                }
-
-                // If the person had removed the v1 assistant on purpose, do not bring it back.
-                bool shouldInstall = !alreadyInstalled && (!upgradingFromV1 || removedForUpgrade);
-                if (shouldInstall)
-                {
-                    await uiWebView.CoreWebView2.Profile.AddBrowserExtensionAsync(assistantDir);
-                }
-                File.WriteAllText(markerPath, "1");
+                return;
             }
-            catch
+            e.Cancel = true;
+            if (Program.IsSafeExternalHttpUrl(target))
             {
-                // optional built-in extension seeding
+                try
+                {
+                    Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                }
+                catch
+                {
+                    // ignore shell failure
+                }
+            }
+        }
+
+        private void UiWebView_ProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            if (IsDisposed || uiWebView.IsDisposed) return;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                Program.LaunchLegacyBrowserWindow();
+                forceClosing = true;
+                Close();
+                return;
+            }
+            if (!recoveryAttempted && uiWebView.CoreWebView2 != null)
+            {
+                recoveryAttempted = true;
+                try
+                {
+                    uiWebView.CoreWebView2.Navigate(Program.GetAppStartUrl());
+                }
+                catch
+                {
+                    // ignore recovery error
+                }
             }
         }
 
         private void UiWebView_NewWindowRequested(object sender, CoreWebView2NewWindowRequestedEventArgs e)
         {
+            e.Handled = true;
             if (Program.IsSafeExternalHttpUrl(e.Uri))
             {
-                e.Handled = true;
                 try
                 {
                     Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
@@ -1004,1299 +1068,26 @@ namespace PoreDesktop
             }
         }
 
-        private string NormalizeTabId(string rawTabId)
-        {
-            return string.IsNullOrEmpty(rawTabId) ? "default" : rawTabId;
-        }
-
-        private void HideAllTabViews()
-        {
-            foreach (KeyValuePair<string, WebView2> kv in tabViews)
-            {
-                if (kv.Value.Visible) kv.Value.Visible = false;
-            }
-        }
-
-        private void ApplySettingsToTabView(WebView2 view)
-        {
-            if (view == null || view.IsDisposed) return;
-            try
-            {
-                view.ZoomFactor = configuredZoom;
-                if (view.CoreWebView2 != null)
-                {
-                    view.CoreWebView2.Settings.IsScriptEnabled = configuredJavaScript;
-                    view.CoreWebView2.Settings.IsGeneralAutofillEnabled = configuredAutofill;
-                    view.CoreWebView2.Settings.IsPasswordAutosaveEnabled = configuredPasswordSave;
-                }
-            }
-            catch
-            {
-                // ignore zoom/settings errors during init
-            }
-        }
-
-        private Task<WebView2> EnsureTabWebViewAsync(string rawTabId, string initialUrl)
-        {
-            string tabId = NormalizeTabId(rawTabId);
-            WebView2 existing;
-            if (tabViews.TryGetValue(tabId, out existing) && !existing.IsDisposed)
-            {
-                TouchTabOrder(tabId);
-                return Task.FromResult(existing);
-            }
-
-            Task<WebView2> inflight;
-            if (tabInitTasks.TryGetValue(tabId, out inflight))
-            {
-                return inflight;
-            }
-
-            Task<WebView2> task = CreateTabWebViewInternalAsync(tabId, initialUrl);
-            tabInitTasks[tabId] = task;
-            return task;
-        }
-
-        private async Task<WebView2> CreateTabWebViewInternalAsync(string tabId, string initialUrl)
-        {
-            try
-            {
-                if (tabViews.Count >= MaxLiveTabViews)
-                {
-                    EvictOldestInactiveTab(tabId);
-                }
-
-                WebView2 view = new WebView2();
-                view.Visible = false;
-                view.Bounds = lastStageRect.Width >= 24 ? lastStageRect : new Rectangle(0, 0, 100, 100);
-                view.DefaultBackgroundColor = Color.White;
-                Controls.Add(view);
-                view.BringToFront();
-
-                await view.EnsureCoreWebView2Async(sharedEnv);
-
-                // Security isolation: external pages NEVER receive WebMessage host bridge access.
-                view.CoreWebView2.Settings.IsWebMessageEnabled = false;
-                view.CoreWebView2.Settings.IsBuiltInErrorPageEnabled = true;
-                view.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
-                view.CoreWebView2.Settings.IsZoomControlEnabled = true;
-                ApplySettingsToTabView(view);
-                AttachAcceleratorShortcuts(view, true);
-
-                string capturedId = tabId;
-                view.CoreWebView2.NavigationStarting += (s, ev) => Tab_NavigationStarting(capturedId, ev);
-                view.CoreWebView2.NavigationCompleted += (s, ev) => Tab_NavigationCompleted(capturedId, ev);
-                view.CoreWebView2.SourceChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.DocumentTitleChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.HistoryChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.FaviconChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.IsDocumentPlayingAudioChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.IsMutedChanged += (s, ev) => PostBrowserState(capturedId);
-                view.CoreWebView2.ContainsFullScreenElementChanged += (s, ev) =>
-                {
-                    if (capturedId == activeTabId)
-                    {
-                        if (view.CoreWebView2.ContainsFullScreenElement)
-                        {
-                            view.Bounds = new Rectangle(0, 0, uiWebView.ClientSize.Width, uiWebView.ClientSize.Height);
-                            view.Visible = true;
-                            view.BringToFront();
-                        }
-                        else if (lastStageVisible)
-                        {
-                            view.Bounds = lastStageRect;
-                        }
-                    }
-                };
-                view.CoreWebView2.DownloadStarting += (s, ev) =>
-                {
-                    try
-                    {
-                        Dictionary<string, object> dl = new Dictionary<string, object>();
-                        dl["type"] = "wv2-download";
-                        dl["tabId"] = capturedId;
-                        dl["filePath"] = ev.ResultFilePath ?? "";
-                        dl["uri"] = ev.DownloadOperation != null ? (ev.DownloadOperation.Uri ?? "") : "";
-                        PostToUi(dl);
-                    }
-                    catch
-                    {
-                        // ignore download telemetry error
-                    }
-                };
-                view.CoreWebView2.NewWindowRequested += (s, ev) => Tab_NewWindowRequested(capturedId, ev);
-
-                tabViews[tabId] = view;
-                tabLoadingStates[tabId] = false;
-                TouchTabOrder(tabId);
-
-                if (tabId == activeTabId && lastStageVisible && lastStageRect.Width >= 24 && lastStageRect.Height >= 24)
-                {
-                    view.Bounds = lastStageRect;
-                    view.Visible = true;
-                    view.BringToFront();
-                }
-
-                if (!string.IsNullOrEmpty(initialUrl) && Program.IsSafeExternalHttpUrl(initialUrl))
-                {
-                    view.CoreWebView2.Navigate(initialUrl);
-                }
-
-                return view;
-            }
-            finally
-            {
-                tabInitTasks.Remove(tabId);
-            }
-        }
-
-        private void AttachAcceleratorShortcuts(WebView2 view, bool isSiteTab)
-        {
-            if (view == null) return;
-            try
-            {
-                FieldInfo field = typeof(WebView2).GetField(
-                    "_coreWebView2Controller",
-                    BindingFlags.NonPublic | BindingFlags.Instance
-                );
-                if (field == null) return;
-                CoreWebView2Controller controller = field.GetValue(view) as CoreWebView2Controller;
-                if (controller == null) return;
-                controller.AcceleratorKeyPressed += (s, ev) => HandleAcceleratorKey(ev, isSiteTab);
-            }
-            catch
-            {
-                // ignore controller hook failure on older runtimes
-            }
-        }
-
-        private void HandleAcceleratorKey(CoreWebView2AcceleratorKeyPressedEventArgs ev, bool isSiteTab)
-        {
-            if (ev == null || !isSiteTab) return;
-            if (ev.KeyEventKind != CoreWebView2KeyEventKind.KeyDown &&
-                ev.KeyEventKind != CoreWebView2KeyEventKind.SystemKeyDown)
-            {
-                return;
-            }
-            if (ev.PhysicalKeyStatus.WasKeyDown != 0) return;
-
-            bool ctrl = (GetKeyState(0x11) & 0x8000) != 0;
-            bool shift = (GetKeyState(0x10) & 0x8000) != 0;
-            bool alt = (GetKeyState(0x12) & 0x8000) != 0;
-            uint vk = ev.VirtualKey;
-
-            // Chrome-like keyboard shortcuts captured natively inside external WebView2 tabs
-            if (ctrl && !shift && !alt && vk == 0x54) // Ctrl+T
-            {
-                ev.Handled = true;
-                PostShortcut("new-tab", -1, true);
-                return;
-            }
-            if (ctrl && !shift && !alt && vk == 0x57) // Ctrl+W
-            {
-                ev.Handled = true;
-                PostShortcut("close-tab", -1, false);
-                return;
-            }
-            if (ctrl && shift && !alt && vk == 0x54) // Ctrl+Shift+T
-            {
-                ev.Handled = true;
-                PostShortcut("reopen-closed-tab", -1, false);
-                return;
-            }
-            if (ctrl && shift && !alt && vk == 0x41) // Ctrl+Shift+A
-            {
-                ev.Handled = true;
-                PostShortcut("toggle-tab-manager", -1, true);
-                return;
-            }
-            if ((ctrl && !shift && !alt && vk == 0x4C) || (!ctrl && !shift && alt && vk == 0x44)) // Ctrl+L / Alt+D
-            {
-                ev.Handled = true;
-                PostShortcut("focus-address", -1, true);
-                return;
-            }
-            if (ctrl && !shift && !alt && vk == 0x44) // Ctrl+D
-            {
-                ev.Handled = true;
-                PostShortcut("toggle-bookmark", -1, true);
-                return;
-            }
-            if (ctrl && !shift && !alt && vk == 0x48) // Ctrl+H
-            {
-                ev.Handled = true;
-                PostShortcut("open-history", -1, true);
-                return;
-            }
-            if (ctrl && !shift && !alt && vk == 0x09) // Ctrl+Tab
-            {
-                ev.Handled = true;
-                PostShortcut("next-tab", -1, false);
-                return;
-            }
-            if (ctrl && shift && !alt && vk == 0x09) // Ctrl+Shift+Tab
-            {
-                ev.Handled = true;
-                PostShortcut("prev-tab", -1, false);
-                return;
-            }
-            if (ctrl && !shift && !alt && vk >= 0x31 && vk <= 0x39) // Ctrl+1..9
-            {
-                ev.Handled = true;
-                PostShortcut("select-tab-index", (int)(vk - 0x31), false);
-                return;
-            }
-            if (!ctrl && !shift && alt && vk == 0x25) // Alt+Left
-            {
-                ev.Handled = true;
-                PostShortcut("go-back", -1, false);
-                return;
-            }
-            if (!ctrl && !shift && alt && vk == 0x27) // Alt+Right
-            {
-                ev.Handled = true;
-                PostShortcut("go-forward", -1, false);
-                return;
-            }
-            if ((ctrl && !shift && !alt && vk == 0x52) || (!ctrl && !shift && !alt && vk == 0x74)) // Ctrl+R / F5
-            {
-                ev.Handled = true;
-                PostShortcut("reload-tab", -1, false);
-            }
-        }
-
-        private void PostShortcut(string action, int index, bool focusUi)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["type"] = "wv2-shortcut";
-            payload["action"] = action;
-            if (index >= 0)
-            {
-                payload["index"] = index;
-            }
-            PostToUi(payload);
-            if (focusUi)
-            {
-                try
-                {
-                    uiWebView.Focus();
-                }
-                catch
-                {
-                    // ignore focus transition error
-                }
-            }
-        }
-
-        private void TouchTabOrder(string tabId)
-        {
-            tabOrder.Remove(tabId);
-            tabOrder.Add(tabId);
-        }
-
-        private void EvictOldestInactiveTab(string keepTabId)
-        {
-            string victimId = null;
-            foreach (string id in tabOrder)
-            {
-                if (id == keepTabId || id == activeTabId) continue;
-                WebView2 candidate;
-                if (tabViews.TryGetValue(id, out candidate) && candidate.CoreWebView2 != null)
-                {
-                    if (!candidate.CoreWebView2.IsDocumentPlayingAudio)
-                    {
-                        victimId = id;
-                        break;
-                    }
-                    if (victimId == null) victimId = id;
-                }
-                else
-                {
-                    victimId = id;
-                    break;
-                }
-            }
-
-            if (victimId != null)
-            {
-                DisposeTabView(victimId);
-            }
-        }
-
-        private void DisposeTabView(string rawTabId)
-        {
-            string tabId = NormalizeTabId(rawTabId);
-            tabOrder.Remove(tabId);
-            tabLoadingStates.Remove(tabId);
-            WebView2 view;
-            if (tabViews.TryGetValue(tabId, out view))
-            {
-                tabViews.Remove(tabId);
-                try
-                {
-                    view.Visible = false;
-                    Controls.Remove(view);
-                    view.Dispose();
-                }
-                catch
-                {
-                    // ignore dispose failure
-                }
-            }
-        }
-
-        private void Tab_NavigationStarting(string tabId, CoreWebView2NavigationStartingEventArgs e)
-        {
-            string target = e.Uri ?? "";
-            if (string.Equals(target, "about:blank", StringComparison.OrdinalIgnoreCase))
-            {
-                tabLoadingStates[tabId] = true;
-                PostBrowserState(tabId);
-                return;
-            }
-            if (!Program.IsSafeExternalHttpUrl(target))
-            {
-                e.Cancel = true;
-                return;
-            }
-            tabLoadingStates[tabId] = true;
-            PostBrowserState(tabId);
-        }
-
-        private void Tab_NavigationCompleted(string tabId, CoreWebView2NavigationCompletedEventArgs e)
-        {
-            tabLoadingStates[tabId] = false;
-            PostBrowserState(tabId);
-        }
-
-        private async void Tab_NewWindowRequested(string tabId, CoreWebView2NewWindowRequestedEventArgs e)
-        {
-            string uri = e.Uri ?? "";
-            if (!Program.IsSafeExternalHttpUrl(uri))
-            {
-                e.Handled = true;
-                return;
-            }
-
-            bool isAuthOrSizedPopup =
-                e.WindowFeatures != null &&
-                (e.WindowFeatures.HasSize || e.WindowFeatures.HasPosition);
-
-            if (!isAuthOrSizedPopup)
-            {
-                e.Handled = true;
-                try
-                {
-                    WebView2 tabView;
-                    if (tabViews.TryGetValue(tabId, out tabView) && tabView.CoreWebView2 != null)
-                    {
-                        tabView.CoreWebView2.Navigate(uri);
-                    }
-                }
-                catch
-                {
-                    // ignore navigation failure
-                }
-                return;
-            }
-
-            CoreWebView2Deferral deferral = e.GetDeferral();
-            try
-            {
-                PorePopupWindow popup = new PorePopupWindow();
-                popup.Show(this);
-                await popup.WebView.EnsureCoreWebView2Async(sharedEnv);
-                popup.WebView.CoreWebView2.Settings.IsWebMessageEnabled = false;
-                popup.WebView.CoreWebView2.NavigationStarting += (ps, pe) =>
-                {
-                    if (!string.Equals(pe.Uri, "about:blank", StringComparison.OrdinalIgnoreCase) &&
-                        !Program.IsSafeExternalHttpUrl(pe.Uri))
-                    {
-                        pe.Cancel = true;
-                    }
-                };
-                popup.WebView.CoreWebView2.WindowCloseRequested += (ps, pe) =>
-                {
-                    if (!popup.IsDisposed) popup.Close();
-                };
-                e.NewWindow = popup.WebView.CoreWebView2;
-                e.Handled = true;
-            }
-            catch
-            {
-                e.Handled = true;
-            }
-            finally
-            {
-                deferral.Complete();
-            }
-        }
-
-        private async void UiWebView_WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        private void UiWebView_WebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             if (!webViewsReady || uiWebView.CoreWebView2 == null) return;
-            if (!Program.IsLocalPoreHostUrl(uiWebView.CoreWebView2.Source)) return;
+            if (!Program.IsLocalPoreHostUrl(e.Source) || !Program.IsLocalPoreHostUrl(uiWebView.CoreWebView2.Source))
+            {
+                return;
+            }
 
-            Dictionary<string, object> msg = null;
             try
             {
                 string raw = e.TryGetWebMessageAsString();
                 if (string.IsNullOrEmpty(raw)) return;
-                msg = json.Deserialize<Dictionary<string, object>>(raw);
+                Dictionary<string, object> msg = json.Deserialize<Dictionary<string, object>>(raw);
+                if (msg == null || !msg.ContainsKey("type")) return;
+                // No privileged wv2-* commands remain active.
             }
             catch
             {
-                return;
+                // ignore malformed messages
             }
-
-            if (msg == null || !msg.ContainsKey("type")) return;
-            string type = Convert.ToString(msg["type"]);
-            string targetTabId = msg.ContainsKey("tabId") ? NormalizeTabId(Convert.ToString(msg["tabId"])) : activeTabId;
-
-            if (type == "wv2-ping")
-            {
-                Dictionary<string, object> payload = new Dictionary<string, object>();
-                payload["type"] = "wv2-ready";
-                payload["browserVersion"] = sharedEnv != null ? sharedEnv.BrowserVersionString : "";
-                PostToUi(payload);
-                return;
-            }
-
-            if (type == "wv2-bounds")
-            {
-                ApplyBoundsMessage(msg);
-                return;
-            }
-
-            if (type == "wv2-activate-tab")
-            {
-                activeTabId = targetTabId;
-                string initialUrl = msg.ContainsKey("url") ? Convert.ToString(msg["url"]) : "";
-                HideAllTabViews();
-                if (Program.IsSafeExternalHttpUrl(initialUrl) || tabViews.ContainsKey(activeTabId))
-                {
-                    WebView2 tabView = await EnsureTabWebViewAsync(activeTabId, "");
-                    string currentTabSource = tabView.CoreWebView2.Source;
-                    bool tabIsEmpty =
-                        string.IsNullOrEmpty(currentTabSource) ||
-                        string.Equals(currentTabSource, "about:blank", StringComparison.OrdinalIgnoreCase);
-                    if (tabIsEmpty && Program.IsSafeExternalHttpUrl(initialUrl))
-                    {
-                        tabView.CoreWebView2.Navigate(initialUrl);
-                    }
-                    if (lastStageVisible && lastStageRect.Width >= 24 && lastStageRect.Height >= 24)
-                    {
-                        tabView.Bounds = lastStageRect;
-                        tabView.Visible = true;
-                        tabView.BringToFront();
-                    }
-                    PostBrowserState(activeTabId);
-                }
-                return;
-            }
-
-            if (type == "wv2-close-tab")
-            {
-                DisposeTabView(targetTabId);
-                return;
-            }
-
-            if (type == "wv2-navigate")
-            {
-                string targetUrl = msg.ContainsKey("url") ? Convert.ToString(msg["url"]) : "";
-                if (!Program.IsSafeExternalHttpUrl(targetUrl)) return;
-                activeTabId = targetTabId;
-                WebView2 tabView = await EnsureTabWebViewAsync(targetTabId, "");
-                string currentSource = tabView.CoreWebView2.Source ?? "";
-                if (!string.Equals(currentSource, targetUrl, StringComparison.Ordinal))
-                {
-                    tabView.CoreWebView2.Navigate(targetUrl);
-                }
-                return;
-            }
-
-            if (type == "wv2-theme")
-            {
-                bool dark = msg.ContainsKey("dark") && Convert.ToBoolean(msg["dark"]);
-                SetImmersiveDarkTitleBar(dark);
-                return;
-            }
-
-            if (type == "wv2-focus-ui")
-            {
-                try
-                {
-                    uiWebView.Focus();
-                }
-                catch
-                {
-                    // ignore focus transition error
-                }
-                return;
-            }
-
-            if (type == "wv2-open-downloads")
-            {
-                try
-                {
-                    string dlDir = uiWebView.CoreWebView2.Profile.DefaultDownloadFolderPath;
-                    if (string.IsNullOrEmpty(dlDir))
-                    {
-                        dlDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
-                    }
-                    Process.Start(new ProcessStartInfo("explorer.exe", dlDir) { UseShellExecute = true });
-                }
-                catch
-                {
-                    // ignore shell failure
-                }
-                return;
-            }
-
-            if (type == "wv2-open-webstore")
-            {
-                Program.LaunchExtensionsWindow();
-                return;
-            }
-
-            if (type == "wv2-apply-settings")
-            {
-                ApplyBrowserSettings(msg);
-                return;
-            }
-
-            if (type == "wv2-clear-data")
-            {
-                await HandleClearBrowsingDataAsync(msg);
-                return;
-            }
-
-            if (type == "wv2-list-extensions")
-            {
-                await SendExtensionsSnapshotAsync();
-                return;
-            }
-
-            if (type == "wv2-install-extension")
-            {
-                string srcPath = msg.ContainsKey("sourcePath") ? Convert.ToString(msg["sourcePath"]) : "";
-                await InstallExtensionFromFolderAsync(srcPath);
-                return;
-            }
-
-            if (type == "wv2-pick-extension-folder")
-            {
-                await PickAndInstallExtensionFolderAsync();
-                return;
-            }
-
-            if (type == "wv2-toggle-extension")
-            {
-                string extId = msg.ContainsKey("id") ? Convert.ToString(msg["id"]) : "";
-                bool enabled = msg.ContainsKey("enabled") && Convert.ToBoolean(msg["enabled"]);
-                await ToggleExtensionAsync(extId, enabled);
-                return;
-            }
-
-            if (type == "wv2-remove-extension")
-            {
-                string extId = msg.ContainsKey("id") ? Convert.ToString(msg["id"]) : "";
-                await RemoveExtensionAsync(extId);
-                return;
-            }
-
-            WebView2 activeView;
-            if (!tabViews.TryGetValue(targetTabId, out activeView) || activeView.CoreWebView2 == null)
-            {
-                return;
-            }
-
-            if (type == "wv2-back")
-            {
-                if (activeView.CoreWebView2.CanGoBack) activeView.CoreWebView2.GoBack();
-                return;
-            }
-            if (type == "wv2-forward")
-            {
-                if (activeView.CoreWebView2.CanGoForward) activeView.CoreWebView2.GoForward();
-                return;
-            }
-            if (type == "wv2-reload")
-            {
-                activeView.CoreWebView2.Reload();
-                return;
-            }
-            if (type == "wv2-stop")
-            {
-                activeView.CoreWebView2.Stop();
-                return;
-            }
-            if (type == "wv2-mute")
-            {
-                bool muted = msg.ContainsKey("muted") && Convert.ToBoolean(msg["muted"]);
-                activeView.CoreWebView2.IsMuted = muted;
-                PostBrowserState(targetTabId);
-                return;
-            }
-            if (type == "wv2-zoom")
-            {
-                double zoom = msg.ContainsKey("zoom") ? Convert.ToDouble(msg["zoom"]) : 1.0;
-                if (zoom < 0.5) zoom = 0.5;
-                if (zoom > 2.5) zoom = 2.5;
-                configuredZoom = zoom;
-                activeView.ZoomFactor = zoom;
-                return;
-            }
-            if (type == "wv2-devtools")
-            {
-                try
-                {
-                    activeView.CoreWebView2.OpenDevToolsWindow();
-                }
-                catch
-                {
-                    // ignore if DevTools unavailable
-                }
-                return;
-            }
-            if (type == "wv2-extract")
-            {
-                string requestId = msg.ContainsKey("requestId") ? Convert.ToString(msg["requestId"]) : "";
-                await HandleExtractCommandAsync(targetTabId, requestId);
-                return;
-            }
-        }
-
-        private void ApplyBrowserSettings(Dictionary<string, object> msg)
-        {
-            if (uiWebView.CoreWebView2 == null) return;
-            CoreWebView2Profile profile = uiWebView.CoreWebView2.Profile;
-
-            try
-            {
-                if (msg.ContainsKey("trackingPrevention"))
-                {
-                    string tp = Convert.ToString(msg["trackingPrevention"]);
-                    if (tp == "None") profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.None;
-                    else if (tp == "Basic") profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.Basic;
-                    else if (tp == "Strict") profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.Strict;
-                    else profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.Balanced;
-                }
-
-                if (msg.ContainsKey("colorScheme"))
-                {
-                    string cs = Convert.ToString(msg["colorScheme"]);
-                    if (cs == "Dark") profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Dark;
-                    else if (cs == "Light") profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
-                    else profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Auto;
-                }
-
-                if (msg.ContainsKey("defaultZoom"))
-                {
-                    double z = Convert.ToDouble(msg["defaultZoom"]);
-                    if (z < 0.5) z = 0.5;
-                    if (z > 2.0) z = 2.0;
-                    configuredZoom = z;
-                }
-                if (msg.ContainsKey("enableJavaScript"))
-                {
-                    configuredJavaScript = Convert.ToBoolean(msg["enableJavaScript"]);
-                }
-                if (msg.ContainsKey("enableAutofill"))
-                {
-                    configuredAutofill = Convert.ToBoolean(msg["enableAutofill"]);
-                    profile.IsGeneralAutofillEnabled = configuredAutofill;
-                }
-                if (msg.ContainsKey("enablePasswordSave"))
-                {
-                    configuredPasswordSave = Convert.ToBoolean(msg["enablePasswordSave"]);
-                    profile.IsPasswordAutosaveEnabled = configuredPasswordSave;
-                }
-
-                foreach (KeyValuePair<string, WebView2> kv in tabViews)
-                {
-                    ApplySettingsToTabView(kv.Value);
-                }
-            }
-            catch
-            {
-                // ignore unsupported setting on older WebView2 runtime
-            }
-        }
-
-        private async Task HandleClearBrowsingDataAsync(Dictionary<string, object> msg)
-        {
-            if (uiWebView.CoreWebView2 == null) return;
-            string scope = msg.ContainsKey("scope") ? Convert.ToString(msg["scope"]) : "all";
-            try
-            {
-                CoreWebView2Profile profile = uiWebView.CoreWebView2.Profile;
-                if (scope == "cache")
-                {
-                    await profile.ClearBrowsingDataAsync(
-                        CoreWebView2BrowsingDataKinds.DiskCache | CoreWebView2BrowsingDataKinds.CacheStorage
-                    );
-                }
-                else if (scope == "cookies")
-                {
-                    await profile.ClearBrowsingDataAsync(
-                        CoreWebView2BrowsingDataKinds.Cookies | CoreWebView2BrowsingDataKinds.AllDomStorage
-                    );
-                }
-                else
-                {
-                    await profile.ClearBrowsingDataAsync();
-                }
-
-                Dictionary<string, object> payload = new Dictionary<string, object>();
-                payload["type"] = "wv2-cleared";
-                payload["scope"] = scope;
-                PostToUi(payload);
-            }
-            catch
-            {
-                // ignore clear failure
-            }
-        }
-
-        private async Task SendExtensionsSnapshotAsync()
-        {
-            if (uiWebView.CoreWebView2 == null) return;
-
-            List<Dictionary<string, object>> installedList = new List<Dictionary<string, object>>();
-            try
-            {
-                IReadOnlyList<CoreWebView2BrowserExtension> installed =
-                    await uiWebView.CoreWebView2.Profile.GetBrowserExtensionsAsync();
-                foreach (CoreWebView2BrowserExtension ext in installed)
-                {
-                    Dictionary<string, object> item = new Dictionary<string, object>();
-                    item["id"] = ext.Id ?? "";
-                    item["name"] = string.IsNullOrEmpty(ext.Name) ? "Extensao Web" : ext.Name;
-                    item["isEnabled"] = ext.IsEnabled;
-                    installedList.Add(item);
-                }
-            }
-            catch
-            {
-                // extension API failed or disabled
-            }
-
-            List<Dictionary<string, object>> builtinList = DiscoverBuiltinExtensions();
-            List<Dictionary<string, object>> discoveredList = DiscoverLocalBrowserExtensions();
-
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["type"] = "wv2-extensions";
-            payload["installed"] = installedList;
-            payload["builtin"] = builtinList;
-            payload["discovered"] = discoveredList;
-            PostToUi(payload);
-        }
-
-        private List<Dictionary<string, object>> DiscoverBuiltinExtensions()
-        {
-            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
-            string extRoot = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "desktop", "extensions");
-            if (!Directory.Exists(extRoot)) return list;
-
-            string[] dirs;
-            try
-            {
-                dirs = Directory.GetDirectories(extRoot);
-            }
-            catch
-            {
-                return list;
-            }
-
-            foreach (string dir in dirs)
-            {
-                Dictionary<string, object> meta = ReadExtensionManifestMeta(dir, "pore. Nativa");
-                if (meta != null)
-                {
-                    list.Add(meta);
-                }
-            }
-            return list;
-        }
-
-        private List<Dictionary<string, object>> DiscoverLocalBrowserExtensions()
-        {
-            List<Dictionary<string, object>> list = new List<Dictionary<string, object>>();
-            string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string[][] sources = new string[][]
-            {
-                new string[] { "Perfil pore.", Path.Combine(localApp, "PoreNotes", "DesktopProfile", "Default", "Extensions") },
-                new string[] { "Microsoft Edge", Path.Combine(localApp, "Microsoft", "Edge", "User Data", "Default", "Extensions") },
-                new string[] { "Google Chrome", Path.Combine(localApp, "Google", "Chrome", "User Data", "Default", "Extensions") },
-                new string[] { "Brave", Path.Combine(localApp, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Extensions") },
-            };
-
-            HashSet<string> seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            foreach (string[] src in sources)
-            {
-                string browserLabel = src[0];
-                string rootDir = src[1];
-                if (!Directory.Exists(rootDir)) continue;
-
-                string[] idDirs;
-                try
-                {
-                    idDirs = Directory.GetDirectories(rootDir);
-                }
-                catch
-                {
-                    continue;
-                }
-
-                foreach (string idDir in idDirs)
-                {
-                    string dirName = Path.GetFileName(idDir);
-                    if (string.Equals(dirName, "Temp", StringComparison.OrdinalIgnoreCase)) continue;
-
-                    string manifestFolder = ResolveManifestFolder(idDir);
-                    if (string.IsNullOrEmpty(manifestFolder)) continue;
-
-                    Dictionary<string, object> meta = ReadExtensionManifestMeta(manifestFolder, browserLabel);
-                    if (meta == null) continue;
-
-                    string extName = Convert.ToString(meta["name"]);
-                    if (string.IsNullOrEmpty(extName) || seenNames.Contains(extName)) continue;
-                    seenNames.Add(extName);
-                    meta["extensionId"] = dirName;
-                    list.Add(meta);
-                }
-            }
-
-            return list;
-        }
-
-        private string ResolveManifestFolder(string folder)
-        {
-            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
-            if (File.Exists(Path.Combine(folder, "manifest.json"))) return folder;
-
-            try
-            {
-                string[] subdirs = Directory.GetDirectories(folder);
-                Array.Sort(subdirs, StringComparer.OrdinalIgnoreCase);
-                for (int i = subdirs.Length - 1; i >= 0; i--)
-                {
-                    if (File.Exists(Path.Combine(subdirs[i], "manifest.json")))
-                    {
-                        return subdirs[i];
-                    }
-                }
-            }
-            catch
-            {
-                // ignore IO failure
-            }
-            return null;
-        }
-
-        private Dictionary<string, object> ReadExtensionManifestMeta(string folder, string sourceLabel)
-        {
-            try
-            {
-                string manifestPath = Path.Combine(folder, "manifest.json");
-                if (!File.Exists(manifestPath)) return null;
-
-                string raw = File.ReadAllText(manifestPath, Encoding.UTF8);
-                Dictionary<string, object> parsed = json.Deserialize<Dictionary<string, object>>(raw);
-                if (parsed == null) return null;
-
-                string name = parsed.ContainsKey("name") ? Convert.ToString(parsed["name"]) : Path.GetFileName(folder);
-                string desc = parsed.ContainsKey("description") ? Convert.ToString(parsed["description"]) : "";
-                string version = parsed.ContainsKey("version") ? Convert.ToString(parsed["version"]) : "";
-
-                name = ResolveManifestLocalizedString(folder, name);
-                desc = ResolveManifestLocalizedString(folder, desc);
-
-                if (string.IsNullOrEmpty(name))
-                {
-                    name = Path.GetFileName(folder);
-                }
-
-                Dictionary<string, object> meta = new Dictionary<string, object>();
-                meta["name"] = name;
-                meta["description"] = desc ?? "";
-                meta["version"] = version ?? "";
-                meta["source"] = sourceLabel;
-                meta["path"] = folder;
-                return meta;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private string ResolveManifestLocalizedString(string extFolder, string rawValue)
-        {
-            if (string.IsNullOrEmpty(rawValue)) return "";
-            if (!rawValue.StartsWith("__MSG_", StringComparison.Ordinal) || !rawValue.EndsWith("__", StringComparison.Ordinal))
-            {
-                return rawValue;
-            }
-
-            string keyName = rawValue.Substring(6, rawValue.Length - 8);
-            string[] locales = new[] { "pt_BR", "pt", "en", "en_US" };
-            foreach (string loc in locales)
-            {
-                try
-                {
-                    string msgFile = Path.Combine(extFolder, "_locales", loc, "messages.json");
-                    if (!File.Exists(msgFile)) continue;
-                    string rawJson = File.ReadAllText(msgFile, Encoding.UTF8);
-                    Dictionary<string, object> dict = json.Deserialize<Dictionary<string, object>>(rawJson);
-                    if (dict == null) continue;
-
-                    foreach (KeyValuePair<string, object> kv in dict)
-                    {
-                        if (!string.Equals(kv.Key, keyName, StringComparison.OrdinalIgnoreCase)) continue;
-                        Dictionary<string, object> entry = kv.Value as Dictionary<string, object>;
-                        if (entry != null && entry.ContainsKey("message"))
-                        {
-                            string msgVal = Convert.ToString(entry["message"]);
-                            if (!string.IsNullOrEmpty(msgVal)) return msgVal;
-                        }
-                    }
-                }
-                catch
-                {
-                    // try next locale
-                }
-            }
-            return keyName;
-        }
-
-        private async Task InstallExtensionFromFolderAsync(string rawSourcePath)
-        {
-            try
-            {
-                string resolvedSource = ResolveManifestFolder(rawSourcePath);
-                if (string.IsNullOrEmpty(resolvedSource))
-                {
-                    PostExtensionToast("Pasta invalida: nenhum manifest.json encontrado.");
-                    return;
-                }
-
-                string builtinRoot = Path.GetFullPath(
-                    Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "desktop", "extensions")
-                );
-                string fullResolved = Path.GetFullPath(resolvedSource);
-
-                string installTarget = fullResolved;
-                if (!fullResolved.StartsWith(builtinRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    string safeName = SanitizeFolderName(Path.GetFileName(fullResolved));
-                    string parentName = Path.GetFileName(Path.GetDirectoryName(fullResolved));
-                    if (!string.IsNullOrEmpty(parentName) && parentName.Length >= 16)
-                    {
-                        safeName = SanitizeFolderName(parentName);
-                    }
-                    string installedRoot = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "PoreNotes",
-                        "InstalledExtensions"
-                    );
-                    installTarget = Path.Combine(installedRoot, safeName + "_" + DateTime.UtcNow.Ticks);
-                    CopyDirectoryRecursive(fullResolved, installTarget);
-                }
-
-                CoreWebView2BrowserExtension ext =
-                    await uiWebView.CoreWebView2.Profile.AddBrowserExtensionAsync(installTarget);
-
-                await SendExtensionsSnapshotAsync();
-                string extName = ext != null && !string.IsNullOrEmpty(ext.Name) ? ext.Name : "Extensao";
-                PostExtensionToast(string.Format("{0} instalada e ativada no pore.!", extName));
-            }
-            catch (Exception ex)
-            {
-                PostExtensionToast(string.Format("Nao foi possivel instalar a extensao: {0}", ex.Message));
-            }
-        }
-
-        private async Task PickAndInstallExtensionFolderAsync()
-        {
-            string chosen = null;
-            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
-            {
-                dlg.Description = "Selecione a pasta da extensao desempacotada (contendo manifest.json)";
-                dlg.ShowNewFolderButton = false;
-                if (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    chosen = dlg.SelectedPath;
-                }
-            }
-
-            if (!string.IsNullOrEmpty(chosen))
-            {
-                await InstallExtensionFromFolderAsync(chosen);
-            }
-        }
-
-        private async Task ToggleExtensionAsync(string extId, bool enabled)
-        {
-            if (uiWebView.CoreWebView2 == null || string.IsNullOrEmpty(extId)) return;
-            try
-            {
-                IReadOnlyList<CoreWebView2BrowserExtension> installed =
-                    await uiWebView.CoreWebView2.Profile.GetBrowserExtensionsAsync();
-                foreach (CoreWebView2BrowserExtension ext in installed)
-                {
-                    if (string.Equals(ext.Id, extId, StringComparison.Ordinal))
-                    {
-                        await ext.EnableAsync(enabled);
-                        break;
-                    }
-                }
-                await SendExtensionsSnapshotAsync();
-            }
-            catch (Exception ex)
-            {
-                PostExtensionToast(string.Format("Erro ao alterar extensao: {0}", ex.Message));
-            }
-        }
-
-        private async Task RemoveExtensionAsync(string extId)
-        {
-            if (uiWebView.CoreWebView2 == null || string.IsNullOrEmpty(extId)) return;
-            try
-            {
-                IReadOnlyList<CoreWebView2BrowserExtension> installed =
-                    await uiWebView.CoreWebView2.Profile.GetBrowserExtensionsAsync();
-                foreach (CoreWebView2BrowserExtension ext in installed)
-                {
-                    if (string.Equals(ext.Id, extId, StringComparison.Ordinal))
-                    {
-                        await ext.RemoveAsync();
-                        break;
-                    }
-                }
-                await SendExtensionsSnapshotAsync();
-                PostExtensionToast("Extensao removida do pore.");
-            }
-            catch (Exception ex)
-            {
-                PostExtensionToast(string.Format("Erro ao remover extensao: {0}", ex.Message));
-            }
-        }
-
-        private void PostExtensionToast(string message)
-        {
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["type"] = "wv2-extension-toast";
-            payload["message"] = message;
-            PostToUi(payload);
-        }
-
-        private static string SanitizeFolderName(string raw)
-        {
-            if (string.IsNullOrEmpty(raw)) return "ext";
-            StringBuilder sb = new StringBuilder(raw.Length);
-            foreach (char c in raw)
-            {
-                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
-            }
-            return sb.Length > 0 ? sb.ToString() : "ext";
-        }
-
-        private static void CopyDirectoryRecursive(string sourceDir, string targetDir)
-        {
-            Directory.CreateDirectory(targetDir);
-            foreach (string file in Directory.GetFiles(sourceDir))
-            {
-                string dest = Path.Combine(targetDir, Path.GetFileName(file));
-                File.Copy(file, dest, true);
-            }
-            foreach (string dir in Directory.GetDirectories(sourceDir))
-            {
-                string destSub = Path.Combine(targetDir, Path.GetFileName(dir));
-                CopyDirectoryRecursive(dir, destSub);
-            }
-        }
-
-        private async Task HandleExtractCommandAsync(string tabId, string requestId)
-        {
-            string rawResult = "null";
-            try
-            {
-                WebView2 view;
-                if (tabViews.TryGetValue(tabId, out view) &&
-                    view.CoreWebView2 != null &&
-                    Program.IsSafeExternalHttpUrl(view.CoreWebView2.Source))
-                {
-                    string script =
-                        "(function(){" +
-                        "var sel = window.getSelection ? String(window.getSelection()) : '';" +
-                        "var ogSite = document.querySelector('meta[property=\"og:site_name\"]');" +
-                        "var desc = document.querySelector('meta[name=\"description\"]');" +
-                        "var html = document.documentElement ? document.documentElement.outerHTML : '';" +
-                        "if (html.length > 1200000) html = html.slice(0, 1200000);" +
-                        "return {" +
-                        "  url: location.href," +
-                        "  title: document.title || ''," +
-                        "  selection: sel," +
-                        "  siteName: ogSite ? (ogSite.getAttribute('content') || '') : ''," +
-                        "  description: desc ? (desc.getAttribute('content') || '') : ''," +
-                        "  html: html" +
-                        "};" +
-                        "})();";
-                    rawResult = await view.CoreWebView2.ExecuteScriptAsync(script);
-                }
-            }
-            catch
-            {
-                rawResult = "null";
-            }
-
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["type"] = "wv2-extracted";
-            payload["tabId"] = tabId;
-            payload["requestId"] = requestId;
-            payload["rawResult"] = rawResult;
-            PostToUi(payload);
-        }
-
-        private void ApplyBoundsMessage(Dictionary<string, object> msg)
-        {
-            bool visible = msg.ContainsKey("visible") && Convert.ToBoolean(msg["visible"]);
-            double x = msg.ContainsKey("x") ? Convert.ToDouble(msg["x"]) : 0;
-            double y = msg.ContainsKey("y") ? Convert.ToDouble(msg["y"]) : 0;
-            double w = msg.ContainsKey("width") ? Convert.ToDouble(msg["width"]) : 0;
-            double h = msg.ContainsKey("height") ? Convert.ToDouble(msg["height"]) : 0;
-            double vw = msg.ContainsKey("viewportW") ? Convert.ToDouble(msg["viewportW"]) : 0;
-            double vh = msg.ContainsKey("viewportH") ? Convert.ToDouble(msg["viewportH"]) : 0;
-
-            if (!visible || w < 24 || h < 24 || vw <= 0 || vh <= 0 || WindowState == FormWindowState.Minimized)
-            {
-                lastStageVisible = false;
-                HideAllTabViews();
-                return;
-            }
-
-            Size client = uiWebView.ClientSize;
-            if (client.Width <= 0 || client.Height <= 0)
-            {
-                lastStageVisible = false;
-                HideAllTabViews();
-                return;
-            }
-
-            double scaleX = (double)client.Width / vw;
-            double scaleY = (double)client.Height / vh;
-
-            int pxX = Math.Max(0, (int)Math.Round(x * scaleX));
-            int pxY = Math.Max(0, (int)Math.Round(y * scaleY));
-            int pxW = Math.Max(24, (int)Math.Round(w * scaleX));
-            int pxH = Math.Max(24, (int)Math.Round(h * scaleY));
-
-            if (pxX + pxW > client.Width) pxW = Math.Max(24, client.Width - pxX);
-            if (pxY + pxH > client.Height) pxH = Math.Max(24, client.Height - pxY);
-
-            lastStageRect = new Rectangle(pxX, pxY, pxW, pxH);
-            lastStageVisible = true;
-
-            foreach (KeyValuePair<string, WebView2> kv in tabViews)
-            {
-                if (kv.Key == activeTabId)
-                {
-                    if (kv.Value.CoreWebView2 != null && kv.Value.CoreWebView2.ContainsFullScreenElement)
-                    {
-                        kv.Value.Bounds = new Rectangle(0, 0, client.Width, client.Height);
-                    }
-                    else if (kv.Value.Bounds != lastStageRect)
-                    {
-                        kv.Value.Bounds = lastStageRect;
-                    }
-                    if (!kv.Value.Visible)
-                    {
-                        kv.Value.Visible = true;
-                        kv.Value.BringToFront();
-                    }
-                }
-                else if (kv.Value.Visible)
-                {
-                    kv.Value.Visible = false;
-                }
-            }
-        }
-
-        private void PostBrowserState(string tabId)
-        {
-            WebView2 view;
-            if (uiWebView.CoreWebView2 == null || !tabViews.TryGetValue(tabId, out view) || view.CoreWebView2 == null)
-            {
-                return;
-            }
-
-            string current = view.CoreWebView2.Source ?? "";
-            if (!Program.IsSafeExternalHttpUrl(current)) current = "";
-
-            string favicon = view.CoreWebView2.FaviconUri ?? "";
-            if (!Program.IsSafeExternalHttpUrl(favicon)) favicon = "";
-
-            bool isLoading = false;
-            tabLoadingStates.TryGetValue(tabId, out isLoading);
-
-            Dictionary<string, object> payload = new Dictionary<string, object>();
-            payload["type"] = "wv2-state";
-            payload["tabId"] = tabId;
-            payload["url"] = current;
-            payload["title"] = view.CoreWebView2.DocumentTitle ?? "";
-            payload["faviconUrl"] = favicon;
-            payload["isLoading"] = isLoading;
-            payload["canGoBack"] = view.CoreWebView2.CanGoBack;
-            payload["canGoForward"] = view.CoreWebView2.CanGoForward;
-            payload["isMuted"] = view.CoreWebView2.IsMuted;
-            payload["isPlayingAudio"] = view.CoreWebView2.IsDocumentPlayingAudio;
-            PostToUi(payload);
-        }
-
-        private void PostToUi(Dictionary<string, object> payload)
-        {
-            if (uiWebView.IsDisposed || uiWebView.CoreWebView2 == null) return;
-            try
-            {
-                uiWebView.CoreWebView2.PostWebMessageAsString(json.Serialize(payload));
-            }
-            catch
-            {
-                // ignore during shutdown
-            }
-        }
-    }
-
-    internal sealed class PorePopupWindow : Form
-    {
-        public readonly WebView2 WebView;
-
-        public PorePopupWindow()
-        {
-            Text = "Autenticacao / Navegador Externo — pore.";
-            Width = 880;
-            Height = 680;
-            StartPosition = FormStartPosition.CenterParent;
-            BackColor = Color.FromArgb(14, 14, 14);
-
-            WebView = new WebView2();
-            WebView.Dock = DockStyle.Fill;
-            Controls.Add(WebView);
-
-            FormClosed += (s, e) =>
-            {
-                try
-                {
-                    WebView.Dispose();
-                }
-                catch
-                {
-                    // ignore
-                }
-            };
         }
     }
 

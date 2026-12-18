@@ -157,7 +157,11 @@ export type UiDensity = 'compact' | 'comfortable' | 'spacious';
 
 export type EditorLineHeight = 'compact' | 'relaxed' | 'airy';
 
-export type MotionLevel = 'fluid' | 'snappy' | 'minimal';
+/**
+ * fluid: spring physics (the default); calm: short fades only; snappy: the
+ * same springs, stiffer; minimal: no animation.
+ */
+export type MotionLevel = 'fluid' | 'calm' | 'snappy' | 'minimal';
 
 export type TypingAnimationStyle = 'comet' | 'glide';
 

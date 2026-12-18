@@ -32,6 +32,9 @@ describe('isPrivateOrReservedIp', () => {
     'fd12:3456::1',
     '::ffff:127.0.0.1',
     '::ffff:7f00:1',
+    '0:0:0:0:0:ffff:7f00:1',
+    '::127.0.0.1',
+    '::7f00:1',
     '::ffff:c0a8:1',
     '64:ff9b::7f00:1',
     '2002:7f00:1::',
@@ -54,7 +57,10 @@ describe('assertSafePublicUrl', () => {
     'file:///etc/passwd',
     'ftp://example.com/',
     'http://localhost/',
+    'http://localhost./',
     'http://app.localhost/',
+    'http://printer.local./',
+    'http://metadata.internal./',
     'http://printer.local/',
     'http://metadata.internal/',
     'http://127.0.0.1/',
@@ -214,10 +220,10 @@ describe('route handlers', () => {
   it('link preview refuses a hostname that resolves to loopback', async () => {
     const { out, send } = capture();
     const before = hits;
-    // "localhost." (trailing dot) passes the name filter but resolves to loopback.
     await handleLinkPreview({}, `http://localhost.:${port}/`, send);
+    assert.equal(out.code, 400);
     assert.equal(out.payload.ok, false);
-    assert.match(out.payload.error, /privado|reservado|resolver/);
+    assert.match(out.payload.error, /locais ou internos|privado|reservado|resolver/);
     assert.equal(hits, before, 'the local server must not receive the request');
   });
 

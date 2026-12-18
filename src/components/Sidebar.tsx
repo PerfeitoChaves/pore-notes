@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import {
   PAGE_TYPE_LIST,
   getNoteExcerpt,
@@ -60,6 +62,10 @@ import { BookCover } from './BookCover';
 import { useContextMenu, type MenuEntry } from './ContextMenu';
 import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
+import { animateSwap } from '../lib/motion/runtime';
+
+/** The rail's order of side views, top to bottom. */
+const SIDE_VIEW_ORDER: SideView[] = ['pages', 'search', 'books'];
 
 interface SidebarProps {
   open: boolean;
@@ -251,6 +257,24 @@ export function Sidebar({
     }
     return map;
   }, [allNotes, unlockedIds]);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const shownViewRef = useRef({ view: sideView, open });
+  // Switching views while the panel is open: the new content slides in from
+  // the side of the rail the user moved towards (down the rail → from below).
+  useLayoutEffect(() => {
+    const shown = shownViewRef.current;
+    shownViewRef.current = { view: sideView, open };
+    if (!railMode || !open || !shown.open || shown.view === sideView) return;
+    const inner = innerRef.current;
+    if (!inner) return;
+    const direction = SIDE_VIEW_ORDER.indexOf(sideView) > SIDE_VIEW_ORDER.indexOf(shown.view) ? 1 : -1;
+    animateSwap(
+      Array.from(inner.children).filter(
+        (el): el is HTMLElement => el instanceof HTMLElement && !el.classList.contains('sidebar-header'),
+      ),
+      direction,
+    );
+  }, [open, railMode, sideView]);
   const ctx = useContextMenu();
   const [collapsedNoteIds, setCollapsedNoteIds] = useState<Set<string>>(() => new Set());
   const [looseCollapsed, setLooseCollapsed] = useState<boolean>(() => {
@@ -268,6 +292,10 @@ export function Sidebar({
   const [newMenu, setNewMenu] = useState<null | 'folders' | 'pages'>(null);
   const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [rowMenu, setRowMenu] = useState<RowMenuState>(null);
+  // Android's back closes these menus, like Escape, before the drawer.
+  useBackLayer(newMenu !== null, () => setNewMenu(null));
+  useBackLayer(moveMenuOpen, () => setMoveMenuOpen(false));
+  useBackLayer(rowMenu !== null, () => setRowMenu(null));
   const [createDraft, setCreateDraft] = useState<CreateDraft | null>(null);
   const [createName, setCreateName] = useState('');
   const [renameDraft, setRenameDraft] = useState<RenameDraft | null>(null);
@@ -1570,19 +1598,19 @@ export function Sidebar({
 
   return (
     <>
-      {open && (
-        <div
-          className="sidebar-backdrop"
-          onClick={onCloseMobile}
-          aria-hidden="true"
-        />
-      )}
+      {/* Always present on phones so it can fade with the drawer (and follow a
+          drag); CSS hides it on wider screens. */}
+      <div
+        className={`sidebar-backdrop${open ? ' is-open' : ''}`}
+        onClick={onCloseMobile}
+        aria-hidden="true"
+      />
       <aside
         className={`sidebar${open ? '' : ' sidebar--closed'}`}
         aria-label="Notas"
         aria-hidden={!open}
       >
-        <div className="sidebar-inner">
+        <div ref={innerRef} className="sidebar-inner">
           <div className="sidebar-header">
             <span className="wordmark">pore.</span>
             <span className="sidebar-panel-title">

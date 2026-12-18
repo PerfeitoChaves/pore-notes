@@ -19,7 +19,7 @@ export function splitFragment(href: string): { path: string; fragment: string } 
 
 /** True for links that leave the book (web, mail, phone, data). */
 export function isExternalHref(href: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:/i.test(href.trim());
+  return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(href.trim());
 }
 
 /**
@@ -51,7 +51,7 @@ export function resolveZipPath(fromPath: string, href: string): string {
 
 /** Finds a zip entry ignoring case, which some EPUB tools get wrong. */
 export function findZipKey(files: Record<string, unknown>, path: string): string | null {
-  if (path in files) return path;
+  if (Object.prototype.hasOwnProperty.call(files, path)) return path;
   const lower = path.toLowerCase();
   for (const key of Object.keys(files)) {
     if (key.toLowerCase() === lower) return key;

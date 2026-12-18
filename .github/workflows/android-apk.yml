@@ -6,6 +6,9 @@ on:
     branches:
       - main
       - 'feat/**'
+      # Fix branches touch the Java too; the release step below still runs only for main.
+      - 'fix/**'
+      - 'claude/**'
 
 jobs:
   build-apk:
@@ -83,6 +86,7 @@ jobs:
             echo "## Pore.apk compilado com sucesso"
             echo ""
             echo "- **Pacote Android:** \`app.pore.notes\`"
+            echo "- **Versão:** \`1.0.${GITHUB_RUN_NUMBER}\` (versionCode ${GITHUB_RUN_NUMBER}) · commit \`${GITHUB_SHA::7}\` em \`${GITHUB_REF_NAME}\`"
             echo "- **SHA-1 deste APK:** \`${SHA1:-verifique dentro do app em Sincronização}\`"
             echo ""
             echo "Cadastre esse pacote e SHA-1 em **Google Auth Platform → Clientes → Criar cliente → Android** no mesmo projeto Google Cloud usado no PC."
@@ -101,9 +105,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          NOTES="APK Android assinado do pore. (\`app.pore.notes\`).
+
+          Build **1.0.${GITHUB_RUN_NUMBER}** · commit \`${GITHUB_SHA::7}\` (\`${GITHUB_REF_NAME}\`) · $(date -u '+%Y-%m-%d %H:%M UTC')"
           LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // empty')
           if [ -n "$LATEST_TAG" ]; then
             gh release upload "$LATEST_TAG" Pore.apk --clobber
+            gh release edit "$LATEST_TAG" --notes "$NOTES"
           else
-            gh release create v0.1.0 Pore.apk --target main --title "pore. v0.1.0 — Android APK" --notes "APK Android assinado do pore. (\`app.pore.notes\`)."
+            gh release create v0.1.0 Pore.apk --target main --title "pore. v0.1.0 — Android APK" --notes "$NOTES"
           fi

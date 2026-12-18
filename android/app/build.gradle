@@ -7,8 +7,11 @@ android {
         applicationId "app.pore.notes"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // CI stamps each build with its run number, so the phone can tell builds apart
+        // and always takes a newer APK as an update. Local builds stay at 1 / "1.0".
+        def ciBuild = (System.getenv("GITHUB_RUN_NUMBER") ?: "0") as Integer
+        versionCode Math.max(1, ciBuild)
+        versionName ciBuild > 0 ? "1.0.${ciBuild}" : "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,7 +35,9 @@ android {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
             def ksPath = System.getenv("PORE_KEYSTORE_PATH")
-            signingConfig (ksPath && file(ksPath).exists() ? signingConfigs.release : signingConfigs.debug)
+            if (ksPath && file(ksPath).exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }
