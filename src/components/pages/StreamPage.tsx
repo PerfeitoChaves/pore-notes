@@ -33,6 +33,7 @@ import {
   SendIcon,
   SidebarIcon,
 } from '../Icons';
+import { BackLayer } from '../BackLayer';
 import { StreamSidebar, type StreamScope } from './StreamSidebar';
 import { useNoteJsonState } from './useNoteJsonState';
 
@@ -936,6 +937,8 @@ export function StreamPage({
                               <div className="stream-msg-content">
                                 {editingId === msg.id ? (
                                   <div className="stream-edit-box">
+                                    {/* Android's back cancels the edit, like Escape, before it can leave the page. */}
+                                    <BackLayer onBack={() => setEditingId(null)} />
                                     <textarea
                                       rows={2}
                                       value={editingText}

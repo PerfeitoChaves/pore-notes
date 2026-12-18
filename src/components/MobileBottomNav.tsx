@@ -38,13 +38,23 @@ export function MobileBottomNav({
     const vv = typeof window !== 'undefined' ? window.visualViewport : null;
     if (!vv) return;
     let baselineHeight = window.innerHeight;
+    let lastWidth = window.innerWidth;
     const handleViewport = () => {
+      if (window.innerWidth !== lastWidth) {
+        lastWidth = window.innerWidth;
+        baselineHeight = Math.max(window.innerHeight, vv.height);
+      } else if (vv.height > baselineHeight) {
+        baselineHeight = vv.height;
+      }
       const fullH = Math.max(window.innerHeight, baselineHeight);
-      if (vv.height > baselineHeight) baselineHeight = vv.height;
       setKeyboardOpen(fullH - vv.height > 140);
     };
     vv.addEventListener('resize', handleViewport);
-    return () => vv.removeEventListener('resize', handleViewport);
+    window.addEventListener('resize', handleViewport);
+    return () => {
+      vv.removeEventListener('resize', handleViewport);
+      window.removeEventListener('resize', handleViewport);
+    };
   }, []);
 
   if (keyboardOpen) return null;

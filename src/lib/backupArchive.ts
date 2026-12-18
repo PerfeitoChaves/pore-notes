@@ -1,20 +1,87 @@
-import { strFromU8, strToU8 } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { sha256, verifyArchive } from './archiveIntegrity';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
-import { listAllRawMediaRecords, type StoredMediaRecord } from './mediaStore';
+import { isSvgMedia, listAllRawMediaRecords, sanitizeSvgBlob, type StoredMediaRecord } from './mediaStore';
 import { isWebCryptoAvailable } from './noteLock';
 import { parseWorkspaceBackup, redactLockedNotesForExport } from './storage';
 import { normalizeStudySyncData, readStudySyncData, type StudySyncData } from './studySystem';
 
-function runArchiveWorker<T>(job: object, buffers: Transferable[]): Promise<T> {
+type ArchiveWorkerJob =
+  | { kind: 'zip'; files: Record<string, Uint8Array> }
+  | { kind: 'unzip'; data: Uint8Array; maxEntries: number; maxSize: number };
+
+function runArchiveSyncFallback<T>(job: ArchiveWorkerJob): T {
+  if (job.kind === 'zip') {
+    return zipSync(job.files, { level: 6 }) as unknown as T;
+  }
+  let entries = 0;
+  let total = 0;
+  const names = new Set<string>();
+  const value = unzipSync(job.data, {
+    filter(file) {
+      if (file.compression !== 0 && file.compression !== 8) {
+        throw new Error('Formato de compressão não suportado no backup.');
+      }
+      total += Math.max(file.originalSize ?? 0, file.size ?? 0);
+      if (++entries > job.maxEntries || total > job.maxSize || names.has(file.name)) {
+        throw new Error('Backup duplicado ou acima do limite.');
+      }
+      names.add(file.name);
+      return true;
+    },
+  });
+  let actualTotal = 0;
+  for (const bytes of Object.values(value)) {
+    actualTotal += bytes.byteLength;
+    if (actualTotal > job.maxSize) {
+      throw new Error('Backup acima do limite seguro.');
+    }
+  }
+  return value as unknown as T;
+}
+
+function runArchiveWorker<T>(job: ArchiveWorkerJob, buffers: Transferable[]): Promise<T> {
+  if (typeof Worker === 'undefined') {
+    try {
+      return Promise.resolve(runArchiveSyncFallback<T>(job));
+    } catch (error) {
+      return Promise.reject(error instanceof Error ? error : new Error('Falha no processamento do backup.'));
+    }
+  }
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./archive.worker.ts', import.meta.url), { type: 'module' });
-    const fail = () => {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./archive.worker.ts', import.meta.url), { type: 'module' });
+    } catch {
+      try {
+        resolve(runArchiveSyncFallback<T>(job));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error('Falha no processamento do backup.'));
+      }
+      return;
+    }
+    // postMessage transfers these buffers, which leaves the job's arrays empty here. Falling back
+    // after that would zip or unzip nothing and could return a corrupt backup as a success.
+    const sizes = buffers.map((b) => (b instanceof ArrayBuffer ? b.byteLength : 0));
+    const transferred = () =>
+      buffers.some((b, i) => sizes[i] > 0 && b instanceof ArrayBuffer && b.byteLength === 0);
+    const failWithFallback = () => {
+      worker.terminate();
+      if (transferred()) {
+        reject(new Error('Falha no processamento do backup.'));
+        return;
+      }
+      try {
+        resolve(runArchiveSyncFallback<T>(job));
+      } catch (error) {
+        reject(error instanceof Error ? error : new Error('Falha no processamento do backup.'));
+      }
+    };
+    worker.onerror = failWithFallback;
+    worker.onmessageerror = () => {
       worker.terminate();
       reject(new Error('Falha no processamento do backup.'));
     };
-    worker.onerror = fail;
-    worker.onmessageerror = fail;
     worker.onmessage = ({ data }) => {
       worker.terminate();
       if (data.error) reject(new Error(data.error));
@@ -23,7 +90,7 @@ function runArchiveWorker<T>(job: object, buffers: Transferable[]): Promise<T> {
     try {
       worker.postMessage(job, buffers);
     } catch {
-      fail();
+      failWithFallback();
     }
   });
 }
@@ -300,10 +367,24 @@ async function parseZipBackupBytes(zipBytes: Uint8Array): Promise<RestorableBack
     const mediaRecords: StoredMediaRecord[] = [];
 
     for (const item of manifest) {
-      if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) return null;
+      if (!item || typeof item.id !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(item.id) || seen.has(item.id)) {
+        return null;
+      }
       seen.add(item.id);
       const bin = unzipped[`media/${item.id}.bin`];
-      if (!bin || (item.encrypted && (!item.encrypted.noteId || !item.encrypted.iv))) return null;
+      if (!bin) return null;
+      if (item.encrypted !== undefined) {
+        if (
+          !item.encrypted ||
+          typeof item.encrypted !== 'object' ||
+          typeof item.encrypted.noteId !== 'string' ||
+          !item.encrypted.noteId ||
+          typeof item.encrypted.iv !== 'string' ||
+          !item.encrypted.iv
+        ) {
+          return null;
+        }
+      }
       if (typeof item.size === 'number' && bin.length !== item.size + (item.encrypted ? 16 : 0)) return null;
       const buf = toArrayBuffer(bin);
       if (item.encrypted && typeof item.encrypted.noteId === 'string' && typeof item.encrypted.iv === 'string') {
@@ -322,14 +403,17 @@ async function parseZipBackupBytes(zipBytes: Uint8Array): Promise<RestorableBack
         });
       } else {
         const mime = typeof item.mime === 'string' ? item.mime : 'application/octet-stream';
+        const name = typeof item.name === 'string' ? item.name : 'arquivo';
+        const rawBlob = new Blob([buf], { type: mime });
+        const blob = isSvgMedia(mime, name) ? await sanitizeSvgBlob(rawBlob) : rawBlob;
         mediaRecords.push({
           id: item.id,
-          name: typeof item.name === 'string' ? item.name : 'arquivo',
-          mime,
-          size: typeof item.size === 'number' ? item.size : bin.byteLength,
+          name,
+          mime: blob.type || mime,
+          size: blob.size,
           createdAt: typeof item.createdAt === 'number' ? item.createdAt : Date.now(),
           ...(typeof item.ownerNoteId === 'string' ? { ownerNoteId: item.ownerNoteId } : {}),
-          blob: new Blob([buf], { type: mime }),
+          blob,
         });
       }
     }

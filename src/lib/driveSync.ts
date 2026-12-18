@@ -14,9 +14,10 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
 import {
-  listAllRawMediaRecords,
-
   extractAllMediaIdsFromText,
+  isSvgMedia,
+  listAllRawMediaRecords,
+  sanitizeSvgBlob,
   type StoredMediaRecord,
 } from './mediaStore';
 import {
@@ -955,11 +956,17 @@ async function readRemoteMeta(files: DriveFile[]): Promise<{ file: DriveFile; me
   const f = files.find((x) => x.name === META_NAME && !x.trashed);
   if (!f) return null;
   const bytes = await downloadFile(f.id);
-  if (!bytes) return null;
+  if (!bytes) {
+    throw new Error('Falha ao ler metadados do Drive. Tente sincronizar novamente.');
+  }
   try {
-    return { file: f, meta: JSON.parse(dec.decode(bytes)) as RemoteMeta };
+    const parsed = JSON.parse(dec.decode(bytes)) as RemoteMeta;
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error('Metadados remotos inválidos.');
+    }
+    return { file: f, meta: parsed };
   } catch {
-    return null;
+    throw new Error('Metadados do Drive corrompidos ou ilegíveis.');
   }
 }
 
@@ -1136,22 +1143,40 @@ function packMedia(rec: StoredMediaRecord, payload: Bytes): Bytes {
   out.set(payload, 4 + header.length);
   return out;
 }
-function unpackMedia(data: Bytes): StoredMediaRecord {
-  const len = new DataView(data.buffer, data.byteOffset).getUint32(0);
+async function unpackMedia(data: Bytes): Promise<StoredMediaRecord> {
+  if (data.byteLength < 4) {
+    throw new Error('Anexo remoto inválido ou truncado.');
+  }
+  const len = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0);
+  if (len > data.byteLength - 4) {
+    throw new Error('Cabeçalho de anexo remoto inválido.');
+  }
   const head = JSON.parse(dec.decode(data.subarray(4, 4 + len))) as StoredMediaRecord & {
     encrypted?: { noteId: string; iv: string };
   };
+  if (!head || typeof head !== 'object' || typeof head.id !== 'string' || !head.id) {
+    throw new Error('Metadados de anexo remoto inválidos.');
+  }
   const payload = data.slice(4 + len);
+  const name = typeof head.name === 'string' && head.name ? head.name : 'arquivo';
+  const mime = typeof head.mime === 'string' && head.mime ? head.mime : 'application/octet-stream';
   const rec: StoredMediaRecord = {
     id: head.id,
-    name: head.name,
-    mime: head.mime,
-    size: head.size,
-    createdAt: head.createdAt,
-    ownerNoteId: head.ownerNoteId,
+    name,
+    mime,
+    size: typeof head.size === 'number' ? head.size : payload.byteLength,
+    createdAt: typeof head.createdAt === 'number' ? head.createdAt : Date.now(),
+    ownerNoteId: typeof head.ownerNoteId === 'string' ? head.ownerNoteId : undefined,
   };
-  if (head.encrypted) rec.encrypted = { noteId: head.encrypted.noteId, iv: head.encrypted.iv, ciphertext: payload.buffer };
-  else rec.blob = new Blob([payload], { type: head.mime });
+  if (head.encrypted && typeof head.encrypted.noteId === 'string' && typeof head.encrypted.iv === 'string') {
+    rec.encrypted = { noteId: head.encrypted.noteId, iv: head.encrypted.iv, ciphertext: payload.buffer };
+  } else {
+    const rawBlob = new Blob([payload], { type: mime });
+    const safeBlob = isSvgMedia(mime, name) ? await sanitizeSvgBlob(rawBlob) : rawBlob;
+    rec.blob = safeBlob;
+    rec.mime = safeBlob.type || mime;
+    rec.size = safeBlob.size;
+  }
   return rec;
 }
 
@@ -1597,7 +1622,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     }
 
     // Media sync BEFORE adapter.apply so incoming notes render images on first paint.
-    const finalNotes = new Map(local);
+    const latestSnapshot = await adapter.getSnapshot();
+    const finalNotes = new Map(latestSnapshot.notes.map((n) => [n.id, n]));
     for (const id of finalDeletes) finalNotes.delete(id);
     for (const n of finalUpserts) finalNotes.set(n.id, n);
 
@@ -1656,7 +1682,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         const fileId = remoteMediaMap.get(id)!;
         const bytes = await downloadFile(fileId);
         if (!bytes) throw new Error('Anexo ausente no Drive. Tente sincronizar novamente.');
-        const rec = unpackMedia(await open(key, new Uint8Array(bytes)));
+        const rec = await unpackMedia(await open(key, new Uint8Array(bytes)));
         if (rec.id !== id || (finalNotes.get(owner(rec))?.lock && !rec.encrypted)) {
           throw new Error('Anexo incompatível com a página. Sincronização interrompida.');
         }

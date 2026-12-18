@@ -45,6 +45,7 @@ import {
   parseChecklistData,
   parseKanbanData,
 } from './pageTypes';
+import { downloadBlob } from './mediaStore';
 import { hasRecord, readRecord, writeRecord } from './persistence';
 export { getPlainExcerpt } from './plainExcerpt';
 
@@ -551,7 +552,7 @@ export function clampFontSize(size: number): number {
 const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
 const VALID_UI_DENSITIES = new Set<UiDensity>(['compact', 'comfortable', 'spacious']);
 const VALID_LINE_HEIGHTS = new Set<EditorLineHeight>(['compact', 'relaxed', 'airy']);
-const VALID_MOTION_LEVELS = new Set<MotionLevel>(['fluid', 'snappy', 'minimal']);
+const VALID_MOTION_LEVELS = new Set<MotionLevel>(['fluid', 'calm', 'snappy', 'minimal']);
 const VALID_TYPING_STYLES = new Set<TypingAnimationStyle>(['comet', 'glide']);
 const VALID_STARTUP_VIEWS = new Set<StartupView>(['last', 'myday', 'new']);
 const VALID_SPELL_LANGS = new Set<SpellCheckLanguage>(['pt-BR', 'en-US', 'es-ES', 'auto']);
@@ -1081,14 +1082,7 @@ export function exportNoteAsMarkdown(note: Note): void {
     getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
   const body = `${titleLine}${bodyContent}`;
   const blob = new Blob([body], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${slugifyFilename(note.title)}.md`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlob(blob, `${slugifyFilename(note.title)}.md`);
 }
 
 /**
@@ -1160,14 +1154,7 @@ export function exportWorkspaceBackup(
   };
   const json = JSON.stringify(payload, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `pore-backup-${getLocalDateStamp()}.json`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlob(blob, `pore-backup-${getLocalDateStamp()}.json`);
 }
 
 export function parseWorkspaceBackup(

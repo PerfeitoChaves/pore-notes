@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { getTextControlSpanRects, type TextSpanViewportRect } from '../lib/caretCoords';
 import {
   addWordToPersonalDictionary,
@@ -484,6 +485,8 @@ export function ProactiveWritingOverlay({
       setOpenIssueKey(null);
     }
   }, [activeIssueItem, openIssueKey]);
+  // Android's back closes the suggestion popover, like Escape.
+  useBackLayer(Boolean(activeIssueItem), () => setOpenIssueKey(null));
 
   const applySuggestion = (item: PositionedIssue, replacement: string) => {
     setOpenIssueKey(null);

@@ -62,8 +62,8 @@ public class PoreReminderReceiver extends BroadcastReceiver {
 
         String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Lembrete pore.";
         String safeBody = (body != null) ? body.trim() : "";
-        int notifId = ((remId != null ? remId : safeTitle).hashCode() & 0x7fffffff);
-        if (notifId == 0) notifId = 1001;
+        String key = (remId != null && !remId.trim().isEmpty()) ? remId.trim() : safeTitle;
+        int notifId = PoreReminderScheduler.stableRequestCode("notif|" + key, 1001);
 
         Intent openIntent = new Intent(ctx, MainActivity.class);
         openIntent.setAction(ACTION_OPEN_REMINDER);
@@ -103,12 +103,17 @@ public class PoreReminderReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (context == null || intent == null) return;
+        String action = intent.getAction();
+        if (action != null && !ACTION_FIRE_REMINDER.equals(action)) return;
         String remId = intent.getStringExtra(EXTRA_REMINDER_ID);
         String title = intent.getStringExtra(EXTRA_TITLE);
         String body = intent.getStringExtra(EXTRA_BODY);
         String noteId = intent.getStringExtra(EXTRA_NOTE_ID);
         String itemId = intent.getStringExtra(EXTRA_ITEM_ID);
         String date = intent.getStringExtra(EXTRA_DATE);
+        if (title == null && body == null && (noteId == null || noteId.isEmpty())) {
+            return;
+        }
         postReminderNotification(context, remId, title, body, noteId, itemId, date);
     }
 }

@@ -64,6 +64,7 @@ import { resolveSrcToBlob } from '../lib/mediaStore';
 import { getNotePageType } from '../lib/pageTypes';
 import { getNoteBacklinks } from '../lib/storage';
 import type { CalloutKind, EditorFont, Note, PageCoverId, PostitColor } from '../types/note';
+import { BackLayer } from './BackLayer';
 import { CodeBlockView } from './CodeBlockView';
 import type { InlineFormatAction } from './FormatToolbar';
 import {
@@ -1832,7 +1833,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         typeItems.push(...buildTextFieldMenu(field), { kind: 'separator' });
       }
       const img = target.closest('img') as HTMLImageElement | null;
-      if (img && /^(https?:|blob:|data:)/.test(img.src) && block.type !== 'linkCard') {
+      if (img && /^(https?:|blob:|data:image\/(?!svg\+xml))/i.test(img.src) && block.type !== 'linkCard') {
         typeItems.push(
           { label: 'Abrir imagem', onSelect: () => window.open(img.src, '_blank', 'noopener,noreferrer') },
           { kind: 'separator' },
@@ -2407,6 +2408,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 className="selection-toolbar"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                {/* Android's back closes an open submenu, as it does the slash and [[link]] menus. */}
+                                {selectionMenu && <BackLayer onBack={() => setSelectionMenu(null)} />}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2786,6 +2789,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 role="listbox"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                <BackLayer onBack={() => setSlashState(null)} />
                                 {filteredSlashCommands.map((cmd, cmdIdx) => (
                                   <button
                                     key={cmd.id}
@@ -2863,6 +2867,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 aria-label="Vincular página"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                <BackLayer onBack={() => setWikiState(null)} />
                                 <div className="wiki-ac-head">Vincular página [[…]]</div>
                                 {filteredWikiOptions.map((candidate, idx) => {
                                   const label = candidate.title.trim() || 'Sem título';

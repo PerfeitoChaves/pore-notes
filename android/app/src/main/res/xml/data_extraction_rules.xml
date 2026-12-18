@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Cloud backup and device-to-device transfer on Android 12+. Same rules as backup_rules.xml:
+  notes (WebView IndexedDB) are kept, per-device state is left out.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="pore_google_auth.xml" />
+        <exclude domain="sharedpref" path="pore_biometric_vault_v1.xml" />
+        <exclude domain="sharedpref" path="pore_scheduled_reminders_v1.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="pore_google_auth.xml" />
+        <exclude domain="sharedpref" path="pore_biometric_vault_v1.xml" />
+        <exclude domain="sharedpref" path="pore_scheduled_reminders_v1.xml" />
+    </device-transfer>
+</data-extraction-rules>

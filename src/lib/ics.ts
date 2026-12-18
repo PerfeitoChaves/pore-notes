@@ -4,6 +4,7 @@
  * timed and all-day events, RRULE (daily/weekly/monthly/yearly), EXDATE, moved/cancelled
  * occurrences (RECURRENCE-ID), VALARM reminders, LOCATION, DESCRIPTION and URL.
  */
+import { downloadBlob } from './mediaStore';
 import {
   addDays,
   ALL_DAY_REMINDER_HOUR,
@@ -479,14 +480,7 @@ export function mergeImported(existing: CalItem[], incoming: CalItem[], calendar
 }
 
 export function downloadText(filename: string, text: string, type = 'text/calendar;charset=utf-8') {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlob(new Blob([text], { type }), filename);
 }
 
 export function slugForFile(name: string): string {

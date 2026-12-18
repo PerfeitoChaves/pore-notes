@@ -23,14 +23,14 @@ const PRODUCTION_CSP = [
 ].join('; ');
 
 const ANDROID_CSP = [
-  "default-src 'self' https://localhost http://localhost capacitor:",
-  "script-src 'self' https://localhost http://localhost capacitor: 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://localhost http://localhost https://fonts.googleapis.com",
+  "default-src 'self' https://localhost capacitor:",
+  "script-src 'self' https://localhost capacitor:",
+  "style-src 'self' 'unsafe-inline' https://localhost https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data: blob:",
-  "img-src 'self' https://localhost http://localhost blob: data: https: http:",
-  "media-src 'self' https://localhost http://localhost blob: data: https: http:",
+  "img-src 'self' https://localhost blob: data: https: http:",
+  "media-src 'self' https://localhost blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
-  "connect-src 'self' https://localhost http://localhost capacitor: blob: data: https:",
+  "connect-src 'self' https://localhost capacitor: blob: data: https:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'self' blob:",

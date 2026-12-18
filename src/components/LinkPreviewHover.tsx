@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { getUrlHost, isPreviewableUrl, useLinkPreview } from '../lib/linkPreview';
 
 const OPEN_DELAY_MS = 380;
@@ -100,6 +101,8 @@ export function PreviewableLink({ url, children }: { url: string; children: Reac
   const openTimer = useRef<number | undefined>(undefined);
   const closeTimer = useRef<number | undefined>(undefined);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  // Android's back closes the preview, like Escape.
+  useBackLayer(anchor !== null, () => setAnchor(null));
   const previewable = isPreviewableUrl(url);
 
   const clearTimers = () => {

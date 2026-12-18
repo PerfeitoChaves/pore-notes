@@ -318,7 +318,9 @@ interface Rollback {
   versions: StoredVersionSnapshot[];
 }
 const JOURNAL = 'workspace-change.v1';
-let changingWorkspace = false;
+let workspaceChangePromise: Promise<void> | null = null;
+/** Counts committed workspace changes per record, so a write that waited on one can tell it is stale. */
+const committedChanges: Record<RecordKey, number> = { notes: 0, workspace: 0 };
 
 function commitKv(database: IDBDatabase, work: (store: IDBObjectStore) => void) {
   return new Promise<void>((resolve, reject) => {
@@ -359,10 +361,14 @@ async function runWorkspaceChange(
   stillCurrent: () => boolean,
 ) {
   const database = db;
-  if (!database || backend !== 'idb' || suspended || changingWorkspace) {
+  if (!database || backend !== 'idb' || suspended || workspaceChangePromise) {
     throw new Error('Armazenamento indisponível ou ocupado. Tente novamente.');
   }
-  changingWorkspace = true;
+  let releaseBarrier!: () => void;
+  const barrier = new Promise<void>((resolve) => {
+    releaseBarrier = resolve;
+  });
+  workspaceChangePromise = barrier;
   let journaled = false;
   const check = () => {
     if (suspended || !stillCurrent()) throw new Error('As notas mudaram durante a operação. Tente novamente.');
@@ -386,6 +392,7 @@ async function runWorkspaceChange(
     journaled = false;
     markIdbHoldsData();
     for (const [key, record] of entries) {
+      committedChanges[key] += 1;
       loaded[key] = record.data;
       removeLocalCopiesIfSuperseded(key, record.savedAt);
       if (nativeVaultInfo.active) queueDiskWrite(key, record);
@@ -403,7 +410,10 @@ async function runWorkspaceChange(
     }
     throw error;
   } finally {
-    changingWorkspace = false;
+    if (workspaceChangePromise === barrier) {
+      workspaceChangePromise = null;
+    }
+    releaseBarrier();
   }
 }
 
@@ -590,14 +600,29 @@ export function readRecord(key: RecordKey): unknown {
  * `urgent` is for page hide/unload: it also writes a synchronous localStorage snapshot
  * in case the page dies before IndexedDB commits.
  */
-export function writeRecord(
+function isPersistenceBlocked(): boolean {
+  return backend === 'unavailable' || suspended;
+}
+
+export async function writeRecord(
   key: RecordKey,
   data: unknown,
   options: { urgent?: boolean } = {},
 ): Promise<boolean> {
   // Saved data exists but is unreachable: writing anything now could later replace it.
   // Suspended: another tab owns the workspace now, and this tab's data may be stale.
-  if (backend === 'unavailable' || suspended || changingWorkspace) return Promise.resolve(false);
+  if (isPersistenceBlocked()) return false;
+  if (workspaceChangePromise) {
+    const committedBefore = committedChanges[key];
+    while (workspaceChangePromise) {
+      await workspaceChangePromise;
+    }
+    // A change that committed meanwhile passed its stillCurrent() check, so it was built from
+    // the same data this write carries: writing it now would undo a restore or a sync.
+    // Report "not saved" so the caller keeps its save pending and writes its latest state.
+    if (committedChanges[key] !== committedBefore) return false;
+  }
+  if (isPersistenceBlocked()) return false;
 
   loaded[key] = data;
 

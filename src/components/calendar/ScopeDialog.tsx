@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import type { EditScope } from '../../lib/calendar';
 
 export interface ScopeRequest {
@@ -35,6 +36,8 @@ export function ScopeDialog({ request }: { request: ScopeRequest }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [request]);
+  // Android's back cancels, like Escape.
+  useBackLayer(true, () => request.resolve(null));
 
   return createPortal(
     <div className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && request.resolve(null)}>

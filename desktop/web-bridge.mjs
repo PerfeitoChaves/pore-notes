@@ -54,6 +54,29 @@ for (const [prefix, bits, family] of BLOCKED_SUBNETS) {
   blockedAddresses.addSubnet(prefix, bits, family);
 }
 
+function parseIpv6Groups(ip) {
+  let clean = ip.toLowerCase();
+  const lastColon = clean.lastIndexOf(':');
+  if (lastColon >= 0 && clean.slice(lastColon + 1).includes('.')) {
+    const tail = clean.slice(lastColon + 1);
+    if (net.isIP(tail) !== 4) return null;
+    const octets = tail.split('.').map(Number);
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    clean = `${clean.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+  const halves = clean.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 0)) return null;
+  const parts = [...left, ...Array(missing).fill('0'), ...right];
+  if (parts.length !== 8) return null;
+  const groups = parts.map((p) => (/^[0-9a-f]{1,4}$/.test(p) ? parseInt(p, 16) : NaN));
+  return groups.some((n) => !Number.isFinite(n)) ? null : groups;
+}
+
 export function isPrivateOrReservedIp(rawIp) {
   let ip = String(rawIp || '').trim().toLowerCase();
   if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
@@ -74,7 +97,20 @@ export function isPrivateOrReservedIp(rawIp) {
 
   const family = net.isIP(ip);
   if (family === 4) return blockedAddresses.check(ip, 'ipv4');
-  if (family === 6) return blockedAddresses.check(ip, 'ipv6');
+  if (family === 6) {
+    if (blockedAddresses.check(ip, 'ipv6')) return true;
+    const g = parseIpv6Groups(ip);
+    if (!g) return true;
+    const topZero = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+    // ::ffff:0:0/96 (including non-canonical 0:0:0:0:0:ffff:...) and IPv4-compatible ::/96
+    if (topZero && (g[5] === 0xffff || g[5] === 0)) {
+      if (g[5] === 0 && g[6] === 0 && (g[7] === 0 || g[7] === 1)) return true;
+      const hi = g[6];
+      const lo = g[7];
+      return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return false;
+  }
   // Not a valid IP literal: refuse rather than guess.
   return true;
 }
@@ -84,6 +120,14 @@ class BlockedDestinationError extends Error {
     super(message);
     this.name = 'BlockedDestinationError';
     this.code = 'EPORE_BLOCKED';
+  }
+}
+
+class BadUrlError extends Error {
+  constructor(message = 'URL inválida ou não permitida.') {
+    super(message);
+    this.name = 'BadUrlError';
+    this.code = 'EPORE_BAD_URL';
   }
 }
 
@@ -129,18 +173,18 @@ export async function assertSafePublicUrl(rawUrl) {
   try {
     parsed = new URL(String(rawUrl || '').trim());
   } catch {
-    throw new Error('URL inválida.');
+    throw new BadUrlError('URL inválida.');
   }
 
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Apenas endereços HTTP ou HTTPS são permitidos.');
+    throw new BadUrlError('Apenas endereços HTTP ou HTTPS são permitidos.');
   }
 
   if (parsed.username || parsed.password) {
-    throw new Error('URLs com usuário ou senha embutidos não são permitidas.');
+    throw new BadUrlError('URLs com usuário ou senha embutidos não são permitidas.');
   }
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (
     !hostname ||
     hostname === 'localhost' ||
@@ -148,11 +192,11 @@ export async function assertSafePublicUrl(rawUrl) {
     hostname.endsWith('.local') ||
     hostname.endsWith('.internal')
   ) {
-    throw new Error('Endereços locais ou internos não são permitidos.');
+    throw new BadUrlError('Endereços locais ou internos não são permitidos.');
   }
 
   if (net.isIP(hostname) !== 0 && isPrivateOrReservedIp(hostname)) {
-    throw new Error('IP privado ou reservado bloqueado.');
+    throw new BadUrlError('IP privado ou reservado bloqueado.');
   }
 
   // Hostnames are checked by safeLookup when the connection opens (see requestOnce).
@@ -298,7 +342,12 @@ export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 
 /** Turns low-level request errors into the messages the app shows. */
 function describeFetchError(err, signal, currentUrl, timeoutMessage) {
   if (signal.aborted || err?.name === 'AbortError') return new Error(timeoutMessage);
-  if (err?.code === 'EPORE_BLOCKED') return new Error('Destino resolveu para endereço privado ou reservado.');
+  if (err?.code === 'EPORE_BAD_URL') return err;
+  if (err?.code === 'EPORE_BLOCKED') {
+    const blocked = new Error('Destino resolveu para endereço privado ou reservado.');
+    blocked.code = 'EPORE_BLOCKED';
+    return blocked;
+  }
   if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') {
     let host = '';
     try {
@@ -468,8 +517,11 @@ export async function handleLinkPreview(res, targetUrl, sendJson) {
     sendJson(res, 200, { ok: true, preview });
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Não foi possível ler o site.';
-    const code = /inválida|não são permitid|privado|reservado|bloqueado/i.test(msg) ? 400 : 502;
-    sendJson(res, code, { ok: false, error: msg });
+    const isClientErr =
+      err?.code === 'EPORE_BAD_URL' ||
+      err?.code === 'EPORE_BLOCKED' ||
+      /inválida|não são permitid|privado|reservado|bloqueado/i.test(msg);
+    sendJson(res, isClientErr ? 400 : 502, { ok: false, error: msg });
   }
 }
 

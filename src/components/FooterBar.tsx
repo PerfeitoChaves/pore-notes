@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FONT_OPTIONS } from '../data/mediaCatalog';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { getTextStats } from '../lib/storage';
 import type { EditorFont, Note } from '../types/note';
 import {
@@ -48,6 +49,9 @@ export function FooterBar({
   const [goalOpen, setGoalOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
   const goalRef = useRef<HTMLDivElement>(null);
+  // Android's back closes these popovers before it can leave the page.
+  useBackLayer(fontOpen, () => setFontOpen(false));
+  useBackLayer(goalOpen && Boolean(onChangeWordGoal), () => setGoalOpen(false));
 
   useEffect(() => {
     if (!fontOpen && !goalOpen) return;

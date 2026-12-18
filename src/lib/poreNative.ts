@@ -68,6 +68,17 @@ interface PoreNativePluginContract {
     title?: string;
   }): Promise<{ ok: boolean; secret?: string; cancelled?: boolean; error?: string }>;
   clearBiometricSecret(options: { noteId: string }): Promise<{ ok: boolean }>;
+  // Field names must match PoreNativePlugin's *SaveFile methods (checked by tests/nativeBridge.test.ts).
+  beginSaveFile(): Promise<{ token: string }>;
+  appendSaveFile(options: { token: string; dataBase64: string }): Promise<void>;
+  finishSaveFile(options: {
+    token: string;
+    filename: string;
+    mimeType: string;
+  }): Promise<{ saved: boolean; shared?: boolean; filename?: string; uri?: string }>;
+  cancelSaveFile(options: { token: string }): Promise<void>;
+  // Field names must match PoreNativePlugin.setBackHandler (checked by tests/nativeBridge.test.ts).
+  setBackHandler(options: { enabled: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -78,6 +89,23 @@ const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+let reportedBackHandling: boolean | null = null;
+
+/**
+ * Tells Android whether the page has a use for back right now (something to
+ * close, an earlier page to return to). The app only takes the back gesture
+ * while it does; otherwise the system handles back itself and can play the
+ * predictive back-to-home animation. Sends only changes.
+ */
+export function reportNativeBackHandling(canHandle: boolean): void {
+  if (!isNativeAndroid() || reportedBackHandling === canHandle) return;
+  reportedBackHandling = canHandle;
+  PoreNative.setBackHandler({ enabled: canHandle }).catch(() => {
+    // Native keeps taking every back (the old behaviour); retry on the next change.
+    reportedBackHandling = null;
+  });
 }
 
 export async function ensureNativeAudioPermission(): Promise<boolean> {
@@ -258,4 +286,45 @@ export function base64ToBlob(base64: string, mimeType: string): Blob {
     bytes[i] = binary.charCodeAt(i);
   }
   return new Blob([bytes], { type: mimeType || 'application/octet-stream' });
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+/** Bytes per bridge call: a backup can reach 250 MB, so it crosses in pieces this size. */
+export const SAVE_CHUNK_BYTES = 1024 * 1024;
+
+/**
+ * Saves a Blob to Downloads (Android 10+) or hands it to the share sheet (Android 7–9).
+ * The Blob is streamed into a native temp file chunk by chunk, so no step holds a second
+ * full copy of it as one base64 string or one byte array.
+ */
+export async function saveNativeFile(
+  blob: Blob,
+  filename: string,
+  mimeType = blob.type || 'application/octet-stream',
+): Promise<boolean> {
+  if (!isNativeAndroid()) return false;
+  let token: string | null = null;
+  try {
+    ({ token } = await PoreNative.beginSaveFile());
+    for (let start = 0; start < blob.size; start += SAVE_CHUNK_BYTES) {
+      const dataBase64 = await blobToBase64(blob.slice(start, start + SAVE_CHUNK_BYTES));
+      await PoreNative.appendSaveFile({ token, dataBase64 });
+    }
+    const res = await PoreNative.finishSaveFile({ token, filename: filename || 'arquivo', mimeType });
+    token = null;
+    return res?.saved === true;
+  } catch {
+    if (token) void PoreNative.cancelSaveFile({ token }).catch(() => {});
+    return false;
+  }
 }

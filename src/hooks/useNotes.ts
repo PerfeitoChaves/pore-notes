@@ -12,6 +12,8 @@ import {
   type SampleNotebookPlan,
 } from '../data/sampleNotebooks';
 import {
+  clearAllMediaBlobUrls,
+  downloadBlob,
   getMediaRecord,
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
@@ -353,6 +355,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       hasPendingSaveRef.current = false;
       hasPendingStructureSaveRef.current = false;
       pendingEncryptRef.current = null;
+      pendingCleanup.current.clear();
+      clearAllMediaBlobUrls();
       for (const old of current) if (old.lock) revokeNoteMediaBlobUrls(old.id);
       clearAllSessionKeys();
       encryptedLocksRef.current.clear();
@@ -972,7 +976,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
       }
       const now = Date.now();
-      setNotes((prev) =>
+      const applyUpdate = (prev: Note[]) =>
         prev.map((note) =>
           note.id === id
             ? {
@@ -981,8 +985,10 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
                 updatedAt: now,
               }
             : note,
-        ),
-      );
+        );
+      latestNotesRef.current = applyUpdate(latestNotesRef.current);
+      hasPendingSaveRef.current = true;
+      setNotes(applyUpdate);
     },
     [readOnly],
   );
@@ -1563,14 +1569,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         .map((n) => `# ${n.title.trim() || 'Sem título'}\n\n${exportPageToMarkdown(n)}`)
         .join('\n\n---\n\n');
       const blob = new Blob([combined], { type: 'text/markdown;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `pore-notas-${selected.length}.md`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      void downloadBlob(blob, `pore-notas-${selected.length}.md`);
     },
     [notes, unlockedIds],
   );

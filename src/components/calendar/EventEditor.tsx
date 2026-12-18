@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   CALENDAR_COLORS,
   describeRepeat,
@@ -649,6 +650,12 @@ export function EventEditor({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose, coverPicker, readOnlyNote]);
+  // Android's back, like Escape: the cover picker first, then the sheet. The
+  // "which occurrences?" dialog registers after this one, so it closes first.
+  useBackLayer(true, () => {
+    if (coverPicker) setCoverPicker(false);
+    else onClose();
+  });
 
   const set = (patch: Partial<CalItem>) => setDraft((d) => ({ ...d, ...patch }));
   const setRepeat = (rule: RepeatRule | undefined) => set({ repeat: rule });
