@@ -17,6 +17,7 @@ import {
   UNDERLINE_STYLES,
 } from '../data/mediaCatalog';
 import { NOTE_TEMPLATES, type NoteTemplate } from '../data/noteTemplates';
+import { SAMPLE_NOTEBOOKS, type SampleNotebook } from '../data/sampleNotebooks';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { usePresence } from '../hooks/usePresence';
 import {
@@ -148,6 +149,8 @@ interface CommandPaletteProps {
   /** Opens a calendar page focused on one of its items. */
   onOpenCalendarItem?: (noteId: string, itemId: string, date: string) => void;
   onCreateFromTemplate?: (template: NoteTemplate) => void;
+  /** Adds a ready-made study notebook (folder, categories and pages). */
+  onCreateSampleNotebook?: (notebook: SampleNotebook) => void;
   onOpenFind?: () => void;
   onToggleOutline?: () => void;
   onOpenHistory?: () => void;
@@ -289,6 +292,7 @@ export function CommandPalette({
   onOpenStudyPdfPicker,
   onOpenCalendarItem,
   onCreateFromTemplate,
+  onCreateSampleNotebook,
   onOpenFind,
   onToggleOutline,
   onOpenHistory,
@@ -1280,6 +1284,18 @@ export function CommandPalette({
             run: () => onCreateFromTemplate(tpl),
           }))
         : [];
+    if (!readOnly && onCreateSampleNotebook) {
+      for (const nb of SAMPLE_NOTEBOOKS) {
+        templateEntries.unshift({
+          id: `sample-${nb.id}`,
+          section: 'Templates',
+          label: `Caderno de exemplo: ${nb.label}`,
+          keywords: `caderno exemplo estudos curso pasta modelo ${nb.label} ${nb.description}`,
+          icon: 'folder',
+          run: () => onCreateSampleNotebook(nb),
+        });
+      }
+    }
 
     // Books in progress: pick up where you stopped, from anywhere.
     const readingEntries: PaletteEntry[] = listReadingNow(
@@ -1323,6 +1339,7 @@ export function CommandPalette({
     });
   }, [
     onOpenCalendarItem,
+    onCreateSampleNotebook,
     notes,
     folders,
     categories,

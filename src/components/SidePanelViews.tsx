@@ -8,7 +8,6 @@ import {
   getBookSummaryFromNote,
   listWorkspaceBooks,
   sortBooks,
-  type BookNoteSummary,
   type BookShelfStatus,
 } from '../lib/bookLibrary';
 import {
@@ -19,12 +18,7 @@ import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { getNotePageType, getNoteSearchableText } from '../lib/pageTypes';
 import { getPlainExcerpt } from '../lib/plainExcerpt';
 import { getSearchSnippet, splitHighlightParts } from '../lib/search';
-import {
-  groupWorkspaceFiles,
-  fileBadgeOf,
-  listGalleryImages,
-  rankSearchResults,
-} from '../lib/sidePanel';
+import { rankSearchResults } from '../lib/sidePanel';
 import type { Note } from '../types/note';
 import { BookCover } from './BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from './BookCoverSearchModal';
@@ -37,7 +31,6 @@ import {
   LockIcon,
   MaximizeIcon,
   PlusIcon,
-  RefreshCwIcon,
   SearchIcon,
   UploadIcon,
 } from './Icons';
@@ -265,73 +258,9 @@ export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
   return { items, error, reload: load };
 }
 
-export function usedIn(item: MediaDiagnosticItem): string {
-  const refs = item.referencedByNotes;
-  if (refs.length === 0) return '';
-  return refs.length === 1 ? refs[0].title : `${refs[0].title} +${refs.length - 1}`;
-}
+/* ──────────────────────────── Image viewer ──────────────────────────── */
 
-function MediaToolbar({
-  label,
-  onReload,
-  onOpenFull,
-  fullLabel,
-}: {
-  label: string;
-  onReload: () => void;
-  onOpenFull?: () => void;
-  fullLabel: string;
-}) {
-  return (
-    <div className="side-view-count side-view-count--bar" role="status">
-      <span>{label}</span>
-      <span className="side-view-bar-actions">
-        <button type="button" className="side-icon-btn" onClick={onReload} title="Atualizar" aria-label="Atualizar">
-          <RefreshCwIcon size={12} />
-        </button>
-        {onOpenFull && (
-          <button type="button" className="side-open-full" onClick={onOpenFull} title={fullLabel}>
-            <MaximizeIcon size={12} />
-            <span>Tela cheia</span>
-          </button>
-        )}
-      </span>
-    </div>
-  );
-}
-
-/* ───────────────────────────── Gallery ───────────────────────────── */
-
-interface MediaViewProps {
-  notes: Note[];
-  unlockedIds: Set<string>;
-  onSelectNote: (id: string) => void;
-  onNotify?: (msg: string) => void;
-  /** Opens the full-page version of this view in the main area. */
-  onOpenFull?: () => void;
-}
-
-function GalleryThumb({ item, onOpen }: { item: MediaDiagnosticItem; onOpen: () => void }) {
-  const { url } = useMediaUrl(item.encrypted ? '' : item.src);
-  return (
-    <button
-      type="button"
-      className="side-gallery-thumb"
-      onClick={onOpen}
-      title={`${item.name}\n${usedIn(item)}`}
-      aria-label={`${item.name}, em ${usedIn(item)}`}
-    >
-      {url ? (
-        <img src={url} alt="" loading="lazy" decoding="async" />
-      ) : (
-        <span className="side-gallery-thumb-empty" aria-hidden="true">
-          {item.encrypted ? <LockIcon size={14} /> : null}
-        </span>
-      )}
-    </button>
-  );
-}
-
+/** Full-size image viewer used by the Gallery screen. */
 export function Lightbox({
   items,
   index,
@@ -431,154 +360,6 @@ export function Lightbox({
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-/** Every image the visible pages use, as a grid with a full-size viewer. */
-export function GalleryView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFull }: MediaViewProps) {
-  const { items, error, reload } = useWorkspaceMedia(notes, unlockedIds);
-  const images = useMemo(() => (items ? listGalleryImages(items) : []), [items]);
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
-
-  if (error) return <p className="side-view-hint">Não foi possível ler as imagens.</p>;
-  if (!items) return <p className="side-view-hint">Carregando imagens…</p>;
-
-  return (
-    <div className="side-view side-gallery">
-      <MediaToolbar
-        label={images.length === 1 ? '1 imagem' : `${images.length} imagens`}
-        onReload={() => void reload()}
-        onOpenFull={onOpenFull}
-        fullLabel="Abrir a galeria completa"
-      />
-      {images.length === 0 ? (
-        <p className="side-view-hint">
-          As imagens que você colar ou arrastar para as páginas aparecem aqui.
-        </p>
-      ) : (
-        <div className="side-gallery-grid">
-          {images.map((item, i) => (
-            <GalleryThumb key={item.id} item={item} onOpen={() => setOpenIndex(i)} />
-          ))}
-        </div>
-      )}
-      {openIndex !== null && images[openIndex] && (
-        <Lightbox
-          items={images}
-          index={openIndex}
-          onIndex={setOpenIndex}
-          onClose={() => setOpenIndex(null)}
-          onSelectNote={onSelectNote}
-          onNotify={onNotify}
-        />
-      )}
-    </div>
-  );
-}
-
-/* ───────────────────────────── Files ───────────────────────────── */
-
-/** Books, PDFs, audio, video and other attachments, grouped by kind. */
-export function FilesView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFull }: MediaViewProps) {
-  const { items, error, reload } = useWorkspaceMedia(notes, unlockedIds);
-  const [filter, setFilter] = useState('');
-  const groups = useMemo(() => (items ? groupWorkspaceFiles(items, filter) : []), [items, filter]);
-  const total = groups.reduce((sum, g) => sum + g.items.length, 0);
-  const bookInfoById = useMemo(() => {
-    const map = new Map<string, BookNoteSummary>();
-    for (const n of notes) {
-      const info = getBookSummaryFromNote(n, unlockedIds);
-      if (info) map.set(n.id, info);
-    }
-    return map;
-  }, [notes, unlockedIds]);
-
-  if (error) return <p className="side-view-hint">Não foi possível ler os arquivos.</p>;
-  if (!items) return <p className="side-view-hint">Carregando arquivos…</p>;
-
-  return (
-    <div className="side-view side-files">
-      <div className="side-search-field">
-        <SearchIcon size={14} />
-        <input
-          type="search"
-          placeholder="Filtrar arquivos"
-          aria-label="Filtrar arquivos"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
-      </div>
-      <MediaToolbar
-        label={total === 1 ? '1 arquivo' : `${total} arquivos`}
-        onReload={() => void reload()}
-        onOpenFull={onOpenFull}
-        fullLabel="Abrir a tela completa de arquivos"
-      />
-      {groups.length === 0 ? (
-        <p className="side-view-hint">
-          {filter.trim()
-            ? 'Nenhum arquivo com esse nome.'
-            : 'Livros, PDFs, áudios e outros anexos das páginas aparecem aqui.'}
-        </p>
-      ) : (
-        groups.map((group) => (
-          <section key={group.id} className="side-files-group" aria-label={group.label}>
-            <div className="side-files-group-head">
-              <span>{group.label}</span>
-              <span>
-                {group.items.length} · {formatFileSize(group.bytes)}
-              </span>
-            </div>
-            <ul>
-              {group.items.map((item) => {
-                const first = item.referencedByNotes[0];
-                const bookInfo =
-                  group.id === 'books' && first ? bookInfoById.get(first.id) ?? null : null;
-                return (
-                  <li key={item.id} className="side-file-row">
-                    <button
-                      type="button"
-                      className="side-file-main"
-                      onClick={() => first && onSelectNote(first.id)}
-                      title={`Abrir ${first?.title ?? ''}`}
-                    >
-                      {bookInfo ? (
-                        <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
-                      ) : (
-                        <span className={`side-file-badge side-file-badge--${group.id}`}>
-                          {fileBadgeOf(item)}
-                        </span>
-                      )}
-                      <span className="side-file-text">
-                        <span className="side-file-name">{item.name}</span>
-                        <span className="side-file-meta">
-                          {formatFileSize(item.size)} · {usedIn(item)}
-                        </span>
-                      </span>
-                    </button>
-                    {!item.encrypted && (
-                      <button
-                        type="button"
-                        className="side-icon-btn side-file-download"
-                        aria-label={`Baixar ${item.name}`}
-                        title="Baixar"
-                        onClick={() => {
-                          downloadMediaSrc(item.src, item.name).catch(() =>
-                            onNotify?.('Não foi possível baixar o arquivo.'),
-                          );
-                        }}
-                      >
-                        <DownloadIcon size={13} />
-                      </button>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-        ))
-      )}
     </div>
   );
 }

@@ -18,9 +18,10 @@ import {
 
 /**
  * Desktop navigation rail, laid out like an editor's activity bar. The top
- * group picks what the side panel shows (pages, search, books, gallery, files);
- * clicking the view that is already open hides the panel. The middle group
- * opens full-page destinations. Phones keep MobileBottomNav instead.
+ * group picks what the side panel shows (pages, search, books); clicking the
+ * view that is already open hides the panel. The middle group opens full-page
+ * destinations (Meu Dia, calendar, gallery, files, galaxy). Phones keep
+ * MobileBottomNav instead.
  */
 interface AppRailProps {
   panelOpen: boolean;
@@ -31,12 +32,16 @@ interface AppRailProps {
   myDayOpen: boolean;
   myDayPendingCount: number;
   calendarActive: boolean;
+  galleryActive: boolean;
+  filesActive: boolean;
   galaxyOpen: boolean;
   unlockedProtectedCount: number;
   cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
   cloudTitle?: string;
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
+  onOpenGallery: () => void;
+  onOpenFiles: () => void;
   onOpenGraph: () => void;
   onToggleTheme: (origin?: { x: number; y: number }) => void;
   onOpenSettings: () => void;
@@ -59,8 +64,6 @@ const SIDE_VIEWS: {
   { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <RailPagesIcon />, always: true },
   { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <RailSearchIcon />, always: true },
   { id: 'books', name: 'Livros', label: 'Estante de livros', icon: <RailBooksIcon /> },
-  { id: 'gallery', name: 'Galeria', label: 'Galeria de imagens', icon: <RailGalleryIcon /> },
-  { id: 'files', name: 'Arquivos', label: 'Arquivos anexados', icon: <RailFilesIcon /> },
 ];
 
 interface RailButtonProps {
@@ -119,12 +122,16 @@ export function AppRail({
   myDayOpen,
   myDayPendingCount,
   calendarActive,
+  galleryActive,
+  filesActive,
   galaxyOpen,
   unlockedProtectedCount,
   cloudPhase,
   cloudTitle,
   onOpenMyDay,
   onOpenCalendar,
+  onOpenGallery,
+  onOpenFiles,
   onOpenGraph,
   onToggleTheme,
   onOpenSettings,
@@ -190,6 +197,26 @@ export function AppRail({
             onClick={onOpenCalendar}
           >
             <RailCalendarIcon />
+          </RailButton>
+        )}
+        {shows('gallery') && (
+          <RailButton
+            name={nameOf('Galeria')}
+            label="Galeria de imagens"
+            active={galleryActive}
+            onClick={onOpenGallery}
+          >
+            <RailGalleryIcon />
+          </RailButton>
+        )}
+        {shows('files') && (
+          <RailButton
+            name={nameOf('Arquivos')}
+            label="Arquivos anexados"
+            active={filesActive}
+            onClick={onOpenFiles}
+          >
+            <RailFilesIcon />
           </RailButton>
         )}
         {shows('graph') && (

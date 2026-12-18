@@ -7,6 +7,11 @@ import type { StoredVersionSnapshot } from '../lib/versionHistory';
 import type { SessionNoteKey } from '../lib/noteLock';
 import type { ImportedVaultResult } from '../lib/vaultImporter';
 import {
+  planSampleNotebook,
+  type SampleNotebookBundle,
+  type SampleNotebookPlan,
+} from '../data/sampleNotebooks';
+import {
   getMediaRecord,
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
@@ -1714,6 +1719,32 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  /**
+   * Adds a ready-made study notebook inside its area folder (Estudos), creating
+   * the area when missing, and opens its first page. When the area already
+   * holds that subject nothing is added: the caller opens the existing folder.
+   */
+  const addSampleNotebook = useCallback(
+    (bundle: SampleNotebookBundle): SampleNotebookPlan | null => {
+      if (readOnly || bundle.notes.length === 0) return null;
+      const plan = planSampleNotebook(bundle, latestFoldersRef.current);
+      if (plan.kind === 'exists') return plan;
+      const areaIds = new Set(plan.folders.map((f) => f.parentId).filter(Boolean));
+      setFolders((prev) => [
+        // Unfold the area so the new subject shows right away.
+        ...prev.map((f) => (areaIds.has(f.id) ? { ...f, collapsed: false } : f)),
+        ...plan.folders,
+      ]);
+      setCategories((prev) => [...prev, ...plan.categories]);
+      setNotes((prev) => [...plan.notes, ...prev]);
+      setActiveNoteId(plan.firstNoteId);
+      setSearchQuery('');
+      setSelectedTag(null);
+      return plan;
+    },
+    [readOnly],
+  );
+
   /* ───────────── Workspace Folders & Categories ───────────── */
 
   const createWorkspaceFolder = useCallback(
@@ -2226,6 +2257,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     duplicateNote,
     importNote,
     importVaultPayload,
+    addSampleNotebook,
     createWorkspaceFolder,
     renameWorkspaceFolder,
     updateWorkspaceFolderIcon,

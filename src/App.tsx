@@ -61,12 +61,13 @@ import type { PageSettingsAnchor } from './components/PageSettingsPopover';
 import { PinLockView } from './components/PinLockView';
 import type { PinModalMode } from './components/PinModal';
 import { Sidebar } from './components/Sidebar';
-import { BooksView, FilesView, GalleryView, SearchView } from './components/SidePanelViews';
+import { BooksView, SearchView } from './components/SidePanelViews';
 import { TopBar } from './components/TopBar';
 import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
 import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
 import type { NoteTemplate } from './data/noteTemplates';
+import type { SampleNotebook } from './data/sampleNotebooks';
 import { useCalendarReminders } from './hooks/useCalendarReminders';
 import { useStudyReminders } from './hooks/useStudyReminders';
 import { useEdgeSwipe } from './hooks/useEdgeSwipe';
@@ -267,8 +268,6 @@ const SIDE_VIEW_TITLES: Record<SideView, string> = {
   pages: 'Páginas',
   search: 'Buscar',
   books: 'Livros',
-  gallery: 'Galeria',
-  files: 'Arquivos',
 };
 
 interface AppProps {
@@ -332,6 +331,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     exportNotesBatch,
     duplicateNote,
     importVaultPayload,
+    addSampleNotebook,
     createWorkspaceFolder,
     renameWorkspaceFolder,
     updateWorkspaceFolderIcon,
@@ -492,6 +492,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [isMobileScreen, setIsMobileScreen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
   );
+  /**
+   * Full-page destinations (Meu Dia, the Estante, Gallery, Files and the
+   * calendar page) take the whole stage on desktop: the side panel steps
+   * aside while one shows, without touching the saved open/closed preference.
+   * Asking for the panel there (a rail view, Ctrl+\) "peeks" it for that one
+   * screen; going to another screen hides it again.
+   */
+  const fullScreenKey = myDayOpen
+    ? `screen:${libraryScreen ?? 'myday'}`
+    : activeNote && getNotePageType(activeNote) === 'calendar'
+      ? `calendar:${activeNote.id}`
+      : null;
+  const [panelPeekKey, setPanelPeekKey] = useState<string | null>(null);
+  const panelPeeking = fullScreenKey !== null && panelPeekKey === fullScreenKey;
+  const panelAutoHidden = !isMobileScreen && fullScreenKey !== null && !panelPeeking;
 
   const typingTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
@@ -1370,6 +1385,31 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [createNewNote, createSubpage, prefs.viewMode, setSidebarOpen, setViewMode, showFeedback, updateNote],
   );
 
+  const handleCreateSampleNotebook = useCallback(
+    (notebook: SampleNotebook) => {
+      const bundle = notebook.build();
+      const plan = addSampleNotebook(bundle);
+      if (!plan) return;
+      const where = `${bundle.area.name} › ${bundle.folder.name}`;
+      setMyDayOpen(false);
+      if (plan.kind === 'exists') {
+        // One copy per subject: show the one already there.
+        setActiveFolderId(plan.folderId);
+        showFeedback(`O caderno já existe em ${where}`);
+      } else {
+        setActiveFolderId(null);
+        if (prefs.viewMode === 'read') {
+          setViewMode('blocks');
+        }
+        showFeedback(`Caderno criado em ${where}`);
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+    },
+    [addSampleNotebook, prefs.viewMode, setSidebarOpen, setViewMode, showFeedback],
+  );
+
   const handleCreateSubpage = useCallback(
     (parentId?: string) => {
       const targetParentId = parentId ?? activeNote?.id;
@@ -2008,9 +2048,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     (kind: 'folder' | 'category') => {
       if (!prefs.sidebarOpen) setSidebarOpen(true);
       if (focusMode) setFocusMode(false);
+      if (panelAutoHidden) setPanelPeekKey(fullScreenKey);
       setSidebarCreatePrompt((prev) => ({ kind, token: (prev?.token ?? 0) + 1 }));
     },
-    [focusMode, prefs.sidebarOpen, setFocusMode, setSidebarOpen],
+    [focusMode, fullScreenKey, panelAutoHidden, prefs.sidebarOpen, setFocusMode, setSidebarOpen],
   );
 
   const handleToggleSidebar = useCallback(() => {
@@ -2019,8 +2060,27 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setSidebarOpen(true);
       return;
     }
+    if (panelAutoHidden) {
+      setPanelPeekKey(fullScreenKey);
+      setSidebarOpen(true);
+      return;
+    }
+    if (panelPeeking && prefs.sidebarOpen) {
+      // Put the panel back out of the way, keeping the saved preference.
+      setPanelPeekKey(null);
+      return;
+    }
     toggleSidebar();
-  }, [focusMode, setFocusMode, setSidebarOpen, toggleSidebar]);
+  }, [
+    focusMode,
+    fullScreenKey,
+    panelAutoHidden,
+    panelPeeking,
+    prefs.sidebarOpen,
+    setFocusMode,
+    setSidebarOpen,
+    toggleSidebar,
+  ]);
 
   /** Bumped to focus the search field when the Search view is asked for. */
   const [sideSearchFocus, setSideSearchFocus] = useState(0);
@@ -2031,16 +2091,31 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    */
   const handleSelectSideView = useCallback(
     (view: SideView, opts?: { keepOpen?: boolean }) => {
-      const showing = prefs.sidebarOpen && !focusMode && prefs.sideView === view;
+      const showing =
+        prefs.sidebarOpen && !focusMode && !panelAutoHidden && prefs.sideView === view;
       if (focusMode) setFocusMode(false);
       if (showing && !opts?.keepOpen) {
-        setSidebarOpen(false);
+        // On a full-page screen the panel was only peeking: hide it again
+        // there and leave the saved preference alone.
+        if (panelPeeking) setPanelPeekKey(null);
+        else setSidebarOpen(false);
         return;
       }
+      if (panelAutoHidden) setPanelPeekKey(fullScreenKey);
       updatePrefs({ sideView: view, sidebarOpen: true });
       if (view === 'search') setSideSearchFocus((n) => n + 1);
     },
-    [focusMode, prefs.sideView, prefs.sidebarOpen, setFocusMode, setSidebarOpen, updatePrefs],
+    [
+      focusMode,
+      fullScreenKey,
+      panelAutoHidden,
+      panelPeeking,
+      prefs.sideView,
+      prefs.sidebarOpen,
+      setFocusMode,
+      setSidebarOpen,
+      updatePrefs,
+    ],
   );
 
   const handleCopyMarkdown = useCallback(async () => {
@@ -2119,6 +2194,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     (tag: string) => {
       setSelectedTag(tag);
       if (!isMobileScreen) {
+        if (panelAutoHidden) setPanelPeekKey(fullScreenKey);
         updatePrefs({ sideView: 'search', sidebarOpen: true });
       } else if (!prefs.sidebarOpen) {
         setSidebarOpen(true);
@@ -2127,7 +2203,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setFocusMode(false);
       }
     },
-    [setSelectedTag, prefs.sidebarOpen, setSidebarOpen, focusMode, setFocusMode, isMobileScreen, updatePrefs],
+    [
+      setSelectedTag,
+      prefs.sidebarOpen,
+      setSidebarOpen,
+      focusMode,
+      setFocusMode,
+      isMobileScreen,
+      panelAutoHidden,
+      fullScreenKey,
+      updatePrefs,
+    ],
   );
 
   const handleFormatInline = useCallback(
@@ -2688,7 +2774,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [pageQuickMenu, pageQuickMenuNote, pageSettingsAnchor, pageSettingsNote]);
 
-  const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode;
+  const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode && !panelAutoHidden;
   const showStudyPdfPane = Boolean(
     !focusMode && !myDayOpen && !activeFolder && studyPdfTarget && activeNote,
   );
@@ -3255,12 +3341,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           myDayOpen={myDayShown && !graphOpen}
           myDayPendingCount={myDayPendingCount}
           calendarActive={calendarActive && !graphOpen}
+          galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
+          filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
           galaxyOpen={graphOpen}
           unlockedProtectedCount={unlockedProtectedCount}
           cloudPhase={driveStatus.phase}
           cloudTitle={driveCloudTitle}
           onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
+          onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
+          onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
           onOpenGraph={() => setGraphOpen((prev) => !prev)}
           onToggleTheme={handleThemeToggle}
           onOpenSettings={leaveGalaxy(() => setAppSettingsOpen(true))}
@@ -3304,22 +3394,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onImportEpubFiles={(files) => void handleImportEpubFiles(files)}
                 onCreateBookFromMeta={handleCreateBookFromMeta}
                 onNotify={showFeedback}
-              />
-            ) : prefs.sideView === 'gallery' ? (
-              <GalleryView
-                notes={activeNotes}
-                unlockedIds={unlockedIds}
-                onSelectNote={handleSelectNote}
-                onNotify={showFeedback}
-                onOpenFull={() => handleOpenLibrary('gallery')}
-              />
-            ) : prefs.sideView === 'files' ? (
-              <FilesView
-                notes={activeNotes}
-                unlockedIds={unlockedIds}
-                onSelectNote={handleSelectNote}
-                onNotify={showFeedback}
-                onOpenFull={() => handleOpenLibrary('files')}
               />
             ) : null
           ) : null
@@ -4237,6 +4311,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenStudyPdfPicker={() => studyPdfPickerRef.current?.click()}
         onOpenCalendarItem={handleOpenCalendarItem}
         onCreateFromTemplate={(tpl) => handleCreateFromTemplate(tpl)}
+        onCreateSampleNotebook={handleCreateSampleNotebook}
         onOpenFind={() => setFindBar({ open: true, replace: false })}
         onToggleOutline={() => setOutlineOpen((prev) => !prev)}
         onOpenHistory={() => {

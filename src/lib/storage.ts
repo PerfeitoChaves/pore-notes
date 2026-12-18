@@ -102,7 +102,7 @@ const DEFAULT_PREFS: UserPrefs = {
 const VALID_RAIL_ITEMS: ReadonlySet<RailItem> = new Set<RailItem>([
   'books', 'gallery', 'files', 'myday', 'calendar', 'graph', 'theme',
 ]);
-const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'books', 'gallery', 'files']);
+const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'books']);
 const VALID_MY_DAY_SECTIONS: ReadonlySet<MyDaySection> = new Set<MyDaySection>([
   'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights',
 ]);
