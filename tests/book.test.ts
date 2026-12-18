@@ -6,16 +6,22 @@ import {
   bookProgress,
   createDefaultBookData,
   dayKey,
+  estimateBookPages,
+  estimateCurrentBookPage,
   estimateSecondsLeft,
+  formatChapterPageStatus,
   formatDuration,
   getBookExcerpt,
   parseBookData,
   progressToLocation,
   readingStreak,
+  tocProgressEntries,
 } from '../src/lib/bookData.ts';
 import { findZipKey, isExternalHref, resolveZipPath, splitFragment } from '../src/lib/epubPaths.ts';
 import {
   DEFAULT_READER_PREFS,
+  READER_PALETTES,
+  buildReaderCss,
   countPages,
   fractionForPage,
   normalizeReaderPrefs,
@@ -69,6 +75,53 @@ describe('book progress', () => {
     assert.equal(countPages(592, 592), 1);
     for (let p = 0; p < 10; p++) assert.equal(pageForFraction(fractionForPage(p, 10), 10), p);
     assert.equal(pageForFraction(1, 10), 9);
+  });
+
+  it('estimates whole-book pages, spread labels, and TOC page numbers', () => {
+    const bookWeights = [1800, 5400, 10800]; // 18000 bytes => 10 estimated pages
+    assert.equal(estimateBookPages(bookWeights, 3), 10);
+    assert.deepEqual(
+      estimateCurrentBookPage(bookWeights, 3, { spineIndex: 0, fraction: 0 }),
+      { page: 1, total: 10 },
+    );
+    assert.deepEqual(
+      estimateCurrentBookPage(bookWeights, 3, { spineIndex: 2, fraction: 1 }),
+      { page: 10, total: 10 },
+    );
+
+    assert.deepEqual(formatChapterPageStatus(0, 4, 1), {
+      rangeLabel: 'Página 1 de 4',
+      leftLabel: '3 págs. restantes no capítulo',
+      leftCount: 3,
+    });
+    assert.deepEqual(formatChapterPageStatus(3, 4, 1), {
+      rangeLabel: 'Página 4 de 4',
+      leftLabel: 'Última página do capítulo',
+      leftCount: 0,
+    });
+    assert.deepEqual(formatChapterPageStatus(0, 3, 2), {
+      rangeLabel: 'Páginas 1–2 de 6',
+      leftLabel: '4 págs. restantes no capítulo',
+      leftCount: 4,
+    });
+    assert.deepEqual(formatChapterPageStatus(2, 3, 2), {
+      rangeLabel: 'Páginas 5–6 de 6',
+      leftLabel: 'Última página do capítulo',
+      leftCount: 0,
+    });
+
+    const entries = tocProgressEntries(
+      [
+        { label: 'Cap. 1', spineIndex: 0, fragment: '', depth: 0 },
+        { label: 'Cap. 2', spineIndex: 1, fragment: '', depth: 0 },
+        { label: 'Cap. 3', spineIndex: 2, fragment: '', depth: 0 },
+      ],
+      bookWeights,
+      3,
+    );
+    assert.equal(entries[0].page, 1);
+    assert.equal(entries[1].page, 2);
+    assert.equal(entries[2].page, 5);
   });
 });
 
@@ -136,11 +189,50 @@ describe('book data', () => {
 
 describe('reader prefs', () => {
   it('keeps known values and clamps or drops the rest', () => {
-    const prefs = normalizeReaderPrefs({ theme: 'sepia', fontSize: 400, layout: 'carousel', ruler: 'focus' });
-    assert.equal(prefs.theme, 'sepia');
+    const prefs = normalizeReaderPrefs({
+      theme: 'paper',
+      font: 'charter',
+      fontSize: 400,
+      layout: 'carousel',
+      ruler: 'focus',
+      turnAnimation: 'curl',
+      boldText: true,
+      brightness: 0.1,
+      letterSpacing: 0.5,
+      footerMode: 'book-pages',
+      autoHideChrome: false,
+    });
+    assert.equal(prefs.theme, 'paper');
+    assert.equal(prefs.font, 'charter');
     assert.equal(prefs.ruler, 'focus');
     assert.equal(prefs.layout, DEFAULT_READER_PREFS.layout);
+    assert.equal(prefs.turnAnimation, 'curl');
+    assert.equal(prefs.boldText, true);
+    assert.equal(prefs.brightness, 0.5);
+    assert.equal(prefs.letterSpacing, 0.1);
+    assert.equal(prefs.footerMode, 'book-pages');
+    assert.equal(prefs.autoHideChrome, false);
     assert.ok(prefs.fontSize < 400);
     assert.deepEqual(normalizeReaderPrefs(null), DEFAULT_READER_PREFS);
+  });
+
+  it('builds book-grade CSS with palettes, bold text, letter spacing, and sup/sub normalization', () => {
+    const css = buildReaderCss(
+      {
+        ...DEFAULT_READER_PREFS,
+        theme: 'slate',
+        font: 'palatino',
+        boldText: true,
+        letterSpacing: 0.04,
+      },
+      READER_PALETTES.slate,
+      { columns: 2, width: 1200, height: 800, sidePad: 40, topPad: 48 },
+    );
+    assert.ok(css.includes(READER_PALETTES.slate.bg));
+    assert.ok(css.includes('Palatino'));
+    assert.ok(css.includes('font-weight: 500'));
+    assert.ok(css.includes('letter-spacing: 0.04em'));
+    assert.ok(css.includes('sup, sub'));
+    assert.ok(css.includes('column-count: 2'));
   });
 });

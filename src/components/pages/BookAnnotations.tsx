@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -21,11 +22,14 @@ import {
   type MarkStyle,
 } from '../../lib/bookAnnotations';
 import {
+  CloseIcon,
   CopyIcon,
   EditIcon,
   FileDocIcon,
   FlashcardsIcon,
+  GlobeBrowserIcon,
   HighlightIcon,
+  SearchIcon,
   SmileIcon,
   StarIcon,
   StickyNoteIcon,
@@ -71,9 +75,13 @@ export function FloatingCard({
     const hostH = host.clientHeight;
     const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
     const gap = 10;
+    const safeTop = Math.min(50, Math.max(8, hostH * 0.14));
+    const safeBottom = Math.max(safeTop + h + 8, hostH - safeTop);
     let top = anchor.top - h - gap;
-    if (coarse || top < 4) top = anchor.bottom + gap;
-    if (top + h > hostH - 4) top = Math.max(4, Math.min(anchor.top - h - gap, hostH - h - 4));
+    if (coarse || top < safeTop) top = anchor.bottom + gap;
+    if (top + h > safeBottom) {
+      top = Math.max(safeTop, Math.min(anchor.top - h - gap, hostH - h - safeTop));
+    }
     const left = Math.max(8, Math.min(hostW - w - 8, anchor.x - w / 2));
     setPos({ left, top });
   }, [anchor.x, anchor.top, anchor.bottom, children]);
@@ -88,6 +96,44 @@ export function FloatingCard({
     >
       {children}
     </div>
+  );
+}
+
+/** Inline Apple Books–style popover for reading footnotes without losing your place. */
+export function FootnotePopover({
+  anchor,
+  label,
+  text,
+  onJump,
+  onClose,
+}: {
+  anchor: PopAnchor;
+  label: string;
+  text: string;
+  onJump: () => void;
+  onClose: () => void;
+}) {
+  const paragraphs = text.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  return (
+    <FloatingCard anchor={anchor} className="book-footnote-pop" label="Nota de rodapé">
+      <div className="book-footnote-head">
+        <span className="book-footnote-badge">Nota {label}</span>
+        <button type="button" className="book-icon-btn" aria-label="Fechar nota" onClick={onClose}>
+          <CloseIcon size={14} />
+        </button>
+      </div>
+      <div className="book-footnote-body">
+        {paragraphs.map((p, idx) => (
+          <p key={idx}>{p}</p>
+        ))}
+      </div>
+      <div className="book-pop-actions">
+        <span className="book-pop-hint">Nota de rodapé</span>
+        <button type="button" className="book-text-btn" onClick={onJump}>
+          Ir para a nota →
+        </button>
+      </div>
+    </FloatingCard>
   );
 }
 
@@ -151,8 +197,8 @@ function ToolButton({
 }
 
 /**
- * The bar over a selection or a marked passage: colour, style, favourite,
- * note, post-it, sticker, copy and (for a mark) remove.
+ * The bar over a selection or a marked passage: inline note preview, two-tier
+ * colours, style, search, copy, favourite, note, post-it, sticker, and study links.
  */
 export function MarkToolbar({
   anchor,
@@ -167,6 +213,8 @@ export function MarkToolbar({
   onSticky,
   onSticker,
   onCopy,
+  onSearchSelection,
+  onLookupWord,
   onSendToNotes,
   onFlashcard,
   onDelete,
@@ -176,6 +224,10 @@ export function MarkToolbar({
   onSendToNotes?: () => void;
   /** Makes a fill-in-the-blank study card from the passage. */
   onFlashcard?: () => void;
+  /** Searches the selected passage across the book. */
+  onSearchSelection?: () => void;
+  /** External dictionary lookup for short 1–3 word selections. */
+  onLookupWord?: () => void;
   /** The mark being edited, or null for a fresh selection. */
   mark: BookMark | null;
   color: MarkColor;
@@ -190,55 +242,88 @@ export function MarkToolbar({
   onCopy: () => void;
   onDelete: () => void;
 }) {
+  const hasSecondary = canEdit || Boolean(onSendToNotes || onFlashcard || onLookupWord);
+
   return (
     <FloatingCard anchor={anchor} className="book-markbar" label="Marcar trecho">
-      {canEdit && (
-        <>
-          <ColorDots value={mark ? mark.color : color} onPick={onColor} />
-          <span className="book-tool-sep" />
-          {(Object.keys(STYLE_ICONS) as MarkStyle[]).map((s) => (
-            <ToolButton
-              key={s}
-              label={STYLE_ICONS[s].label}
-              active={mark ? mark.style === s : style === s}
-              onClick={() => onStyle(s)}
-            >
-              {STYLE_ICONS[s].icon}
+      {mark && mark.note.trim() && (
+        <button
+          type="button"
+          className="book-markbar-note"
+          style={{ borderColor: MARK_COLOR_HEX[mark.color] }}
+          onClick={onNote}
+          title="Clique para editar a nota"
+        >
+          <span>{mark.note.trim()}</span>
+        </button>
+      )}
+      <div className="book-markbar-row">
+        {canEdit && (
+          <>
+            <ColorDots value={mark ? mark.color : color} onPick={onColor} />
+            <span className="book-tool-sep" />
+            {(Object.keys(STYLE_ICONS) as MarkStyle[]).map((s) => (
+              <ToolButton
+                key={s}
+                label={STYLE_ICONS[s].label}
+                active={mark ? mark.style === s : style === s}
+                onClick={() => onStyle(s)}
+              >
+                {STYLE_ICONS[s].icon}
+              </ToolButton>
+            ))}
+            <span className="book-tool-sep" />
+            <ToolButton label={mark?.note ? 'Editar nota' : 'Anotar'} active={Boolean(mark?.note)} onClick={onNote}>
+              <EditIcon size={16} />
             </ToolButton>
-          ))}
-          <span className="book-tool-sep" />
-          <ToolButton label={mark?.favorite ? 'Tirar dos favoritos' : 'Favoritar'} active={Boolean(mark?.favorite)} onClick={onFavorite}>
-            <StarIcon size={16} filled={Boolean(mark?.favorite)} />
+          </>
+        )}
+        {onSearchSelection && (
+          <ToolButton label="Buscar no livro" onClick={onSearchSelection}>
+            <SearchIcon size={15} />
           </ToolButton>
-          <ToolButton label={mark?.note ? 'Editar nota' : 'Anotar'} active={Boolean(mark?.note)} onClick={onNote}>
-            <EditIcon size={16} />
-          </ToolButton>
-          <ToolButton label="Colar post-it" onClick={onSticky}>
-            <StickyNoteIcon size={16} />
-          </ToolButton>
-          <ToolButton label="Colar figurinha" onClick={onSticker}>
-            <SmileIcon size={16} />
-          </ToolButton>
-        </>
-      )}
-      {(onSendToNotes || onFlashcard) && <span className="book-tool-sep" />}
-      {onSendToNotes && (
-        <ToolButton label="Enviar ao fichamento" onClick={onSendToNotes}>
-          <FileDocIcon size={15} />
+        )}
+        <ToolButton label="Copiar trecho" onClick={onCopy}>
+          <CopyIcon size={15} />
         </ToolButton>
-      )}
-      {onFlashcard && (
-        <ToolButton label="Criar flashcard (lacuna)" onClick={onFlashcard}>
-          <FlashcardsIcon size={15} />
-        </ToolButton>
-      )}
-      <ToolButton label="Copiar trecho" onClick={onCopy}>
-        <CopyIcon size={15} />
-      </ToolButton>
-      {mark && canEdit && (
-        <ToolButton label="Remover marcação" onClick={onDelete} danger>
-          <TrashIcon size={15} />
-        </ToolButton>
+        {mark && canEdit && (
+          <ToolButton label="Remover marcação" onClick={onDelete} danger>
+            <TrashIcon size={15} />
+          </ToolButton>
+        )}
+      </div>
+      {hasSecondary && (
+        <div className="book-markbar-row book-markbar-row--sub">
+          {canEdit && (
+            <>
+              <ToolButton label={mark?.favorite ? 'Tirar dos favoritos' : 'Favoritar'} active={Boolean(mark?.favorite)} onClick={onFavorite}>
+                <StarIcon size={15} filled={Boolean(mark?.favorite)} />
+              </ToolButton>
+              <ToolButton label="Colar post-it" onClick={onSticky}>
+                <StickyNoteIcon size={15} />
+              </ToolButton>
+              <ToolButton label="Colar figurinha" onClick={onSticker}>
+                <SmileIcon size={15} />
+              </ToolButton>
+            </>
+          )}
+          {(onSendToNotes || onFlashcard || onLookupWord) && canEdit && <span className="book-tool-sep" />}
+          {onSendToNotes && (
+            <ToolButton label="Enviar ao fichamento" onClick={onSendToNotes}>
+              <FileDocIcon size={15} />
+            </ToolButton>
+          )}
+          {onFlashcard && (
+            <ToolButton label="Criar flashcard (lacuna)" onClick={onFlashcard}>
+              <FlashcardsIcon size={15} />
+            </ToolButton>
+          )}
+          {onLookupWord && (
+            <ToolButton label="Consultar no dicionário" onClick={onLookupWord}>
+              <GlobeBrowserIcon size={15} />
+            </ToolButton>
+          )}
+        </div>
       )}
     </FloatingCard>
   );
@@ -532,6 +617,7 @@ export function AnnotationsPanel({
   onUpdatePin,
   onDelete,
   onCopyAll,
+  onSendAllToNotes,
 }: {
   marks: BookMark[];
   pins: BookPin[];
@@ -542,14 +628,62 @@ export function AnnotationsPanel({
   onUpdatePin: (id: string, patch: Partial<BookPin>) => void;
   onDelete: (item: BookMark | BookPin) => void;
   onCopyAll: () => void;
+  onSendAllToNotes?: () => void;
 }) {
   const [filter, setFilter] = useState<AnnotationFilter>('all');
+  const [colorFilter, setColorFilter] = useState<MarkColor | null>(null);
+  const [searchText, setSearchText] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
   const counts = countAnnotations(marks, pins);
-  const items = listAnnotations(marks, pins, filter);
+
+  const usedColors = useMemo(() => {
+    const seen = new Set<MarkColor>();
+    for (const m of marks) seen.add(m.color);
+    return MARK_COLORS.filter((c) => seen.has(c.id));
+  }, [marks]);
+
+  const items = useMemo(() => {
+    const base = listAnnotations(marks, pins, filter);
+    const needle = searchText.trim().toLocaleLowerCase();
+    return base.filter(({ type, item }) => {
+      if (colorFilter) {
+        if (type !== 'mark' || item.color !== colorFilter) return false;
+      }
+      if (needle) {
+        const hay =
+          type === 'mark'
+            ? `${item.quote} ${item.note} ${item.chapter}`.toLocaleLowerCase()
+            : `${item.text} ${item.quote} ${item.chapter}`.toLocaleLowerCase();
+        if (!hay.includes(needle)) return false;
+      }
+      return true;
+    });
+  }, [marks, pins, filter, colorFilter, searchText]);
 
   return (
     <div className="book-ann">
+      {counts.all > 4 && (
+        <div className="book-ann-search">
+          <SearchIcon size={13} />
+          <input
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            placeholder="Filtrar marcações e notas…"
+            aria-label="Filtrar marcações e notas"
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+          {searchText && (
+            <button
+              type="button"
+              className="book-icon-btn"
+              aria-label="Limpar filtro"
+              onClick={() => setSearchText('')}
+            >
+              <CloseIcon size={12} />
+            </button>
+          )}
+        </div>
+      )}
       <div className="book-ann-filters" role="tablist" aria-label="Filtrar">
         {FILTERS.map((f) => (
           <button
@@ -566,6 +700,22 @@ export function AnnotationsPanel({
           </button>
         ))}
       </div>
+      {marks.length > 0 && usedColors.length > 1 && (
+        <div className="book-ann-colors" aria-label="Filtrar por cor">
+          {usedColors.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              className={`book-dot${colorFilter === c.id ? ' is-active' : ''}`}
+              style={{ '--dot': c.hex } as CSSProperties}
+              aria-label={`Cor ${c.label}`}
+              aria-pressed={colorFilter === c.id}
+              title={colorFilter === c.id ? `Limpar filtro ${c.label}` : `Filtrar por ${c.label}`}
+              onClick={() => setColorFilter((cur) => (cur === c.id ? null : c.id))}
+            />
+          ))}
+        </div>
+      )}
       <div className="book-list">
         {items.length === 0 && (
           <p className="book-panel-empty">
@@ -696,6 +846,12 @@ export function AnnotationsPanel({
             <CopyIcon size={13} />
             <span>Copiar marcações e notas</span>
           </button>
+          {onSendAllToNotes && (
+            <button type="button" className="book-text-btn" onClick={onSendAllToNotes}>
+              <FileDocIcon size={13} />
+              <span>Enviar ao fichamento</span>
+            </button>
+          )}
         </div>
       )}
     </div>

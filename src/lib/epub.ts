@@ -5,7 +5,7 @@ import {
   mimeFromPath,
   resolveZipPath,
   splitFragment,
-} from './epubPaths';
+} from './epubPaths.ts';
 
 /**
  * Reads an EPUB (2 or 3) in the browser: the package (metadata, manifest,

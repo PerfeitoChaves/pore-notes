@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import {
@@ -17,6 +18,7 @@ import {
   type MediaSort,
 } from '../lib/sidePanel';
 import type { Note } from '../types/note';
+import { BookCover } from './BookCover';
 import {
   CloseIcon,
   DownloadIcon,
@@ -313,6 +315,14 @@ export function FilesScreen({ notes, unlockedIds, onSelectNote, onNotify }: Scre
   const [previewId, setPreviewId] = useState<string | null>(null);
 
   const all = useMemo(() => (items ? listWorkspaceFiles(items) : []), [items]);
+  const bookInfoById = useMemo(() => {
+    const map = new Map<string, BookNoteSummary>();
+    for (const n of notes) {
+      const info = getBookSummaryFromNote(n, unlockedIds);
+      if (info) map.set(n.id, info);
+    }
+    return map;
+  }, [notes, unlockedIds]);
   const stats = useMemo(() => {
     const byType = new Map<FileGroupId, { count: number; bytes: number }>();
     for (const item of all) {
@@ -416,11 +426,15 @@ export function FilesScreen({ notes, unlockedIds, onSelectNote, onNotify }: Scre
               const group = fileGroupOf(item);
               const canPreview = PREVIEWABLE.has(group) && !item.encrypted;
               const previewing = previewId === item.id;
+              const first = item.referencedByNotes[0];
+              const bookInfo =
+                group === 'books' && first ? bookInfoById.get(first.id) ?? null : null;
               return (
                 <FileRow
                   key={item.id}
                   item={item}
                   group={group}
+                  bookInfo={bookInfo}
                   canPreview={canPreview}
                   previewing={previewing}
                   onTogglePreview={() => setPreviewId(previewing ? null : item.id)}
@@ -440,6 +454,7 @@ export function FilesScreen({ notes, unlockedIds, onSelectNote, onNotify }: Scre
 function FileRow({
   item,
   group,
+  bookInfo,
   canPreview,
   previewing,
   onTogglePreview,
@@ -448,6 +463,7 @@ function FileRow({
 }: {
   item: MediaDiagnosticItem;
   group: FileGroupId;
+  bookInfo: BookNoteSummary | null;
   canPreview: boolean;
   previewing: boolean;
   onTogglePreview: () => void;
@@ -460,7 +476,11 @@ function FileRow({
       <tr className={previewing ? 'is-previewing' : undefined}>
         <td>
           <span className="library-file-name">
-            <span className={`side-file-badge side-file-badge--${group}`}>{fileBadgeOf(item)}</span>
+            {bookInfo ? (
+              <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
+            ) : (
+              <span className={`side-file-badge side-file-badge--${group}`}>{fileBadgeOf(item)}</span>
+            )}
             <span title={item.name}>{item.name}</span>
             {item.encrypted && <LockIcon size={12} />}
           </span>

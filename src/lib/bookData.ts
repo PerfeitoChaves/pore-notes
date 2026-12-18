@@ -45,11 +45,15 @@ export interface BookData {
   src: string;
   fileName: string;
   fileSize: number;
-  /** `media:<id>` reference to the cover image saved on import, or ''. */
+  /** `media:<id>` reference to the cover image saved on import (or an https:// cover URL), or ''. */
   coverSrc: string;
   title: string;
   author: string;
   language: string;
+  description: string;
+  publisher: string;
+  publishedYear: string;
+  isbn: string;
   /** Byte size of every spine item, in reading order; weights progress. */
   spineWeights: number[];
   location: BookLocation;
@@ -73,6 +77,10 @@ export function createDefaultBookData(): BookData {
     title: '',
     author: '',
     language: '',
+    description: '',
+    publisher: '',
+    publishedYear: '',
+    isbn: '',
     spineWeights: [],
     location: { spineIndex: 0, fraction: 0 },
     bookmarks: [],
@@ -153,6 +161,10 @@ export function parseBookData(raw: string): BookData {
     title: str(parsed.title),
     author: str(parsed.author),
     language: str(parsed.language),
+    description: str(parsed.description),
+    publisher: str(parsed.publisher),
+    publishedYear: str(parsed.publishedYear),
+    isbn: str(parsed.isbn),
     spineWeights: Array.isArray(parsed.spineWeights)
       ? (parsed.spineWeights as unknown[]).map((w) => Math.max(0, num(w)))
       : [],
@@ -311,7 +323,11 @@ export function readingStreak(days: Record<string, number>, now: number): number
 }
 
 export function getBookExcerpt(data: BookData): string {
-  if (!data.src) return 'Nenhum livro ainda · envie um EPUB';
+  if (!data.src) {
+    if (data.author) return `${data.author} · Sem EPUB ainda`;
+    if (data.title || data.coverSrc) return 'Sem EPUB ainda · envie um arquivo';
+    return 'Nenhum livro ainda · envie um EPUB';
+  }
   const pct = Math.round(
     bookProgress(data.spineWeights, data.spineWeights.length, data.location) * 100,
   );
@@ -323,10 +339,16 @@ export function getBookSearchText(data: BookData): string {
   return [
     data.title,
     data.author,
+    data.publisher,
+    data.publishedYear,
+    data.isbn,
+    data.description,
     ...data.bookmarks.map((b) => `${b.chapter} ${b.label}`),
     ...data.marks.map((m) => `${m.quote} ${m.note}`),
     ...data.pins.filter((p) => p.kind === 'sticky').map((p) => p.text),
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 export function exportBookToMarkdown(data: BookData): string {
@@ -349,4 +371,87 @@ export function exportBookToMarkdown(data: BookData): string {
   const notes = annotationsToMarkdown(data.marks, data.pins);
   if (notes.length > 0) lines.push('', ...notes);
   return lines.join('\n').trimEnd();
+}
+
+/**
+ * Stable whole-book page estimate (ADE / Apple Books style) from chapter XHTML
+ * byte weights, floored at the number of chapters.
+ */
+export function estimateBookPages(
+  weights: number[],
+  spineCount: number,
+  bytesPerPage = 1800,
+): number {
+  const count = Math.max(0, spineCount);
+  const w = effectiveWeights(weights, count);
+  const total = w.reduce((a, b) => a + b, 0);
+  return Math.max(Math.max(1, count), Math.round(total / Math.max(1, bytesPerPage)));
+}
+
+/** Current whole-book estimated page (1 … total) at a location. */
+export function estimateCurrentBookPage(
+  weights: number[],
+  spineCount: number,
+  location: BookLocation,
+  bytesPerPage = 1800,
+): { page: number; total: number } {
+  const total = estimateBookPages(weights, spineCount, bytesPerPage);
+  const progress = spineCount > 0 ? bookProgress(weights, spineCount, location) : 0;
+  const page = Math.min(total, Math.max(1, Math.floor(progress * total) + 1));
+  return { page, total };
+}
+
+/**
+ * Formats chapter page status for single-column and two-page spread modes.
+ */
+export function formatChapterPageStatus(
+  pageIndex: number,
+  pageCount: number,
+  columns: number,
+): { rangeLabel: string; leftLabel: string; leftCount: number } {
+  const safeCount = Math.max(1, pageCount);
+  const idx = Math.min(safeCount - 1, Math.max(0, pageIndex));
+  if (columns === 2) {
+    const totalPages = Math.max(1, safeCount * 2);
+    const first = idx * 2 + 1;
+    const second = Math.min(totalPages, first + 1);
+    const rangeLabel =
+      first === second
+        ? `Página ${first} de ${totalPages}`
+        : `Páginas ${first}–${second} de ${totalPages}`;
+    const leftCount = Math.max(0, totalPages - second);
+    const leftLabel =
+      leftCount === 0
+        ? 'Última página do capítulo'
+        : leftCount === 1
+          ? '1 pág. restante no capítulo'
+          : `${leftCount} págs. restantes no capítulo`;
+    return { rangeLabel, leftLabel, leftCount };
+  }
+  const rangeLabel = `Página ${idx + 1} de ${safeCount}`;
+  const leftCount = Math.max(0, safeCount - 1 - idx);
+  const leftLabel =
+    leftCount === 0
+      ? 'Última página do capítulo'
+      : leftCount === 1
+        ? '1 pág. restante no capítulo'
+        : `${leftCount} págs. restantes no capítulo`;
+  return { rangeLabel, leftLabel, leftCount };
+}
+
+/** Enriches TOC entries with index, whole-book progress (0…1), and estimated page. */
+export function tocProgressEntries<
+  T extends { label: string; spineIndex: number; fragment: string; depth: number },
+>(
+  toc: T[],
+  weights: number[],
+  spineCount: number,
+): Array<T & { index: number; progress: number; page: number }> {
+  const total = estimateBookPages(weights, spineCount);
+  return toc.map((entry, index) => {
+    const progress =
+      spineCount > 0 ? bookProgress(weights, spineCount, { spineIndex: entry.spineIndex, fraction: 0 }) : 0;
+    const page = Math.min(total, Math.max(1, Math.floor(progress * total) + 1));
+    return { ...entry, index, progress, page };
+  });
 }

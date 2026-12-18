@@ -27,6 +27,7 @@ import {
 import { parsePromptHeader } from '../lib/markdown';
 import { getSearchSnippet, matchesSearch } from '../lib/search';
 import { getFolderPath } from '../lib/storage';
+import { getBookSummaryFromNote } from '../lib/bookLibrary';
 import { listReadingNow } from '../lib/bookLinks';
 import type {
   EditorFont,
@@ -40,6 +41,7 @@ import type {
   WorkspaceFolder,
 } from '../types/note';
 import type { InlineFormatAction, InsertBlockAction } from './FormatToolbar';
+import { BookCover } from './BookCover';
 import { NoteIcon } from './NoteIcon';
 import {
   ArchiveIcon,
@@ -138,8 +140,8 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
-  /** Opens the full Gallery or Files screen. */
-  onOpenLibrary?: (screen: 'gallery' | 'files') => void;
+  /** Opens the full Books, Gallery or Files screen. */
+  onOpenLibrary?: (screen: 'books' | 'gallery' | 'files') => void;
   onOpenStudyDeck?: () => void;
   onToggleStudyRecall?: () => void;
   onOpenStudyPdfPicker?: () => void;
@@ -180,6 +182,7 @@ interface PaletteEntry {
   shortcut?: string;
   keywords: string;
   customIcon?: string;
+  bookCover?: { src: string; title: string };
   icon:
     | 'plus'
     | 'folderPlus'
@@ -411,6 +414,14 @@ export function CommandPalette({
       },
       ...(onOpenLibrary
         ? [
+            {
+              id: 'action-books',
+              section: 'Ações' as const,
+              label: 'Abrir Livros (estante com capas)',
+              keywords: 'livros estante epub biblioteca capas leitura',
+              icon: 'book' as const,
+              run: () => onOpenLibrary('books'),
+            },
             {
               id: 'action-gallery',
               section: 'Ações' as const,
@@ -1192,6 +1203,10 @@ export function CommandPalette({
       }
       const searchable = locked ? '' : getNoteSearchableText(note);
       const snippet = q && !locked ? getSearchSnippet(searchable, q, 40) : null;
+      const bookInfo =
+        !locked && !note.icon && pType === 'book'
+          ? getBookSummaryFromNote(note, unlockedIds)
+          : null;
       return {
         id: `note-${note.id}`,
         section: 'Notas',
@@ -1203,6 +1218,7 @@ export function CommandPalette({
             : `${note.title} ${loc}`
           : `${note.title} ${loc} ${promptExtras} ${searchable}`,
         customIcon: !hideTitle ? note.icon : undefined,
+        bookCover: bookInfo ? { src: bookInfo.coverSrc, title: bookInfo.title } : undefined,
         icon: note.lock ? (locked ? 'lock' : 'unlock') : pType,
         run: () => onSelectNote(note.id),
       };
@@ -1280,6 +1296,7 @@ export function CommandPalette({
       section: 'Ações',
       label: `Continuar leitura: ${book.title} — ${Math.round(book.progress * 100)}%`,
       keywords: `continuar leitura ler livro epub retomar ${book.author}`,
+      bookCover: { src: book.coverSrc, title: book.title },
       icon: 'book',
       run: () => onSelectNote(book.noteId),
     }));
@@ -1611,6 +1628,8 @@ export function CommandPalette({
                     <span className="palette-item-main">
                       {entry.customIcon ? (
                         <NoteIcon value={entry.customIcon} size={18} />
+                      ) : entry.bookCover ? (
+                        <BookCover src={entry.bookCover.src} title={entry.bookCover.title} size="xs" />
                       ) : (
                         renderIcon(entry.icon)
                       )}

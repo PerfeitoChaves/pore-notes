@@ -1546,3 +1546,12 @@ export function RailFilesIcon(props: IconProps) {
     </RailSvg>
   );
 }
+
+export function RailBooksIcon(props: IconProps) {
+  return (
+    <RailSvg {...props}>
+      <path d="M4.5 5.5A2.2 2.2 0 0 1 6.7 3.8H11a1.5 1.5 0 0 1 1.5 1.5v13.9a1.8 1.8 0 0 0-1.8-1.5H6.2a1.7 1.7 0 0 0-1.7 1.5Z" />
+      <path d="M19.5 5.5A2.2 2.2 0 0 0 17.3 3.8H13a1.5 1.5 0 0 0-1.5 1.5v13.9a1.8 1.8 0 0 1 1.8-1.5h4.5a1.7 1.7 0 0 1 1.7 1.5Z" />
+    </RailSvg>
+  );
+}

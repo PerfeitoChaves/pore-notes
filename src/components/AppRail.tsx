@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from 'react';
 import type { RailItem, SideView, ThemeMode } from '../types/note';
 import {
+  RailBooksIcon,
   RailCalendarIcon,
   RailCloudIcon,
   RailFilesIcon,
@@ -17,7 +18,7 @@ import {
 
 /**
  * Desktop navigation rail, laid out like an editor's activity bar. The top
- * group picks what the side panel shows (pages, search, gallery, files);
+ * group picks what the side panel shows (pages, search, books, gallery, files);
  * clicking the view that is already open hides the panel. The middle group
  * opens full-page destinations. Phones keep MobileBottomNav instead.
  */
@@ -57,6 +58,7 @@ const SIDE_VIEWS: {
 }[] = [
   { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <RailPagesIcon />, always: true },
   { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <RailSearchIcon />, always: true },
+  { id: 'books', name: 'Livros', label: 'Estante de livros', icon: <RailBooksIcon /> },
   { id: 'gallery', name: 'Galeria', label: 'Galeria de imagens', icon: <RailGalleryIcon /> },
   { id: 'files', name: 'Arquivos', label: 'Arquivos anexados', icon: <RailFilesIcon /> },
 ];

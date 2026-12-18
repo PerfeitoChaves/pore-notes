@@ -42,6 +42,7 @@ import {
   FolderPlusIcon,
   HashFeedIcon,
   LayersIcon,
+  BookOpenIcon,
   LockIcon,
   MoreHorizontalIcon,
   PinIcon,
@@ -54,6 +55,8 @@ import {
   UnlockIcon,
   CloudIcon,
 } from './Icons';
+import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
+import { BookCover } from './BookCover';
 import { useContextMenu, type MenuEntry } from './ContextMenu';
 import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
@@ -80,7 +83,9 @@ interface SidebarProps {
   createPromptTrigger?: { kind: 'folder' | 'category'; token: number } | null;
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
+  onOpenBooks?: () => void;
   calendarActive: boolean;
+  booksActive?: boolean;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
   onLockAll: () => void;
@@ -188,7 +193,9 @@ export function Sidebar({
   createPromptTrigger,
   onOpenMyDay,
   onOpenCalendar,
+  onOpenBooks,
   calendarActive,
+  booksActive = false,
   onOpenTemplates,
   onOpenAppSettings,
   onLockAll,
@@ -236,6 +243,14 @@ export function Sidebar({
   sideViewContent,
 }: SidebarProps) {
   const pagesView = !railMode || sideView === 'pages';
+  const bookCoverById = useMemo(() => {
+    const map = new Map<string, BookNoteSummary>();
+    for (const n of allNotes) {
+      const info = getBookSummaryFromNote(n, unlockedIds);
+      if (info) map.set(n.id, info);
+    }
+    return map;
+  }, [allNotes, unlockedIds]);
   const ctx = useContextMenu();
   const [collapsedNoteIds, setCollapsedNoteIds] = useState<Set<string>>(() => new Set());
   const [looseCollapsed, setLooseCollapsed] = useState<boolean>(() => {
@@ -1026,6 +1041,14 @@ export function Sidebar({
                 <span className="note-item-emoji" aria-hidden="true">
                   <NoteIcon value={note.icon} size={18} />
                 </span>
+              ) : !hideTitle && pageType === 'book' && bookCoverById.get(note.id)?.coverSrc ? (
+                <span className="note-item-book-cover" aria-hidden="true">
+                  <BookCover
+                    src={bookCoverById.get(note.id)!.coverSrc}
+                    title={bookCoverById.get(note.id)!.title}
+                    size="xs"
+                  />
+                </span>
               ) : pageType !== 'note' ? (
                 <span className="note-item-type-icon" aria-hidden="true">
                   <PageTypeIcon type={pageType} size={12} />
@@ -1686,7 +1709,7 @@ export function Sidebar({
             )}
             <button
               type="button"
-              className={`sidebar-nav-item${myDayOpen ? ' is-active' : ''}`}
+              className={`sidebar-nav-item${myDayOpen && !booksActive ? ' is-active' : ''}`}
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
@@ -1697,6 +1720,18 @@ export function Sidebar({
                 <span className="sidebar-nav-badge">{myDayPendingCount}</span>
               )}
             </button>
+            {onOpenBooks && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${booksActive ? ' is-active' : ''}`}
+                onClick={onOpenBooks}
+                title="Estante de livros e capas"
+                tabIndex={open ? 0 : -1}
+              >
+                <BookOpenIcon size={14} />
+                <span className="sidebar-nav-label">Livros</span>
+              </button>
+            )}
             <button
               type="button"
               className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}

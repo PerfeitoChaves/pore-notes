@@ -1,6 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { getSafeActivityNoteLabel } from '../lib/activityLog';
+import { formatDuration } from '../lib/bookData';
+import {
+  countBookStatuses,
+  filterBooks,
+  getBookSummaryFromNote,
+  listWorkspaceBooks,
+  sortBooks,
+  type BookNoteSummary,
+  type BookShelfStatus,
+} from '../lib/bookLibrary';
 import {
   inspectWorkspaceMedia,
   type MediaDiagnosticItem,
@@ -16,15 +26,20 @@ import {
   rankSearchResults,
 } from '../lib/sidePanel';
 import type { Note } from '../types/note';
+import { BookCover } from './BookCover';
+import { BookCoverSearchModal, type BookMetaDraft } from './BookCoverSearchModal';
 import {
+  BookOpenIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
   DownloadIcon,
   LockIcon,
   MaximizeIcon,
+  PlusIcon,
   RefreshCwIcon,
   SearchIcon,
+  UploadIcon,
 } from './Icons';
 import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
@@ -171,6 +186,10 @@ export function SearchView({
                   ? getSearchSnippet(getPlainExcerpt(getNoteSearchableText(note), 6000), query)
                   : null;
               const pageType = getNotePageType(note);
+              const bookInfo =
+                !locked && pageType === 'book' && !note.icon
+                  ? getBookSummaryFromNote(note, unlockedIds)
+                  : null;
               return (
                 <li key={note.id}>
                   <button
@@ -183,6 +202,8 @@ export function SearchView({
                         <LockIcon size={13} />
                       ) : note.icon ? (
                         <NoteIcon value={note.icon} size={14} />
+                      ) : bookInfo?.coverSrc ? (
+                        <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
                       ) : (
                         <PageTypeIcon type={pageType} size={13} />
                       )}
@@ -464,6 +485,14 @@ export function FilesView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFu
   const [filter, setFilter] = useState('');
   const groups = useMemo(() => (items ? groupWorkspaceFiles(items, filter) : []), [items, filter]);
   const total = groups.reduce((sum, g) => sum + g.items.length, 0);
+  const bookInfoById = useMemo(() => {
+    const map = new Map<string, BookNoteSummary>();
+    for (const n of notes) {
+      const info = getBookSummaryFromNote(n, unlockedIds);
+      if (info) map.set(n.id, info);
+    }
+    return map;
+  }, [notes, unlockedIds]);
 
   if (error) return <p className="side-view-hint">Não foi possível ler os arquivos.</p>;
   if (!items) return <p className="side-view-hint">Carregando arquivos…</p>;
@@ -504,6 +533,8 @@ export function FilesView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFu
             <ul>
               {group.items.map((item) => {
                 const first = item.referencedByNotes[0];
+                const bookInfo =
+                  group.id === 'books' && first ? bookInfoById.get(first.id) ?? null : null;
                 return (
                   <li key={item.id} className="side-file-row">
                     <button
@@ -512,9 +543,13 @@ export function FilesView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFu
                       onClick={() => first && onSelectNote(first.id)}
                       title={`Abrir ${first?.title ?? ''}`}
                     >
-                      <span className={`side-file-badge side-file-badge--${group.id}`}>
-                        {fileBadgeOf(item)}
-                      </span>
+                      {bookInfo ? (
+                        <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
+                      ) : (
+                        <span className={`side-file-badge side-file-badge--${group.id}`}>
+                          {fileBadgeOf(item)}
+                        </span>
+                      )}
                       <span className="side-file-text">
                         <span className="side-file-name">{item.name}</span>
                         <span className="side-file-meta">
@@ -543,6 +578,241 @@ export function FilesView({ notes, unlockedIds, onSelectNote, onNotify, onOpenFu
             </ul>
           </section>
         ))
+      )}
+    </div>
+  );
+}
+
+/* ───────────────────────────── Bookshelf ───────────────────────────── */
+
+interface BooksViewProps {
+  notes: Note[];
+  unlockedIds: Set<string>;
+  activeNoteId: string | null;
+  readOnly: boolean;
+  onSelectNote: (id: string) => void;
+  onOpenFull?: () => void;
+  onImportEpubFiles?: (files: File[]) => void;
+  onCreateBookFromMeta?: (meta: BookMetaDraft) => void;
+  onNotify?: (msg: string) => void;
+}
+
+const SIDE_BOOK_FILTERS: { id: BookShelfStatus; label: string }[] = [
+  { id: 'all', label: 'Todos' },
+  { id: 'reading', label: 'Lendo' },
+  { id: 'unread', label: 'Novos' },
+  { id: 'finished', label: 'Lidos' },
+];
+
+/** Visual bookshelf side panel with covers, local filtering, and quick book creation. */
+export function BooksView({
+  notes,
+  unlockedIds,
+  activeNoteId,
+  readOnly,
+  onSelectNote,
+  onOpenFull,
+  onImportEpubFiles,
+  onCreateBookFromMeta,
+  onNotify,
+}: BooksViewProps) {
+  const [filter, setFilter] = useState('');
+  const [status, setStatus] = useState<BookShelfStatus>('all');
+  const [searchModalOpen, setSearchModalOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const allBooks = useMemo(
+    () => listWorkspaceBooks(notes, unlockedIds),
+    [notes, unlockedIds],
+  );
+  const counts = useMemo(() => countBookStatuses(allBooks), [allBooks]);
+  const visible = useMemo(
+    () => sortBooks(filterBooks(allBooks, filter, status), 'recent'),
+    [allBooks, filter, status],
+  );
+
+  const handleFilesSelected = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).filter(
+      (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
+    );
+    e.target.value = '';
+    if (files.length > 0) onImportEpubFiles?.(files);
+  };
+
+  return (
+    <div className="side-view side-books">
+      <div className="side-search-field">
+        <SearchIcon size={14} />
+        <input
+          type="search"
+          placeholder="Filtrar livros ou autores…"
+          aria-label="Filtrar livros"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+        {filter && (
+          <button
+            type="button"
+            className="side-icon-btn"
+            aria-label="Limpar filtro"
+            onClick={() => setFilter('')}
+          >
+            <CloseIcon size={12} />
+          </button>
+        )}
+      </div>
+
+      <div className="side-view-count side-view-count--bar" role="status">
+        <span>
+          {allBooks.length === 1 ? '1 livro' : `${allBooks.length} livros`}
+        </span>
+        <span className="side-view-bar-actions">
+          {!readOnly && onImportEpubFiles && (
+            <button
+              type="button"
+              className="side-icon-btn"
+              title="Importar EPUB"
+              aria-label="Importar EPUB"
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <UploadIcon size={12} />
+            </button>
+          )}
+          {!readOnly && onCreateBookFromMeta && (
+            <button
+              type="button"
+              className="side-icon-btn"
+              title="Buscar livro online"
+              aria-label="Buscar livro online"
+              onClick={() => setSearchModalOpen(true)}
+            >
+              <PlusIcon size={12} />
+            </button>
+          )}
+          {onOpenFull && (
+            <button
+              type="button"
+              className="side-open-full"
+              onClick={onOpenFull}
+              title="Abrir estante em tela cheia"
+            >
+              <MaximizeIcon size={12} />
+              <span>Estante</span>
+            </button>
+          )}
+        </span>
+      </div>
+
+      {allBooks.length > 0 && (
+        <div className="side-books-pills" role="group" aria-label="Filtrar por status">
+          {SIDE_BOOK_FILTERS.filter((f) => f.id === 'all' || counts[f.id] > 0).map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={`side-tag${status === f.id ? ' is-active' : ''}`}
+              aria-pressed={status === f.id}
+              onClick={() => setStatus(f.id)}
+            >
+              {f.label} ({counts[f.id]})
+            </button>
+          ))}
+        </div>
+      )}
+
+      {allBooks.length === 0 ? (
+        <div className="side-books-empty">
+          <BookOpenIcon size={20} />
+          <p className="side-view-hint">
+            Importe arquivos EPUB ou busque um livro online para montar sua estante.
+          </p>
+          {!readOnly && (
+            <div className="side-books-empty-actions">
+              {onImportEpubFiles && (
+                <button
+                  type="button"
+                  className="library-ghost-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <UploadIcon size={12} />
+                  <span>Importar EPUB</span>
+                </button>
+              )}
+              {onCreateBookFromMeta && (
+                <button
+                  type="button"
+                  className="library-ghost-btn"
+                  onClick={() => setSearchModalOpen(true)}
+                >
+                  <SearchIcon size={12} />
+                  <span>Buscar online</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ) : visible.length === 0 ? (
+        <p className="side-view-hint">Nenhum livro encontrado para esse filtro.</p>
+      ) : (
+        <ul className="side-books-list">
+          {visible.map((book) => {
+            const pct = Math.round(book.progress * 100);
+            const active = book.noteId === activeNoteId;
+            return (
+              <li key={book.noteId}>
+                <button
+                  type="button"
+                  className={`side-book-row${active ? ' is-active' : ''}`}
+                  onClick={() => onSelectNote(book.noteId)}
+                >
+                  <BookCover
+                    src={book.coverSrc}
+                    title={book.title}
+                    author={book.author}
+                    size="sm"
+                  />
+                  <span className="side-book-info">
+                    <span className="side-book-title">{book.title}</span>
+                    {book.author && <span className="side-book-author">{book.author}</span>}
+                    <span className="side-book-meta">
+                      {!book.hasFile
+                        ? 'Sem EPUB'
+                        : book.status === 'finished'
+                          ? 'Concluído'
+                          : pct > 0
+                            ? `${pct}% lido${book.secondsLeft !== null ? ` · ${formatDuration(book.secondsLeft)}` : ''}`
+                            : 'Não iniciado'}
+                    </span>
+                    {book.hasFile && pct > 0 && (
+                      <span className="side-book-progress" aria-hidden="true">
+                        <span style={{ width: `${pct}%` }} />
+                      </span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept=".epub,application/epub+zip"
+        hidden
+        onChange={handleFilesSelected}
+      />
+
+      {onCreateBookFromMeta && (
+        <BookCoverSearchModal
+          open={searchModalOpen}
+          mode="create"
+          readOnly={readOnly}
+          onCreateBook={(meta) => onCreateBookFromMeta(meta)}
+          onNotify={onNotify}
+          onClose={() => setSearchModalOpen(false)}
+        />
       )}
     </div>
   );

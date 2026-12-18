@@ -13,6 +13,7 @@ import {
   getNoteSearchableText,
   getPageTypeMeta,
 } from '../lib/pageTypes';
+import { getBookSummaryFromNote } from '../lib/bookLibrary';
 import { matchesSearch } from '../lib/search';
 import { formatRelativeTime, getNotesInFolder } from '../lib/storage';
 import type {
@@ -21,6 +22,7 @@ import type {
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
+import { BookCover } from './BookCover';
 import {
   ArchiveIcon,
   ArrowLeftIcon,
@@ -287,13 +289,17 @@ export function FolderOverview({
     const ownerFolder =
       ownerFolderId && ownerFolderId !== folder.id ? folderMap.get(ownerFolderId) ?? null : null;
     const locLabel = [ownerFolder?.name, noteCat?.name].filter(Boolean).join(' · ');
+    const bookInfo =
+      pageType === 'book' && !isLocked && !hideTitle
+        ? getBookSummaryFromNote(note, unlockedIds)
+        : null;
 
     return (
       <div
         key={note.id}
         role="button"
         tabIndex={0}
-        className="folder-page-card"
+        className={`folder-page-card${bookInfo ? ' folder-page-card--book' : ''}`}
         onClick={() => onSelectNote(note.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -377,13 +383,34 @@ export function FolderOverview({
           </div>
         </div>
 
-        <div className="folder-page-card-title">
-          {hideTitle ? 'Página privada' : note.title.trim() || 'Sem título'}
-        </div>
+        {bookInfo ? (
+          <div className="folder-page-card-book-body">
+            <BookCover
+              src={bookInfo.coverSrc}
+              title={bookInfo.title}
+              author={bookInfo.author}
+              size="sm"
+            />
+            <div className="folder-page-card-book-text">
+              <div className="folder-page-card-title">
+                {note.title.trim() || bookInfo.title || 'Sem título'}
+              </div>
+              <div className="folder-page-card-excerpt">
+                {excerpt || 'Página vazia'}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="folder-page-card-title">
+              {hideTitle ? 'Página privada' : note.title.trim() || 'Sem título'}
+            </div>
 
-        <div className="folder-page-card-excerpt">
-          {excerpt || 'Página vazia'}
-        </div>
+            <div className="folder-page-card-excerpt">
+              {excerpt || 'Página vazia'}
+            </div>
+          </>
+        )}
 
         <div className="folder-page-card-foot">
           <span>{formatRelativeTime(note.updatedAt)}</span>

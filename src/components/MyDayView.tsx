@@ -28,6 +28,7 @@ import {
 import { formatDuration } from '../lib/bookData';
 import { listReadingNow } from '../lib/bookLinks';
 import type { MyDaySection, Note } from '../types/note';
+import { BookCover } from './BookCover';
 import { EmptyStateArt } from './EmptyStateArt';
 import {
   BookOpenIcon,
@@ -54,6 +55,7 @@ interface MyDayViewProps {
   onCreateQuickNote: () => void;
   onOpenPalette: () => void;
   onOpenCalendar?: () => void;
+  onOpenBooks?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
   /** Cards the user turned off in Settings. */
@@ -146,6 +148,7 @@ export function MyDayView({
   onCreateQuickNote,
   onOpenPalette,
   onOpenCalendar,
+  onOpenBooks,
   onOpenStudyDeck,
   onNotify,
   hiddenSections = [],
@@ -617,8 +620,19 @@ export function MyDayView({
                   <BookOpenIcon size={13} />
                   <span>Lendo agora</span>
                 </span>
-                <span className="ws-tree-count">
-                  {readingNow.length} {readingNow.length === 1 ? 'livro' : 'livros'}
+                <span className="myday-reading-head-right">
+                  <span className="ws-tree-count">
+                    {readingNow.length} {readingNow.length === 1 ? 'livro' : 'livros'}
+                  </span>
+                  {onOpenBooks && (
+                    <button
+                      type="button"
+                      className="myday-head-link"
+                      onClick={onOpenBooks}
+                    >
+                      Ver estante
+                    </button>
+                  )}
                 </span>
               </div>
               <div className="myday-list">
@@ -630,7 +644,12 @@ export function MyDayView({
                     onClick={() => onSelectNote(book.noteId)}
                     title={`Continuar ${book.title}`}
                   >
-                    <BookOpenIcon size={12} />
+                    <BookCover
+                      src={book.coverSrc}
+                      title={book.title}
+                      author={book.author}
+                      size="xs"
+                    />
                     <span className="myday-row-text">
                       {book.title}
                       {book.author && <span className="myday-row-sub"> · {book.author}</span>}

@@ -166,10 +166,10 @@ export type StartupView = 'last' | 'myday' | 'new';
 export type UiContrast = 'normal' | 'high';
 
 /** Rail destinations that can be hidden from the desktop icon rail. */
-export type RailItem = 'gallery' | 'files' | 'myday' | 'calendar' | 'graph' | 'theme';
+export type RailItem = 'books' | 'gallery' | 'files' | 'myday' | 'calendar' | 'graph' | 'theme';
 
 /** What the side panel shows next to the icon rail, as in an editor's activity bar. */
-export type SideView = 'pages' | 'search' | 'gallery' | 'files';
+export type SideView = 'pages' | 'search' | 'books' | 'gallery' | 'files';
 
 /** Cards of the Meu Dia overview that can be hidden. */
 export type MyDaySection =

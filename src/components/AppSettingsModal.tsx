@@ -132,6 +132,7 @@ const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
 };
 
 const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
+  { id: 'books', label: 'Livros' },
   { id: 'gallery', label: 'Galeria' },
   { id: 'files', label: 'Arquivos' },
   { id: 'myday', label: 'Meu Dia' },

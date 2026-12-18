@@ -34,6 +34,7 @@ import {
   SearchIcon,
   SettingsIcon,
   SplitPaneIcon,
+  RailBooksIcon,
   RailFilesIcon,
   RailGalleryIcon,
   RailTodayIcon,
@@ -46,6 +47,7 @@ import { PageTypeIcon } from './components/PageTypeIcon';
 import { MarkdownPreview } from './components/MarkdownPreview';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AppRail } from './components/AppRail';
+import type { BookMetaDraft } from './components/BookCoverSearchModal';
 import { PageBoundary } from './components/PageBoundary';
 import type { ImageStudioTarget } from './components/ImageStudioModal';
 import type { MediaInsertResult, MediaModalKind } from './components/MediaInsertModal';
@@ -59,7 +61,7 @@ import type { PageSettingsAnchor } from './components/PageSettingsPopover';
 import { PinLockView } from './components/PinLockView';
 import type { PinModalMode } from './components/PinModal';
 import { Sidebar } from './components/Sidebar';
-import { FilesView, GalleryView, SearchView } from './components/SidePanelViews';
+import { BooksView, FilesView, GalleryView, SearchView } from './components/SidePanelViews';
 import { TopBar } from './components/TopBar';
 import { TypingMotionOverlay } from './components/TypingMotionOverlay';
 import { UndoToast } from './components/UndoToast';
@@ -75,6 +77,7 @@ import { usePrefs } from './hooks/usePrefs';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import type { RestorableBackup } from './lib/backupArchive';
+import { createDefaultBookData, parseBookData } from './lib/bookData';
 import {
   createAttachmentBlock,
   createAudioBlock,
@@ -148,6 +151,9 @@ import { runThemeTransition } from './lib/viewTransition';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SideView, SurfaceTone } from './types/note';
 
+const BooksScreen = lazy(() =>
+  import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
+);
 const GalleryScreen = lazy(() =>
   import('./components/MediaLibraryScreens').then((m) => ({ default: m.GalleryScreen })),
 );
@@ -260,6 +266,7 @@ const HOUR_MS = 60 * 60 * 1000;
 const SIDE_VIEW_TITLES: Record<SideView, string> = {
   pages: 'Páginas',
   search: 'Buscar',
+  books: 'Livros',
   gallery: 'Galeria',
   files: 'Arquivos',
 };
@@ -378,7 +385,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    * (myDayOpen stays true while one shows), so every path that leaves Meu Dia
    * for a page or folder also leaves these screens.
    */
-  const [libraryScreen, setLibraryScreen] = useState<'gallery' | 'files' | null>(null);
+  const [libraryScreen, setLibraryScreen] = useState<'books' | 'gallery' | 'files' | null>(null);
   useEffect(() => {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
@@ -955,7 +962,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [setSidebarOpen]);
 
   const handleOpenLibrary = useCallback(
-    (screen: 'gallery' | 'files') => {
+    (screen: 'books' | 'gallery' | 'files') => {
       setActiveFolderId(null);
       setLibraryScreen(screen);
       setMyDayOpen(true);
@@ -964,6 +971,140 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
     },
     [setSidebarOpen],
+  );
+
+  const handleImportEpubFiles = useCallback(
+    async (files: File[]) => {
+      if (readOnly || files.length === 0) return;
+      const valid = files.filter(
+        (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
+      );
+      if (valid.length === 0) {
+        showFeedback('Escolha arquivos .epub válidos');
+        return;
+      }
+      const { getEpubFileBytes, openEpub } = await import('./lib/epub');
+      let importedCount = 0;
+      for (const file of valid) {
+        try {
+          const noteId = crypto.randomUUID();
+          const opened = await openEpub(file);
+          const saved = await saveMediaFile(
+            new Blob([file], { type: 'application/epub+zip' }),
+            file.name,
+            noteId,
+          );
+          let coverSrc = '';
+          if (opened.coverPath) {
+            const bytes = getEpubFileBytes(opened, opened.coverPath);
+            const type = opened.mediaTypes.get(opened.coverPath) ?? 'image/jpeg';
+            if (bytes) {
+              const cover = await saveMediaFile(
+                new Blob([bytes as BlobPart], { type }),
+                `capa-${file.name.replace(/\.epub$/i, '')}`,
+                noteId,
+              );
+              coverSrc = `media:${cover.id}`;
+            }
+          }
+          const title = opened.title || file.name.replace(/\.epub$/i, '') || 'Livro';
+          const content = JSON.stringify({
+            ...createDefaultBookData(),
+            src: `media:${saved.id}`,
+            fileName: file.name,
+            fileSize: file.size,
+            coverSrc,
+            title,
+            author: opened.author,
+            language: opened.language,
+            spineWeights: opened.spine.map((s) => s.size),
+          });
+          createNewNote(
+            {
+              pageType: 'book',
+              title,
+              content,
+            },
+            noteId,
+          );
+          importedCount += 1;
+        } catch (err) {
+          showFeedback(
+            err instanceof Error
+              ? err.message
+              : `Não foi possível abrir ${file.name}.`,
+          );
+        }
+      }
+      if (importedCount === 1) {
+        setActiveFolderId(null);
+        setLibraryScreen(null);
+        setMyDayOpen(false);
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+          setSidebarOpen(false);
+        }
+      } else if (importedCount > 1) {
+        showFeedback(`${importedCount} livros importados para a estante`);
+      }
+    },
+    [createNewNote, readOnly, setSidebarOpen, showFeedback],
+  );
+
+  const handleCreateBookFromMeta = useCallback(
+    (meta: BookMetaDraft) => {
+      if (readOnly) return;
+      const title = meta.title.trim() || 'Novo livro';
+      const content = JSON.stringify({
+        ...createDefaultBookData(),
+        coverSrc: meta.coverSrc,
+        title,
+        author: meta.author.trim(),
+        publishedYear: meta.publishedYear.trim(),
+        publisher: meta.publisher.trim(),
+        isbn: meta.isbn.trim(),
+        description: meta.description.trim(),
+      });
+      createNewNote({
+        pageType: 'book',
+        title,
+        content,
+      });
+      setActiveFolderId(null);
+      setLibraryScreen(null);
+      setMyDayOpen(false);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+    },
+    [createNewNote, readOnly, setSidebarOpen],
+  );
+
+  const handleUpdateBookMeta = useCallback(
+    (noteId: string, meta: BookMetaDraft) => {
+      if (readOnly) return;
+      const target = notes.find((n) => n.id === noteId);
+      if (!target) return;
+      const prev = parseBookData(target.content);
+      const nextTitle = meta.title.trim() || prev.title || target.title;
+      const nextData = {
+        ...prev,
+        coverSrc: meta.coverSrc,
+        title: nextTitle,
+        author: meta.author.trim(),
+        publishedYear: meta.publishedYear.trim(),
+        publisher: meta.publisher.trim(),
+        isbn: meta.isbn.trim(),
+        description: meta.description.trim(),
+      };
+      const curNoteTitle = target.title.trim();
+      const shouldSyncNoteTitle =
+        !curNoteTitle || curNoteTitle === 'Livro' || curNoteTitle === prev.title;
+      updateNote(noteId, {
+        content: JSON.stringify(nextData),
+        ...(shouldSyncNoteTitle && nextTitle ? { title: nextTitle } : {}),
+      });
+    },
+    [notes, readOnly, updateNote],
   );
 
   const handleLockAllWithFeedback = useCallback(() => {
@@ -2241,6 +2382,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           e.preventDefault();
           setFindBar({ open: true, replace: false });
           return;
+        } else if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'book') {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('pore:book-find'));
+          return;
         }
       }
 
@@ -3051,6 +3196,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       },
       { label: 'Buscar e comandos', icon: <SearchIcon size={13} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
       { label: 'Meu Dia', icon: <RailTodayIcon size={13} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      { label: 'Livros (Estante)', icon: <RailBooksIcon size={13} />, onSelect: () => handleOpenLibrary('books') },
       { label: 'Galeria', icon: <RailGalleryIcon size={13} />, onSelect: () => handleOpenLibrary('gallery') },
       { label: 'Arquivos', icon: <RailFilesIcon size={13} />, onSelect: () => handleOpenLibrary('files') },
       pageItems.length > 0 && { kind: 'separator' },
@@ -3147,6 +3293,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onTagChange={setSelectedTag}
                 onSelectNote={handleSelectNote}
               />
+            ) : prefs.sideView === 'books' ? (
+              <BooksView
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                activeNoteId={activeNoteId}
+                readOnly={readOnly}
+                onSelectNote={handleSelectNote}
+                onOpenFull={() => handleOpenLibrary('books')}
+                onImportEpubFiles={(files) => void handleImportEpubFiles(files)}
+                onCreateBookFromMeta={handleCreateBookFromMeta}
+                onNotify={showFeedback}
+              />
             ) : prefs.sideView === 'gallery' ? (
               <GalleryView
                 notes={activeNotes}
@@ -3185,7 +3343,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         createPromptTrigger={sidebarCreatePrompt}
         onOpenMyDay={handleOpenMyDay}
         onOpenCalendar={handleOpenCalendar}
+        onOpenBooks={() => handleOpenLibrary('books')}
         calendarActive={calendarActive}
+        booksActive={myDayOpen && libraryScreen === 'books'}
         cloudPhase={driveStatus.phase}
         cloudTitle={driveCloudTitle}
         onOpenSync={() => setDesktopSyncOpen(true)}
@@ -3301,7 +3461,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           activeFolder={activeFolder}
           myDayOpen={myDayOpen}
           screenTitle={
-            libraryScreen === 'gallery' ? 'Galeria' : libraryScreen === 'files' ? 'Arquivos' : undefined
+            libraryScreen === 'books'
+              ? 'Livros'
+              : libraryScreen === 'gallery'
+                ? 'Galeria'
+                : libraryScreen === 'files'
+                  ? 'Arquivos'
+                  : undefined
           }
           unlockedProtectedCount={unlockedProtectedCount}
           isPinned={Boolean(activeNote?.pinned)}
@@ -3519,7 +3685,19 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           <PageBoundary key={stageMotionKey} onExport={handleExportBackup}>
           <Suspense fallback={stageFallback}>
             {myDayOpen ? (
-              libraryScreen === 'gallery' ? (
+              libraryScreen === 'books' ? (
+              <BooksScreen
+                notes={activeNotes}
+                unlockedIds={unlockedIds}
+                readOnly={readOnly}
+                onSelectNote={handleSelectNote}
+                onCreateBlankBook={() => handleCreatePageOfType('book')}
+                onImportEpubFiles={(files) => void handleImportEpubFiles(files)}
+                onCreateBookFromMeta={handleCreateBookFromMeta}
+                onUpdateBookMeta={handleUpdateBookMeta}
+                onNotify={showFeedback}
+              />
+            ) : libraryScreen === 'gallery' ? (
               <GalleryScreen
                 notes={activeNotes}
                 unlockedIds={unlockedIds}
@@ -3542,6 +3720,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onCreateQuickNote={handleCreateNote}
                 onOpenPalette={() => setPaletteOpen(true)}
                 onOpenCalendar={handleOpenCalendar}
+                onOpenBooks={() => handleOpenLibrary('books')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
                 hiddenSections={prefs.myDayHidden}
@@ -3635,6 +3814,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 }
                 sideNoteId={showSecondaryPane ? secondaryNote?.id ?? null : null}
                 onCloseReadingNote={() => setSecondaryNoteId(null)}
+                focusMode={focusMode}
+                onToggleFocusMode={toggleFocusMode}
                 onNotify={showFeedback}
               />
             ) : activePageType === 'database' ? (
