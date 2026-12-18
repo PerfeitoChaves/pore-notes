@@ -3554,9 +3554,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         ? 'Google Drive: clique para reconectar'
         : driveStatus.phase === 'error'
           ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-          : driveStatus.lastSyncAt
-            ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-            : 'Google Drive';
+          : driveStatus.pending
+            ? 'Google Drive: alterações aguardando envio'
+            : driveStatus.lastSyncAt
+              ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+              : 'Google Drive';
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
@@ -3835,6 +3837,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenAppSettings={() => setAppSettingsOpen(true)}
           studyRecallMode={studyRecallMode}
           onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
+          cloudPhase={driveStatus.phase}
+          cloudPending={driveStatus.pending}
+          cloudTitle={driveCloudTitle}
+          onOpenSync={() => setDesktopSyncOpen(true)}
         />
 
         {prefs.showTabsBar &&
