@@ -221,11 +221,13 @@ async function main() {
       '/r:System.Drawing.dll',
       '/r:System.Windows.Forms.dll',
       '/r:System.Web.Extensions.dll',
+      '/r:System.Security.dll',
       `/r:${coreDll}`,
       `/r:${winformsDll}`,
       `/win32icon:${icoPath}`,
       `/out:${stagingExe}`,
       csPath,
+      path.join(__dirname, 'ClipboardHistory.cs'),
     ],
     { stdio: 'inherit' },
   );

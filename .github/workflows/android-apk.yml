@@ -185,6 +185,80 @@ jobs:
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
 
+          # Clipboard history: every copy is kept, encrypted on disk; copies a
+          # password manager marks as private are left out.
+          $copy = Join-Path $env:RUNNER_TEMP 'pore-copy.ps1'
+          Set-Content $copy -Encoding UTF8 -Value @'
+          param([string]$Text, [switch]$Private, [switch]$Image, [string]$File)
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $d = New-Object System.Windows.Forms.DataObject
+          if ($Image) {
+            $b = New-Object System.Drawing.Bitmap 64, 48
+            $g = [System.Drawing.Graphics]::FromImage($b); $g.Clear([System.Drawing.Color]::OrangeRed); $g.Dispose()
+            $d.SetImage($b)
+          } elseif ($File) {
+            $files = New-Object System.Collections.Specialized.StringCollection
+            [void]$files.Add($File)
+            $d.SetFileDropList($files)
+          } else {
+            $d.SetText($Text)
+          }
+          if ($Private) { $d.SetData('ExcludeClipboardContentFromMonitorProcessing', $false, (New-Object System.IO.MemoryStream (,[byte[]]@(0)))) }
+          [System.Windows.Forms.Clipboard]::SetDataObject($d, $true, 10, 100)
+          '@
+          $read = Join-Path $env:RUNNER_TEMP 'pore-read.ps1'
+          Set-Content $read -Encoding UTF8 -Value @'
+          Add-Type -AssemblyName System.Security
+          $f = Join-Path $env:LOCALAPPDATA 'PoreNotes\clipboard-history.bin'
+          if (-not (Test-Path $f)) { exit 3 }
+          $plain = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($f), [Text.Encoding]::UTF8.GetBytes('pore.clipboard.v1'), 'CurrentUser')
+          [Text.Encoding]::UTF8.GetString($plain)
+          '@
+          $first = "pore-clip-one-$([guid]::NewGuid())"
+          $secret = "pore-clip-secret-$([guid]::NewGuid())"
+          $second = "pore-clip-two-$([guid]::NewGuid())"
+          powershell.exe -NoProfile -STA -File $copy -Text $first; Start-Sleep -Seconds 1
+          powershell.exe -NoProfile -STA -File $copy -Text $secret -Private; Start-Sleep -Seconds 1
+          powershell.exe -NoProfile -STA -File $copy -Text $second
+          $history = $null
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 1
+            $history = powershell.exe -NoProfile -File $read | Out-String
+            if ($history -match [regex]::Escape($second)) { break }
+          }
+          if ($history -notmatch [regex]::Escape($first) -or $history -notmatch [regex]::Escape($second)) { throw "O historico de copias nao guardou as copias: $history" }
+          if ($history -match [regex]::Escape($secret)) { throw 'O historico guardou uma copia marcada como privada' }
+          $raw = [IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'PoreNotes\clipboard-history.bin'))
+          if ($raw -match 'pore-clip-') { throw 'O historico de copias esta legivel no disco' }
+          Write-Host 'Historico de copias: guarda, criptografa e respeita copias privadas: ok'
+
+          # Pictures and files: a copied image and a copied .gif file are kept, with an
+          # encrypted copy of the .gif that outlives the original.
+          $gif = Join-Path $env:RUNNER_TEMP "pore-clip-$([guid]::NewGuid()).gif"
+          Add-Type -AssemblyName System.Drawing
+          $bmp = New-Object System.Drawing.Bitmap 40, 40
+          $bmp.Save($gif, [System.Drawing.Imaging.ImageFormat]::Gif); $bmp.Dispose()
+          powershell.exe -NoProfile -STA -File $copy -Image; Start-Sleep -Seconds 1
+          powershell.exe -NoProfile -STA -File $copy -File $gif
+          $entries = @()
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 1
+            $entries = @(powershell.exe -NoProfile -File $read | Out-String | ConvertFrom-Json)
+            if (@($entries | Where-Object { $_.Kind -eq 'image' }).Count -gt 0 -and @($entries | Where-Object { $_.Kind -eq 'files' }).Count -gt 0) { break }
+          }
+          $picture = $entries | Where-Object { $_.Kind -eq 'image' } | Select-Object -First 1
+          if (-not $picture -or $picture.Width -ne 64 -or $picture.Height -ne 48) { throw "O historico nao guardou a imagem copiada: $($entries | ConvertTo-Json -Depth 4)" }
+          $copied = $entries | Where-Object { $_.Kind -eq 'files' } | Select-Object -First 1
+          if (-not $copied -or $copied.Files[0] -ne $gif) { throw "O historico nao guardou o arquivo copiado: $($entries | ConvertTo-Json -Depth 4)" }
+          if (@($copied.Kept) -notcontains 0) { throw 'O historico nao guardou uma copia do .gif' }
+          $blobs = Join-Path $env:LOCALAPPDATA 'PoreNotes\clipboard-blobs'
+          $img = Join-Path $blobs "$($picture.Id).img"
+          if (-not (Test-Path $img) -or -not (Test-Path (Join-Path $blobs "$($copied.Id)-0.file"))) { throw 'Faltam os arquivos da imagem e do .gif guardados' }
+          $head = [byte[]]([IO.File]::ReadAllBytes($img)[1..3])
+          if ([Text.Encoding]::ASCII.GetString($head) -eq 'PNG') { throw 'A imagem guardada esta legivel no disco' }
+          Write-Host 'Historico de copias: imagem e arquivo .gif guardados e criptografados: ok'
+
           # Updating: the new installer runs over the open app and must close it to replace its files.
           $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }

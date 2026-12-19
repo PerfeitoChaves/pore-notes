@@ -243,7 +243,7 @@ namespace PoreDesktop
 
             NotifyIcon trayIcon = new NotifyIcon();
             trayIcon.Icon = appIcon ?? SystemIcons.Application;
-            trayIcon.Text = "pore. — Notas, Navegador & Cofre Local (Ctrl+Alt+N)";
+            trayIcon.Text = "pore. — Ctrl+Alt+N nota · Ctrl+Alt+V copias";
 
             ContextMenuStrip menu = new ContextMenuStrip();
             ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir pore. (Ctrl+Alt+Shift+P)");
@@ -280,12 +280,44 @@ namespace PoreDesktop
                 }
             };
 
+            // Every Ctrl+C, kept on this PC only and encrypted (see ClipboardHistory.cs).
+            ClipboardStore clipStore = new ClipboardStore(ClipboardStore.DefaultPath);
+            ClipboardWatcher clipWatcher = new ClipboardWatcher(clipStore);
+
+            ToolStripMenuItem clipItem = new ToolStripMenuItem("Historico de copias (Ctrl+Alt+V)");
+            clipItem.Click += (s, e) => ClipboardPickerForm.ShowPicker(clipStore);
+
+            ToolStripMenuItem clipPauseItem = new ToolStripMenuItem("Pausar historico de copias");
+            clipPauseItem.CheckOnClick = true;
+            clipPauseItem.Checked = clipStore.Paused;
+            clipPauseItem.Click += (s, e) => clipStore.Paused = clipPauseItem.Checked;
+
+            ToolStripMenuItem clipClearItem = new ToolStripMenuItem("Limpar historico de copias (mantem os fixados)");
+            clipClearItem.Click += (s, e) =>
+            {
+                DialogResult answer = MessageBox.Show(
+                    "Apagar todo o historico de copias? Os itens fixados ficam.",
+                    "pore.",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2);
+                if (answer == DialogResult.Yes)
+                {
+                    clipStore.ClearUnpinned();
+                    clipStore.SaveNow();
+                }
+            };
+
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Sair do pore.");
 
             menu.Items.Add(openItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(vaultItem);
             menu.Items.Add(extensionsItem);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(clipItem);
+            menu.Items.Add(clipPauseItem);
+            menu.Items.Add(clipClearItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(desktopShortcutItem);
             menu.Items.Add(autoStartItem);
@@ -298,7 +330,8 @@ namespace PoreDesktop
 
             HotkeyWindow hotkeyWindow = new HotkeyWindow(
                 () => ShowQuickCaptureDialog(),
-                () => ShowOrFocusMainWindow(false)
+                () => ShowOrFocusMainWindow(false),
+                () => ClipboardPickerForm.ShowPicker(clipStore)
             );
 
             System.Windows.Forms.Timer ipcTimer = new System.Windows.Forms.Timer();
@@ -356,6 +389,8 @@ namespace PoreDesktop
                 ipcTimer.Stop();
                 heartbeatTimer.Stop();
                 hotkeyWindow.Dispose();
+                clipWatcher.Dispose();
+                clipStore.SaveNow();
                 if (activeMainWindow != null && !activeMainWindow.IsDisposed)
                 {
                     activeMainWindow.ForceShutdown();
@@ -365,10 +400,16 @@ namespace PoreDesktop
                 Application.Exit();
             };
 
+            // Windows shutting down or signing out ends the loop too: keep the last copies.
+            Application.ApplicationExit += (s, e) => clipStore.SaveNow();
+            Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => clipStore.SaveNow();
+
             Application.Run();
             ipcTimer.Dispose();
             heartbeatTimer.Dispose();
             hotkeyWindow.Dispose();
+            clipWatcher.Dispose();
+            clipStore.SaveNow();
             trayIcon.Dispose();
             menu.Dispose();
         }
@@ -1161,6 +1202,7 @@ namespace PoreDesktop
         private const uint MOD_SHIFT = 0x0004;
         private const int ID_CAPTURE = 1;
         private const int ID_OPEN = 2;
+        private const int ID_CLIPBOARD = 3;
 
         [DllImport("user32.dll")]
         private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -1170,15 +1212,18 @@ namespace PoreDesktop
 
         private readonly Action onCapture;
         private readonly Action onOpen;
+        private readonly Action onClipboard;
         private bool disposed;
 
-        public HotkeyWindow(Action onCapture, Action onOpen)
+        public HotkeyWindow(Action onCapture, Action onOpen, Action onClipboard)
         {
             this.onCapture = onCapture;
             this.onOpen = onOpen;
+            this.onClipboard = onClipboard;
             CreateHandle(new CreateParams());
             RegisterHotKey(Handle, ID_CAPTURE, MOD_CONTROL | MOD_ALT, (uint)Keys.N);
             RegisterHotKey(Handle, ID_OPEN, MOD_CONTROL | MOD_ALT | MOD_SHIFT, (uint)Keys.P);
+            RegisterHotKey(Handle, ID_CLIPBOARD, MOD_CONTROL | MOD_ALT, (uint)Keys.V);
         }
 
         protected override void WndProc(ref Message m)
@@ -1194,6 +1239,10 @@ namespace PoreDesktop
                 {
                     onOpen();
                 }
+                else if (id == ID_CLIPBOARD && onClipboard != null)
+                {
+                    onClipboard();
+                }
             }
             base.WndProc(ref m);
         }
@@ -1206,6 +1255,7 @@ namespace PoreDesktop
             {
                 UnregisterHotKey(Handle, ID_CAPTURE);
                 UnregisterHotKey(Handle, ID_OPEN);
+                UnregisterHotKey(Handle, ID_CLIPBOARD);
                 DestroyHandle();
             }
         }
