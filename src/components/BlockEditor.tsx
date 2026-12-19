@@ -2355,6 +2355,10 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         <div className={`block-list${selectedBlockIds.length > 0 ? ' block-list--selecting' : ''}`}>
           {blocks.map((block, index) => {
             const isSelected = selectedBlockIds.includes(block.id);
+            // Neighbouring selected lines join into one highlight instead of separate stripes.
+            const joinsAbove = isSelected && index > 0 && selectedBlockIds.includes(blocks[index - 1].id);
+            const joinsBelow =
+              isSelected && index < blocks.length - 1 && selectedBlockIds.includes(blocks[index + 1].id);
             const isDragging = draggingIds.includes(block.id);
             const isDropBefore = dropTarget?.index === index && dropTarget.position === 'before';
             const isDropAfter = dropTarget?.index === index && dropTarget.position === 'after';
@@ -2363,6 +2367,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               'block-row',
               freshBlockIdsRef.current.has(block.id) ? 'block-row--fresh' : '',
               isSelected ? 'block-row--selected' : '',
+              joinsAbove ? 'block-row--joins-above' : '',
+              joinsBelow ? 'block-row--joins-below' : '',
               isDragging ? 'block-row--dragging' : '',
               isDropBefore ? 'block-drop-before' : '',
               isDropAfter ? 'block-drop-after' : '',
@@ -3600,7 +3606,10 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         {selectedBlockIds.length > 0 && (
           <div className="group-action-bar" role="toolbar" aria-label="Ações em grupo">
             <span className="group-action-count">
-              {selectedBlockIds.length}{' '}
+              {/* Keyed on the count so it bumps each time the selection grows or shrinks. */}
+              <span key={selectedBlockIds.length} className="group-action-count-num">
+                {selectedBlockIds.length}
+              </span>{' '}
               {selectedBlockIds.length === 1 ? 'selecionado' : 'selecionados'}
             </span>
             <button
