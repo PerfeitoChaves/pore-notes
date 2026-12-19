@@ -111,17 +111,4 @@
       ds.runtime = 'desktop';
     }
   } catch (e) {}
-
-  function activateFonts() {
-    var link = document.getElementById('pore-gfonts');
-    if (link && link.media !== 'all') {
-      link.media = 'all';
-    }
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', activateFonts, { once: true });
-  } else {
-    activateFonts();
-  }
 })();

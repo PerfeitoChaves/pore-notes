@@ -252,11 +252,12 @@ const attrsToString = (attrs: Record<string, string>) =>
 
 const FRAME_CSP =
   "default-src 'none'; img-src blob: data:; media-src blob: data:; " +
-  "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src blob: data: https://fonts.gstatic.com";
+  "style-src 'unsafe-inline' 'self'; font-src blob: data: 'self'";
 
+// The reader's fonts ship with the app: the chapter frame shares the app's origin.
 function fontHref(prefs: ReaderPrefs): string {
-  const g = READER_FONTS[prefs.font].google;
-  return g ? `https://fonts.googleapis.com/css2?family=${g}&display=swap` : '';
+  const file = READER_FONTS[prefs.font].file;
+  return file ? `/fonts/${file}.css` : '';
 }
 
 function isAppDark(): boolean {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { CURATED_GIFS } from '../data/mediaCatalog';
+import { bundledCopyOf } from '../lib/localMedia';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { usePresence } from '../hooks/usePresence';
 import { isSafeMediaUrl } from '../lib/markdown';
@@ -194,7 +195,7 @@ export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerPro
                         onClose();
                       }}
                     >
-                      <img src={gif.url} alt={gif.label} loading="lazy" />
+                      <img src={bundledCopyOf(gif.url) ?? gif.url} alt={gif.label} loading="lazy" />
                       <span className="gif-gallery-label">{gif.label}</span>
                     </button>
                   ))}

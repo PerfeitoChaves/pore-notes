@@ -183,22 +183,23 @@ export function resolveReaderPalette(theme: ReaderTheme, appIsDark: boolean): Re
   return READER_PALETTES[theme];
 }
 
-export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; google?: string }> = {
+/** `file`: the font's stylesheet in public/fonts, shipped with the app (scripts/vendor-fonts.mjs). */
+export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; file?: string }> = {
   book: { label: 'Original do livro', stack: '' },
   literata: {
     label: 'Literata',
     stack: "'Literata', Georgia, serif",
-    google: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400',
+    file: 'literata',
   },
   newsreader: {
     label: 'Newsreader',
     stack: "'Newsreader', Georgia, serif",
-    google: 'Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400',
+    file: 'newsreader',
   },
   lora: {
     label: 'Lora',
     stack: "'Lora', Georgia, serif",
-    google: 'Lora:ital,wght@0,400;0,600;1,400',
+    file: 'lora',
   },
   charter: {
     label: 'Charter',
@@ -211,17 +212,17 @@ export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; go
   inter: {
     label: 'Inter',
     stack: "'Inter', system-ui, sans-serif",
-    google: 'Inter:wght@400;600',
+    file: 'inter',
   },
   plex: {
     label: 'IBM Plex Sans',
     stack: "'IBM Plex Sans', system-ui, sans-serif",
-    google: 'IBM+Plex+Sans:ital,wght@0,400;0,600;1,400',
+    file: 'ibm-plex-sans',
   },
   atkinson: {
     label: 'Atkinson',
     stack: "'Atkinson Hyperlegible', Verdana, sans-serif",
-    google: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400',
+    file: 'atkinson-hyperlegible',
   },
 };
 
