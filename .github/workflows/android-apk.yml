@@ -185,9 +185,26 @@ jobs:
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
 
+          # Updating: the new installer runs over the open app and must close it to replace its files.
+          $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }
+          if (-not (Test-Path (Join-Path $app 'node\node.exe'))) { throw 'A atualizacao deixou o app sem o Node' }
+          Write-Host 'Atualizar por cima com o app aberto: ok'
+
+          # Uninstalling with the app open again.
+          Start-Process (Join-Path $app 'Pore.exe') -ArgumentList '--tray-only' -WorkingDirectory $app
+          $up = $false
+          for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-WebRequest http://127.0.0.1:45771/__pore_ping -UseBasicParsing | Out-Null; $up = $true } catch {}
+          }
+          if (-not $up) { throw 'O servidor local nao subiu de novo depois de atualizar' }
+
           Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           Start-Sleep -Seconds 3
-          if (Test-Path (Join-Path $app 'Pore.exe')) { throw 'A desinstalacao deixou o Pore.exe' }
+          foreach ($f in 'Pore.exe','node\node.exe','dist\index.html') {
+            if (Test-Path (Join-Path $app $f)) { throw "A desinstalacao deixou $f" }
+          }
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }) { throw 'O servidor continuou rodando depois de desinstalar' }
           Write-Host 'Instalar, abrir e desinstalar: ok'
 

@@ -65,7 +65,8 @@ Filename: "{app}\Pore.exe"; Description: "Abrir o pore."; WorkingDir: "{app}"; F
 ; The app keeps a local server running in the tray: stop it so its files can be removed.
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Pore.exe"; Flags: runhidden; RunOnceId: "StopPore"
 ; Only the Node that ships inside this folder: other node.exe processes are left alone.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-Process node -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{app}\node\*' }} | Stop-Process -Force"""; Flags: runhidden; RunOnceId: "StopServer"
+; WMI, because the uninstaller is 32-bit and Get-Process cannot read a 64-bit process's path from there.
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-CimInstance Win32_Process | Where-Object {{ $_.Name -eq 'node.exe' -and $_.ExecutablePath -like '{app}\node\*' }} | Invoke-CimMethod -MethodName Terminate"""; Flags: runhidden; RunOnceId: "StopServer"
 
 [Code]
 function WebView2Installed(): Boolean;
