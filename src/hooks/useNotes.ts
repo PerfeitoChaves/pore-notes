@@ -2234,6 +2234,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     setSelectedTag,
     allTags,
     saveState,
+    flushSave: flushSaveSync,
     lastDeleted,
     createNewNote,
     createSubpage,

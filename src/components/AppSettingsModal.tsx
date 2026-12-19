@@ -239,7 +239,13 @@ function searchKey(text: string) {
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + T / Ctrl + N', desc: 'Criar nova página (no navegador comum, use Alt + N)' },
+  { keys: 'Ctrl + W', desc: 'Fechar a página aberta (no navegador comum, use Alt + W)' },
   { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
+  { keys: 'Ctrl + Tab / Ctrl + Shift + Tab', desc: 'Próxima / anterior aba (tb Ctrl + PgDn / PgUp)' },
+  { keys: 'Ctrl + 1 … 8 / Ctrl + 9', desc: 'Ir para a aba N / para a última aba' },
+  { keys: 'Ctrl + A', desc: 'Selecionar a página inteira (digitar substitui, Esc ou clique fora desfaz)' },
+  { keys: 'Ctrl + S', desc: 'Salvar agora (o pore. já salva sozinho)' },
   { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
   { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
@@ -255,7 +261,7 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
     keys: 'Ctrl + Y / Ctrl + Shift + C',
     desc: 'Refazer (Ctrl+Y ou Ctrl+Shift+Z evita conflito com DevTools no navegador)',
   },
-  { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota' },
+  { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota (fora de uma nota, busca em todas)' },
   { keys: 'Ctrl + Shift + O', desc: 'Sumário flutuante da nota (Outline)' },
   { keys: 'Ctrl + Shift + H', desc: 'Log de atividades e histórico de versões' },
   { keys: 'Ctrl + Shift + G', desc: 'Galáxia de notas (grafo de conexões)' },
