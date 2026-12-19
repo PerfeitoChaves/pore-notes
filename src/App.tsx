@@ -76,6 +76,7 @@ import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
 import { useDriveSync } from './hooks/useDriveSync';
 import type { SyncAdapter } from './lib/driveSync';
+import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -3577,6 +3578,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
+  // Without the rail the top of the window changes colour: the Windows title bar follows.
+  useEffect(() => {
+    syncWindowFrame();
+  }, [showRail]);
   // With the rail, the galaxy fills the stage card like any other view, so
   // going anywhere else from the rail closes it first.
   const leaveGalaxy = (go: () => void) => () => {
