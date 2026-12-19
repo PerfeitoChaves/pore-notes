@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK & Windows installer
 
 on:
   workflow_dispatch:
@@ -112,11 +112,122 @@ jobs:
           # One release per build, so its name, tag and date say which APK it holds.
           # The newest is "Latest", so releases/latest/download/Pore.apk always gets it.
           VERSION="1.0.${GITHUB_RUN_NUMBER}"
-          NOTES="APK Android assinado do pore. (\`app.pore.notes\`).
+          NOTES="Android: \`Pore.apk\` (assinado, \`app.pore.notes\`). Windows: \`Pore-Setup.exe\`, anexado assim que o build do Windows termina.
 
           Build **${VERSION}** · commit \`${GITHUB_SHA::7}\` (\`${GITHUB_REF_NAME}\`) · $(date -u '+%Y-%m-%d %H:%M UTC')"
           gh release create "v${VERSION}" Pore.apk \
             --target "$GITHUB_SHA" \
-            --title "pore. ${VERSION} — Android APK" \
+            --title "pore. ${VERSION}" \
             --notes "$NOTES" \
             --latest
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web bundle & Pore.exe
+        env:
+          VITE_PORE_BUILD: ${{ github.run_number }}
+          VITE_PORE_COMMIT: ${{ github.sha }}
+        run: npm run desktop:build
+
+      - name: Bundle Node.js with the app
+        shell: pwsh
+        run: |
+          # The local server runs on this Node, so the PC needs nothing else installed.
+          New-Item -ItemType Directory -Force node | Out-Null
+          Copy-Item (Get-Command node).Source node\node.exe
+          node\node.exe --version
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc /Q "/DAppVersion=1.0.${{ github.run_number }}" desktop\installer\pore.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item Pore-Setup.exe | Format-List Name, Length
+
+      - name: Smoke test - install, start, uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = Join-Path $env:LOCALAPPDATA 'Programs\pore'
+          Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          foreach ($f in 'Pore.exe','dist\index.html','desktop\pore-server.mjs','desktop\lib\WebView2Loader.dll','node\node.exe','unins000.exe') {
+            if (-not (Test-Path (Join-Path $app $f))) { throw "Faltou no instalado: $f" }
+          }
+
+          # Pore.exe must start the local server on its own, using the Node it ships with.
+          Start-Process (Join-Path $app 'Pore.exe') -ArgumentList '--tray-only' -WorkingDirectory $app
+          $up = $false
+          for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-WebRequest http://127.0.0.1:45771/__pore_ping -UseBasicParsing | Out-Null; $up = $true } catch {}
+          }
+          if (-not $up) { throw 'O servidor local nao subiu em 30 s' }
+          $page = Invoke-WebRequest http://127.0.0.1:45771/ -UseBasicParsing
+          if ($page.Content -notmatch '<div id="root"') { throw 'A pagina do app nao foi servida' }
+          $server = Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }
+          if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
+          Write-Host "Servidor no ar com $($server[0].Path)"
+
+          # Updating: the new installer runs over the open app and must close it to replace its files.
+          $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }
+          if (-not (Test-Path (Join-Path $app 'node\node.exe'))) { throw 'A atualizacao deixou o app sem o Node' }
+          Write-Host 'Atualizar por cima com o app aberto: ok'
+
+          # Uninstalling with the app open again.
+          Start-Process (Join-Path $app 'Pore.exe') -ArgumentList '--tray-only' -WorkingDirectory $app
+          $up = $false
+          for ($i = 0; $i -lt 30 -and -not $up; $i++) {
+            Start-Sleep -Seconds 1
+            try { Invoke-WebRequest http://127.0.0.1:45771/__pore_ping -UseBasicParsing | Out-Null; $up = $true } catch {}
+          }
+          if (-not $up) { throw 'O servidor local nao subiu de novo depois de atualizar' }
+
+          Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Sleep -Seconds 3
+          foreach ($f in 'Pore.exe','node\node.exe','dist\index.html') {
+            if (Test-Path (Join-Path $app $f)) { throw "A desinstalacao deixou $f" }
+          }
+          if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }) { throw 'O servidor continuou rodando depois de desinstalar' }
+          Write-Host 'Instalar, abrir e desinstalar: ok'
+
+      - name: Upload Pore-Setup.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pore-Windows-Setup
+          path: Pore-Setup.exe
+          retention-days: 30
+
+  publish-windows:
+    needs: [build-apk, build-windows]
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Pore-Setup.exe
+        uses: actions/download-artifact@v4
+        with:
+          name: Pore-Windows-Setup
+
+      - name: Attach to this build's release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v1.0.${GITHUB_RUN_NUMBER}" Pore-Setup.exe --clobber --repo "$GITHUB_REPOSITORY"

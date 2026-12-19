@@ -39,6 +39,12 @@ Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração us
 
 ## Executar como software instalado no Windows (Desktop)
 
+Para só usar, baixe o instalador da release mais recente: [`Pore-Setup.exe`](https://github.com/PerfeitoChaves/pore-notes/releases/latest/download/Pore-Setup.exe). Ele instala para o seu usuário, sem pedir administrador, e já traz o Node.js, então não precisa instalar mais nada. Requer Windows 10 ou 11 de 64 bits com o WebView2, que já vem no Windows 11. Atualizar é rodar o instalador novo por cima.
+
+As notas não ficam na pasta do programa: ficam em `%LOCALAPPDATA%\PoreNotes` e na cópia local em `Documentos\PoreVault`. Por isso atualizar ou desinstalar não apaga nada. O instalador não é assinado digitalmente, então o Windows pode mostrar o aviso do SmartScreen: clique em **Mais informações → Executar assim mesmo**.
+
+Para compilar a partir do código:
+
 ```bash
 npm install
 npm run desktop:build

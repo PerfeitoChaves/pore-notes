@@ -810,6 +810,8 @@ namespace PoreDesktop
         {
             string[] candidates = new[]
             {
+                // The installer ships its own Node next to Pore.exe, so no separate install is needed.
+                Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "node", "node.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe"),
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "nodejs", "node.exe"),
             };
