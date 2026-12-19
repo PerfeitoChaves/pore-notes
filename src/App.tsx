@@ -327,6 +327,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setSelectedTag,
     allTags,
     saveState,
+    flushSave,
     lastDeleted,
     createNewNote,
     createSubpage,
@@ -1984,7 +1985,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleCloseTab = useCallback(
     (id: string) => {
-      if (openTabIds.includes(id)) closedTabs.current = [...closedTabs.current.slice(-19), id];
+      if (openTabIds.includes(id) || activeNoteId === id) {
+        closedTabs.current = [...closedTabs.current.filter((t) => t !== id).slice(-19), id];
+      }
       if (secondaryNoteId === id) {
         setSecondaryNoteId(null);
       }
@@ -1996,6 +1999,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         if (fallbackId) {
           handleSelectNote(fallbackId);
         }
+      } else if (activeNoteId === id) {
+        // Closing the last page shows Meu Dia, so Ctrl+W always visibly closes something.
+        setActiveFolderId(null);
+        setMyDayOpen(true);
       }
     },
     [activeNoteId, handleSelectNote, openTabIds, secondaryNoteId],
@@ -2427,6 +2434,82 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback('Nada desfeito para voltar');
   }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
 
+  // Page and tab shortcuts, read before any field sees the key: Ctrl+Tab must switch pages
+  // even from inside a code block, which would otherwise indent. In a normal browser tab
+  // Chrome keeps Ctrl+T, Ctrl+W, Ctrl+N and Ctrl+Tab for itself; the desktop app and
+  // Android get them, and Alt+N / Alt+W stay as aliases.
+  const noteOnScreen = Boolean(activeNote) && !activeFolderId && !myDayOpen;
+  useEffect(() => {
+    const handlePageKeys = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      const stop = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+
+      if (!e.shiftKey && (key === 't' || key === 'n')) {
+        stop();
+        if (readOnly) {
+          showFeedback('Modo somente leitura: não dá para criar página');
+          return;
+        }
+        handleCreateNote();
+        return;
+      }
+
+      if (!e.shiftKey && key === 'w') {
+        stop();
+        if (activeNote && noteOnScreen) handleCloseTab(activeNote.id);
+        return;
+      }
+
+      if (!e.shiftKey && key === 's') {
+        stop();
+        if (readOnly) return;
+        flushSave();
+        showFeedback('Salvo. (O pore. já salva sozinho enquanto vc escreve.)');
+        return;
+      }
+
+      const step =
+        key === 'tab' ? (e.shiftKey ? -1 : 1)
+        : !e.shiftKey && key === 'pagedown' ? 1
+        : !e.shiftKey && key === 'pageup' ? -1
+        : 0;
+      let target: string | undefined;
+      if (step !== 0) {
+        stop();
+        if (openTabs.length === 0) return;
+        const current = activeNote && noteOnScreen ? openTabs.findIndex((t) => t.id === activeNote.id) : -1;
+        const next =
+          current === -1
+            ? step > 0 ? 0 : openTabs.length - 1
+            : (current + step + openTabs.length) % openTabs.length;
+        target = openTabs[next]?.id;
+      } else if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
+        stop();
+        const n = Number(e.key);
+        target = (n === 9 ? openTabs[openTabs.length - 1] : openTabs[n - 1])?.id;
+      }
+      if (target && !(noteOnScreen && activeNote?.id === target)) handleSelectNote(target);
+    };
+
+    window.addEventListener('keydown', handlePageKeys, true);
+    return () => window.removeEventListener('keydown', handlePageKeys, true);
+  }, [
+    activeNote,
+    flushSave,
+    handleCloseTab,
+    handleCreateNote,
+    handleSelectNote,
+    noteOnScreen,
+    openTabs,
+    readOnly,
+    showFeedback,
+  ]);
+
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -2513,6 +2596,29 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         } else if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'book') {
           e.preventDefault();
           window.dispatchEvent(new CustomEvent('pore:book-find'));
+          return;
+        }
+        // Anywhere else Ctrl+F searches every page.
+        e.preventDefault();
+        handleSelectSideView('search', { keepOpen: true });
+        return;
+      }
+
+      // Ctrl+A outside any field selects every block of the open page. A focused line
+      // is handled by the editor itself, which marks the event as handled.
+      if (mod && !e.shiftKey && !e.altKey && key === 'a' && !e.defaultPrevented) {
+        const t = e.target as HTMLElement | null;
+        const inField =
+          !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+        if (
+          !inField &&
+          noteOnScreen &&
+          activeNote &&
+          !isNoteLocked(activeNote) &&
+          getNotePageType(activeNote) === 'note'
+        ) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('pore:select-all', { detail: { noteId: activeNote.id } }));
           return;
         }
       }
@@ -2618,7 +2724,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
 
       if (e.altKey && !mod && !e.shiftKey && key === 'w') {
-        if (activeNote) {
+        if (activeNote && noteOnScreen) {
           e.preventDefault();
           handleCloseTab(activeNote.id);
           return;
@@ -2735,6 +2841,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleFocusMode,
     handleThemeToggle,
     setFocusMode,
+    noteOnScreen,
   ]);
 
   const activeFolder = useMemo(
@@ -3497,7 +3604,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const buildTabMenu = (noteId: string): MenuEntry[] => {
     const idx = openTabIds.indexOf(noteId);
     return [
-      { label: 'Fechar aba', shortcut: 'Alt+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Fechar aba', shortcut: 'Ctrl+W', onSelect: () => handleCloseTab(noteId) },
       { label: 'Reabrir aba fechada', shortcut: 'Ctrl+Shift+T', onSelect: reopenTab },
       {
         label: 'Fechar outras abas',
@@ -3531,7 +3638,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       !readOnly && {
         label: 'Nova nota',
         icon: <FilePlusIcon size={13} />,
-        shortcut: 'Alt+N',
+        shortcut: 'Ctrl+T',
         onSelect: () => handleCreateNote(),
       },
       !readOnly && {

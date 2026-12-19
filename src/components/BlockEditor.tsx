@@ -551,6 +551,57 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       [blocks, commitBlocks, note, onNotify],
     );
 
+    const selectAllBlocks = useCallback(() => {
+      if (blocks.length === 0) return;
+      setSlashState(null);
+      setWikiState(null);
+      setSelectedBlockIds(blocks.map((b) => b.id));
+      // Leave the line so the next keys act on the selection, not on one line's text.
+      window.getSelection()?.removeAllRanges();
+      containerRef.current?.focus({ preventScroll: true });
+    }, [blocks]);
+
+    const replaceSelectionWith = (text: string) => {
+      const selectedSet = new Set(selectedBlockIds);
+      const firstIdx = blocks.findIndex((b) => selectedSet.has(b.id));
+      if (firstIdx === -1) return;
+      const fresh = createEmptyLineBlock(text);
+      // The new line takes the place of the first selected block.
+      const before = blocks.slice(0, firstIdx).filter((b) => !selectedSet.has(b.id));
+      const after = blocks.slice(firstIdx + 1).filter((b) => !selectedSet.has(b.id));
+      commitBlocks([...before, fresh, ...after]);
+      setSelectedBlockIds([]);
+      focusBlockAt(fresh.id, text.length, text.length);
+    };
+
+    useEffect(() => {
+      const onSelectAll = (e: Event) => {
+        const detail = (e as CustomEvent<{ noteId?: string }>).detail;
+        if (detail?.noteId && detail.noteId !== note.id) return;
+        selectAllBlocks();
+      };
+      window.addEventListener('pore:select-all', onSelectAll);
+      return () => window.removeEventListener('pore:select-all', onSelectAll);
+    }, [note.id, selectAllBlocks]);
+
+    // A plain click anywhere but the group bar, a row's handle or an open menu drops
+    // the block selection, the way clicking away drops a text selection.
+    const hasBlockSelection = selectedBlockIds.length > 0;
+    useEffect(() => {
+      if (!hasBlockSelection) return;
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+        const target = e.target as Element | null;
+        if (!target || !(target instanceof Element)) return;
+        if (target.closest('.group-action-bar, .block-gutter, [role="menu"], [role="dialog"]')) return;
+        // A press on a scrollbar scrolls; it is not a click away.
+        if (target instanceof HTMLElement && e.offsetX > target.clientWidth && target.clientWidth > 0) return;
+        setSelectedBlockIds([]);
+      };
+      window.addEventListener('pointerdown', onPointerDown, true);
+      return () => window.removeEventListener('pointerdown', onPointerDown, true);
+    }, [hasBlockSelection]);
+
     const handleContainerKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
       if (document.activeElement === titleRef.current) return;
       const activeEl = document.activeElement;
@@ -558,6 +609,40 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      // Ctrl+A selects the whole page, from a line or from the page itself. Other fields
+      // (code, tables, prompts) keep selecting just their own text.
+      if (mod && !e.altKey && !e.shiftKey && key === 'a') {
+        const inLine = activeEl instanceof HTMLTextAreaElement && activeEl.classList.contains('block-line-textarea');
+        if (inLine || !isEditingField) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectAllBlocks();
+        }
+        return;
+      }
+
+      if (selectedBlockIds.length > 0 && !isEditingField) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedBlockIds([]);
+          return;
+        }
+        // Typing over a selection replaces it, as in any text editor.
+        if (!mod && !e.altKey && !e.nativeEvent.isComposing && e.key.length === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          replaceSelectionWith(e.key);
+          return;
+        }
+        if (!mod && !e.altKey && e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          replaceSelectionWith('');
+          return;
+        }
+      }
 
       if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
         if (!isEditingField && selectedBlockIds.length > 0) {
