@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { bundledCopyOf } from '../lib/localMedia';
 import { isSafeLinkUrl } from './ContextMenu';
 import {
   extractVimeoId,
@@ -76,6 +77,11 @@ export function ImageBlockView({
   onBlockDragEnd,
 }: ImageBlockViewProps) {
   const { url: resolvedUrl, loading, error } = useMediaUrl(url);
+  // An animated emoji GIF from the picker that cannot load (offline) shows the copy
+  // shipped with the app instead.
+  const [useBundled, setUseBundled] = useState(false);
+  useEffect(() => setUseBundled(false), [url]);
+  const bundledCopy = bundledCopyOf(url);
   const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
   const figureRef = useRef<HTMLElement>(null);
 
@@ -131,10 +137,13 @@ export function ImageBlockView({
             <div className="pore-media-placeholder">Imagem indisponível.</div>
           ) : (
             <img
-              src={resolvedUrl}
+              src={useBundled && bundledCopy ? bundledCopy : resolvedUrl}
               alt={alt || 'Imagem'}
               loading="lazy"
               draggable={false}
+              onError={() => {
+                if (bundledCopy && !useBundled) setUseBundled(true);
+              }}
               onDoubleClick={() => {
                 if (editable) onEditImage?.();
               }}

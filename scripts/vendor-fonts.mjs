@@ -1,0 +1,69 @@
+// Downloads the app's fonts from Google Fonts into public/fonts, so the app never asks
+// Google for them and looks the same offline. Run again only to change the font list:
+//   node scripts/vendor-fonts.mjs
+// (behind a proxy: NODE_USE_ENV_PROXY=1 node scripts/vendor-fonts.mjs)
+//
+// Only the latin and latin-ext subsets are kept: they cover Portuguese and the other
+// latin-script languages; other scripts fall back to the system fonts.
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const out = join(root, 'public', 'fonts');
+
+// slug: file names and the reader's per-font stylesheet; query: Google Fonts css2 family
+// spec; license: folder in github.com/google/fonts/tree/main/ofl; ui: used by the app shell.
+const FAMILIES = [
+  { slug: 'inter', query: 'Inter:wght@400..600', license: 'inter', ui: true },
+  { slug: 'ibm-plex-sans', query: 'IBM+Plex+Sans:ital,wght@0,400..600;1,400', license: 'ibmplexsans', ui: true },
+  { slug: 'space-grotesk', query: 'Space+Grotesk:wght@400..600', license: 'spacegrotesk', ui: true },
+  { slug: 'lora', query: 'Lora:ital,wght@0,400..600;1,400', license: 'lora', ui: true },
+  { slug: 'newsreader', query: 'Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400', license: 'newsreader', ui: true },
+  { slug: 'caveat', query: 'Caveat:wght@400..600', license: 'caveat', ui: true },
+  { slug: 'jetbrains-mono', query: 'JetBrains+Mono:wght@400..500', license: 'jetbrainsmono', ui: true },
+  { slug: 'fira-code', query: 'Fira+Code:wght@400..500', license: 'firacode', ui: true },
+  { slug: 'literata', query: 'Literata:ital,opsz,wght@0,7..72,400..600;1,7..72,400', license: 'literata', ui: false },
+  { slug: 'atkinson-hyperlegible', query: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400', license: 'atkinsonhyperlegible', ui: false },
+];
+const KEEP = new Set(['latin', 'latin-ext']);
+// Google serves woff2 only to browsers it recognises.
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
+
+async function get(url, as) {
+  const res = await fetch(url, { headers: { 'user-agent': UA } });
+  if (!res.ok) throw new Error(`${res.status} for ${url}`);
+  return as === 'text' ? res.text() : Buffer.from(await res.arrayBuffer());
+}
+
+await rm(out, { recursive: true, force: true });
+await mkdir(join(out, 'licenses'), { recursive: true });
+const uiCss = [];
+let bytes = 0;
+for (const family of FAMILIES) {
+  const css = await get(`https://fonts.googleapis.com/css2?family=${family.query}&display=swap`, 'text');
+  const blocks = [...css.matchAll(/\/\* ([a-z-]+) \*\/\s*(@font-face \{[^}]+\})/g)];
+  const faces = [];
+  for (const [, subset, block] of blocks) {
+    if (!KEEP.has(subset)) continue;
+    const style = /font-style: (\w+)/.exec(block)[1];
+    const weight = /font-weight: ([\d ]+);/.exec(block)[1].trim().replace(/ /g, '-');
+    const url = /src: url\(([^)]+)\)/.exec(block)[1];
+    const file = `${family.slug}-${style}-${weight}-${subset}.woff2`;
+    const font = await get(url);
+    bytes += font.length;
+    await writeFile(join(out, file), font);
+    faces.push(block.replace(url, `./${file}`));
+  }
+  if (faces.length === 0) throw new Error(`no latin faces for ${family.slug}`);
+  const text = `/* ${family.query.split(':')[0].replace(/\+/g, ' ')}, SIL Open Font License 1.1 (licenses/${family.slug}-OFL.txt) */\n${faces.join('\n')}\n`;
+  await writeFile(join(out, `${family.slug}.css`), text);
+  if (family.ui) uiCss.push(text);
+  await writeFile(
+    join(out, 'licenses', `${family.slug}-OFL.txt`),
+    await get(`https://raw.githubusercontent.com/google/fonts/main/ofl/${family.license}/OFL.txt`),
+  );
+  console.log(`${family.slug}: ${faces.length} faces`);
+}
+await writeFile(join(out, 'ui.css'), `/* The app's own fonts, served from the app (scripts/vendor-fonts.mjs). */\n${uiCss.join('\n')}`);
+console.log(`${Math.round(bytes / 1024)} KB of fonts in public/fonts`);

@@ -23,6 +23,10 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 - Ao restaurar, exporte uma cópia antes de confirmar. A restauração substitui notas e pastas. Durante a operação, o app mantém um registro temporário para desfazer alterações incompletas nos anexos e no histórico. Reabra o app se uma gravação for interrompida.
 - Use o menu da aba para reabrir uma aba fechada. O atalho Ctrl+Shift+T também funciona onde o navegador não o reserva.
 
+## Sem internet
+
+Escrever, editar, buscar e ler livros já importados funciona sem internet, e o que você muda offline vai pro Google Drive quando a conexão volta. As fontes do app e do leitor (`public/fonts`, licença SIL OFL) e os emojis animados do seletor (`public/emoji`, Noto Animated Emoji, CC BY 4.0) vêm dentro do app, então o visual é o mesmo offline e o app não consulta o Google Fonts. Precisam de internet: o sync e o login do Google, a busca de livros e capas, o dicionário, vídeos do YouTube/Vimeo e imagens coladas por link. Para trocar a lista de fontes ou de emojis, rode `node scripts/vendor-fonts.mjs` ou `python3 scripts/vendor-emoji.py`.
+
 ## Diagnóstico
 
 Em **Configurações → Dados & nuvem → Diagnóstico** ficam os últimos erros de sincronização, login e gravação deste aparelho, além de erros inesperados do app. O registro não guarda o texto das notas e troca e-mails e tokens por marcadores. Use **Exportar** para gerar um `.json` e anexe esse arquivo ao relatar um problema. A versão mostrada ali é a mesma do APK (`1.0.<build>`).
