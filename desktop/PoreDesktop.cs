@@ -862,6 +862,10 @@ namespace PoreDesktop
         private bool forceClosing;
         private bool webViewsReady;
         private bool isDarkTitleBar = true;
+        // The app's frame colour (its rail, #0c0c0d in the light theme), so the title bar
+        // reads as part of the window before the page reports its own.
+        private Color frameColor = Color.FromArgb(12, 12, 13);
+        private Color frameTextColor = Color.FromArgb(232, 232, 232);
         private bool recoveryAttempted;
 
         public PoreMainWindow(bool exitOnClose)
@@ -875,7 +879,7 @@ namespace PoreDesktop
             Height = 880;
             MinimumSize = new Size(840, 540);
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(14, 14, 14);
+            BackColor = frameColor;
             ForeColor = Color.FromArgb(245, 245, 245);
 
             try
@@ -891,7 +895,7 @@ namespace PoreDesktop
 
             uiWebView = new WebView2();
             uiWebView.Dock = DockStyle.Fill;
-            uiWebView.DefaultBackgroundColor = Color.FromArgb(14, 14, 14);
+            uiWebView.DefaultBackgroundColor = frameColor;
             Controls.Add(uiWebView);
 
             Load += (s, e) => InitializeWebViewsAsync();
@@ -902,6 +906,7 @@ namespace PoreDesktop
         {
             base.OnHandleCreated(e);
             SetImmersiveDarkTitleBar(isDarkTitleBar);
+            ApplyFrameColors();
         }
 
         public void ForceShutdown()
@@ -944,6 +949,57 @@ namespace PoreDesktop
             {
                 // ignore on older Windows builds
             }
+        }
+
+        private static int ToColorRef(Color c)
+        {
+            return c.R | (c.G << 8) | (c.B << 16);
+        }
+
+        // Windows 11 paints the title bar, its text and the window border in these colours,
+        // so the bar joins the app's frame. Older Windows ignores them and keeps the
+        // dark or light title bar set above.
+        private void ApplyFrameColors()
+        {
+            if (!IsHandleCreated) return;
+            try
+            {
+                int caption = ToColorRef(frameColor);
+                int border = caption;
+                int text = ToColorRef(frameTextColor);
+                DwmSetWindowAttribute(Handle, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
+                DwmSetWindowAttribute(Handle, 34, ref border, sizeof(int));  // DWMWA_BORDER_COLOR
+                DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int));    // DWMWA_TEXT_COLOR
+            }
+            catch
+            {
+                // ignore on older Windows builds
+            }
+        }
+
+        private static bool TryParseHexColor(object value, out Color color)
+        {
+            color = Color.Empty;
+            string hex = value as string;
+            if (hex == null || hex.Length != 7 || hex[0] != '#') return false;
+            int rgb;
+            if (!int.TryParse(hex.Substring(1), System.Globalization.NumberStyles.HexNumber, null, out rgb)) return false;
+            color = Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+            return true;
+        }
+
+        private void ApplyWindowFrameMessage(Dictionary<string, object> msg)
+        {
+            Color frame;
+            Color text;
+            if (!msg.ContainsKey("color") || !TryParseHexColor(msg["color"], out frame)) return;
+            if (!msg.ContainsKey("text") || !TryParseHexColor(msg["text"], out text)) return;
+            frameColor = frame;
+            frameTextColor = text;
+            BackColor = frame;
+            bool dark = msg.ContainsKey("dark") && msg["dark"] is bool && (bool)msg["dark"];
+            SetImmersiveDarkTitleBar(dark);
+            ApplyFrameColors();
         }
 
         private void HandleFormClosing(object sender, FormClosingEventArgs e)
@@ -1084,7 +1140,11 @@ namespace PoreDesktop
                 if (string.IsNullOrEmpty(raw)) return;
                 Dictionary<string, object> msg = json.Deserialize<Dictionary<string, object>>(raw);
                 if (msg == null || !msg.ContainsKey("type")) return;
-                // No privileged wv2-* commands remain active.
+                // Only cosmetic messages: no privileged wv2-* commands remain active.
+                if ((msg["type"] as string) == "window-frame")
+                {
+                    ApplyWindowFrameMessage(msg);
+                }
             }
             catch
             {

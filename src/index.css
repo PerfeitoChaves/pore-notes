@@ -25482,3 +25482,102 @@ html.vt-reveal::view-transition-new(root) {
 .diag-entry-meta { display: flex; gap: 8px; color: var(--ink-muted); font-size: 11px; }
 .diag-entry-source { font-weight: 600; color: var(--ink-secondary); }
 .diag-entry-msg { color: var(--ink-primary); overflow-wrap: anywhere; }
+
+/* Dragging in the editor margin selects blocks, not text. */
+.pore-marquee-dragging,
+.pore-marquee-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Controls, not content: never part of a text selection. */
+.group-action-bar,
+.block-append-area,
+.block-gutter {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Line selection motion
+   Selected lines form one continuous highlight: corners round only where the group starts
+   and ends, and morph as lines join or leave it. The highlight eases in, the checkbox pops
+   and the count bumps. Motion presets and reduced motion shorten all of it like elsewhere. */
+.block-row {
+  transition:
+    background-color var(--dur-fluid) var(--spring-fluid),
+    border-radius var(--dur-fluid) var(--spring-fluid),
+    box-shadow var(--dur-fluid) var(--spring-fluid);
+}
+
+.block-row--selected {
+  background-color: var(--bg-active);
+  border-radius: 8px;
+  animation: block-select-in var(--dur-fluid) var(--spring-fluid) both;
+}
+
+.block-row--selected.block-row--joins-above {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.block-row--selected.block-row--joins-below {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  /* Fills the 1px gap to the next line, so the group reads as one piece. */
+  box-shadow: 0 1px 0 0 var(--bg-active);
+}
+
+@keyframes block-select-in {
+  from {
+    background-color: transparent;
+  }
+}
+
+.block-select-dot {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fluid) var(--motion-pop, var(--spring-pop));
+}
+
+.block-select-dot--active {
+  animation: block-dot-pop calc(var(--dur-fluid) * 1.6) var(--motion-pop, var(--spring-pop)) both;
+}
+
+.block-select-dot--active svg {
+  animation: block-check-in var(--dur-fluid) var(--spring-fluid) both;
+}
+
+@keyframes block-dot-pop {
+  0% { transform: scale(0.7); }
+  60% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes block-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.marquee-box {
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 55%, transparent);
+  background-color: color-mix(in srgb, var(--icon-accent) 9%, transparent);
+  border-radius: 6px;
+  animation: marquee-in var(--dur-fast) ease-out both;
+}
+
+@keyframes marquee-in {
+  from { opacity: 0; }
+}
+
+.group-action-count-num {
+  display: inline-block;
+  animation: count-bump calc(var(--dur-fluid) * 1.5) var(--motion-pop, var(--spring-pop)) both;
+}
+
+@keyframes count-bump {
+  0% { transform: translateY(-3px); opacity: 0.4; }
+  100% { transform: none; opacity: 1; }
+}

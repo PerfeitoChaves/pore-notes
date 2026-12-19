@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { springsOn } from '../lib/motion/runtime';
+import { syncWindowFrame } from '../lib/windowFrame';
 import {
   clampFontSize,
   getDefaultPrefs,
@@ -44,6 +45,8 @@ export function usePrefs() {
       rootStyle.removeProperty('--icon-accent');
       rootStyle.removeProperty('--icon-accent-soft');
     }
+    // The Windows app paints its title bar in the colour now at the top of the page.
+    syncWindowFrame();
   }, [prefs]);
 
   useEffect(() => {
