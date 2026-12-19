@@ -31,8 +31,8 @@ UninstallDisplayName=pore.
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
-; Updates replace the files of a running app: close it (and its local server) first.
-CloseApplications=force
+; StopPore in [Code] closes the running app before its files are replaced.
+CloseApplications=no
 RestartApplications=no
 
 [Languages]
@@ -61,14 +61,39 @@ Name: "{autodesktop}\pore."; Filename: "{app}\Pore.exe"; WorkingDir: "{app}"; Ta
 [Run]
 Filename: "{app}\Pore.exe"; Description: "Abrir o pore."; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
 
-[UninstallRun]
-; The app keeps a local server running in the tray: stop it so its files can be removed.
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Pore.exe"; Flags: runhidden; RunOnceId: "StopPore"
-; Only the Node that ships inside this folder: other node.exe processes are left alone.
-; WMI, because the uninstaller is 32-bit and Get-Process cannot read a 64-bit process's path from there.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-CimInstance Win32_Process | Where-Object {{ $_.Name -eq 'node.exe' -and $_.ExecutablePath -like '{app}\node\*' }} | Invoke-CimMethod -MethodName Terminate"""; Flags: runhidden; RunOnceId: "StopServer"
-
 [Code]
+// Closes this install's Pore.exe and the Node server it started, and only those: other
+// node.exe processes on the PC are left alone. The tray app and its server do not answer
+// the Restart Manager, so without this an update over the running app fails with its files
+// in use. Notes are written 150 ms after the last keystroke, so nothing typed is lost.
+// WMI, because Setup is 32-bit and Get-Process cannot read a 64-bit process's path from there.
+procedure StopPore();
+var
+  ResultCode: Integer;
+  AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}');
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Pore.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('powershell.exe',
+    '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | ' +
+    'Where-Object { $_.Name -eq ''node.exe'' -and $_.ExecutablePath -like ''' + AppDir + '\node\*'' } | ' +
+    'Invoke-CimMethod -MethodName Terminate | Out-Null"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(1500);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  StopPore();
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    StopPore();
+end;
+
 function WebView2Installed(): Boolean;
 var
   Version: String;
