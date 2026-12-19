@@ -14,6 +14,7 @@ import {
   type SyncAdapter,
   type SyncResult,
 } from '../lib/driveSync';
+import { logDiagnostic } from '../lib/diagnostics';
 import { STUDY_UPDATED_EVENT, type StudyUpdateSource } from '../lib/studySystem';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
 
@@ -124,10 +125,12 @@ export function useDriveSync(
       } catch (authErr) {
         if (!(authErr instanceof DriveAuthError)) {
           const message = authErr instanceof Error ? authErr.message : 'Falha temporária na sessão do Google.';
+          logDiagnostic('warn', 'auth', message);
           setStatus((s) => ({ ...s, phase: 'error', lastError: message }));
           return false;
         }
         if (!opts.interactive) {
+          logDiagnostic('warn', 'auth', `Precisa reconectar: ${authErr.message}`);
           setStatus((s) => ({ ...s, phase: 'needs-auth', lastError: authErr.message }));
           return false;
         }
@@ -152,6 +155,7 @@ export function useDriveSync(
             }
           }
         } catch (err) {
+          logDiagnostic('error', 'auth', `Login com o Google falhou: ${err instanceof Error ? err.message : String(err)}`);
           setStatus((s) => ({
             ...s,
             phase: 'needs-auth',
@@ -168,6 +172,15 @@ export function useDriveSync(
 
       try {
         const result = await syncWithDrive(wrappedAdapterRef.current, { forceFull: opts.forceFull });
+        // Only syncs that moved something: a quiet poll every 10s would bury the rest.
+        if (result.uploaded || result.downloaded || result.deletedLocal || result.deletedRemote || result.conflicts) {
+          logDiagnostic(
+            result.conflicts ? 'warn' : 'info',
+            'sync',
+            `Sync: ${result.uploaded} enviadas, ${result.downloaded} recebidas, ` +
+              `${result.deletedLocal + result.deletedRemote} removidas, ${result.conflicts} conflitos`,
+          );
+        }
         const latestState = loadDriveState();
         setStatus((s) => ({
           phase: 'idle',
@@ -183,6 +196,7 @@ export function useDriveSync(
         // What this sync was sending did not land: push it again with the next edit or pause.
         if (statusRef.current.pending) dirtyRef.current = true;
         const message = err instanceof Error ? err.message : 'Falha ao sincronizar.';
+        logDiagnostic(err instanceof DriveAuthError ? 'warn' : 'error', 'sync', message);
         setStatus((s) => ({
           ...s,
           phase: err instanceof DriveAuthError ? 'needs-auth' : 'error',

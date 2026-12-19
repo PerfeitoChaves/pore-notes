@@ -1,3 +1,4 @@
+import { DiagnosticsCard } from './DiagnosticsCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ICON_ACCENT_OPTIONS,
@@ -228,6 +229,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
   ['data', 'Exportar configurações', 'arquivo copiar outro computador'],
   ['data', 'Importar configurações', 'arquivo restaurar'],
   ['data', 'Restaurar padrões', 'reset'],
+  ['data', 'Diagnóstico', 'erros problemas log relatório versão exportar suporte'],
   ['shortcuts', 'Atalhos de teclado', 'comandos teclas'],
 ];
 
@@ -1578,6 +1580,8 @@ export function AppSettingsModal({
                     </button>
                   </div>
                 </div>
+
+                <DiagnosticsCard onNotify={onNotify} />
               </div>
             )}
 

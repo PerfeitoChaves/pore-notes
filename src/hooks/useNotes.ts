@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { logDiagnostic } from '../lib/diagnostics';
 import { noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
 import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
 import { commitWorkspaceChange, trackPendingWrite } from '../lib/persistence';
@@ -258,6 +259,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         if (!ok) {
           hasPendingSaveRef.current = true;
           setSaveState('error');
+          logDiagnostic('error', 'save', 'Falha ao gravar as notas no armazenamento local');
           return;
         }
         if (!hasPendingSaveRef.current) {
@@ -535,6 +537,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
           if (pendingEncryptRef.current !== pending) return;
           if (!ok) {
             setSaveState('error');
+            logDiagnostic('error', 'save', 'Falha ao criptografar uma página protegida antes de gravar');
             return;
           }
           pendingEncryptRef.current = null;
@@ -616,6 +619,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         if (pendingEncryptRef.current !== pendingEnc) return;
         if (!ok) {
           setSaveState('error');
+          logDiagnostic('error', 'save', 'Falha ao criptografar uma página protegida antes de gravar');
           return;
         }
         pendingEncryptRef.current = null;
