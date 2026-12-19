@@ -2085,7 +2085,13 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const dx = Math.abs(moveEvt.clientX - startX);
         const dy = Math.abs(moveEvt.clientY - startY);
         if (!started && dx < 6 && dy < 6) return;
+        if (!started) {
+          // This drag selects blocks, not text: without this the browser also selects
+          // every word it crosses, the title and the toolbar included.
+          document.documentElement.classList.add('pore-marquee-dragging');
+        }
         started = true;
+        window.getSelection()?.removeAllRanges();
 
         const rect: MarqueeRect = {
           left: Math.min(startX, moveEvt.clientX),
@@ -2115,7 +2121,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         window.removeEventListener('mousemove', handleMove);
         window.removeEventListener('mouseup', handleUp);
         setMarqueeRect(null);
+        document.documentElement.classList.remove('pore-marquee-dragging');
         if (started) {
+          window.getSelection()?.removeAllRanges();
           containerRef.current?.focus({ preventScroll: true });
         }
       };

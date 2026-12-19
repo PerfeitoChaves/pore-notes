@@ -25482,3 +25482,18 @@ html.vt-reveal::view-transition-new(root) {
 .diag-entry-meta { display: flex; gap: 8px; color: var(--ink-muted); font-size: 11px; }
 .diag-entry-source { font-weight: 600; color: var(--ink-secondary); }
 .diag-entry-msg { color: var(--ink-primary); overflow-wrap: anywhere; }
+
+/* Dragging in the editor margin selects blocks, not text. */
+.pore-marquee-dragging,
+.pore-marquee-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Controls, not content: never part of a text selection. */
+.group-action-bar,
+.block-append-area,
+.block-gutter {
+  user-select: none;
+  -webkit-user-select: none;
+}
