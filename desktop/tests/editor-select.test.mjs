@@ -81,7 +81,10 @@ test('Dragging across lines selects the lines, not the text around them', {
 
   // Text in a line can still be selected by hand afterwards.
   await page.keyboard.press('Escape');
-  await page.getByText('Teclado silencioso').click();
+  // The row, not getByText: a line being edited holds its text in a textarea, where
+  // getByText cannot see it, so clicking by text depended on which line was open.
+  await page.locator('.block-row').nth(1).locator('.block-content').click();
+  await page.locator('textarea.block-line-textarea').first().waitFor();
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
   const picked = await page.evaluate(() => {
