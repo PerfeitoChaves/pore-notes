@@ -185,6 +185,43 @@ jobs:
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
 
+          # Clipboard history: every copy is kept, encrypted on disk; copies a
+          # password manager marks as private are left out.
+          $copy = Join-Path $env:RUNNER_TEMP 'pore-copy.ps1'
+          Set-Content $copy -Encoding UTF8 -Value @'
+          param([string]$Text, [switch]$Private)
+          Add-Type -AssemblyName System.Windows.Forms
+          $d = New-Object System.Windows.Forms.DataObject
+          $d.SetText($Text)
+          if ($Private) { $d.SetData('ExcludeClipboardContentFromMonitorProcessing', $false, (New-Object System.IO.MemoryStream (,[byte[]]@(0)))) }
+          [System.Windows.Forms.Clipboard]::SetDataObject($d, $true, 10, 100)
+          '@
+          $read = Join-Path $env:RUNNER_TEMP 'pore-read.ps1'
+          Set-Content $read -Encoding UTF8 -Value @'
+          Add-Type -AssemblyName System.Security
+          $f = Join-Path $env:LOCALAPPDATA 'PoreNotes\clipboard-history.bin'
+          if (-not (Test-Path $f)) { exit 3 }
+          $plain = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($f), [Text.Encoding]::UTF8.GetBytes('pore.clipboard.v1'), 'CurrentUser')
+          [Text.Encoding]::UTF8.GetString($plain)
+          '@
+          $first = "pore-clip-one-$([guid]::NewGuid())"
+          $secret = "pore-clip-secret-$([guid]::NewGuid())"
+          $second = "pore-clip-two-$([guid]::NewGuid())"
+          powershell.exe -NoProfile -STA -File $copy -Text $first; Start-Sleep -Seconds 1
+          powershell.exe -NoProfile -STA -File $copy -Text $secret -Private; Start-Sleep -Seconds 1
+          powershell.exe -NoProfile -STA -File $copy -Text $second
+          $history = $null
+          for ($i = 0; $i -lt 15; $i++) {
+            Start-Sleep -Seconds 1
+            $history = powershell.exe -NoProfile -File $read | Out-String
+            if ($history -match [regex]::Escape($second)) { break }
+          }
+          if ($history -notmatch [regex]::Escape($first) -or $history -notmatch [regex]::Escape($second)) { throw "O historico de copias nao guardou as copias: $history" }
+          if ($history -match [regex]::Escape($secret)) { throw 'O historico guardou uma copia marcada como privada' }
+          $raw = [IO.File]::ReadAllText((Join-Path $env:LOCALAPPDATA 'PoreNotes\clipboard-history.bin'))
+          if ($raw -match 'pore-clip-') { throw 'O historico de copias esta legivel no disco' }
+          Write-Host 'Historico de copias: guarda, criptografa e respeita copias privadas: ok'
+
           # Updating: the new installer runs over the open app and must close it to replace its files.
           $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }

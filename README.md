@@ -43,6 +43,18 @@ Para só usar, baixe o instalador da release mais recente: [`Pore-Setup.exe`](ht
 
 As notas não ficam na pasta do programa: ficam em `%LOCALAPPDATA%\PoreNotes` e na cópia local em `Documentos\PoreVault`. Por isso atualizar ou desinstalar não apaga nada. O instalador não é assinado digitalmente, então o Windows pode mostrar o aviso do SmartScreen: clique em **Mais informações → Executar assim mesmo**.
 
+### Histórico de cópias (Ctrl+Alt+V)
+
+Com o pore. aberto na bandeja, tudo que você copia (Ctrl+C) em qualquer programa fica guardado, até 1000 itens mais os fixados, e sobrevive a reiniciar o PC. **Ctrl+Alt+V** abre a lista em cima do programa em que você está:
+
+- digite para buscar (ignora acentos; várias palavras filtram juntas);
+- **Enter** ou clique cola; **Shift+Enter** cola só o texto, sem formatação; **Ctrl+1…9** cola direto um dos 9 primeiros;
+- **Ctrl+P** fixa (o item fixado fica no topo e não sai com o limite nem ao limpar); **Del** apaga;
+- **Ctrl+S** transforma o item numa nota;
+- copiar o mesmo texto de novo não duplica: ele só sobe pro topo.
+
+O histórico fica só neste PC, em `%LOCALAPPDATA%\PoreNotes\clipboard-history.bin`, criptografado para o seu usuário do Windows (DPAPI), e **nunca vai para o Google Drive**. Senhas copiadas de gerenciadores que marcam a cópia como privada (Bitwarden, 1Password, KeePass etc.) não entram. Pelo menu da bandeja dá para pausar o histórico ou limpar tudo menos os fixados. Por enquanto guarda só texto, sem imagens.
+
 Para compilar a partir do código:
 
 ```bash
