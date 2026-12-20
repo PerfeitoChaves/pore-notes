@@ -328,6 +328,39 @@ namespace PoreDesktop
                         g.DrawPolygon(pen, Points(3.5f, 1.75f, 9.5f, 1.75f, 12.5f, 4.75f, 12.5f, 14.25f, 3.5f, 14.25f));
                         Poly(g, pen, 9.5f, 1.75f, 9.5f, 4.75f, 12.5f, 4.75f);
                         break;
+                    case "window":
+                        using (GraphicsPath frame = Rounded(new RectangleF(1.75f, 2.5f, 12.5f, 11f), 1.8f))
+                        {
+                            g.DrawPath(pen, frame);
+                        }
+                        g.DrawLine(pen, 1.75f, 5.6f, 14.25f, 5.6f);
+                        break;
+                    case "grid":
+                        foreach (PointF at in Points(2f, 2f, 8.75f, 2f, 2f, 8.75f, 8.75f, 8.75f))
+                        {
+                            using (GraphicsPath cell = Rounded(new RectangleF(at.X, at.Y, 5.25f, 5.25f), 1.3f))
+                            {
+                                g.DrawPath(pen, cell);
+                            }
+                        }
+                        break;
+                    case "monitor":
+                        using (GraphicsPath screen = Rounded(new RectangleF(1.75f, 2.25f, 12.5f, 8.5f), 1.5f))
+                        {
+                            g.DrawPath(pen, screen);
+                        }
+                        g.DrawLine(pen, 8f, 10.75f, 8f, 13.25f);
+                        g.DrawLine(pen, 5f, 13.5f, 11f, 13.5f);
+                        break;
+                    case "power":
+                        g.DrawArc(pen, 2.5f, 3f, 11f, 11f, 300f, 300f);
+                        g.DrawLine(pen, 8f, 1.75f, 8f, 7.5f);
+                        break;
+                    case "exit":
+                        Poly(g, pen, 9f, 2.5f, 3f, 2.5f, 3f, 13.5f, 9f, 13.5f);
+                        g.DrawLine(pen, 7f, 8f, 14f, 8f);
+                        Poly(g, pen, 11.25f, 5.25f, 14f, 8f, 11.25f, 10.75f);
+                        break;
                     case "undo":
                         Poly(g, pen, 5.5f, 2.75f, 2.5f, 5.75f, 5.5f, 8.75f);
                         g.DrawLine(pen, 2.75f, 5.75f, 9.5f, 5.75f);
@@ -1193,9 +1226,9 @@ namespace PoreDesktop
 
     internal sealed class DarkMenuColors : ProfessionalColorTable
     {
-        private static readonly Color Back = Color.FromArgb(28, 28, 32);
-        private static readonly Color Pick = Color.FromArgb(46, 46, 53);
-        private static readonly Color Edge = Color.FromArgb(54, 54, 61);
+        public static readonly Color Back = Color.FromArgb(26, 26, 30);
+        public static readonly Color Pick = Color.FromArgb(44, 44, 51);
+        public static readonly Color Edge = Color.FromArgb(52, 52, 59);
 
         public override Color ToolStripDropDownBackground { get { return Back; } }
         public override Color ImageMarginGradientBegin { get { return Back; } }
@@ -1212,6 +1245,10 @@ namespace PoreDesktop
         public override Color SeparatorLight { get { return Back; } }
     }
 
+    /// <summary>
+    /// Menus in pore.'s dark theme: rounded highlight, muted shortcuts, switches for on/off
+    /// items (Tag "toggle") and red text for destructive ones (Tag "danger").
+    /// </summary>
     internal sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
         public DarkMenuRenderer() : base(new DarkMenuColors())
@@ -1222,8 +1259,7 @@ namespace PoreDesktop
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             bool shortcut = e.Text != e.Item.Text;
-            ToolStripMenuItem item = e.Item as ToolStripMenuItem;
-            bool danger = item != null && "danger".Equals(item.Tag);
+            bool danger = "danger".Equals(e.Item.Tag);
             e.TextColor = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
                 : shortcut ? ClipUi.Dim
                 : danger ? Color.FromArgb(252, 165, 165)
@@ -1231,9 +1267,49 @@ namespace PoreDesktop
             base.OnRenderItemText(e);
         }
 
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            Rectangle r = new Rectangle(ClipUi.S(5), 1, e.Item.Width - ClipUi.S(10), e.Item.Height - 2);
+            if (e.Item.Selected && e.Item.Enabled)
+            {
+                Color pick = "danger".Equals(e.Item.Tag) ? Color.FromArgb(64, 28, 31) : DarkMenuColors.Pick;
+                ClipUi.FillRounded(e.Graphics, pick, r, ClipUi.S(6));
+            }
+            ToolStripMenuItem item = e.Item as ToolStripMenuItem;
+            if (item != null && "toggle".Equals(item.Tag))
+            {
+                // An on/off switch at the right instead of a check mark.
+                int w = ClipUi.S(30);
+                int h = ClipUi.S(17);
+                Rectangle track = new Rectangle(e.Item.Width - ClipUi.S(16) - w, (e.Item.Height - h) / 2, w, h);
+                bool on = item.Checked;
+                ClipUi.FillRounded(e.Graphics, on ? ClipUi.Accent : Color.FromArgb(62, 62, 70), track, h / 2);
+                int knob = h - ClipUi.S(6);
+                int kx = on ? track.Right - ClipUi.S(3) - knob : track.X + ClipUi.S(3);
+                ClipUi.FillRounded(e.Graphics, on ? Color.White : Color.FromArgb(178, 178, 186),
+                    new Rectangle(kx, track.Y + ClipUi.S(3), knob, knob), knob / 2);
+            }
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            // Switches draw their own state; other items show no check box.
+            if ("toggle".Equals(e.Item.Tag)) return;
+            base.OnRenderItemCheck(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using (Pen pen = new Pen(DarkMenuColors.Edge))
+            {
+                e.Graphics.DrawLine(pen, ClipUi.S(12), y, e.Item.Width - ClipUi.S(12), y);
+            }
+        }
+
         protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
         {
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(28, 28, 32)))
+            using (SolidBrush b = new SolidBrush(DarkMenuColors.Back))
             {
                 e.Graphics.FillRectangle(b, e.AffectedBounds);
             }
@@ -1241,9 +1317,17 @@ namespace PoreDesktop
 
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
         {
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(28, 28, 32)))
+            using (SolidBrush b = new SolidBrush(DarkMenuColors.Back))
             {
                 e.Graphics.FillRectangle(b, e.AffectedBounds);
+            }
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (Pen pen = new Pen(DarkMenuColors.Edge))
+            {
+                e.Graphics.DrawRectangle(pen, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
             }
         }
 
@@ -1251,6 +1335,127 @@ namespace PoreDesktop
         {
             e.ArrowColor = ClipUi.Muted;
             base.OnRenderArrow(e);
+        }
+    }
+
+    /// <summary>The top of the tray menu: the app's icon and name, and a status line.</summary>
+    internal sealed class MenuHeader : ToolStripItem
+    {
+        private Image logo;
+        private string status = string.Empty;
+
+        public MenuHeader(Icon icon)
+        {
+            try
+            {
+                if (icon != null)
+                {
+                    using (Icon sized = new Icon(icon, ClipUi.S(32), ClipUi.S(32)))
+                    {
+                        logo = sized.ToBitmap();
+                    }
+                }
+            }
+            catch
+            {
+                logo = null;
+            }
+        }
+
+        public string Status
+        {
+            get { return status; }
+            set
+            {
+                status = value ?? string.Empty;
+                Invalidate();
+            }
+        }
+
+        public override bool CanSelect
+        {
+            get { return false; }
+        }
+
+        public override Size GetPreferredSize(Size constrainingSize)
+        {
+            return new Size(ClipUi.S(280), ClipUi.S(58));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            int x = ClipUi.S(16);
+            int size = ClipUi.S(28);
+            int top = (Height - ClipUi.S(4) - size) / 2;
+            if (logo != null)
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(logo, new Rectangle(x, top, size, size));
+            }
+            else
+            {
+                ClipUi.FillRounded(g, ClipUi.Raised, new Rectangle(x, top, size, size), ClipUi.S(7));
+            }
+            x += size + ClipUi.S(12);
+            TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            int titleH = ClipUi.BrandFont.Height;
+            int statusH = ClipUi.SmallFont.Height;
+            int y = (Height - ClipUi.S(4) - titleH - statusH) / 2;
+            TextRenderer.DrawText(g, "pore.", ClipUi.BrandFont, new Rectangle(x, y, Width - x - ClipUi.S(12), titleH), ClipUi.Ink, flags);
+            TextRenderer.DrawText(g, status, ClipUi.SmallFont, new Rectangle(x, y + titleH, Width - x - ClipUi.S(12), statusH), ClipUi.Dim, flags);
+            using (Pen pen = new Pen(DarkMenuColors.Edge))
+            {
+                g.DrawLine(pen, ClipUi.S(12), Height - 1, Width - ClipUi.S(12), Height - 1);
+            }
+        }
+    }
+
+    /// <summary>Builds menus in pore.'s style.</summary>
+    internal static class PoreMenu
+    {
+        public static ContextMenuStrip Create()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Renderer = new DarkMenuRenderer();
+            menu.Font = ClipUi.UiFont;
+            menu.BackColor = DarkMenuColors.Back;
+            menu.ForeColor = ClipUi.Ink;
+            menu.ShowImageMargin = true;
+            menu.ShowCheckMargin = false;
+            menu.ImageScalingSize = new Size(ClipUi.S(16), ClipUi.S(16));
+            menu.Padding = new Padding(0, ClipUi.S(4), 0, ClipUi.S(4));
+            menu.MinimumSize = new Size(ClipUi.S(300), 0);
+            menu.HandleCreated += (s, e) => ClipUi.DarkWindow(menu.Handle, true);
+            return menu;
+        }
+
+        public static ToolStripMenuItem Item(string text, string icon, string keys)
+        {
+            ToolStripMenuItem item = new ToolStripMenuItem(text);
+            if (!string.IsNullOrEmpty(icon)) item.Image = ClipUi.IconBitmap(icon, ClipUi.S(16), ClipUi.Muted, DarkMenuColors.Back);
+            if (keys != null)
+            {
+                item.ShortcutKeyDisplayString = keys;
+                item.ShowShortcutKeys = true;
+            }
+            item.Padding = new Padding(0, ClipUi.S(4), 0, ClipUi.S(4));
+            return item;
+        }
+
+        public static ToolStripMenuItem Toggle(string text, string icon)
+        {
+            ToolStripMenuItem item = Item(text, icon, null);
+            item.CheckOnClick = true;
+            item.Tag = "toggle";
+            return item;
+        }
+
+        public static ToolStripSeparator Separator()
+        {
+            ToolStripSeparator sep = new ToolStripSeparator();
+            sep.Margin = new Padding(0, ClipUi.S(3), 0, ClipUi.S(3));
+            return sep;
         }
     }
 
@@ -2998,15 +3203,11 @@ namespace PoreDesktop
         {
             if (entry == null || editing) return;
             if (menu != null) menu.Dispose();
-            menu = new ContextMenuStrip();
-            menu.Renderer = new DarkMenuRenderer();
-            menu.ShowImageMargin = true;
-            menu.Font = ClipUi.UiFont;
-            menu.ImageScalingSize = new Size(S(16), S(16));
+            menu = PoreMenu.Create();
             AddItem("Colar", "paste", "Enter", () => PasteCurrent(false), true);
             if (!entry.IsImage) AddItem(entry.IsFiles ? "Colar os caminhos como texto" : "Colar sem formatacao", "plain", "Shift+Enter", () => PasteCurrent(true), true);
             AddItem("Copiar", "copy", "Ctrl+C", CopyCurrent, true);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(PoreMenu.Separator());
             AddItem(entry.Pinned ? "Desafixar" : "Fixar no topo", entry.Pinned ? "pinned" : "pin", "Ctrl+P", () => TogglePin(entry), true);
             if (entry.IsText) AddItem("Editar texto", "edit", "Ctrl+E", BeginEdit, true);
             AddItem("Ver em tela grande", "expand", "Ctrl+O", () => OpenViewer(entry, false), true);
@@ -3034,7 +3235,7 @@ namespace PoreDesktop
                     if (!ClipActions.ShowInFolder(entry)) footer.Error("Esse arquivo nao existe mais");
                 }, MissingCount(entry) < entry.Files.Count);
             }
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(PoreMenu.Separator());
             ToolStripMenuItem del = AddItem("Apagar do historico", "trash", "Del", () => DeleteItem(entry), true);
             del.Tag = "danger";
             holdOpen++;
@@ -3051,11 +3252,8 @@ namespace PoreDesktop
 
         private ToolStripMenuItem AddItem(string text, string icon, string keys, Action run, bool enabled)
         {
-            ToolStripMenuItem item = new ToolStripMenuItem(text);
-            item.Image = ClipUi.IconBitmap(icon, S(16), ClipUi.Muted, Color.FromArgb(28, 28, 32));
-            if (keys != null) item.ShortcutKeyDisplayString = keys;
+            ToolStripMenuItem item = PoreMenu.Item(text, icon, keys);
             item.Enabled = enabled;
-            item.Padding = new Padding(0, S(3), 0, S(3));
             item.Click += (s, e) => BeginInvoke(run);
             menu.Items.Add(item);
             return item;

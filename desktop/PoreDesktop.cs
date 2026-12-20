@@ -245,21 +245,26 @@ namespace PoreDesktop
             trayIcon.Icon = appIcon ?? SystemIcons.Application;
             trayIcon.Text = "pore. — Ctrl+Alt+N nota · Ctrl+Alt+V copias";
 
-            ContextMenuStrip menu = new ContextMenuStrip();
-            ToolStripMenuItem openItem = new ToolStripMenuItem("Abrir pore. (Ctrl+Alt+Shift+P)");
-            openItem.Font = new Font(openItem.Font, FontStyle.Bold);
+            // The tray menu, in the same dark style as the clipboard window (ClipboardPicker.cs).
+            ContextMenuStrip menu = PoreMenu.Create();
+            MenuHeader header = new MenuHeader(appIcon);
+            header.Click += (s, e) => ShowOrFocusMainWindow(false);
+
+            ToolStripMenuItem openItem = PoreMenu.Item("Abrir o pore.", "window", "Ctrl+Alt+Shift+P");
+            openItem.Font = ClipUi.StrongFont;
             openItem.Click += (s, e) => ShowOrFocusMainWindow(false);
 
-            ToolStripMenuItem captureItem = new ToolStripMenuItem("Captura rapida (Ctrl+Alt+N)");
+            ToolStripMenuItem captureItem = PoreMenu.Item("Captura rapida", "edit", "Ctrl+Alt+N");
             captureItem.Click += (s, e) => ShowQuickCaptureDialog();
 
-            ToolStripMenuItem vaultItem = new ToolStripMenuItem("Abrir pasta do Cofre");
+            ToolStripMenuItem vaultItem = PoreMenu.Item("Abrir pasta do Cofre", "folder", null);
             vaultItem.Click += (s, e) => OpenVaultFolder();
 
-            ToolStripMenuItem extensionsItem = new ToolStripMenuItem("Extensoes e Corretor (QuillBot / Web Store)");
+            ToolStripMenuItem extensionsItem = PoreMenu.Item("Extensoes e corretor", "grid", null);
+            extensionsItem.ToolTipText = "QuillBot e extensoes da Chrome Web Store";
             extensionsItem.Click += (s, e) => LaunchExtensionsWindow();
 
-            ToolStripMenuItem desktopShortcutItem = new ToolStripMenuItem("Criar atalho na Area de Trabalho");
+            ToolStripMenuItem desktopShortcutItem = PoreMenu.Item("Criar atalho na Area de Trabalho", "monitor", null);
             desktopShortcutItem.Click += (s, e) =>
             {
                 if (CreateDesktopShortcut())
@@ -268,8 +273,7 @@ namespace PoreDesktop
                 }
             };
 
-            ToolStripMenuItem autoStartItem = new ToolStripMenuItem("Iniciar na bandeja com o Windows");
-            autoStartItem.CheckOnClick = true;
+            ToolStripMenuItem autoStartItem = PoreMenu.Toggle("Iniciar com o Windows", "power");
             autoStartItem.Checked = IsStartupEnabled();
             autoStartItem.Click += (s, e) =>
             {
@@ -284,17 +288,24 @@ namespace PoreDesktop
             ClipboardStore clipStore = new ClipboardStore(ClipboardStore.DefaultPath);
             ClipboardWatcher clipWatcher = new ClipboardWatcher(clipStore);
 
-            ToolStripMenuItem clipItem = new ToolStripMenuItem("Historico de copias (Ctrl+Alt+V)");
+            ToolStripMenuItem clipItem = PoreMenu.Item("Historico de copias", "paste", "Ctrl+Alt+V");
             clipItem.Click += (s, e) => ClipboardPickerForm.ShowPicker(clipStore);
 
-            ToolStripMenuItem clipPauseItem = new ToolStripMenuItem("Pausar historico de copias");
-            clipPauseItem.CheckOnClick = true;
+            ToolStripMenuItem clipPauseItem = PoreMenu.Toggle("Pausar historico de copias", "pause");
             clipPauseItem.Checked = clipStore.Paused;
             clipPauseItem.Click += (s, e) => clipStore.Paused = clipPauseItem.Checked;
             // The picker's settings can pause it too: show the current state each time.
-            menu.Opening += (s, e) => clipPauseItem.Checked = clipStore.Paused;
+            menu.Opening += (s, e) =>
+            {
+                clipPauseItem.Checked = clipStore.Paused;
+                int count = clipStore.Items.Count;
+                header.Status = clipStore.Paused
+                    ? "Historico de copias pausado"
+                    : "Historico de copias: " + count.ToString("N0", ClipUi.PtBr) + (count == 1 ? " item" : " itens");
+            };
 
-            ToolStripMenuItem clipClearItem = new ToolStripMenuItem("Limpar historico de copias (mantem os fixados)");
+            ToolStripMenuItem clipClearItem = PoreMenu.Item("Limpar copias nao fixadas", "trash", null);
+            clipClearItem.Tag = "danger";
             clipClearItem.Click += (s, e) =>
             {
                 DialogResult answer = MessageBox.Show(
@@ -310,20 +321,21 @@ namespace PoreDesktop
                 }
             };
 
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Sair do pore.");
+            ToolStripMenuItem exitItem = PoreMenu.Item("Sair do pore.", "exit", null);
 
+            menu.Items.Add(header);
             menu.Items.Add(openItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(vaultItem);
             menu.Items.Add(extensionsItem);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(PoreMenu.Separator());
             menu.Items.Add(clipItem);
             menu.Items.Add(clipPauseItem);
             menu.Items.Add(clipClearItem);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(PoreMenu.Separator());
             menu.Items.Add(desktopShortcutItem);
             menu.Items.Add(autoStartItem);
-            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(PoreMenu.Separator());
             menu.Items.Add(exitItem);
 
             trayIcon.ContextMenuStrip = menu;
