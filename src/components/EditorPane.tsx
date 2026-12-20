@@ -318,10 +318,12 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
             });
           }
         },
-        revealMatch: (start: number, end: number) => {
+        revealMatch: (start: number, end: number, opts?: { select?: boolean }) => {
           const el = bodyRef.current;
           if (!el) return;
-          el.focus();
+          // Only take the focus when asked: while the find field is being typed in, the
+          // next keys would otherwise land in the note, over the selected match.
+          if (opts?.select) el.focus();
           el.setSelectionRange(start, end);
           const linesBefore = note.content.slice(0, start).split('\n').length;
           const totalLines = Math.max(1, note.content.split('\n').length);

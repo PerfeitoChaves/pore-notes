@@ -54,8 +54,11 @@ interface NoteFindBarProps {
   readOnly?: boolean;
   content: string;
   onToggleReplace: () => void;
-  onClose: () => void;
+  /** Gets the match being shown, if any, so closing can put the caret on it. */
+  onClose: (current: FindMatchSpan | null) => void;
   onRevealMatch: (span: FindMatchSpan, query: string) => void;
+  /** Marks the matches on the page without taking the focus from the find field. */
+  onPaint?: (query: string, current: FindMatchSpan | null) => void;
   onUpdateContent: (nextContent: string) => void;
   onNotify?: (msg: string) => void;
 }
@@ -68,6 +71,7 @@ export function NoteFindBar({
   onToggleReplace,
   onClose,
   onRevealMatch,
+  onPaint,
   onUpdateContent,
   onNotify,
 }: NoteFindBarProps) {
@@ -77,14 +81,14 @@ export function NoteFindBar({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  // Focus once the field exists: on the render that opens the bar it is not mounted yet,
+  // and focusing a frame later lost that race, leaving the keys to go to the note.
   useEffect(() => {
-    if (open) {
-      window.requestAnimationFrame(() => {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      });
+    if (open && mounted) {
+      inputRef.current?.focus();
+      inputRef.current?.select();
     }
-  }, [open]);
+  }, [open, mounted]);
 
   const matches = useMemo(() => findAllFoldedMatches(content, query), [content, query]);
 
@@ -95,6 +99,14 @@ export function NoteFindBar({
     }
     setActiveIndex((prev) => (prev >= matches.length ? 0 : prev));
   }, [matches.length]);
+
+  const current = open && query.trim() ? matches[activeIndex] ?? null : null;
+  useEffect(() => {
+    onPaint?.(open ? query : '', current);
+  }, [current, onPaint, open, query]);
+  useEffect(() => () => onPaint?.('', null), [onPaint]);
+
+  const close = () => onClose(current);
 
   const jumpTo = (index: number) => {
     if (matches.length === 0) return;
@@ -107,7 +119,7 @@ export function NoteFindBar({
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      onClose();
+      close();
       return;
     }
     if (e.key === 'Enter') {
@@ -210,7 +222,7 @@ export function NoteFindBar({
         <button
           type="button"
           className="icon-btn"
-          onClick={onClose}
+          onClick={close}
           title="Fechar busca (Esc)"
           aria-label="Fechar busca na nota"
         >
@@ -229,7 +241,7 @@ export function NoteFindBar({
             onKeyDown={(e) => {
               if (e.key === 'Escape') {
                 e.preventDefault();
-                onClose();
+                close();
               } else if (e.key === 'Enter') {
                 e.preventDefault();
                 handleReplaceOne();
