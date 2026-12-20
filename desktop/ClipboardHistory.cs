@@ -1,7 +1,8 @@
 // Clipboard history for pore. on Windows: every Ctrl+C is kept, searchable, and pasted back
-// with Ctrl+Alt+V. Compared with Win+V it survives restarts, keeps up to 1000 items, shows
-// which app each copy came from, previews images, GIFs and files, and pastes with or
-// without formatting.
+// with Ctrl+Alt+V. Compared with Win+V it survives restarts, keeps as many items as the
+// user sets (1000 by default), shows which app each copy came from, previews images, GIFs
+// and files, edits text, and pastes with or without formatting. The window is in
+// ClipboardPicker.cs.
 //
 // Privacy: the history stays on this PC only (never synced), encrypted with the Windows
 // account (DPAPI), and it skips anything an app marks as not for history, as password
@@ -95,10 +96,15 @@ namespace PoreDesktop
 
     internal sealed class ClipboardStore
     {
-        // Unpinned items kept; pinned ones are never dropped.
-        public const int MaxItems = 1000;
+        // Unpinned items kept by default; pinned ones are never dropped. The user picks the
+        // limits in the picker's settings; they are kept in the registry.
+        public const int DefaultMaxItems = 1000;
+        public const int DefaultMaxMegabytes = 1024;
+        public static readonly int[] ItemChoices = { 100, 250, 500, 1000, 2500, 5000 };
+        public static readonly int[] MegabyteChoices = { 256, 512, 1024, 2048, 5120, 10240 };
+        public static readonly int[] DayChoices = { 0, 1, 7, 30, 90, 365 };
         // Larger copies (a whole log, a database dump) are skipped rather than stored.
-        private const int MaxTextChars = 1000000;
+        public const int MaxTextChars = 1000000;
         private const int MaxRichChars = 2000000;
         public const int MaxImageBytes = 50 * 1024 * 1024;
         private const long MaxPixels = 50000000;
@@ -112,6 +118,11 @@ namespace PoreDesktop
         private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("pore.clipboard.v1");
         private const string SettingsKey = @"Software\PoreNotes";
         private const string PausedValue = "ClipboardHistoryPaused";
+        private const string MaxItemsValue = "ClipboardMaxItems";
+        private const string MaxMegabytesValue = "ClipboardMaxMegabytes";
+        private const string KeepDaysValue = "ClipboardKeepDays";
+        private const string KeepImagesValue = "ClipboardKeepImages";
+        private const string KeepFilesValue = "ClipboardKeepFiles";
 
         private readonly string path;
         private readonly string blobDir;
@@ -121,8 +132,13 @@ namespace PoreDesktop
 
         public event EventHandler Changed;
 
+        private int maxItems = DefaultMaxItems;
         // Disk kept for pictures and file copies of unpinned items; the oldest go first.
-        public long MaxBlobBytes = 1024L * 1024 * 1024;
+        private long maxBlobBytes = DefaultMaxMegabytes * 1024L * 1024;
+        // Unpinned items not copied or pasted for this many days go (0: never).
+        private int keepDays;
+        private bool keepImages = true;
+        private bool keepFiles = true;
 
         public static string DefaultPath
         {
@@ -152,7 +168,90 @@ namespace PoreDesktop
                 saveTimer.Stop();
                 SaveNow();
             };
+            LoadSettings();
             Load();
+            if (Overflow(maxItems, maxBlobBytes, keepDays).Count > 0) Prune();
+        }
+
+        public int MaxItems
+        {
+            get { return maxItems; }
+        }
+
+        public long MaxBlobBytes
+        {
+            get { return maxBlobBytes; }
+        }
+
+        public int KeepDays
+        {
+            get { return keepDays; }
+        }
+
+        public bool KeepImages
+        {
+            get { return keepImages; }
+            set
+            {
+                keepImages = value;
+                WriteSetting(KeepImagesValue, value ? 1 : 0);
+            }
+        }
+
+        public bool KeepFiles
+        {
+            get { return keepFiles; }
+            set
+            {
+                keepFiles = value;
+                WriteSetting(KeepFilesValue, value ? 1 : 0);
+            }
+        }
+
+        /// <summary>Disk used by pictures and kept file copies, pinned items included.</summary>
+        public long UsedBlobBytes
+        {
+            get { return items.Sum(e => e.BlobBytes); }
+        }
+
+        private void LoadSettings()
+        {
+            maxItems = Math.Max(10, Math.Min(100000, ReadSetting(MaxItemsValue, DefaultMaxItems)));
+            maxBlobBytes = Math.Max(16, Math.Min(1024 * 1024, ReadSetting(MaxMegabytesValue, DefaultMaxMegabytes))) * 1024L * 1024;
+            keepDays = Math.Max(0, Math.Min(36500, ReadSetting(KeepDaysValue, 0)));
+            keepImages = ReadSetting(KeepImagesValue, 1) != 0;
+            keepFiles = ReadSetting(KeepFilesValue, 1) != 0;
+        }
+
+        public static int ReadSetting(string name, int fallback)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsKey))
+                {
+                    object v = key == null ? null : key.GetValue(name);
+                    return v is int ? (int)v : fallback;
+                }
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        public static void WriteSetting(string name, int value)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKey))
+                {
+                    key.SetValue(name, value, RegistryValueKind.DWord);
+                }
+            }
+            catch
+            {
+                // kept for this run only
+            }
         }
 
         public List<ClipEntry> Items
@@ -167,35 +266,8 @@ namespace PoreDesktop
 
         public bool Paused
         {
-            get
-            {
-                try
-                {
-                    using (RegistryKey key = Registry.CurrentUser.OpenSubKey(SettingsKey))
-                    {
-                        object v = key == null ? null : key.GetValue(PausedValue);
-                        return v is int && (int)v == 1;
-                    }
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-            set
-            {
-                try
-                {
-                    using (RegistryKey key = Registry.CurrentUser.CreateSubKey(SettingsKey))
-                    {
-                        key.SetValue(PausedValue, value ? 1 : 0, RegistryValueKind.DWord);
-                    }
-                }
-                catch
-                {
-                    // the menu falls back to the stored state
-                }
-            }
+            get { return ReadSetting(PausedValue, 0) == 1; }
+            set { WriteSetting(PausedValue, value ? 1 : 0); }
         }
 
         public static long Now()
@@ -516,22 +588,68 @@ namespace PoreDesktop
             return entry;
         }
 
-        // Past 1000 unpinned items, or past the disk budget for pictures, the oldest unpinned go.
-        private void Trim()
+        // The unpinned items these limits would drop, oldest first: past the item count, past
+        // the disk budget for pictures and files, or unused for longer than the days kept.
+        // The newest item always stays: it is what is on the clipboard now.
+        private List<ClipEntry> Overflow(int limitItems, long limitBytes, int days)
         {
+            List<ClipEntry> gone = new List<ClipEntry>();
+            long cutoff = days > 0 ? Now() - days * 86400000L : long.MinValue;
             int unpinned = items.Count(e => !e.Pinned);
             long bytes = items.Where(e => !e.Pinned).Sum(e => e.BlobBytes);
-            for (int i = items.Count - 1; i > 0 && (unpinned > MaxItems || bytes > MaxBlobBytes); i--)
+            for (int i = items.Count - 1; i > 0; i--)
             {
                 ClipEntry e = items[i];
                 if (e.Pinned) continue;
+                bool old = e.LastAt < cutoff;
+                bool overCount = unpinned > limitItems;
                 // Over budget on disk only: text items cost nothing there, so they stay.
-                if (unpinned <= MaxItems && e.BlobBytes == 0) continue;
-                items.RemoveAt(i);
-                DeleteBlobs(e.Id);
+                bool overBytes = bytes > limitBytes && e.BlobBytes > 0;
+                if (!old && !overCount && !overBytes) continue;
+                gone.Add(e);
                 unpinned--;
                 bytes -= e.BlobBytes;
             }
+            return gone;
+        }
+
+        private int Trim()
+        {
+            List<ClipEntry> gone = Overflow(maxItems, maxBlobBytes, keepDays);
+            foreach (ClipEntry e in gone)
+            {
+                items.Remove(e);
+                DeleteBlobs(e.Id);
+            }
+            return gone.Count;
+        }
+
+        /// <summary>How many items new limits would take out now (pinned ones never).</summary>
+        public int CountOverflow(int limitItems, long limitBytes, int days)
+        {
+            return Overflow(limitItems, limitBytes, days).Count;
+        }
+
+        /// <summary>Saves new limits and drops what is past them. Returns how many items went.</summary>
+        public int ApplyLimits(int limitItems, long limitBytes, int days)
+        {
+            maxItems = Math.Max(10, limitItems);
+            maxBlobBytes = Math.Max(16L * 1024 * 1024, limitBytes);
+            keepDays = Math.Max(0, days);
+            WriteSetting(MaxItemsValue, maxItems);
+            WriteSetting(MaxMegabytesValue, (int)(maxBlobBytes / (1024 * 1024)));
+            WriteSetting(KeepDaysValue, keepDays);
+            int removed = Trim();
+            Touch();
+            return removed;
+        }
+
+        /// <summary>Drops what is past the limits now (items age out while the app runs).</summary>
+        public int Prune()
+        {
+            int removed = Trim();
+            if (removed > 0) Touch();
+            return removed;
         }
 
         /// <summary>Moves an item to the top after it is pasted, as Win+V does.</summary>
@@ -543,6 +661,53 @@ namespace PoreDesktop
             entry.LastAt = Now();
             items.Insert(0, entry);
             Touch();
+        }
+
+        /// <summary>
+        /// Takes an item out of the list but keeps its pictures and files on disk, so the
+        /// picker can undo the delete. Call Discard once it is not undone.
+        /// </summary>
+        public ClipEntry Detach(string id, out int index)
+        {
+            index = items.FindIndex(e => e.Id == id);
+            if (index < 0) return null;
+            ClipEntry entry = items[index];
+            items.RemoveAt(index);
+            Touch();
+            return entry;
+        }
+
+        public void Restore(ClipEntry entry, int index)
+        {
+            if (entry == null || items.Contains(entry)) return;
+            items.Insert(Math.Max(0, Math.Min(index, items.Count)), entry);
+            Touch();
+        }
+
+        public void Discard(ClipEntry entry)
+        {
+            if (entry != null && !items.Contains(entry)) DeleteBlobs(entry.Id);
+        }
+
+        /// <summary>Replaces an item's text. Its formatting goes, since it no longer matches.</summary>
+        public bool UpdateText(string id, string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Trim().Length == 0 || text.Length > MaxTextChars) return false;
+            ClipEntry entry = items.FirstOrDefault(e => e.Id == id);
+            if (entry == null || !entry.IsText) return false;
+            if (entry.Text == text) return true;
+            ClipEntry twin = items.FirstOrDefault(e => e != entry && e.IsText && e.Text == text);
+            if (twin != null)
+            {
+                items.Remove(twin);
+                entry.Count += twin.Count;
+                if (twin.Pinned) entry.Pinned = true;
+            }
+            entry.Text = text;
+            entry.Html = null;
+            entry.Rtf = null;
+            Touch();
+            return true;
         }
 
         public void Remove(string id)
@@ -918,6 +1083,7 @@ namespace PoreDesktop
                 // Files first: Explorer, chat apps and some browsers put copied files and GIFs here.
                 if (Clipboard.ContainsFileDropList())
                 {
+                    if (!store.KeepFiles) return;
                     List<string> paths = Clipboard.GetFileDropList().Cast<string>().ToList();
                     if (paths.Count > 0)
                     {
@@ -940,6 +1106,7 @@ namespace PoreDesktop
                     }
                 }
 
+                if (!store.KeepImages) return;
                 byte[] picture = ReadPictureBytes();
                 if (picture != null)
                 {
@@ -1012,920 +1179,6 @@ namespace PoreDesktop
                 DestroyHandle();
             }
             invoker.Dispose();
-        }
-    }
-
-    /// <summary>The Ctrl+Alt+V window: search the history, preview it, paste into the app you were in.</summary>
-    internal sealed class ClipboardPickerForm : Form
-    {
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int vKey);
-
-        [DllImport("user32.dll")]
-        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
-
-        [DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
-
-        private const uint KEYEVENTF_KEYUP = 0x0002;
-        private const byte VK_CONTROL = 0x11;
-        private const byte VK_SHIFT = 0x10;
-        private const byte VK_MENU = 0x12;
-        private const byte VK_V = 0x56;
-        private const int EM_SETCUEBANNER = 0x1501;
-        private const int MaxPreviewChars = 50000;
-
-        private static readonly Color Bg = Color.FromArgb(12, 12, 13);
-        private static readonly Color Field = Color.FromArgb(26, 26, 27);
-        private static readonly Color Ink = Color.FromArgb(236, 236, 236);
-        private static readonly Color Muted = Color.FromArgb(140, 140, 145);
-        private static readonly Color Selected = Color.FromArgb(38, 38, 40);
-        private static readonly Color Line = Color.FromArgb(44, 44, 46);
-        private static readonly CultureInfo PtBr = new CultureInfo("pt-BR");
-
-        private static ClipboardPickerForm open;
-
-        private readonly ClipboardStore store;
-        private readonly IntPtr returnTo;
-        private readonly TextBox search;
-        private readonly ListBox list;
-        private readonly Label footer;
-        private readonly Panel preview;
-        private readonly PictureBox picture;
-        private readonly TextBox previewText;
-        private readonly Label previewInfo;
-        private readonly Panel previewGap;
-        private readonly System.Windows.Forms.Timer previewTimer;
-        private readonly Font titleFont;
-        private readonly Font metaFont;
-        private readonly Font glyphFont;
-        // Row pictures, decrypted once each while the picker is open (null: none to show).
-        private readonly Dictionary<string, Image> thumbs = new Dictionary<string, Image>();
-        private readonly Dictionary<string, bool> exists = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        private MemoryStream previewStream;
-        private string previewKey;
-        private List<ClipEntry> shown = new List<ClipEntry>();
-        private bool pasting;
-
-        public static void ShowPicker(ClipboardStore store)
-        {
-            if (open != null && !open.IsDisposed)
-            {
-                open.Activate();
-                return;
-            }
-            open = new ClipboardPickerForm(store, GetForegroundWindow());
-            open.FormClosed += (s, e) => open = null;
-            open.Show();
-            open.Activate();
-            SetForegroundWindow(open.Handle);
-            open.search.Focus();
-        }
-
-        private ClipboardPickerForm(ClipboardStore store, IntPtr returnTo)
-        {
-            this.store = store;
-            this.returnTo = returnTo;
-            Text = "pore. — Historico de copias";
-            FormBorderStyle = FormBorderStyle.None;
-            ShowInTaskbar = false;
-            TopMost = true;
-            KeyPreview = true;
-            BackColor = Bg;
-            ForeColor = Ink;
-            Font = new Font("Segoe UI", 10f);
-            titleFont = new Font("Segoe UI", 10f);
-            metaFont = new Font("Segoe UI", 8.25f);
-            glyphFont = new Font("Segoe UI Semibold", 7.5f);
-            Size = new Size(900, 540);
-            Padding = new Padding(1);
-            StartPosition = FormStartPosition.Manual;
-            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            if (Width > area.Width - 40) Width = area.Width - 40;
-            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 3);
-
-            search = new TextBox();
-            search.BorderStyle = BorderStyle.None;
-            search.BackColor = Field;
-            search.ForeColor = Ink;
-            search.Font = new Font("Segoe UI", 11f);
-            search.Dock = DockStyle.Top;
-
-            Panel searchBox = new Panel();
-            searchBox.Dock = DockStyle.Top;
-            searchBox.Height = 44;
-            searchBox.BackColor = Field;
-            searchBox.Padding = new Padding(14, 12, 14, 8);
-            searchBox.Controls.Add(search);
-
-            list = new ListBox();
-            list.Dock = DockStyle.Left;
-            list.Width = 460;
-            list.BorderStyle = BorderStyle.None;
-            list.BackColor = Bg;
-            list.ForeColor = Ink;
-            list.DrawMode = DrawMode.OwnerDrawFixed;
-            list.ItemHeight = 56;
-            list.IntegralHeight = false;
-            list.DrawItem += DrawEntry;
-            // One click pastes, as in Win+V; pointing at an item shows its preview.
-            list.MouseClick += (s, e) =>
-            {
-                int index = list.IndexFromPoint(e.Location);
-                if (index >= 0) PasteSelected(false);
-            };
-            list.MouseMove += (s, e) =>
-            {
-                int index = list.IndexFromPoint(e.Location);
-                if (index >= 0 && index != list.SelectedIndex) list.SelectedIndex = index;
-            };
-            list.SelectedIndexChanged += (s, e) =>
-            {
-                previewTimer.Stop();
-                previewTimer.Start();
-            };
-
-            Panel divider = new Panel();
-            divider.Dock = DockStyle.Left;
-            divider.Width = 1;
-            divider.BackColor = Line;
-
-            preview = new Panel();
-            preview.Dock = DockStyle.Fill;
-            preview.BackColor = Bg;
-            preview.Padding = new Padding(16, 14, 16, 10);
-
-            picture = new PictureBox();
-            picture.SizeMode = PictureBoxSizeMode.Zoom;
-            picture.BackColor = Bg;
-            picture.Dock = DockStyle.Fill;
-            picture.Visible = false;
-
-            previewText = new TextBox();
-            previewText.Multiline = true;
-            previewText.ReadOnly = true;
-            previewText.TabStop = false;
-            previewText.BorderStyle = BorderStyle.None;
-            previewText.BackColor = Bg;
-            previewText.ForeColor = Ink;
-            previewText.ScrollBars = ScrollBars.Vertical;
-            previewText.WordWrap = true;
-            previewText.Font = new Font("Segoe UI", 9.75f);
-            previewText.Dock = DockStyle.Fill;
-
-            previewInfo = new Label();
-            previewInfo.Dock = DockStyle.Bottom;
-            previewInfo.Height = 26;
-            previewInfo.ForeColor = Muted;
-            previewInfo.Font = metaFont;
-            previewInfo.TextAlign = ContentAlignment.BottomLeft;
-            previewInfo.AutoEllipsis = true;
-
-            previewGap = new Panel();
-            previewGap.Dock = DockStyle.Top;
-            previewGap.Height = 12;
-            previewGap.Visible = false;
-
-            preview.Controls.Add(previewText);
-            preview.Controls.Add(previewGap);
-            preview.Controls.Add(picture);
-            preview.Controls.Add(previewInfo);
-
-            footer = new Label();
-            footer.Dock = DockStyle.Bottom;
-            footer.Height = 30;
-            footer.ForeColor = Muted;
-            footer.BackColor = Field;
-            footer.Font = metaFont;
-            footer.TextAlign = ContentAlignment.MiddleCenter;
-            footer.Text = FooterHint;
-
-            // Docked from the last added to the first: search on top, footer below, then the
-            // list on the left and the preview filling the rest.
-            Controls.Add(preview);
-            Controls.Add(divider);
-            Controls.Add(list);
-            Controls.Add(footer);
-            Controls.Add(searchBox);
-
-            previewTimer = new System.Windows.Forms.Timer();
-            previewTimer.Interval = 60;
-            previewTimer.Tick += (s, e) => ShowPreview();
-
-            search.TextChanged += (s, e) => Refill();
-            KeyDown += HandleKey;
-            Deactivate += (s, e) =>
-            {
-                if (!pasting) Close();
-            };
-            store.Changed += StoreChanged;
-            FormClosed += (s, e) => store.Changed -= StoreChanged;
-            Refill();
-            ShowPreview();
-        }
-
-        private const string FooterHint =
-            "Enter cola  ·  Shift+Enter sem formatacao  ·  Ctrl+1..9  ·  Ctrl+P fixa  ·  Del apaga  ·  Ctrl+S vira nota";
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            try
-            {
-                int round = 2; // DWMWCP_ROUND
-                DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
-                int dark = 1;
-                DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int));
-            }
-            catch
-            {
-                // older Windows: square corners
-            }
-            try
-            {
-                SendMessage(search.Handle, EM_SETCUEBANNER, (IntPtr)1, "Buscar no que voce copiou (texto, imagem, gif, nome de arquivo)...");
-            }
-            catch
-            {
-                // no placeholder text
-            }
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            using (Pen pen = new Pen(Line))
-            {
-                e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-            }
-        }
-
-        private void StoreChanged(object sender, EventArgs e)
-        {
-            if (!IsDisposed) Refill();
-        }
-
-        private static string Fold(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return string.Empty;
-            string d = s.Normalize(NormalizationForm.FormD);
-            StringBuilder sb = new StringBuilder(d.Length);
-            foreach (char c in d)
-            {
-                if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark) sb.Append(c);
-            }
-            return sb.ToString().ToLowerInvariant();
-        }
-
-        private static string Haystack(ClipEntry e)
-        {
-            if (e.IsImage)
-            {
-                return "imagem image print foto " + (e.Format == "gif" ? "gif " : "png ") + e.Width + "x" + e.Height + " " + Fold(e.Source);
-            }
-            if (e.IsFiles)
-            {
-                string kinds = e.Files.Any(f => f.EndsWith(".gif", StringComparison.OrdinalIgnoreCase)) ? "gif " : string.Empty;
-                if (e.Files.Any(ClipboardStore.IsPicturePath)) kinds += "imagem ";
-                return "arquivo arquivos pasta " + kinds + Fold(string.Join(" ", e.Files)) + " " + Fold(e.Source);
-            }
-            return Fold(e.Text) + " " + Fold(e.Source);
-        }
-
-        private void Refill()
-        {
-            string keep = list.SelectedIndex >= 0 && list.SelectedIndex < shown.Count ? shown[list.SelectedIndex].Id : null;
-            string[] words = Fold(search.Text).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
-            IEnumerable<ClipEntry> query = store.Items.Where(e =>
-            {
-                if (words.Length == 0) return true;
-                string hay = Haystack(e);
-                return words.All(w => hay.Contains(w));
-            });
-            // Pinned first while browsing; plain recency once searching.
-            shown = words.Length == 0
-                ? query.OrderByDescending(e => e.Pinned).ThenByDescending(e => e.LastAt).ToList()
-                : query.OrderByDescending(e => e.LastAt).ToList();
-
-            list.BeginUpdate();
-            list.Items.Clear();
-            foreach (ClipEntry entry in shown) list.Items.Add(entry.Id);
-            list.EndUpdate();
-
-            int index = keep == null ? -1 : shown.FindIndex(e => e.Id == keep);
-            if (index < 0 && shown.Count > 0) index = 0;
-            if (index >= 0) list.SelectedIndex = index;
-
-            if (shown.Count == 0)
-            {
-                footer.Text = store.Paused
-                    ? "Historico pausado (menu do pore. na bandeja)"
-                    : store.Items.Count == 0 ? "Nada copiado ainda: tudo que voce copiar com Ctrl+C aparece aqui" : "Nada encontrado";
-            }
-            else
-            {
-                footer.Text = FooterHint;
-            }
-            list.Invalidate();
-            previewTimer.Stop();
-            previewTimer.Start();
-        }
-
-        private static string Ago(long at)
-        {
-            TimeSpan d = TimeSpan.FromMilliseconds(Math.Max(0, ClipboardStore.Now() - at));
-            if (d.TotalMinutes < 1) return "agora";
-            if (d.TotalHours < 1) return "ha " + (int)d.TotalMinutes + " min";
-            if (d.TotalDays < 1) return "ha " + (int)d.TotalHours + " h";
-            if (d.TotalDays < 30) return "ha " + (int)d.TotalDays + " d";
-            return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMilliseconds(at).ToLocalTime().ToString("dd/MM/yyyy");
-        }
-
-        private static string FormatBytes(long bytes)
-        {
-            if (bytes < 1024) return bytes + " B";
-            if (bytes < 1024 * 1024) return (bytes / 1024) + " KB";
-            if (bytes < 1024L * 1024 * 1024) return (bytes / (1024.0 * 1024)).ToString("0.0", PtBr) + " MB";
-            return (bytes / (1024.0 * 1024 * 1024)).ToString("0.0", PtBr) + " GB";
-        }
-
-        private bool PathExists(string file)
-        {
-            bool found;
-            if (exists.TryGetValue(file, out found)) return found;
-            try
-            {
-                found = File.Exists(file) || Directory.Exists(file);
-            }
-            catch
-            {
-                found = false;
-            }
-            exists[file] = found;
-            return found;
-        }
-
-        // Files that can no longer be pasted: gone from disk and with no kept copy.
-        private int MissingCount(ClipEntry e)
-        {
-            int missing = 0;
-            for (int i = 0; i < e.Files.Count; i++)
-            {
-                if (!PathExists(e.Files[i]) && !e.Kept.Contains(i)) missing++;
-            }
-            return missing;
-        }
-
-        private static string FileName(string file)
-        {
-            string name = Path.GetFileName(file.TrimEnd('\\', '/'));
-            return string.IsNullOrEmpty(name) ? file : name;
-        }
-
-        private static string FirstLine(string text)
-        {
-            return text.Replace("\r\n", "\n").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
-        }
-
-        private string TitleOf(ClipEntry entry)
-        {
-            if (entry.IsImage) return (entry.Format == "gif" ? "GIF " : "Imagem ") + entry.Width + " × " + entry.Height;
-            if (entry.IsFiles)
-            {
-                if (entry.Files.Count == 1) return FileName(entry.Files[0]);
-                return entry.Files.Count + " arquivos: " + string.Join(", ", entry.Files.Take(4).Select(FileName));
-            }
-            return FirstLine(entry.Text);
-        }
-
-        private List<string> MetaOf(ClipEntry entry)
-        {
-            List<string> meta = new List<string>();
-            if (entry.Pinned) meta.Add("Fixado");
-            if (!string.IsNullOrEmpty(entry.Source)) meta.Add(entry.Source);
-            meta.Add(Ago(entry.LastAt));
-            if (entry.IsImage)
-            {
-                meta.Add(FormatBytes(entry.BlobBytes));
-            }
-            else if (entry.IsFiles)
-            {
-                if (entry.FilesBytes > 0) meta.Add(FormatBytes(entry.FilesBytes));
-                if (entry.Folders > 0) meta.Add(entry.Folders == 1 ? "1 pasta" : entry.Folders + " pastas");
-                int missing = MissingCount(entry);
-                if (missing == entry.Files.Count) meta.Add("nao existe mais");
-                else if (missing > 0) meta.Add(missing + " sumiram");
-            }
-            else
-            {
-                int lines = entry.Text.Replace("\r\n", "\n").Split('\n').Length;
-                if (lines > 1) meta.Add(lines + " linhas");
-            }
-            if (entry.Count > 1) meta.Add(entry.Count + "x");
-            return meta;
-        }
-
-        private Image ThumbOf(ClipEntry entry)
-        {
-            Image thumb;
-            if (thumbs.TryGetValue(entry.Id, out thumb)) return thumb;
-            thumb = null;
-            byte[] bytes = store.ReadThumb(entry);
-            if (bytes != null)
-            {
-                try
-                {
-                    using (MemoryStream ms = new MemoryStream(bytes))
-                    using (Image decoded = Image.FromStream(ms))
-                    {
-                        thumb = new Bitmap(decoded);
-                    }
-                }
-                catch
-                {
-                    thumb = null;
-                }
-            }
-            thumbs[entry.Id] = thumb;
-            return thumb;
-        }
-
-        private static GraphicsPath Rounded(Rectangle r, int radius)
-        {
-            GraphicsPath path = new GraphicsPath();
-            int d = radius * 2;
-            path.AddArc(r.Left, r.Top, d, d, 180, 90);
-            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
-            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
-        }
-
-        // Left of each picture or file row: its preview, or a small card with the file type.
-        private void DrawVisual(Graphics g, ClipEntry entry, Rectangle box)
-        {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath shape = Rounded(box, 6))
-            {
-                using (SolidBrush fill = new SolidBrush(Field))
-                {
-                    g.FillPath(fill, shape);
-                }
-                Image thumb = ThumbOf(entry);
-                if (thumb != null)
-                {
-                    double scale = Math.Min((double)box.Width / thumb.Width, (double)box.Height / thumb.Height);
-                    int w = Math.Max(1, (int)(thumb.Width * scale));
-                    int h = Math.Max(1, (int)(thumb.Height * scale));
-                    Rectangle target = new Rectangle(box.Left + (box.Width - w) / 2, box.Top + (box.Height - h) / 2, w, h);
-                    Region old = g.Clip;
-                    g.SetClip(shape);
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(thumb, target);
-                    g.Clip = old;
-                }
-                else
-                {
-                    string label = "ARQ";
-                    if (entry.IsFiles)
-                    {
-                        string first = entry.Files[0];
-                        if (entry.Folders == entry.Files.Count) label = "PASTA";
-                        else
-                        {
-                            string ext = Path.GetExtension(first).TrimStart('.').ToUpperInvariant();
-                            if (ext.Length > 0 && ext.Length <= 5) label = ext;
-                        }
-                        if (entry.Files.Count > 1) label = label + " +" + (entry.Files.Count - 1);
-                    }
-                    else if (entry.IsImage)
-                    {
-                        label = entry.Format == "gif" ? "GIF" : "IMG";
-                    }
-                    TextRenderer.DrawText(g, label, glyphFont, box, Muted,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                }
-                using (Pen pen = new Pen(Line))
-                {
-                    g.DrawPath(pen, shape);
-                }
-            }
-            g.SmoothingMode = SmoothingMode.Default;
-        }
-
-        private void DrawEntry(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index < 0 || e.Index >= shown.Count) return;
-            ClipEntry entry = shown[e.Index];
-            bool selected = (e.State & DrawItemState.Selected) != 0;
-            using (SolidBrush bg = new SolidBrush(selected ? Selected : Bg))
-            {
-                e.Graphics.FillRectangle(bg, e.Bounds);
-            }
-
-            int left = e.Bounds.Left + 14;
-            if (!entry.IsText)
-            {
-                DrawVisual(e.Graphics, entry, new Rectangle(left, e.Bounds.Top + 8, 64, 40));
-                left += 64 + 12;
-            }
-
-            int right = e.Index < 9 ? 34 : 12;
-            int width = e.Bounds.Right - right - left;
-            Rectangle titleRect = new Rectangle(left, e.Bounds.Top + 8, width, 22);
-            Rectangle metaRect = new Rectangle(left, e.Bounds.Top + 30, width, 18);
-            TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-            TextRenderer.DrawText(e.Graphics, TitleOf(entry), titleFont, titleRect, Ink, flags);
-            TextRenderer.DrawText(e.Graphics, string.Join("  ·  ", MetaOf(entry)), metaFont, metaRect, Muted, flags);
-            if (e.Index < 9)
-            {
-                Rectangle keyRect = new Rectangle(e.Bounds.Right - 30, e.Bounds.Top + 18, 20, 20);
-                TextRenderer.DrawText(e.Graphics, (e.Index + 1).ToString(), metaFont, keyRect, Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            }
-            using (Pen pen = new Pen(Line))
-            {
-                e.Graphics.DrawLine(pen, e.Bounds.Left + 14, e.Bounds.Bottom - 1, e.Bounds.Right - 14, e.Bounds.Bottom - 1);
-            }
-        }
-
-        private ClipEntry Current
-        {
-            get { return list.SelectedIndex >= 0 && list.SelectedIndex < shown.Count ? shown[list.SelectedIndex] : null; }
-        }
-
-        private void ClearPicture()
-        {
-            Image old = picture.Image;
-            picture.Image = null;
-            if (old != null) old.Dispose();
-            if (previewStream != null)
-            {
-                previewStream.Dispose();
-                previewStream = null;
-            }
-        }
-
-        // The stream stays open while shown: a GIF reads its frames from it as it plays.
-        private bool SetPicture(byte[] bytes)
-        {
-            if (bytes == null) return false;
-            try
-            {
-                previewStream = new MemoryStream(bytes);
-                picture.Image = Image.FromStream(previewStream);
-                return true;
-            }
-            catch
-            {
-                ClearPicture();
-                return false;
-            }
-        }
-
-        // The first picture of a files item: the file itself if it is still there, else its kept copy.
-        private byte[] FirstPicture(ClipEntry entry)
-        {
-            for (int i = 0; i < entry.Files.Count; i++)
-            {
-                string file = entry.Files[i];
-                if (!ClipboardStore.IsPicturePath(file)) continue;
-                try
-                {
-                    FileInfo info = new FileInfo(file);
-                    if (info.Exists && info.Length <= ClipboardStore.MaxKeptFileBytes) return File.ReadAllBytes(file);
-                }
-                catch
-                {
-                    // locked: try the kept copy
-                }
-                byte[] kept = store.ReadKeptFile(entry, i);
-                if (kept != null) return kept;
-            }
-            return null;
-        }
-
-        private string FileListing(ClipEntry entry)
-        {
-            StringBuilder sb = new StringBuilder();
-            int shownFiles = Math.Min(entry.Files.Count, 200);
-            for (int i = 0; i < shownFiles; i++)
-            {
-                string file = entry.Files[i];
-                string status;
-                if (PathExists(file))
-                {
-                    status = Directory.Exists(file) ? "pasta" : string.Empty;
-                    if (status.Length == 0)
-                    {
-                        try
-                        {
-                            status = FormatBytes(new FileInfo(file).Length);
-                        }
-                        catch
-                        {
-                            status = string.Empty;
-                        }
-                    }
-                }
-                else
-                {
-                    status = entry.Kept.Contains(i) ? "apagado, mas a copia guardada ainda cola" : "nao existe mais";
-                }
-                sb.Append(FileName(file));
-                if (status.Length > 0) sb.Append("   (").Append(status).Append(")");
-                sb.Append("\r\n   ").Append(Path.GetDirectoryName(file) ?? string.Empty).Append("\r\n");
-            }
-            if (entry.Files.Count > shownFiles) sb.Append("... e mais ").Append(entry.Files.Count - shownFiles);
-            return sb.ToString();
-        }
-
-        private void ShowPreview()
-        {
-            previewTimer.Stop();
-            if (IsDisposed) return;
-            ClipEntry entry = Current;
-            string key = entry == null ? null : entry.Id + ":" + entry.LastAt;
-            if (key == previewKey) return;
-            previewKey = key;
-            ClearPicture();
-            previewText.Text = string.Empty;
-            previewGap.Visible = false;
-            if (entry == null)
-            {
-                picture.Visible = false;
-                previewText.Visible = false;
-                previewInfo.Text = string.Empty;
-                return;
-            }
-
-            if (entry.IsImage)
-            {
-                bool ok = SetPicture(store.ReadImage(entry));
-                picture.Dock = DockStyle.Fill;
-                picture.Visible = ok;
-                previewText.Visible = !ok;
-                if (!ok) previewText.Text = "Essa imagem nao pode ser lida.";
-                string kind = entry.Format != "gif" ? "Imagem" : ok && ImageAnimator.CanAnimate(picture.Image) ? "GIF animado" : "GIF";
-                previewInfo.Text = kind + "  ·  " + entry.Width + " × " + entry.Height +
-                    "  ·  " + FormatBytes(entry.BlobBytes) + (string.IsNullOrEmpty(entry.Source) ? string.Empty : "  ·  de " + entry.Source);
-            }
-            else if (entry.IsFiles)
-            {
-                bool ok = SetPicture(FirstPicture(entry));
-                picture.Dock = DockStyle.Top;
-                picture.Height = Math.Max(120, (preview.ClientSize.Height - preview.Padding.Vertical) * 3 / 5);
-                picture.Visible = ok;
-                previewGap.Visible = ok;
-                previewText.Visible = true;
-                previewText.Text = FileListing(entry);
-                List<string> info = new List<string>();
-                int plainFiles = entry.Files.Count - entry.Folders;
-                if (plainFiles > 0) info.Add(plainFiles == 1 ? "1 arquivo" : plainFiles + " arquivos");
-                if (entry.Folders > 0) info.Add(entry.Folders == 1 ? "1 pasta" : entry.Folders + " pastas");
-                if (entry.FilesBytes > 0) info.Add(FormatBytes(entry.FilesBytes));
-                if (!string.IsNullOrEmpty(entry.Source)) info.Add("de " + entry.Source);
-                info.Add("Shift+Enter cola os caminhos como texto");
-                previewInfo.Text = string.Join("  ·  ", info);
-            }
-            else
-            {
-                picture.Visible = false;
-                previewText.Visible = true;
-                string text = entry.Text.Length > MaxPreviewChars ? entry.Text.Substring(0, MaxPreviewChars) + "\r\n..." : entry.Text;
-                // A TextBox wants Windows line breaks.
-                previewText.Text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
-                int lines = entry.Text.Replace("\r\n", "\n").Split('\n').Length;
-                List<string> info = new List<string>();
-                info.Add(entry.Text.Length.ToString("N0", PtBr) + " caracteres");
-                if (lines > 1) info.Add(lines + " linhas");
-                if (!string.IsNullOrEmpty(entry.Html) || !string.IsNullOrEmpty(entry.Rtf)) info.Add("com formatacao");
-                if (!string.IsNullOrEmpty(entry.Source)) info.Add("de " + entry.Source);
-                previewInfo.Text = string.Join("  ·  ", info);
-            }
-            previewText.SelectionStart = 0;
-            previewText.SelectionLength = 0;
-        }
-
-        private void HandleKey(object sender, KeyEventArgs e)
-        {
-            ClipEntry current = Current;
-            if (e.KeyCode == Keys.Escape)
-            {
-                Close();
-            }
-            else if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
-            {
-                if (shown.Count > 0)
-                {
-                    int next = list.SelectedIndex + (e.KeyCode == Keys.Down ? 1 : -1);
-                    list.SelectedIndex = Math.Max(0, Math.Min(shown.Count - 1, next));
-                }
-            }
-            else if (e.KeyCode == Keys.Enter)
-            {
-                PasteSelected(e.Shift);
-            }
-            else if (e.Control && e.KeyCode >= Keys.D1 && e.KeyCode <= Keys.D9)
-            {
-                int index = e.KeyCode - Keys.D1;
-                if (index < shown.Count)
-                {
-                    list.SelectedIndex = index;
-                    PasteSelected(e.Shift);
-                }
-            }
-            else if (e.Control && e.KeyCode == Keys.P && current != null)
-            {
-                store.TogglePin(current.Id);
-            }
-            else if (e.KeyCode == Keys.Delete && current != null && (e.Control || search.Text.Length == 0 || search.SelectionStart == search.Text.Length))
-            {
-                store.Remove(current.Id);
-            }
-            else if (e.Control && e.KeyCode == Keys.S && current != null)
-            {
-                SaveAsNote(current);
-            }
-            else
-            {
-                return;
-            }
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-        }
-
-        private void SaveAsNote(ClipEntry entry)
-        {
-            string text;
-            string title;
-            if (entry.IsImage)
-            {
-                footer.Text = "Imagens ainda nao viram nota: cole direto na nota com Enter";
-                return;
-            }
-            if (entry.IsFiles)
-            {
-                text = string.Join("\r\n", entry.Files);
-                title = entry.Files.Count == 1 ? FileName(entry.Files[0]) : entry.Files.Count + " arquivos copiados";
-            }
-            else
-            {
-                text = entry.Text;
-                string firstLine = FirstLine(text);
-                if (firstLine.Length == 0) firstLine = "Copia";
-                title = firstLine.Length > 60 ? firstLine.Substring(0, 60) + "..." : firstLine;
-            }
-            footer.Text = "Enviando para o pore....";
-            ThreadPool.QueueUserWorkItem(_ =>
-            {
-                bool ok = Program.SendQuickCapture(title, text);
-                try
-                {
-                    BeginInvoke((Action)(() =>
-                    {
-                        footer.Text = ok
-                            ? "Virou nota: aparece no pore. na proxima abertura"
-                            : "O pore. nao respondeu: abra o app e tente de novo";
-                    }));
-                }
-                catch
-                {
-                    // the picker closed meanwhile
-                }
-            });
-        }
-
-        private static StringCollection DropList(IEnumerable<string> paths)
-        {
-            StringCollection files = new StringCollection();
-            foreach (string p in paths) files.Add(p);
-            return files;
-        }
-
-        /// <summary>Puts an item on the clipboard. Returns what went wrong, or null.</summary>
-        private string PutOnClipboard(ClipEntry entry, bool plain)
-        {
-            DataObject data = new DataObject();
-            if (entry.IsImage)
-            {
-                byte[] bytes = store.ReadImage(entry);
-                if (bytes == null) return "Essa imagem nao pode ser lida";
-                using (MemoryStream ms = new MemoryStream(bytes))
-                using (Image decoded = Image.FromStream(ms))
-                using (Bitmap still = new Bitmap(decoded))
-                {
-                    // A plain bitmap for every app, plus the original bytes for those that read
-                    // PNG (transparency) or GIF (animation).
-                    data.SetImage(still);
-                    data.SetData(entry.Format == "gif" ? "GIF" : "PNG", false, new MemoryStream(bytes));
-                    if (!plain && entry.Format == "gif")
-                    {
-                        // Chat apps keep the animation only when they get the .gif as a file.
-                        string file = ClipboardStore.WriteTemp(entry.Id, "animacao.gif", bytes);
-                        if (file != null) data.SetFileDropList(DropList(new[] { file }));
-                    }
-                    // Rendered now, so the bitmap can go once this returns.
-                    Clipboard.SetDataObject(data, true, 5, 60);
-                }
-                return null;
-            }
-            if (entry.IsFiles)
-            {
-                if (plain)
-                {
-                    data.SetText(string.Join("\r\n", entry.Files), TextDataFormat.UnicodeText);
-                }
-                else
-                {
-                    List<string> paths = store.PasteablePaths(entry);
-                    if (paths.Count == 0) return "Esses arquivos nao existem mais (Shift+Enter cola os caminhos)";
-                    data.SetFileDropList(DropList(paths));
-                    // Paste as a copy, never as a move of the originals.
-                    data.SetData("Preferred DropEffect", false, new MemoryStream(new byte[] { 1, 0, 0, 0 }));
-                }
-                Clipboard.SetDataObject(data, true, 5, 60);
-                return null;
-            }
-            data.SetText(entry.Text, TextDataFormat.UnicodeText);
-            if (!plain && !string.IsNullOrEmpty(entry.Html)) data.SetText(entry.Html, TextDataFormat.Html);
-            if (!plain && !string.IsNullOrEmpty(entry.Rtf)) data.SetText(entry.Rtf, TextDataFormat.Rtf);
-            Clipboard.SetDataObject(data, true, 5, 60);
-            return null;
-        }
-
-        private void PasteSelected(bool plain)
-        {
-            ClipEntry entry = Current;
-            if (entry == null) return;
-            pasting = true;
-            string problem;
-            try
-            {
-                problem = PutOnClipboard(entry, plain);
-            }
-            catch
-            {
-                problem = "A area de transferencia esta ocupada: tente de novo";
-            }
-            if (problem != null)
-            {
-                footer.Text = problem;
-                pasting = false;
-                return;
-            }
-            store.Bump(entry.Id);
-            Hide();
-            IntPtr target = returnTo;
-            Close();
-            if (target == IntPtr.Zero) return;
-            SetForegroundWindow(target);
-            // Wait for Shift/Alt from the picker's shortcut to come up, or the app gets
-            // Ctrl+Shift+V or Ctrl+Alt+V instead of a plain paste.
-            DateTime until = DateTime.UtcNow.AddMilliseconds(400);
-            while (DateTime.UtcNow < until && (IsKeyDown(VK_SHIFT) || IsKeyDown(VK_MENU)))
-            {
-                Thread.Sleep(15);
-            }
-            Thread.Sleep(40);
-            bool ctrlHeld = IsKeyDown(VK_CONTROL);
-            if (!ctrlHeld) keybd_event(VK_CONTROL, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_V, 0, 0, UIntPtr.Zero);
-            keybd_event(VK_V, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-            if (!ctrlHeld) keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
-        }
-
-        private static bool IsKeyDown(int vk)
-        {
-            return (GetAsyncKeyState(vk) & 0x8000) != 0;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing)
-            {
-                previewTimer.Dispose();
-                ClearPicture();
-                foreach (Image thumb in thumbs.Values)
-                {
-                    if (thumb != null) thumb.Dispose();
-                }
-                thumbs.Clear();
-                titleFont.Dispose();
-                metaFont.Dispose();
-                glyphFont.Dispose();
-            }
-            base.Dispose(disposing);
         }
     }
 }

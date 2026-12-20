@@ -49,17 +49,22 @@ As notas não ficam na pasta do programa: ficam em `%LOCALAPPDATA%\PoreNotes` e 
 
 ### Histórico de cópias (Ctrl+Alt+V)
 
-Com o pore. aberto na bandeja, tudo que você copia (Ctrl+C) em qualquer programa fica guardado: texto, imagens, GIFs e arquivos. São até 1000 itens mais os fixados, e o histórico sobrevive a reiniciar o PC. **Ctrl+Alt+V** abre a lista em cima do programa em que você está, com miniatura em cada item e uma prévia grande do item selecionado (o GIF anima):
+Com o pore. aberto na bandeja, tudo que você copia (Ctrl+C) em qualquer programa fica guardado: texto, imagens, GIFs e arquivos. São até 1000 itens mais os fixados (dá para mudar), e o histórico sobrevive a reiniciar o PC. **Ctrl+Alt+V** abre a janela em cima do programa em que você está: filtros (Tudo, Texto, Links, Imagens, Arquivos, Fixados), miniatura em cada item e uma prévia grande do item selecionado (o GIF anima). A janela pode ser arrastada pelo topo e redimensionada pelas bordas, e lembra o tamanho:
 
-- digite para buscar (ignora acentos; várias palavras filtram juntas; acha arquivos pelo nome e imagens com "imagem" ou "gif");
-- **Enter** ou clique cola; **Shift+Enter** cola só o texto, sem formatação (num item de arquivos, cola os caminhos como texto); **Ctrl+1…9** cola direto um dos 9 primeiros;
-- **Ctrl+P** fixa (o item fixado fica no topo e não sai com o limite nem ao limpar); **Del** apaga;
-- **Ctrl+S** transforma o item numa nota;
+- digite para buscar (ignora acentos; várias palavras filtram juntas; acha arquivos pelo nome e imagens com "imagem" ou "gif"); **Tab** troca o filtro;
+- **Enter** ou clique cola; **Shift+Enter** cola só o texto, sem formatação (num item de arquivos, cola os caminhos como texto); **Ctrl+1…9** cola direto um dos 9 primeiros; **Ctrl+C** só copia, sem colar;
+- **Ctrl+P** fixa (o item fixado fica no topo e não sai com o limite nem ao limpar);
+- **Ctrl+E** edita o texto ali mesmo (**Ctrl+S** salva, **Esc** cancela; fechar a janela salva o que você digitou);
+- **Ctrl+O** abre o item numa janela grande: texto inteiro com letra ajustável, quebra de linha e fonte mono, imagem em tamanho real, todos os arquivos de uma cópia;
+- **Del** apaga, com **Desfazer** (Ctrl+Z) logo depois; um item fixado pede confirmação;
+- passar o mouse num item mostra os botões de fixar, ver e apagar; o clique direito (ou o botão ⋯) tem o resto: salvar como nota, abrir link no navegador, salvar imagem como, mostrar o arquivo na pasta;
 - copiar o mesmo texto, imagem ou arquivo de novo não duplica: ele só sobe pro topo.
+
+A engrenagem (**Ctrl+,**) abre a memória do histórico: quantos itens guardar (100 a 5.000), quanto espaço dar para imagens e arquivos (256 MB a 10 GB), apagar sozinho o que não for usado há um dia, uma semana, um mês, três meses ou um ano, e se guarda imagens e arquivos. Antes de aplicar um limite menor ela mostra quantos itens antigos vão sair e pede confirmação; os fixados nunca saem.
 
 Arquivos copiados no Explorador ficam guardados pelo caminho e colam de volta como arquivo. Imagens e GIFs de até 25 MB entre eles também ganham uma cópia guardada, então ainda colam mesmo se o original for apagado ou estiver numa pasta temporária. O GIF colado vai como arquivo `.gif`, que é como os apps de chat mantêm a animação. Atenção: quando você usa "Copiar imagem" num GIF no navegador, o navegador costuma entregar só o primeiro quadro; para manter a animação, copie o arquivo.
 
-O histórico fica só neste PC, em `%LOCALAPPDATA%\PoreNotes\clipboard-history.bin`, com as imagens em `clipboard-blobs` na mesma pasta, tudo criptografado para o seu usuário do Windows (DPAPI), e **nunca vai para o Google Drive**. Imagens e cópias de arquivos ocupam até 1 GB (os fixados não contam); passando disso, os itens mais antigos saem primeiro. Senhas copiadas de gerenciadores que marcam a cópia como privada (Bitwarden, 1Password, KeePass etc.) não entram. Pelo menu da bandeja dá para pausar o histórico ou limpar tudo menos os fixados.
+O histórico fica só neste PC, em `%LOCALAPPDATA%\PoreNotes\clipboard-history.bin`, com as imagens em `clipboard-blobs` na mesma pasta, tudo criptografado para o seu usuário do Windows (DPAPI), e **nunca vai para o Google Drive**. Imagens e cópias de arquivos ocupam até 1 GB por padrão (os fixados não contam); passando disso, os itens mais antigos saem primeiro. Senhas copiadas de gerenciadores que marcam a cópia como privada (Bitwarden, 1Password, KeePass etc.) não entram. Pelo menu da bandeja dá para pausar o histórico ou limpar tudo menos os fixados.
 
 Para compilar a partir do código:
 

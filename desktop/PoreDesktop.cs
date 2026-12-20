@@ -291,6 +291,8 @@ namespace PoreDesktop
             clipPauseItem.CheckOnClick = true;
             clipPauseItem.Checked = clipStore.Paused;
             clipPauseItem.Click += (s, e) => clipStore.Paused = clipPauseItem.Checked;
+            // The picker's settings can pause it too: show the current state each time.
+            menu.Opening += (s, e) => clipPauseItem.Checked = clipStore.Paused;
 
             ToolStripMenuItem clipClearItem = new ToolStripMenuItem("Limpar historico de copias (mantem os fixados)");
             clipClearItem.Click += (s, e) =>
