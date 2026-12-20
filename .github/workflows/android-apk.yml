@@ -123,6 +123,8 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -157,12 +159,19 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
+          Write-Host "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion)"
+          node desktop/installer/make-art.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $iscc /Q "/DAppVersion=1.0.${{ github.run_number }}" desktop\installer\pore.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item Pore-Setup.exe | Format-List Name, Length
 
       - name: Smoke test - install, start, uninstall
         shell: pwsh
+        env:
+          # Read-only token of this run: stands in for the token a user connects, so the
+          # updater's real path (API, redirect, SHA-256) is exercised.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app = Join-Path $env:LOCALAPPDATA 'Programs\pore'
@@ -259,20 +268,47 @@ jobs:
           if ([Text.Encoding]::ASCII.GetString($head) -eq 'PNG') { throw 'A imagem guardada esta legivel no disco' }
           Write-Host 'Historico de copias: imagem e arquivo .gif guardados e criptografados: ok'
 
-          # Updating: the new installer runs over the open app and must close it to replace its files.
-          $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          # Self-update: told it has an old version, the app finds the newest release, downloads
+          # Pore-Setup.exe and checks it against the SHA-256 GitHub lists, without installing it.
+          Add-Type -AssemblyName System.Security
+          $poreData = Join-Path $env:LOCALAPPDATA 'PoreNotes'
+          New-Item -ItemType Directory -Force $poreData | Out-Null
+          $tokenFile = Join-Path $poreData 'github-update.bin'
+          $sealed = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::UTF8.GetBytes($env:GITHUB_TOKEN), [Text.Encoding]::UTF8.GetBytes('pore.update.v1'), 'CurrentUser')
+          [IO.File]::WriteAllBytes($tokenFile, $sealed)
+          $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D1B3C52-8F0E-4C7A-9B1E-5A2F7C0D9E41}_is1'
+          $installed = (Get-ItemProperty $uninstall).DisplayVersion
+          if ($installed -ne '1.0.${{ github.run_number }}') { throw "Versao instalada no registro: $installed" }
+          Set-ItemProperty $uninstall DisplayVersion '1.0.1'
+          $check = Start-Process (Join-Path $app 'Pore.exe') -ArgumentList '--check-update' -Wait -PassThru
+          Set-ItemProperty $uninstall DisplayVersion $installed
+          $report = (Get-Content (Join-Path $poreData 'update-check.txt') -Raw).Trim()
+          if ($check.ExitCode -ne 0 -or -not $report.StartsWith('ready ')) { throw "O atualizador nao baixou a versao nova: $report" }
+          $parts = $report.Split(' ', 4)
+          $latest = Invoke-RestMethod -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" } "https://api.github.com/repos/${{ github.repository }}/releases/latest"
+          $asset = $latest.assets | Where-Object { $_.name -eq 'Pore-Setup.exe' }
+          if ($parts[1] -ne $latest.tag_name.TrimStart('v')) { throw "Baixou $($parts[1]), mas a release mais nova e $($latest.tag_name)" }
+          if ("sha256:$($parts[2])" -ne $asset.digest) { throw "SHA-256 do download $($parts[2]) nao bate com $($asset.digest)" }
+          if ((Get-FileHash $parts[3] -Algorithm SHA256).Hash.ToLower() -ne $parts[2]) { throw 'O arquivo baixado nao tem o SHA-256 informado' }
+          Remove-Item $tokenFile, $parts[3]
+          Write-Host "Atualizador: achou $($latest.tag_name), baixou e conferiu o SHA-256: ok"
+
+          # Updating: the new installer runs over the open app, closes it to replace its files,
+          # and, when the app's updater started it (/PORE-REOPEN), opens it again by itself.
+          $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/PORE-REOPEN' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }
           if (-not (Test-Path (Join-Path $app 'node\node.exe'))) { throw 'A atualizacao deixou o app sem o Node' }
-          Write-Host 'Atualizar por cima com o app aberto: ok'
-
-          # Uninstalling with the app open again.
-          Start-Process (Join-Path $app 'Pore.exe') -ArgumentList '--tray-only' -WorkingDirectory $app
+          if ((Get-ItemProperty $uninstall).DisplayVersion -ne $installed) { throw 'A atualizacao mudou a versao registrada' }
           $up = $false
           for ($i = 0; $i -lt 30 -and -not $up; $i++) {
             Start-Sleep -Seconds 1
-            try { Invoke-WebRequest http://127.0.0.1:45771/__pore_ping -UseBasicParsing | Out-Null; $up = $true } catch {}
+            $reopened = Get-Process Pore -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\*" }
+            if ($reopened) {
+              try { Invoke-WebRequest http://127.0.0.1:45771/__pore_ping -UseBasicParsing | Out-Null; $up = $true } catch {}
+            }
           }
-          if (-not $up) { throw 'O servidor local nao subiu de novo depois de atualizar' }
+          if (-not $up) { throw 'O app nao reabriu sozinho depois de se atualizar' }
+          Write-Host 'Atualizar por cima com o app aberto, e ele reabre sozinho: ok'
 
           Start-Process (Join-Path $app 'unins000.exe') -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           Start-Sleep -Seconds 3
