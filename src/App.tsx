@@ -3175,6 +3175,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [],
   );
 
+  const handlePaintFind = useCallback((query: string, current: FindMatchSpan | null) => {
+    editorHandleRef.current?.paintFind?.(query, current);
+  }, []);
+
+  // Closing the find bar puts the caret on the match it was showing, as browsers do.
+  const handleCloseFind = useCallback((current: FindMatchSpan | null) => {
+    setFindBar((prev) => ({ ...prev, open: false }));
+    if (current) editorHandleRef.current?.revealMatch?.(current.start, current.end, { select: true });
+  }, []);
+
   const handleRestoreVersionSnapshot = useCallback(
     async (snap: DecodedVersionSnapshot) => {
       const targetNote =
@@ -4132,8 +4142,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               onToggleReplace={() =>
                 setFindBar((prev) => ({ ...prev, replace: !prev.replace }))
               }
-              onClose={() => setFindBar((prev) => ({ ...prev, open: false }))}
+              onClose={handleCloseFind}
               onRevealMatch={handleRevealFindMatch}
+              onPaint={handlePaintFind}
               onUpdateContent={(content) => updateNote(activeNote.id, { content })}
               onNotify={showFeedback}
             />

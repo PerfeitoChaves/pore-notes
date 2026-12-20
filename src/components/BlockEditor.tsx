@@ -22,6 +22,7 @@ import {
   TEXT_COLORS,
   UNDERLINE_STYLES,
 } from '../data/mediaCatalog';
+import { findAllFoldedMatches } from './NoteFindBar';
 import { NOTE_TEMPLATES } from '../data/noteTemplates';
 import {
   applyFormatToLineContent,
@@ -33,6 +34,7 @@ import {
   createDefaultPromptBlock,
   createDefaultTableBlock,
   createDefaultToggleBlock,
+  blockContentOffsets,
   createEmptyLineBlock,
   createGifBlock,
   createLinkCardBlock,
@@ -147,7 +149,32 @@ export interface EditorCommandHandle {
   undo: () => boolean;
   redo: () => boolean;
   scrollToLine?: (lineIndex: number) => void;
-  revealMatch?: (start: number, end: number) => void;
+  /** Scrolls to a find match. Only `select` moves the caret there; while the find bar is
+   *  being typed in, the focus must stay in it or the next keys land in the note. */
+  revealMatch?: (start: number, end: number, opts?: { select?: boolean }) => void;
+  /** Marks every match of `query` on the page, and `current` more strongly. */
+  paintFind?: (query: string, current: { start: number; end: number } | null) => void;
+}
+
+/** Finds the block that holds a character offset of the page's serialized content. */
+function locateContentOffset(blocks: EditorBlock[], offset: number) {
+  const offsets = blockContentOffsets(blocks);
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (offset <= offsets[i].start + offsets[i].length) {
+      return { block: blocks[i], blockStart: offsets[i].start };
+    }
+  }
+  return null;
+}
+
+type HighlightRegistry = Map<string, unknown>;
+function getHighlightRegistry(): HighlightRegistry | null {
+  const w = window as Window & { CSS?: { highlights?: HighlightRegistry }; Highlight?: unknown };
+  return w.Highlight ? w.CSS?.highlights ?? null : null;
+}
+function makeHighlight(ranges: Range[]): unknown {
+  const Ctor = (window as unknown as { Highlight: new (...r: Range[]) => unknown }).Highlight;
+  return new Ctor(...ranges);
 }
 
 interface BlockEditorProps {
@@ -966,20 +993,11 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
           }
         },
-        revealMatch: (start, end) => {
-          let charCursor = 0;
-          let matchedBlock: EditorBlock | null = null;
-          let blockStart = 0;
-          for (const blk of blocks) {
-            const len = serializeBlocksToContent([blk]).length;
-            if (start <= charCursor + len) {
-              matchedBlock = blk;
-              blockStart = charCursor;
-              break;
-            }
-            charCursor += len + 1;
-          }
-          if (!matchedBlock) return;
+        revealMatch: (start, end, opts) => {
+          const located = locateContentOffset(blocks, start);
+          if (!located) return;
+          const matchedBlock = located.block;
+          const blockStart = located.blockStart;
           if (matchedBlock.type === 'prompt' && matchedBlock.collapsed) {
             commitBlocks(
               blocks.map((b) =>
@@ -995,11 +1013,50 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             rowEl.classList.add('pore-outline-flash');
             window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
           }
-          if (matchedBlock.type === 'line') {
+          if (opts?.select && matchedBlock.type === 'line') {
             const localStart = Math.max(0, start - blockStart);
             const localEnd = Math.max(localStart, Math.min(matchedBlock.text.length, end - blockStart));
             focusBlockAt(matchedBlock.id, localStart, localEnd);
           }
+        },
+        paintFind: (query, current) => {
+          const highlights = getHighlightRegistry();
+          if (!highlights) return;
+          highlights.delete('pore-find');
+          highlights.delete('pore-find-current');
+          const list = containerRef.current?.querySelector('.block-list');
+          if (!list || !query.trim()) return;
+
+          const rangesIn = (root: Element) => {
+            const out: Range[] = [];
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+              for (const span of findAllFoldedMatches(node.data, query)) {
+                const range = document.createRange();
+                range.setStart(node, span.start);
+                range.setEnd(node, span.end);
+                out.push(range);
+              }
+            }
+            return out;
+          };
+          const all = rangesIn(list);
+          if (all.length === 0) return;
+          highlights.set('pore-find', makeHighlight(all));
+
+          if (!current) return;
+          const located = locateContentOffset(blocks, current.start);
+          const rowEl = located ? blockRowRefs.current[located.block.id] : null;
+          if (!located || !rowEl) return;
+          // The rendered line hides its markdown, so count which hit of this line it is
+          // rather than mapping offsets.
+          const raw = serializeBlocksToContent([located.block]);
+          const nth = findAllFoldedMatches(raw, query).filter(
+            (span) => span.start < current.start - located.blockStart,
+          ).length;
+          const inRow = rangesIn(rowEl);
+          const pick = inRow[nth] ?? inRow[0];
+          if (pick) highlights.set('pore-find-current', makeHighlight([pick]));
         },
       }),
       [

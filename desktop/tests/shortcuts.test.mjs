@@ -97,10 +97,38 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
   assert.deepEqual((await lineTexts()).filter(Boolean), ['novo'], 'typing replaced the selected lines');
   assert.equal(await title(), 'um', 'the title was left alone');
 
-  // Ctrl+F opens the find bar on a note.
+  // Ctrl+F opens the find bar on a note, and every key typed there stays there. It used
+  // to move the caret into the note on the first hit, so the rest of the query was typed
+  // over the note's text.
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('outro novo aqui');
+  const before = await lineTexts();
   await page.keyboard.press('Control+f');
   await page.locator('.note-find-bar').waitFor();
+  await page.keyboard.type('novo', { delay: 40 });
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('.note-find-input').inputValue(), 'novo', 'the whole query is in the find field');
+  assert.ok(await page.evaluate(() => document.activeElement?.classList.contains('note-find-input')), 'the find field kept the focus');
+  assert.deepEqual(await lineTexts(), before, 'the note was not typed into');
+  assert.equal(await page.locator('.note-find-count').textContent(), '1/2');
+  const marks = () => page.evaluate(() => ({
+    all: CSS.highlights.get('pore-find')?.size ?? 0,
+    current: [...(CSS.highlights.get('pore-find-current') ?? [])].map((r) => r.toString()),
+  }));
+  assert.deepEqual(await marks(), { all: 2, current: ['novo'] }, 'both hits are marked on the page');
+  // Enter goes to the next hit, still without leaving the field.
+  await page.keyboard.press('Enter');
+  assert.equal(await page.locator('.note-find-count').textContent(), '2/2');
+  assert.deepEqual(await lineTexts(), before, 'Enter in the find field did not touch the note');
+  // Esc closes, clears the marks and leaves the caret on the hit it was showing.
   await page.keyboard.press('Escape');
+  await page.locator('.note-find-bar').waitFor({ state: 'detached' });
+  assert.equal((await marks()).all, 0, 'closing cleared the marks');
+  const picked = await page.evaluate(() => {
+    const el = document.activeElement;
+    return el instanceof HTMLTextAreaElement ? el.value.slice(el.selectionStart, el.selectionEnd) : null;
+  });
+  assert.equal(picked, 'novo', 'the caret went to the hit');
 
   // A second page, then switch pages. The welcome page is already open as the first tab.
   const showing = (want) => page.waitForFunction((w) => document.querySelector('.title-input')?.value === w, want);
