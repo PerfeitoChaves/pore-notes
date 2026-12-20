@@ -1260,11 +1260,30 @@ namespace PoreDesktop
         {
             bool shortcut = e.Text != e.Item.Text;
             bool danger = "danger".Equals(e.Item.Tag);
-            e.TextColor = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
+            Color color = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
                 : shortcut ? ClipUi.Dim
                 : danger ? Color.FromArgb(252, 165, 165)
                 : ClipUi.Ink;
-            base.OnRenderItemText(e);
+            // Centred on the whole row, so text, icon and switch share one middle line.
+            int textX = ClipUi.S(44);
+            Rectangle r = new Rectangle(textX, 0, Math.Max(0, e.Item.Width - textX - ClipUi.S(12)), e.Item.Height);
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+            if (shortcut)
+            {
+                r = new Rectangle(e.Item.Width - ClipUi.S(16) - ClipUi.TextWidth(e.Text, e.TextFont) - 2, 0, ClipUi.TextWidth(e.Text, e.TextFont) + 2, e.Item.Height);
+                flags |= TextFormatFlags.Right;
+            }
+            TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, r, color, flags);
+        }
+
+        protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
+        {
+            if (e.Image == null) return;
+            int size = ClipUi.S(16);
+            Rectangle r = new Rectangle(ClipUi.S(14), (e.Item.Height - size) / 2, size, size);
+            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            e.Graphics.DrawImage(e.Image, r);
         }
 
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
@@ -1439,7 +1458,8 @@ namespace PoreDesktop
                 item.ShortcutKeyDisplayString = keys;
                 item.ShowShortcutKeys = true;
             }
-            item.Padding = new Padding(0, ClipUi.S(4), 0, ClipUi.S(4));
+            // The left padding only widens the menu: icon and text are placed by the renderer.
+            item.Padding = new Padding(ClipUi.S(14), ClipUi.S(4), ClipUi.S(8), ClipUi.S(4));
             return item;
         }
 
