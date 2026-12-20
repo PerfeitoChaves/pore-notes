@@ -151,6 +151,17 @@ namespace PoreDesktop
         /// </summary>
         public static void DrawIcon(Graphics g, string name, Rectangle box, Color color, Color bg)
         {
+            DrawIcon(g, name, new RectangleF(box.X, box.Y, box.Width, box.Height), color, bg);
+        }
+
+        /// <summary>An icon centred exactly on a point, whatever the parity of the sizes around it.</summary>
+        public static void DrawIconCentred(Graphics g, string name, RectangleF around, float size, Color color, Color bg)
+        {
+            DrawIcon(g, name, new RectangleF(around.X + (around.Width - size) / 2f, around.Y + (around.Height - size) / 2f, size, size), color, bg);
+        }
+
+        public static void DrawIcon(Graphics g, string name, RectangleF box, Color color, Color bg)
+        {
             if (string.IsNullOrEmpty(name)) return;
             GraphicsState state = g.Save();
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -360,9 +371,9 @@ namespace PoreDesktop
                         g.DrawLine(pen, 8f, 1.75f, 8f, 7.5f);
                         break;
                     case "exit":
-                        Poly(g, pen, 9f, 2.5f, 3f, 2.5f, 3f, 13.5f, 9f, 13.5f);
-                        g.DrawLine(pen, 7f, 8f, 14f, 8f);
-                        Poly(g, pen, 11.25f, 5.25f, 14f, 8f, 11.25f, 10.75f);
+                        Poly(g, pen, 8.5f, 2.5f, 2.5f, 2.5f, 2.5f, 13.5f, 8.5f, 13.5f);
+                        g.DrawLine(pen, 6.5f, 8f, 13.5f, 8f);
+                        Poly(g, pen, 10.75f, 5.25f, 13.5f, 8f, 10.75f, 10.75f);
                         break;
                     case "text":
                         g.DrawLine(pen, 3f, 4f, 13f, 4f);
@@ -790,7 +801,7 @@ namespace PoreDesktop
             int x = (Width - total) / 2;
             if (hasIcon)
             {
-                ClipUi.DrawIcon(g, icon, new Rectangle(x, (Height - iconSize) / 2, iconSize, iconSize), ink, fill.IsEmpty ? parentBg : fill);
+                ClipUi.DrawIcon(g, icon, new RectangleF(x, (Height - iconSize) / 2f, iconSize, iconSize), ink, fill.IsEmpty ? parentBg : fill);
                 x += iconSize + ClipUi.S(7);
             }
             TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
@@ -1043,7 +1054,7 @@ namespace PoreDesktop
             {
                 int iconSize = ClipUi.S(28);
                 int top = ClientSize.Height / 2 - ClipUi.S(54);
-                ClipUi.DrawIcon(g, "paste", new Rectangle((ClientSize.Width - iconSize) / 2, top, iconSize, iconSize), ClipUi.Dim, BackColor);
+                ClipUi.DrawIcon(g, "paste", new RectangleF((ClientSize.Width - iconSize) / 2f, top, iconSize, iconSize), ClipUi.Dim, BackColor);
                 Rectangle t = new Rectangle(ClipUi.S(24), top + iconSize + ClipUi.S(14), ClientSize.Width - ClipUi.S(48), ClipUi.S(24));
                 TextRenderer.DrawText(g, EmptyTitle, ClipUi.SectionFont, t, ClipUi.Ink,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
@@ -1383,12 +1394,13 @@ namespace PoreDesktop
             Color fill = danger ? (lit ? Color.FromArgb(96, 34, 38) : Color.FromArgb(54, 27, 30))
                 : lit ? Color.FromArgb(60, 60, 68) : Color.FromArgb(38, 38, 43);
             ClipUi.FillRounded(e.Graphics, fill, tile, ClipUi.S(7));
-            int size = ClipUi.S(15);
+            int size = ClipUi.S(16);
             Rectangle r = new Rectangle(tile.X + (tile.Width - size) / 2, tile.Y + (tile.Height - size) / 2, size, size);
             if (!string.IsNullOrEmpty(e.Item.Name))
             {
+                // Centred by exact halves: rounding the leftover space down moved icons up and left.
                 Color ink = danger ? Color.FromArgb(252, 165, 165) : lit ? ClipUi.Ink : Color.FromArgb(196, 196, 204);
-                ClipUi.DrawIcon(e.Graphics, e.Item.Name, r, ink, fill);
+                ClipUi.DrawIconCentred(e.Graphics, e.Item.Name, tile, size, ink, fill);
             }
             else if (e.Image != null)
             {
@@ -2310,7 +2322,7 @@ namespace PoreDesktop
             searchField.Paint += (s, e) =>
             {
                 int size = S(16);
-                ClipUi.DrawIcon(e.Graphics, "search", new Rectangle(S(14), (searchField.Height - size) / 2, size, size),
+                ClipUi.DrawIcon(e.Graphics, "search", new RectangleF(S(14), (searchField.Height - size) / 2f, size, size),
                     search.Focused ? ClipUi.Ink : ClipUi.Muted, ClipUi.Field);
             };
             // The placeholder lies over the empty field; a click on it goes to the field.
@@ -2998,7 +3010,7 @@ namespace PoreDesktop
                         iconName = "image";
                     }
                     int size = S(16);
-                    ClipUi.DrawIcon(g, iconName, new Rectangle(box.Left + (box.Width - size) / 2, box.Top + S(7), size, size), ClipUi.Muted, ClipUi.Field);
+                    ClipUi.DrawIcon(g, iconName, new RectangleF(box.Left + (box.Width - size) / 2f, box.Top + S(7), size, size), ClipUi.Muted, ClipUi.Field);
                     TextRenderer.DrawText(g, label, ClipUi.TileFont, new Rectangle(box.Left, box.Top + S(25), box.Width, S(16)), ClipUi.Muted,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
                 }
@@ -3060,7 +3072,7 @@ namespace PoreDesktop
                     if (over) ClipUi.FillRounded(g, i == 2 ? Color.FromArgb(70, 28, 30) : ClipUi.Raised, actions[i], S(7));
                     int size = S(16);
                     Color ink = i == 2 && over ? Color.FromArgb(252, 165, 165) : i == 0 && entry.Pinned ? ClipUi.Accent : over ? ClipUi.Ink : ClipUi.Muted;
-                    ClipUi.DrawIcon(g, icons[i], new Rectangle(actions[i].X + (actions[i].Width - size) / 2, actions[i].Y + (actions[i].Height - size) / 2, size, size),
+                    ClipUi.DrawIcon(g, icons[i], new RectangleF(actions[i].X + (actions[i].Width - size) / 2f, actions[i].Y + (actions[i].Height - size) / 2f, size, size),
                         ink, over ? ClipUi.Raised : rowBg);
                 }
                 right = actions[0].Left - S(8);
@@ -3077,7 +3089,7 @@ namespace PoreDesktop
                 if (entry.Pinned)
                 {
                     int size = S(15);
-                    ClipUi.DrawIcon(g, "pinned", new Rectangle(right - size, card.Y + (card.Height - size) / 2, size, size), ClipUi.Accent, rowBg);
+                    ClipUi.DrawIcon(g, "pinned", new RectangleF(right - size, card.Y + (card.Height - size) / 2f, size, size), ClipUi.Accent, rowBg);
                     right -= size + S(10);
                 }
             }
@@ -3089,7 +3101,7 @@ namespace PoreDesktop
                 bool isLink = ClipActions.IsLink(entry);
                 ClipUi.FillRounded(g, isLink ? Color.FromArgb(27, 37, 54) : ClipUi.Field, tile, S(11));
                 int size = S(18);
-                ClipUi.DrawIcon(g, isLink ? "link" : "text", new Rectangle(tile.X + (tile.Width - size) / 2, tile.Y + (tile.Height - size) / 2, size, size),
+                ClipUi.DrawIcon(g, isLink ? "link" : "text", new RectangleF(tile.X + (tile.Width - size) / 2f, tile.Y + (tile.Height - size) / 2f, size, size),
                     isLink ? ClipUi.Accent : ClipUi.Muted, ClipUi.Field);
             }
             else
