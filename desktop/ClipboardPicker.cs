@@ -455,6 +455,93 @@ namespace PoreDesktop
                 TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
         }
 
+        /// <summary>
+        /// A key label drawn as a keycap: measured and placed by hand, because the automatic
+        /// centring leaves more room on the right and below than on the left and above.
+        /// </summary>
+        public static void DrawKeycap(Graphics g, string text, Font font, Rectangle cap, Color fill, Color edge, Color ink, int radius)
+        {
+            if (fill.A > 0) FillRounded(g, fill, cap, radius);
+            StrokeRounded(g, edge, cap, radius);
+            DrawCentered(g, text, font, cap, ink);
+        }
+
+        private static readonly Dictionary<string, Rectangle> inkCache = new Dictionary<string, Rectangle>();
+
+        /// <summary>
+        /// Where the visible pixels of a text land, relative to the point it is drawn at.
+        /// Measured sizes include empty space after the last letter and under the line, so
+        /// centring by them leaves the letters off-centre; the ink is measured once and kept.
+        /// </summary>
+        private static Rectangle InkBounds(string text, Font font)
+        {
+            string key = font.Name + "|" + font.Size + "|" + font.Style + "|" + text;
+            Rectangle found;
+            if (inkCache.TryGetValue(key, out found)) return found;
+            TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            Size size = TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), flags);
+            int pad = font.Height;
+            found = new Rectangle(0, 0, size.Width, size.Height);
+            try
+            {
+                using (Bitmap bmp = new Bitmap(size.Width + pad * 2, size.Height + pad * 2))
+                {
+                    using (Graphics g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.White);
+                        TextRenderer.DrawText(g, text, font, new Point(pad, pad), Color.Black, Color.White, flags);
+                    }
+                    int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+                    for (int y = 0; y < bmp.Height; y++)
+                    {
+                        for (int x = 0; x < bmp.Width; x++)
+                        {
+                            Color c = bmp.GetPixel(x, y);
+                            if (c.R + c.G + c.B > 3 * 160) continue;
+                            if (x < left) left = x;
+                            if (x > right) right = x;
+                            if (y < top) top = y;
+                            if (y > bottom) bottom = y;
+                        }
+                    }
+                    if (right >= 0) found = new Rectangle(left - pad, top - pad, right - left + 1, bottom - top + 1);
+                }
+            }
+            catch
+            {
+                // Keep the measured box.
+            }
+            inkCache[key] = found;
+            return found;
+        }
+
+        /// <summary>Width of a text's visible letters, for sizing a key around it.</summary>
+        public static int InkWidth(string text, Font font)
+        {
+            return string.IsNullOrEmpty(text) ? 0 : InkBounds(text, font).Width;
+        }
+
+        /// <summary>
+        /// Text centred in a box by its visible letters: across by the text's own ink, and up and
+        /// down by a capital letter's, so a row of keys shares one baseline.
+        /// </summary>
+        public static void DrawCentered(Graphics g, string text, Font font, Rectangle box, Color ink)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            Rectangle across = InkBounds(text, font);
+            DrawOnMiddleLine(g, text, font, box.X + (box.Width - across.Width + 1) / 2 - across.X, box, ink);
+        }
+
+        /// <summary>Text from x, with its capitals centred up and down in the box, like the keys beside it.</summary>
+        public static void DrawOnMiddleLine(Graphics g, string text, Font font, int x, Rectangle box, Color ink)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            Rectangle upright = InkBounds("H", font);
+            int y = box.Y + (box.Height - upright.Height + 1) / 2 - upright.Y;
+            TextRenderer.DrawText(g, text, font, new Point(x, y), ink,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
         /// <summary>A label wrapped to a width, as tall as its lines.</summary>
         public static void FitLabel(Label label, int width)
         {
@@ -1183,8 +1270,7 @@ namespace PoreDesktop
                     int aw = ClipUi.TextWidth(actionText, ClipUi.StrongFont) + ClipUi.S(20);
                     actionRect = new Rectangle(right - aw, (Height - ClipUi.S(24)) / 2, aw, ClipUi.S(24));
                     ClipUi.FillRounded(g, ClipUi.Raised, actionRect, ClipUi.S(6));
-                    TextRenderer.DrawText(g, actionText, ClipUi.StrongFont, actionRect, ClipUi.Ink,
-                        flags | TextFormatFlags.HorizontalCenter);
+                    ClipUi.DrawCentered(g, actionText, ClipUi.StrongFont, actionRect, ClipUi.Ink);
                     right = actionRect.Left - ClipUi.S(12);
                 }
                 TextRenderer.DrawText(g, ClipActions.Ellipsize(toast, ClipUi.UiFont, Math.Max(0, right - x)), ClipUi.UiFont, new Rectangle(x, 0, Math.Max(0, right - x), Height),
@@ -1194,15 +1280,13 @@ namespace PoreDesktop
             int capH = ClipUi.S(20);
             foreach (string[] hint in hints)
             {
-                int kw = ClipUi.TextWidth(hint[0], ClipUi.SmallFont) + ClipUi.S(12);
+                int kw = ClipUi.InkWidth(hint[0], ClipUi.SmallFont) + ClipUi.S(14);
                 int lw = ClipUi.TextWidth(hint[1], ClipUi.SmallFont);
                 if (x + kw + ClipUi.S(6) + lw > right) break;
                 Rectangle cap = new Rectangle(x, (Height - capH) / 2, kw, capH);
-                ClipUi.FillRounded(g, ClipUi.Field, cap, ClipUi.S(5));
-                ClipUi.StrokeRounded(g, Color.FromArgb(50, 50, 57), cap, ClipUi.S(5));
-                TextRenderer.DrawText(g, hint[0], ClipUi.SmallFont, cap, ClipUi.Ink, flags | TextFormatFlags.HorizontalCenter);
-                x = cap.Right + ClipUi.S(6);
-                TextRenderer.DrawText(g, hint[1], ClipUi.SmallFont, new Rectangle(x, 0, lw + 2, Height), ClipUi.Muted, flags);
+                ClipUi.DrawKeycap(g, hint[0], ClipUi.SmallFont, cap, ClipUi.Field, Color.FromArgb(50, 50, 57), ClipUi.Ink, ClipUi.S(5));
+                x = cap.Right + ClipUi.S(7);
+                ClipUi.DrawOnMiddleLine(g, hint[1], ClipUi.SmallFont, x, cap, ClipUi.Muted);
                 x += lw + ClipUi.S(16);
             }
         }
@@ -1282,12 +1366,10 @@ namespace PoreDesktop
                 {
                     string key = keys[i].Trim();
                     if (key.Length == 0) continue;
-                    int w = Math.Max(h, ClipUi.TextWidth(key, ClipUi.SmallFont) + ClipUi.S(10));
+                    int w = Math.Max(h, ClipUi.InkWidth(key, ClipUi.SmallFont) + ClipUi.S(12));
                     Rectangle cap = new Rectangle(right - w, (e.Item.Height - h) / 2, w, h);
-                    ClipUi.FillRounded(e.Graphics, Color.FromArgb(34, 34, 39), cap, ClipUi.S(5));
-                    ClipUi.StrokeRounded(e.Graphics, Color.FromArgb(54, 54, 61), cap, ClipUi.S(5));
-                    TextRenderer.DrawText(e.Graphics, key, ClipUi.SmallFont, cap, e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim,
-                        flags | TextFormatFlags.HorizontalCenter);
+                    ClipUi.DrawKeycap(e.Graphics, key, ClipUi.SmallFont, cap, Color.FromArgb(34, 34, 39), Color.FromArgb(54, 54, 61),
+                        e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim, ClipUi.S(5));
                     right = cap.Left - ClipUi.S(4);
                 }
                 return;
@@ -2895,8 +2977,7 @@ namespace PoreDesktop
                     {
                         Rectangle tag = new Rectangle(box.Right - S(26), box.Bottom - S(16), S(23), S(13));
                         ClipUi.FillRounded(g, Color.FromArgb(200, 0, 0, 0), tag, S(4));
-                        TextRenderer.DrawText(g, "GIF", ClipUi.TileFont, tag, Color.White,
-                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                        ClipUi.DrawCentered(g, "GIF", ClipUi.TileFont, tag, Color.White);
                     }
                 }
                 else
@@ -2996,9 +3077,7 @@ namespace PoreDesktop
                 if (index < 9)
                 {
                     Rectangle cap = new Rectangle(right - S(20), card.Y + (card.Height - S(20)) / 2, S(20), S(20));
-                    ClipUi.StrokeRounded(g, Color.FromArgb(54, 54, 61), cap, S(5));
-                    TextRenderer.DrawText(g, (index + 1).ToString(), ClipUi.SmallFont, cap, ClipUi.Dim,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                    ClipUi.DrawKeycap(g, (index + 1).ToString(), ClipUi.SmallFont, cap, Color.Transparent, Color.FromArgb(54, 54, 61), ClipUi.Dim, S(5));
                     right = cap.Left - S(10);
                 }
                 if (entry.Pinned)
