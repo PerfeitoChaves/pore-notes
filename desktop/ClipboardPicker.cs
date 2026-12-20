@@ -9,6 +9,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Text;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -455,91 +456,83 @@ namespace PoreDesktop
                 TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
         }
 
-        /// <summary>
-        /// A key label drawn as a keycap: measured and placed by hand, because the automatic
-        /// centring leaves more room on the right and below than on the left and above.
-        /// </summary>
-        public static void DrawKeycap(Graphics g, string text, Font font, Rectangle cap, Color fill, Color edge, Color ink, int radius)
+        // Key labels are placed by fixed font metrics, never by looking at drawn pixels:
+        // the width is the typographic advance (no padding, no trailing space) and the
+        // baseline comes from the font's design ascent and its capital height, so every
+        // key, on any screen scale, puts its capitals in the exact middle.
+        public const int KeyHeight = 20;
+        public const int KeyPadding = 7;
+        public const int KeyRadius = 5;
+        private const float CapHeightRatio = 0.70f; // Segoe UI: capitals are 1434 of 2048 units
+
+        private static readonly StringFormat KeyFormat = MakeKeyFormat();
+
+        private static StringFormat MakeKeyFormat()
         {
-            if (fill.A > 0) FillRounded(g, fill, cap, radius);
-            StrokeRounded(g, edge, cap, radius);
+            StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone();
+            format.FormatFlags |= StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces;
+            format.Trimming = StringTrimming.None;
+            return format;
+        }
+
+        /// <summary>Width of a label's letters, by the font's own advance widths.</summary>
+        public static float KeyTextWidth(Graphics g, string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            return g.MeasureString(text, font, PointF.Empty, KeyFormat).Width;
+        }
+
+        /// <summary>Width of a keycap around a label: the label plus a fixed margin on each side.</summary>
+        public static int KeyWidth(Graphics g, string text, Font font)
+        {
+            int width = (int)Math.Ceiling(KeyTextWidth(g, text, font)) + 2 * S(KeyPadding);
+            return Math.Max(S(KeyHeight), width);
+        }
+
+        /// <summary>The y where a label must be drawn for its capitals to sit centred in the box.</summary>
+        private static float KeyTextTop(Graphics g, Font font, Rectangle box)
+        {
+            FontFamily family = font.FontFamily;
+            float em = font.SizeInPoints * g.DpiY / 72f;
+            float ascent = em * family.GetCellAscent(font.Style) / family.GetEmHeight(font.Style);
+            float capHeight = em * CapHeightRatio;
+            // Baseline on a whole pixel, so the letters stay sharp.
+            float baseline = (float)Math.Round(box.Y + (box.Height + capHeight) / 2f);
+            return baseline - ascent;
+        }
+
+        private static void DrawKeyText(Graphics g, string text, Font font, float x, float y, Color ink)
+        {
+            TextRenderingHint old = g.TextRenderingHint;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using (SolidBrush brush = new SolidBrush(ink))
+            {
+                g.DrawString(text, font, brush, new PointF(x, y), KeyFormat);
+            }
+            g.TextRenderingHint = old;
+        }
+
+        /// <summary>A keycap with its label in the middle.</summary>
+        public static void DrawKeycap(Graphics g, string text, Font font, Rectangle cap, Color fill, Color edge, Color ink)
+        {
+            if (fill.A > 0) FillRounded(g, fill, cap, S(KeyRadius));
+            StrokeRounded(g, edge, cap, S(KeyRadius));
             DrawCentered(g, text, font, cap, ink);
         }
 
-        private static readonly Dictionary<string, Rectangle> inkCache = new Dictionary<string, Rectangle>();
-
-        /// <summary>
-        /// Where the visible pixels of a text land, relative to the point it is drawn at.
-        /// Measured sizes include empty space after the last letter and under the line, so
-        /// centring by them leaves the letters off-centre; the ink is measured once and kept.
-        /// </summary>
-        private static Rectangle InkBounds(string text, Font font)
-        {
-            string key = font.Name + "|" + font.Size + "|" + font.Style + "|" + text;
-            Rectangle found;
-            if (inkCache.TryGetValue(key, out found)) return found;
-            TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-            Size size = TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), flags);
-            int pad = font.Height;
-            found = new Rectangle(0, 0, size.Width, size.Height);
-            try
-            {
-                using (Bitmap bmp = new Bitmap(size.Width + pad * 2, size.Height + pad * 2))
-                {
-                    using (Graphics g = Graphics.FromImage(bmp))
-                    {
-                        g.Clear(Color.White);
-                        TextRenderer.DrawText(g, text, font, new Point(pad, pad), Color.Black, Color.White, flags);
-                    }
-                    int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
-                    for (int y = 0; y < bmp.Height; y++)
-                    {
-                        for (int x = 0; x < bmp.Width; x++)
-                        {
-                            Color c = bmp.GetPixel(x, y);
-                            if (c.R + c.G + c.B > 3 * 160) continue;
-                            if (x < left) left = x;
-                            if (x > right) right = x;
-                            if (y < top) top = y;
-                            if (y > bottom) bottom = y;
-                        }
-                    }
-                    if (right >= 0) found = new Rectangle(left - pad, top - pad, right - left + 1, bottom - top + 1);
-                }
-            }
-            catch
-            {
-                // Keep the measured box.
-            }
-            inkCache[key] = found;
-            return found;
-        }
-
-        /// <summary>Width of a text's visible letters, for sizing a key around it.</summary>
-        public static int InkWidth(string text, Font font)
-        {
-            return string.IsNullOrEmpty(text) ? 0 : InkBounds(text, font).Width;
-        }
-
-        /// <summary>
-        /// Text centred in a box by its visible letters: across by the text's own ink, and up and
-        /// down by a capital letter's, so a row of keys shares one baseline.
-        /// </summary>
+        /// <summary>A label centred in a box by the fixed metrics above.</summary>
         public static void DrawCentered(Graphics g, string text, Font font, Rectangle box, Color ink)
         {
             if (string.IsNullOrEmpty(text)) return;
-            Rectangle across = InkBounds(text, font);
-            DrawOnMiddleLine(g, text, font, box.X + (box.Width - across.Width + 1) / 2 - across.X, box, ink);
+            float x = (float)Math.Round(box.X + (box.Width - KeyTextWidth(g, text, font)) / 2f);
+            DrawKeyText(g, text, font, x, KeyTextTop(g, font, box), ink);
         }
 
-        /// <summary>Text from x, with its capitals centred up and down in the box, like the keys beside it.</summary>
+        /// <summary>A label from x, on the same baseline as a key drawn in the box.</summary>
         public static void DrawOnMiddleLine(Graphics g, string text, Font font, int x, Rectangle box, Color ink)
         {
             if (string.IsNullOrEmpty(text)) return;
-            Rectangle upright = InkBounds("H", font);
-            int y = box.Y + (box.Height - upright.Height + 1) / 2 - upright.Y;
-            TextRenderer.DrawText(g, text, font, new Point(x, y), ink,
-                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            DrawKeyText(g, text, font, x, KeyTextTop(g, font, box), ink);
         }
 
         /// <summary>A label wrapped to a width, as tall as its lines.</summary>
@@ -1277,14 +1270,14 @@ namespace PoreDesktop
                     toastError ? Color.FromArgb(252, 190, 190) : ClipUi.Ink, flags | TextFormatFlags.EndEllipsis);
                 return;
             }
-            int capH = ClipUi.S(20);
+            int capH = ClipUi.S(ClipUi.KeyHeight);
             foreach (string[] hint in hints)
             {
-                int kw = ClipUi.InkWidth(hint[0], ClipUi.SmallFont) + ClipUi.S(14);
-                int lw = ClipUi.TextWidth(hint[1], ClipUi.SmallFont);
+                int kw = ClipUi.KeyWidth(g, hint[0], ClipUi.SmallFont);
+                int lw = (int)Math.Ceiling(ClipUi.KeyTextWidth(g, hint[1], ClipUi.SmallFont));
                 if (x + kw + ClipUi.S(6) + lw > right) break;
                 Rectangle cap = new Rectangle(x, (Height - capH) / 2, kw, capH);
-                ClipUi.DrawKeycap(g, hint[0], ClipUi.SmallFont, cap, ClipUi.Field, Color.FromArgb(50, 50, 57), ClipUi.Ink, ClipUi.S(5));
+                ClipUi.DrawKeycap(g, hint[0], ClipUi.SmallFont, cap, ClipUi.Field, Color.FromArgb(50, 50, 57), ClipUi.Ink);
                 x = cap.Right + ClipUi.S(7);
                 ClipUi.DrawOnMiddleLine(g, hint[1], ClipUi.SmallFont, x, cap, ClipUi.Muted);
                 x += lw + ClipUi.S(16);
@@ -1361,15 +1354,15 @@ namespace PoreDesktop
                 // Shortcuts as small keys, from the right edge.
                 string[] keys = e.Text.Split('+');
                 int right = e.Item.Width - ClipUi.S(14);
-                int h = ClipUi.S(20);
+                int h = ClipUi.S(ClipUi.KeyHeight);
                 for (int i = keys.Length - 1; i >= 0; i--)
                 {
                     string key = keys[i].Trim();
                     if (key.Length == 0) continue;
-                    int w = Math.Max(h, ClipUi.InkWidth(key, ClipUi.SmallFont) + ClipUi.S(12));
+                    int w = ClipUi.KeyWidth(e.Graphics, key, ClipUi.SmallFont);
                     Rectangle cap = new Rectangle(right - w, (e.Item.Height - h) / 2, w, h);
                     ClipUi.DrawKeycap(e.Graphics, key, ClipUi.SmallFont, cap, Color.FromArgb(34, 34, 39), Color.FromArgb(54, 54, 61),
-                        e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim, ClipUi.S(5));
+                        e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim);
                     right = cap.Left - ClipUi.S(4);
                 }
                 return;
@@ -3076,8 +3069,9 @@ namespace PoreDesktop
             {
                 if (index < 9)
                 {
-                    Rectangle cap = new Rectangle(right - S(20), card.Y + (card.Height - S(20)) / 2, S(20), S(20));
-                    ClipUi.DrawKeycap(g, (index + 1).ToString(), ClipUi.SmallFont, cap, Color.Transparent, Color.FromArgb(54, 54, 61), ClipUi.Dim, S(5));
+                    int keyH = S(ClipUi.KeyHeight);
+                    Rectangle cap = new Rectangle(right - keyH, card.Y + (card.Height - keyH) / 2, keyH, keyH);
+                    ClipUi.DrawKeycap(g, (index + 1).ToString(), ClipUi.SmallFont, cap, Color.Transparent, Color.FromArgb(54, 54, 61), ClipUi.Dim);
                     right = cap.Left - S(10);
                 }
                 if (entry.Pinned)
