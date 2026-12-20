@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
+import { newPage } from './new-page.mjs';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -57,8 +58,7 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
     els.map((e) => (e.querySelector('textarea.block-line-textarea')?.value ?? e.textContent ?? '').trim()));
 
   // Ctrl+T opens a new page.
-  await page.keyboard.press('Control+t');
-  await page.locator('.title-input').waitFor();
+  await newPage(page, 'Control+t');
   await page.keyboard.type('um');
   await page.keyboard.press('Enter');
   for (const line of ['primeira', 'segunda', 'terceira']) {

@@ -123,6 +123,8 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -157,6 +159,9 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
+          Write-Host "Inno Setup $((Get-Item $iscc).VersionInfo.ProductVersion)"
+          node desktop/installer/make-art.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $iscc /Q "/DAppVersion=1.0.${{ github.run_number }}" desktop\installer\pore.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item Pore-Setup.exe | Format-List Name, Length
@@ -259,10 +264,15 @@ jobs:
           if ([Text.Encoding]::ASCII.GetString($head) -eq 'PNG') { throw 'A imagem guardada esta legivel no disco' }
           Write-Host 'Historico de copias: imagem e arquivo .gif guardados e criptografados: ok'
 
-          # Updating: the new installer runs over the open app and must close it to replace its files.
+          # Updating: the new installer runs over the open app and must close it to replace
+          # its files, in place: same folder, same registered version.
+          $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D1B3C52-8F0E-4C7A-9B1E-5A2F7C0D9E41}_is1'
+          $installed = (Get-ItemProperty $uninstall).DisplayVersion
+          if ($installed -ne '1.0.${{ github.run_number }}') { throw "Versao instalada no registro: $installed" }
           $update = Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
           if ($update.ExitCode -ne 0) { throw "Atualizar com o app aberto falhou (codigo $($update.ExitCode))" }
           if (-not (Test-Path (Join-Path $app 'node\node.exe'))) { throw 'A atualizacao deixou o app sem o Node' }
+          if ((Get-ItemProperty $uninstall).InstallLocation.TrimEnd('\') -ne $app) { throw 'A atualizacao instalou em outra pasta' }
           Write-Host 'Atualizar por cima com o app aberto: ok'
 
           # Uninstalling with the app open again.

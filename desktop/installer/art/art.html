@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:Inter;src:url('../../../public/fonts/inter-normal-400-600-latin.woff2') format('woff2');font-weight:400 600}
+html,body{margin:0;padding:0;overflow:hidden}
+body{width:100vw;height:100vh;font-family:Inter,sans-serif;-webkit-font-smoothing:antialiased}
+.side{position:relative;width:100%;height:100%;
+ background:
+  radial-gradient(120% 70% at 50% 34%, #222225 0%, #141416 45%, #0b0b0c 100%);
+ color:#fafafa;display:flex;flex-direction:column;align-items:center;overflow:hidden}
+.side::after{content:"";position:absolute;inset:0;background:
+  repeating-linear-gradient(0deg, rgba(255,255,255,.012) 0 1px, transparent 1px 3px);pointer-events:none}
+.ring{position:absolute;left:50%;top:34%;width:78vw;height:78vw;transform:translate(-50%,-50%);border-radius:50%;
+ border:max(1px,.4vw) solid rgba(255,255,255,.06)}
+.ring.r2{width:120vw;height:120vw;border-color:rgba(255,255,255,.035)}
+.dot{position:absolute;left:50%;top:34%;width:21vw;height:21vw;transform:translate(-50%,-50%);border-radius:50%;
+ background:#fafafa;box-shadow:0 0 0 2.6vw rgba(255,255,255,.05),0 0 18vw rgba(255,255,255,.22)}
+.word{position:absolute;top:58%;width:100%;text-align:center;font-weight:600;font-size:23vw;letter-spacing:-.06em}
+.tag{position:absolute;top:73.5%;width:100%;text-align:center;font-weight:400;font-size:6.4vw;color:#9a9aa0;letter-spacing:.02em}
+.small{width:100%;height:100%;background:#0b0b0c;display:flex;align-items:center;justify-content:center}
+.small .d{width:34%;height:34%;border-radius:50%;background:#fafafa;box-shadow:0 0 14vw rgba(255,255,255,.18)}
+</style></head><body>
+<div id="side" class="side"><div class="ring r2"></div><div class="ring"></div><div class="dot"></div><div class="word">pore.</div><div class="tag">notas · prompts · textos</div></div>
+<div id="small" class="small" style="display:none"><div class="d"></div></div>
+<script>if(location.hash==='#small'){document.getElementById('side').style.display='none';document.getElementById('small').style.display='flex'}</script>
+</body></html>
