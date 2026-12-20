@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
+import { usePresence } from '../hooks/usePresence';
 import { persistRemoteCover, persistUploadedCover } from '../lib/bookCoverPersist';
 import { searchBooksOnline, type BookSearchResult } from '../lib/bookSearch';
 import { BookCover } from './BookCover';
@@ -63,6 +64,7 @@ export function BookCoverSearchModal({
   onNotify,
   onClose,
 }: BookCoverSearchModalProps) {
+  const { mounted, stage } = usePresence(open, 200);
   const [draft, setDraft] = useState<BookMetaDraft>(EMPTY_DRAFT);
   const [tab, setTab] = useState<'details' | 'online'>('details');
   const [query, setQuery] = useState('');
@@ -138,7 +140,7 @@ export function BookCoverSearchModal({
     [],
   );
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const runOnlineSearch = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -285,6 +287,7 @@ export function BookCoverSearchModal({
   return (
     <div
       className="book-modal-backdrop"
+      data-motion={stage}
       role="presentation"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -292,6 +295,7 @@ export function BookCoverSearchModal({
     >
       <div
         className="book-modal"
+        data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={mode === 'create' ? 'Adicionar livro' : 'Capa e detalhes do livro'}
@@ -307,7 +311,7 @@ export function BookCoverSearchModal({
           </div>
           <button
             type="button"
-            className="side-icon-btn"
+            className="icon-btn"
             aria-label="Fechar"
             onClick={onClose}
           >

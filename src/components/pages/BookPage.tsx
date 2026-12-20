@@ -76,12 +76,15 @@ import {
   DEFAULT_READER_PREFS,
   READER_FONTS,
   READER_LIMITS,
+  READER_PREFS_EVENT,
+  READER_PREFS_STORAGE_KEY,
   READER_THEMES,
   READER_WIDTHS,
   buildReaderCss,
   countPages,
   fractionForPage,
   loadReaderPrefs,
+  normalizeReaderPrefs,
   pageForFraction,
   resolveReaderPalette,
   saveReaderPrefs,
@@ -338,6 +341,32 @@ export function BookPage({
   const [prefs, setPrefsState] = useState<ReaderPrefs>(loadReaderPrefs);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  useEffect(() => {
+    const syncIfChanged = (next: ReaderPrefs) => {
+      setPrefsState((prev) =>
+        JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+      );
+    };
+    const onReaderPrefsEvent = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderPrefs>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      syncIfChanged(normalizeReaderPrefs(detail));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== READER_PREFS_STORAGE_KEY || !e.newValue) return;
+      try {
+        syncIfChanged(normalizeReaderPrefs(JSON.parse(e.newValue)));
+      } catch {
+        // Ignore malformed cross-tab writes
+      }
+    };
+    window.addEventListener(READER_PREFS_EVENT, onReaderPrefsEvent);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(READER_PREFS_EVENT, onReaderPrefsEvent);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const setPrefs = useCallback((patch: Partial<ReaderPrefs>) => {
     if (patch.layout && (patch.layout === 'scroll') !== (prefsRef.current.layout === 'scroll')) {
       pendingRef.current = { fraction: currentFractionRef.current() };

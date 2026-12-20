@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { getCaretViewportMetrics, isSupportedTextEntry } from '../lib/caretCoords';
 
-import type { ThemeMode, TypingAnimationStyle } from '../types/note';
+import type { MotionLevel, ThemeMode, TypingAnimationStyle } from '../types/note';
 
 interface TypingMotionOverlayProps {
   enabled: boolean;
   styleMode?: TypingAnimationStyle;
   theme?: ThemeMode;
+  motionLevel?: MotionLevel;
 }
 
 interface CaretPrevState {
@@ -47,6 +48,7 @@ export function TypingMotionOverlay({
   enabled,
   styleMode = 'comet',
   theme,
+  motionLevel = 'fluid',
 }: TypingMotionOverlayProps) {
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
@@ -79,7 +81,8 @@ export function TypingMotionOverlay({
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  const active = enabled && !reducedMotion;
+  const motionAllowed = motionLevel !== 'minimal' && motionLevel !== 'calm';
+  const active = enabled && !reducedMotion && motionAllowed;
 
   useEffect(() => {
     const clearStyledInput = () => {

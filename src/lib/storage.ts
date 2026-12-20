@@ -1,36 +1,20 @@
 import {
-  VALID_ICON_ACCENTS,
   VALID_PAGE_COVERS,
   VALID_PAGE_THEMES,
   VALID_SHEET_STYLES,
-  VALID_SURFACE_TONES,
 } from '../data/appearanceCatalog';
 import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes';
 import type {
   EditorFont,
-  EditorLineHeight,
-  IconAccent,
   LockSecretMode,
-  MotionLevel,
-  MyDaySection,
   Note,
   NoteLockPayload,
   PageCoverId,
   PageTheme,
   PageType,
   PageWidth,
-  RailItem,
-  SideView,
   SheetStyle,
-  SpellCheckLanguage,
-  StartupView,
-  SurfaceTone,
-  ThemeMode,
-  ThemePreference,
-  TypingAnimationStyle,
-  UiDensity,
   UserPrefs,
-  ViewMode,
   WorkspaceCategory,
   WorkspaceFolder,
   WorkspaceStructure,
@@ -47,133 +31,32 @@ import {
 } from './pageTypes';
 import { downloadBlob } from './mediaStore';
 import { hasRecord, readRecord, writeRecord } from './persistence';
+import {
+  VALID_FONTS,
+  VALID_PAGE_WIDTHS,
+  normalizeUserPrefs,
+} from './userPrefs';
 export { getPlainExcerpt } from './plainExcerpt';
-
-export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
-
-/**
- * Bumped when the app's layout defaults change in a way existing users should
- * get once. Rev 1, the calm note page: the fixed formatting toolbar is off
- * (the selection toolbar and the "/" menu cover it); Settings turns it back on.
- */
-const LAYOUT_REV = 1;
-
-const DEFAULT_PREFS: UserPrefs = {
-  theme: 'light',
-  themePreference: 'light',
-  surfaceTone: 'pure',
-  iconAccent: 'theme',
-  uiFont: 'inter',
-  uiDensity: 'comfortable',
-  font: 'inter',
-  fontSize: 16,
-  lineHeight: 'relaxed',
-  defaultPageWidth: 'normal',
-  defaultSheetStyle: 'plain',
-  viewMode: 'blocks',
-  sidebarOpen: true,
-  sidebarWidth: 268,
-  showTabsBar: true,
-  wordGoal: 0,
-  onlineGrammar: false,
-  spellCheck: true,
-  spellLang: 'pt-BR',
-  blockExtensionsOnLockedNotes: true,
-  dimChromeWhenTyping: true,
-  showFormatToolbar: false,
-  showFooterBar: true,
-  motionLevel: 'fluid',
-  typingAnimation: true,
-  typingAnimationStyle: 'comet',
-  startupView: 'last',
-  autoLockMinutes: 15,
-  lockOnHide: false,
-  customAccent: '#7c3aed',
-  contrast: 'normal',
-  reduceTransparency: false,
-  caretAccent: false,
-  railLabels: false,
-  railHidden: [],
-  railBadge: true,
-  myDayHidden: [],
-  sideView: 'pages',
-  layoutRev: LAYOUT_REV,
-};
-
-const VALID_RAIL_ITEMS: ReadonlySet<RailItem> = new Set<RailItem>([
-  'books', 'gallery', 'files', 'myday', 'calendar', 'graph', 'theme',
-]);
-const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'books']);
-const VALID_MY_DAY_SECTIONS: ReadonlySet<MyDaySection> = new Set<MyDaySection>([
-  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights',
-]);
-
-/** Keeps only known, unique entries of a string list. */
-function pickList<T extends string>(val: unknown, valid: ReadonlySet<T>): T[] {
-  if (!Array.isArray(val)) return [];
-  return [...new Set(val.filter((x): x is T => typeof x === 'string' && valid.has(x as T)))];
-}
-
-/** A 6-digit hex colour, lower-cased, or null. */
-export function normalizeHexColor(val: unknown): string | null {
-  if (typeof val !== 'string') return null;
-  const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(val.trim());
-  if (!m) return null;
-  const hex = m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1];
-  return `#${hex.toLowerCase()}`;
-}
-
-export function getDefaultPrefs(): UserPrefs {
-  return { ...DEFAULT_PREFS, railHidden: [], myDayHidden: [] };
-}
-
-/**
- * Reads a settings file written by `serializePrefs` (or a full backup's
- * `prefs` object). Unknown keys are dropped and bad values fall back to
- * defaults, so a file from an older or newer version still loads.
- */
-export function parsePrefsJson(text: string): UserPrefs | null {
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const obj = parsed as Record<string, unknown>;
-    const raw =
-      obj.prefs && typeof obj.prefs === 'object' && !Array.isArray(obj.prefs)
-        ? (obj.prefs as Record<string, unknown>)
-        : obj;
-    return normalizeUserPrefs(raw);
-  } catch {
-    return null;
-  }
-}
-
-export function serializePrefs(prefs: UserPrefs): string {
-  return JSON.stringify({ app: 'pore.', kind: 'settings', version: 1, prefs }, null, 2);
-}
-
-export function resolveSystemTheme(): ThemeMode {
-  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
-  return 'light';
-}
-
-const VALID_FONTS = new Set<EditorFont>([
-  'inter',
-  'plex',
-  'space',
-  'jetbrains',
-  'fira',
-  'newsreader',
-  'lora',
-  'caveat',
-]);
-
-const VALID_VIEW_MODES = new Set<ViewMode>(['blocks', 'markdown', 'read', 'split']);
+export {
+  LAYOUT_REV,
+  PREFS_STORAGE_KEY,
+  VISUAL_PREF_KEYS,
+  clampFontSize,
+  clampSidebarWidth,
+  getDefaultPrefs,
+  getVisualResetPrefs,
+  loadPrefs,
+  normalizeAutoLockMinutes,
+  normalizeHexColor,
+  normalizeUserPrefs,
+  parsePrefsBundle,
+  parsePrefsJson,
+  resolveSystemTheme,
+  savePrefs,
+  serializePrefs,
+} from './userPrefs';
 
 const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
-
-const VALID_PAGE_WIDTHS = new Set<PageWidth>(['normal', 'wide', 'full']);
 
 function normalizeLock(raw: unknown): NoteLockPayload | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -520,193 +403,6 @@ export function createCategory(
     collapsed: false,
     createdAt: now,
   };
-}
-
-function isThemeMode(val: unknown): val is ThemeMode {
-  return val === 'light' || val === 'dark';
-}
-
-function migrateFont(val: unknown): EditorFont {
-  if (val === 'sans') return 'inter';
-  if (val === 'mono') return 'jetbrains';
-  if (val === 'serif') return 'newsreader';
-  if (typeof val === 'string' && VALID_FONTS.has(val as EditorFont)) {
-    return val as EditorFont;
-  }
-  return DEFAULT_PREFS.font;
-}
-
-function migrateViewMode(val: unknown): ViewMode {
-  if (val === 'write') return 'blocks';
-  if (typeof val === 'string' && VALID_VIEW_MODES.has(val as ViewMode)) {
-    return val as ViewMode;
-  }
-  return DEFAULT_PREFS.viewMode;
-}
-
-export function clampFontSize(size: number): number {
-  if (!Number.isFinite(size)) return DEFAULT_PREFS.fontSize;
-  return Math.max(13, Math.min(24, Math.round(size)));
-}
-
-const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
-const VALID_UI_DENSITIES = new Set<UiDensity>(['compact', 'comfortable', 'spacious']);
-const VALID_LINE_HEIGHTS = new Set<EditorLineHeight>(['compact', 'relaxed', 'airy']);
-const VALID_MOTION_LEVELS = new Set<MotionLevel>(['fluid', 'calm', 'snappy', 'minimal']);
-const VALID_TYPING_STYLES = new Set<TypingAnimationStyle>(['comet', 'glide']);
-const VALID_STARTUP_VIEWS = new Set<StartupView>(['last', 'myday', 'new']);
-const VALID_SPELL_LANGS = new Set<SpellCheckLanguage>(['pt-BR', 'en-US', 'es-ES', 'auto']);
-
-export function clampSidebarWidth(width: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_PREFS.sidebarWidth;
-  return Math.max(220, Math.min(380, Math.round(width)));
-}
-
-export function normalizeAutoLockMinutes(val: unknown): number {
-  if (typeof val === 'number' && Number.isFinite(val) && VALID_AUTO_LOCK_MINUTES.has(val)) {
-    return val;
-  }
-  return DEFAULT_PREFS.autoLockMinutes;
-}
-
-function normalizeUserPrefs(raw: Record<string, unknown>): UserPrefs {
-  const layoutRev = typeof raw.layoutRev === 'number' ? raw.layoutRev : 0;
-  const themePref: ThemePreference =
-    raw.themePreference === 'system' || raw.themePreference === 'light' || raw.themePreference === 'dark'
-      ? raw.themePreference
-      : isThemeMode(raw.theme)
-        ? raw.theme
-        : DEFAULT_PREFS.themePreference;
-  const resolvedTheme: ThemeMode =
-    themePref === 'system'
-      ? resolveSystemTheme()
-      : themePref;
-
-  return {
-    theme: resolvedTheme,
-    themePreference: themePref,
-    surfaceTone:
-      typeof raw.surfaceTone === 'string' && VALID_SURFACE_TONES.has(raw.surfaceTone as SurfaceTone)
-        ? (raw.surfaceTone as SurfaceTone)
-        : DEFAULT_PREFS.surfaceTone,
-    iconAccent:
-      typeof raw.iconAccent === 'string' && VALID_ICON_ACCENTS.has(raw.iconAccent as IconAccent)
-        ? (raw.iconAccent as IconAccent)
-        : DEFAULT_PREFS.iconAccent,
-    uiFont: migrateFont(raw.uiFont ?? raw.font),
-    uiDensity:
-      typeof raw.uiDensity === 'string' && VALID_UI_DENSITIES.has(raw.uiDensity as UiDensity)
-        ? (raw.uiDensity as UiDensity)
-        : DEFAULT_PREFS.uiDensity,
-    font: migrateFont(raw.font),
-    fontSize:
-      typeof raw.fontSize === 'number' ? clampFontSize(raw.fontSize) : DEFAULT_PREFS.fontSize,
-    lineHeight:
-      typeof raw.lineHeight === 'string' && VALID_LINE_HEIGHTS.has(raw.lineHeight as EditorLineHeight)
-        ? (raw.lineHeight as EditorLineHeight)
-        : DEFAULT_PREFS.lineHeight,
-    defaultPageWidth:
-      typeof raw.defaultPageWidth === 'string' && VALID_PAGE_WIDTHS.has(raw.defaultPageWidth as PageWidth)
-        ? (raw.defaultPageWidth as PageWidth)
-        : DEFAULT_PREFS.defaultPageWidth,
-    defaultSheetStyle:
-      typeof raw.defaultSheetStyle === 'string' && VALID_SHEET_STYLES.has(raw.defaultSheetStyle as SheetStyle)
-        ? (raw.defaultSheetStyle as SheetStyle)
-        : DEFAULT_PREFS.defaultSheetStyle,
-    viewMode: migrateViewMode(raw.viewMode),
-    sidebarOpen:
-      typeof raw.sidebarOpen === 'boolean' ? raw.sidebarOpen : DEFAULT_PREFS.sidebarOpen,
-    sidebarWidth:
-      typeof raw.sidebarWidth === 'number'
-        ? clampSidebarWidth(raw.sidebarWidth)
-        : DEFAULT_PREFS.sidebarWidth,
-    showTabsBar:
-      typeof raw.showTabsBar === 'boolean' ? raw.showTabsBar : DEFAULT_PREFS.showTabsBar,
-    wordGoal:
-      typeof raw.wordGoal === 'number' &&
-      Number.isFinite(raw.wordGoal) &&
-      raw.wordGoal >= 0 &&
-      raw.wordGoal <= 100000
-        ? Math.round(raw.wordGoal)
-        : DEFAULT_PREFS.wordGoal,
-    onlineGrammar: raw.onlineGrammar === true,
-    spellCheck: typeof raw.spellCheck === 'boolean' ? raw.spellCheck : DEFAULT_PREFS.spellCheck,
-    spellLang:
-      typeof raw.spellLang === 'string' && VALID_SPELL_LANGS.has(raw.spellLang as SpellCheckLanguage)
-        ? (raw.spellLang as SpellCheckLanguage)
-        : DEFAULT_PREFS.spellLang,
-    blockExtensionsOnLockedNotes:
-      typeof raw.blockExtensionsOnLockedNotes === 'boolean'
-        ? raw.blockExtensionsOnLockedNotes
-        : DEFAULT_PREFS.blockExtensionsOnLockedNotes,
-    dimChromeWhenTyping:
-      typeof raw.dimChromeWhenTyping === 'boolean'
-        ? raw.dimChromeWhenTyping
-        : DEFAULT_PREFS.dimChromeWhenTyping,
-    showFormatToolbar:
-      layoutRev >= 1 && typeof raw.showFormatToolbar === 'boolean'
-        ? raw.showFormatToolbar
-        : DEFAULT_PREFS.showFormatToolbar,
-    showFooterBar:
-      typeof raw.showFooterBar === 'boolean' ? raw.showFooterBar : DEFAULT_PREFS.showFooterBar,
-    motionLevel:
-      typeof raw.motionLevel === 'string' && VALID_MOTION_LEVELS.has(raw.motionLevel as MotionLevel)
-        ? (raw.motionLevel as MotionLevel)
-        : DEFAULT_PREFS.motionLevel,
-    typingAnimation:
-      typeof raw.typingAnimation === 'boolean'
-        ? raw.typingAnimation
-        : DEFAULT_PREFS.typingAnimation,
-    typingAnimationStyle:
-      typeof raw.typingAnimationStyle === 'string' &&
-      VALID_TYPING_STYLES.has(raw.typingAnimationStyle as TypingAnimationStyle)
-        ? (raw.typingAnimationStyle as TypingAnimationStyle)
-        : DEFAULT_PREFS.typingAnimationStyle,
-    startupView:
-      typeof raw.startupView === 'string' && VALID_STARTUP_VIEWS.has(raw.startupView as StartupView)
-        ? (raw.startupView as StartupView)
-        : DEFAULT_PREFS.startupView,
-    autoLockMinutes: normalizeAutoLockMinutes(raw.autoLockMinutes),
-    lockOnHide: Boolean(raw.lockOnHide),
-    customAccent: normalizeHexColor(raw.customAccent) ?? DEFAULT_PREFS.customAccent,
-    contrast: raw.contrast === 'high' ? 'high' : 'normal',
-    reduceTransparency: raw.reduceTransparency === true,
-    caretAccent: raw.caretAccent === true,
-    railLabels: raw.railLabels === true,
-    railHidden: pickList(raw.railHidden, VALID_RAIL_ITEMS),
-    railBadge: typeof raw.railBadge === 'boolean' ? raw.railBadge : DEFAULT_PREFS.railBadge,
-    myDayHidden: pickList(raw.myDayHidden, VALID_MY_DAY_SECTIONS),
-    sideView:
-      typeof raw.sideView === 'string' && VALID_SIDE_VIEWS.has(raw.sideView as SideView)
-        ? (raw.sideView as SideView)
-        : DEFAULT_PREFS.sideView,
-    layoutRev: LAYOUT_REV,
-  };
-}
-
-/**
- * Loads persisted UI preferences with safe migration and defaults.
- */
-export function loadPrefs(): UserPrefs {
-  try {
-    const raw = localStorage.getItem(PREFS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return normalizeUserPrefs(parsed);
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
-}
-
-/**
- * Saves UI preferences to localStorage.
- */
-export function savePrefs(prefs: UserPrefs): void {
-  try {
-    localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
-  } catch {
-    // Ignore storage quota / privacy mode errors
-  }
 }
 
 /**

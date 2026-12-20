@@ -85,7 +85,8 @@ export const READER_LIMITS = {
   letterSpacing: [0, 0.1] as const,
 };
 
-const STORAGE_KEY = 'pore.reader.prefs.v1';
+export const READER_PREFS_STORAGE_KEY = 'pore.reader.prefs.v1';
+export const READER_PREFS_EVENT = 'pore:reader-prefs-updated';
 
 const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback;
@@ -125,18 +126,32 @@ export function normalizeReaderPrefs(raw: unknown): ReaderPrefs {
 
 export function loadReaderPrefs(): ReaderPrefs {
   try {
-    return normalizeReaderPrefs(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
+    return normalizeReaderPrefs(JSON.parse(localStorage.getItem(READER_PREFS_STORAGE_KEY) ?? 'null'));
   } catch {
-    return DEFAULT_READER_PREFS;
+    return { ...DEFAULT_READER_PREFS };
   }
 }
 
 export function saveReaderPrefs(prefs: ReaderPrefs): void {
+  const normalized = normalizeReaderPrefs(prefs);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    localStorage.setItem(READER_PREFS_STORAGE_KEY, JSON.stringify(normalized));
   } catch {
     // storage full or blocked: the prefs still apply for this session
   }
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent<ReaderPrefs>(READER_PREFS_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // Non-browser environment or blocked CustomEvent
+  }
+}
+
+export function resetReaderPrefs(): ReaderPrefs {
+  const defaults: ReaderPrefs = { ...DEFAULT_READER_PREFS };
+  saveReaderPrefs(defaults);
+  return defaults;
 }
 
 export interface ReaderPalette {

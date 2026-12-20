@@ -2,11 +2,15 @@
   var theme = 'light';
   var surface = 'pure';
   var iconAccent = 'theme';
+  var customAccent = '#7c3aed';
   var density = 'comfortable';
   var uiFont = 'inter';
   var motion = 'fluid';
   var lineHeight = 'relaxed';
   var sheet = 'plain';
+  var contrast = 'normal';
+  var transparency = 'on';
+  var caret = 'ink';
   var VALID_SURFACES = {
     pure: true,
     paper: true,
@@ -27,6 +31,7 @@
     rose: true,
     cyan: true,
     mono: true,
+    custom: true,
   };
   var VALID_SHEETS = {
     plain: true,
@@ -38,6 +43,30 @@
     elevated: true,
     bordered: true,
   };
+  var VALID_FONTS = {
+    inter: true,
+    plex: true,
+    space: true,
+    jetbrains: true,
+    fira: true,
+    newsreader: true,
+    lora: true,
+    caveat: true,
+  };
+  function migrateFont(val) {
+    if (val === 'sans') return 'inter';
+    if (val === 'mono') return 'jetbrains';
+    if (val === 'serif') return 'newsreader';
+    if (typeof val === 'string' && VALID_FONTS[val]) return val;
+    return 'inter';
+  }
+  function normalizeHex(val) {
+    if (typeof val !== 'string') return null;
+    var m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(val.trim());
+    if (!m) return null;
+    var hex = m[1].length === 3 ? m[1].replace(/./g, function (c) { return c + c; }) : m[1];
+    return '#' + hex.toLowerCase();
+  }
   try {
     var raw = localStorage.getItem('pore.prefs.v1');
     if (raw) {
@@ -56,15 +85,17 @@
         if (typeof prefs.iconAccent === 'string' && VALID_ICON_ACCENTS[prefs.iconAccent]) {
           iconAccent = prefs.iconAccent;
         }
+        var hex = normalizeHex(prefs.customAccent);
+        if (hex) {
+          customAccent = hex;
+        }
         if (typeof prefs.defaultSheetStyle === 'string' && VALID_SHEETS[prefs.defaultSheetStyle]) {
           sheet = prefs.defaultSheetStyle;
         }
         if (prefs.uiDensity === 'compact' || prefs.uiDensity === 'comfortable' || prefs.uiDensity === 'spacious') {
           density = prefs.uiDensity;
         }
-        if (typeof prefs.uiFont === 'string' && prefs.uiFont) {
-          uiFont = prefs.uiFont;
-        }
+        uiFont = migrateFont(prefs.uiFont || prefs.font);
         if (
           prefs.motionLevel === 'fluid' ||
           prefs.motionLevel === 'snappy' ||
@@ -75,6 +106,15 @@
         }
         if (prefs.lineHeight === 'compact' || prefs.lineHeight === 'relaxed' || prefs.lineHeight === 'airy') {
           lineHeight = prefs.lineHeight;
+        }
+        if (prefs.contrast === 'high') {
+          contrast = 'high';
+        }
+        if (prefs.reduceTransparency === true) {
+          transparency = 'off';
+        }
+        if (prefs.caretAccent === true) {
+          caret = 'accent';
         }
         if (typeof prefs.sidebarWidth === 'number' && isFinite(prefs.sidebarWidth)) {
           var sw = Math.max(220, Math.min(380, Math.round(prefs.sidebarWidth)));
@@ -100,6 +140,18 @@
   ds.springs = !reducedMotion && (motion === 'fluid' || motion === 'snappy') ? 'on' : 'off';
   ds.lineHeight = lineHeight;
   ds.sheet = sheet;
+  ds.contrast = contrast;
+  ds.transparency = transparency;
+  ds.caret = caret;
+
+  if (iconAccent === 'custom') {
+    var rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--icon-accent', customAccent);
+    rootStyle.setProperty(
+      '--icon-accent-soft',
+      'color-mix(in srgb, ' + customAccent + ' ' + (theme === 'dark' ? 20 : 15) + '%, transparent)',
+    );
+  }
 
   try {
     var isStandalone =

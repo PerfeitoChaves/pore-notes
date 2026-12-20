@@ -3,6 +3,7 @@ import { sha256, verifyArchive } from './archiveIntegrity';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { isSvgMedia, listAllRawMediaRecords, sanitizeSvgBlob, type StoredMediaRecord } from './mediaStore';
 import { isWebCryptoAvailable } from './noteLock';
+import { loadReaderPrefs, normalizeReaderPrefs, type ReaderPrefs } from './readerPrefs';
 import { parseWorkspaceBackup, redactLockedNotesForExport } from './storage';
 import { normalizeStudySyncData, readStudySyncData, type StudySyncData } from './studySystem';
 
@@ -120,6 +121,8 @@ interface WorkspaceBackupV2Payload {
   notes: Note[];
   structure: WorkspaceStructure;
   prefs: UserPrefs;
+  /** EPUB reader appearance preferences; older backups have none. */
+  readerPrefs?: ReaderPrefs;
   /** Study progress kept outside notes (since FSRS); older backups have none. */
   study?: StudySyncData;
   mediaManifest: BackupMediaManifestItem[];
@@ -129,6 +132,7 @@ export interface RestorableBackup {
   notes: Note[];
   structure: WorkspaceStructure;
   prefs: UserPrefs;
+  readerPrefs?: ReaderPrefs;
   study?: StudySyncData;
   mediaRecords: StoredMediaRecord[];
 }
@@ -137,6 +141,18 @@ function parseBackupStudy(rawJson: string): StudySyncData | undefined {
   try {
     const obj = JSON.parse(rawJson) as { study?: unknown };
     return normalizeStudySyncData(obj.study) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseBackupReaderPrefs(rawJson: string): ReaderPrefs | undefined {
+  try {
+    const obj = JSON.parse(rawJson) as { readerPrefs?: unknown };
+    if (!obj.readerPrefs || typeof obj.readerPrefs !== 'object' || Array.isArray(obj.readerPrefs)) {
+      return undefined;
+    }
+    return normalizeReaderPrefs(obj.readerPrefs);
   } catch {
     return undefined;
   }
@@ -217,6 +233,7 @@ export async function createBackupBlob(params: {
   const stamp = getLocalDateStamp();
   const safeNotes = redactLockedNotesForExport(params.notes);
   const study = readStudySyncData();
+  const readerPrefs = loadReaderPrefs();
   const password = params.password?.trim() ?? '';
 
   if (!params.includeMedia && !password) {
@@ -227,6 +244,7 @@ export async function createBackupBlob(params: {
       notes: safeNotes,
       structure: params.structure,
       prefs: params.prefs,
+      readerPrefs,
       study,
     };
     const blob = new Blob([JSON.stringify(jsonPayload, null, 2)], {
@@ -290,6 +308,7 @@ export async function createBackupBlob(params: {
     notes: safeNotes,
     structure: params.structure,
     prefs: params.prefs,
+    readerPrefs,
     study,
     mediaManifest,
   };
@@ -420,6 +439,7 @@ async function parseZipBackupBytes(zipBytes: Uint8Array): Promise<RestorableBack
 
     return {
       ...parsed,
+      readerPrefs: parseBackupReaderPrefs(rawJson),
       study: parseBackupStudy(rawJson),
       mediaRecords,
     };
@@ -456,7 +476,12 @@ export async function inspectBackupFile(
     if (!parsedJson) return { kind: 'invalid' };
     return {
       kind: 'ready',
-      parsed: { ...parsedJson, study: parseBackupStudy(rawText), mediaRecords: [] },
+      parsed: {
+        ...parsedJson,
+        readerPrefs: parseBackupReaderPrefs(rawText),
+        study: parseBackupStudy(rawText),
+        mediaRecords: [],
+      },
     };
   } catch {
     return { kind: 'invalid' };

@@ -193,6 +193,9 @@ export default defineConfig({
             normalized.includes('/src/components/Icons.tsx') ||
             normalized.includes('/src/data/poreIconCatalog.ts') ||
             normalized.includes('/src/components/NoteIcon.tsx') ||
+            normalized.includes('/src/components/AnimatedEmoji.tsx') ||
+            normalized.includes('/src/lib/localMedia.ts') ||
+            normalized.includes('/src/data/mediaCatalog.ts') ||
             normalized.includes('/src/components/EmptyStateArt.tsx') ||
             normalized.includes('/src/components/PageTypeIcon.tsx')
           ) {

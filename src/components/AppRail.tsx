@@ -198,7 +198,17 @@ export function AppRail({
   useGlider(viewsRef, panelOpen ? sideView : null, layoutKey);
   useGlider(
     placesRef,
-    myDayOpen ? 'myday' : calendarActive ? 'calendar' : galaxyOpen ? 'graph' : null,
+    myDayOpen
+      ? 'myday'
+      : calendarActive
+        ? 'calendar'
+        : galleryActive
+          ? 'gallery'
+          : filesActive
+            ? 'files'
+            : galaxyOpen
+              ? 'graph'
+              : null,
     layoutKey,
   );
   return (

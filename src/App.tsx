@@ -82,6 +82,7 @@ import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import type { RestorableBackup } from './lib/backupArchive';
 import { createDefaultBookData, parseBookData } from './lib/bookData';
+import { saveReaderPrefs } from './lib/readerPrefs';
 import {
   createAttachmentBlock,
   createAudioBlock,
@@ -382,6 +383,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleFocusMode,
     updatePrefs,
     resetPrefs,
+    resetVisualPrefs,
     toggleTheme,
     setFont,
     stepFontSize,
@@ -392,7 +394,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleLockOnHide,
     toggleTypingAnimation,
     applyPrefs,
-  } = usePrefs();
+  } = usePrefs({ readOnly });
 
   const {
     canInstall: pwaCanInstall,
@@ -1227,6 +1229,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       await restoreWorkspaceBackup(parsed);
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
+      }
+      if (parsed.readerPrefs) {
+        saveReaderPrefs(parsed.readerPrefs);
       }
       applyPrefs({ ...parsed.prefs, onlineGrammar: false });
       setActiveFolderId(null);
@@ -5087,6 +5092,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         globalSurface={prefs.surfaceTone}
         globalSheet={prefs.defaultSheetStyle}
         globalPageWidth={prefs.defaultPageWidth}
+        globalIconAccent={prefs.iconAccent}
+        globalCustomAccent={prefs.customAccent}
         globalFont={prefs.font}
         readOnly={readOnly}
         onClose={() => setPageSettingsAnchor(null)}
@@ -5219,6 +5226,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             }}
             onUpdatePrefs={updatePrefs}
             onResetPrefs={resetPrefs}
+            onResetVisualPrefs={resetVisualPrefs}
             onChangeThemePreference={handleChangeThemePreference}
             onChangeSurfaceTone={handleChangeSurfaceTone}
             onLockAll={handleLockAllWithFeedback}
@@ -5248,6 +5256,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         enabled={prefs.typingAnimation}
         theme={effectiveCanvasTheme}
         styleMode={prefs.typingAnimationStyle}
+        motionLevel={prefs.motionLevel}
       />
 
       {proactiveMounted && (

@@ -25,6 +25,7 @@ import {
 } from '../lib/storage';
 import type {
   EditorFont,
+  IconAccent,
   Note,
   PageCoverId,
   PageTheme,
@@ -72,6 +73,8 @@ interface PageSettingsPopoverProps {
   globalSurface?: SurfaceTone;
   globalSheet?: SheetStyle;
   globalPageWidth?: PageWidth;
+  globalIconAccent?: IconAccent;
+  globalCustomAccent?: string;
   globalFont: EditorFont;
   readOnly?: boolean;
   onClose: () => void;
@@ -111,8 +114,11 @@ interface PageSettingsPopoverProps {
   onNotify: (msg: string) => void;
 }
 
-const WIDTH_OPTIONS: { value: PageWidth; label: string }[] = [
-  { value: 'normal', label: 'Padrão' },
+type PageWidthChoice = 'default' | PageWidth;
+
+const WIDTH_OPTIONS: { value: PageWidthChoice; label: string }[] = [
+  { value: 'default', label: 'Espaço' },
+  { value: 'normal', label: 'Normal' },
   { value: 'wide', label: 'Larga' },
   { value: 'full', label: 'Cheia' },
 ];
@@ -147,6 +153,8 @@ export function PageSettingsPopover({
   globalSurface = 'pure',
   globalSheet = 'plain',
   globalPageWidth = 'normal',
+  globalIconAccent,
+  globalCustomAccent,
   globalFont,
   readOnly = false,
   onClose,
@@ -292,7 +300,9 @@ export function PageSettingsPopover({
     ? 'Página privada'
     : activeNote.title.trim() || 'Sem título';
 
-  const currentWidth: PageWidth = activeNote.pageWidth ?? globalPageWidth;
+  const currentWidthChoice: PageWidthChoice = activeNote.pageWidth ?? 'default';
+  const widthLabelOf = (w: PageWidth) =>
+    w === 'full' ? 'Cheia' : w === 'wide' ? 'Larga · 1040px' : 'Normal · 740px';
   const currentThemeChoice: PageThemeChoice = activeNote.pageTheme ?? 'system';
   const currentThemeMeta = PAGE_THEME_OPTIONS.find((item) => item.id === currentThemeChoice);
   const currentSheetChoice: SheetStyle | 'default' = activeNote.pageSheet ?? 'default';
@@ -433,19 +443,19 @@ export function PageSettingsPopover({
                   <div className="page-settings-row-info">
                     <span className="page-settings-row-title">Largura da página</span>
                     <span className="page-settings-row-sub">
-                      {currentWidth === 'full'
-                        ? 'Largura total'
-                        : currentWidth === 'wide'
-                          ? '1040px'
-                          : '740px'}
+                      {currentWidthChoice === 'default'
+                        ? `Segue o espaço (${widthLabelOf(globalPageWidth)})`
+                        : widthLabelOf(currentWidthChoice)}
                     </span>
                   </div>
-                  <SegmentedControl
+                  <SegmentedControl<PageWidthChoice>
                     options={WIDTH_OPTIONS}
-                    value={currentWidth}
+                    value={currentWidthChoice}
                     onChange={(nextWidth) => {
                       if (readOnly) return;
-                      onUpdateNote(activeNote.id, { pageWidth: nextWidth });
+                      onUpdateNote(activeNote.id, {
+                        pageWidth: nextWidth === 'default' ? undefined : nextWidth,
+                      });
                     }}
                     ariaLabel="Largura da página"
                   />
@@ -1186,6 +1196,9 @@ export function PageSettingsPopover({
                           globalTheme,
                           globalSurface,
                           globalSheet,
+                          globalPageWidth,
+                          globalIconAccent,
+                          globalCustomAccent,
                         );
                         onNotify('Página web (.html) exportada');
                       }}

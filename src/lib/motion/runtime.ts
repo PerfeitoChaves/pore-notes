@@ -287,6 +287,7 @@ const ORIGIN_PANELS = [
   '.backup-confirm-modal',
   '.page-settings-popover',
   '.app-settings-modal',
+  '.book-modal',
   '.knowledge-graph-modal:not(.galaxy-modal)',
 ].join(', ');
 
