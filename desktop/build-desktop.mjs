@@ -228,7 +228,6 @@ async function main() {
       `/out:${stagingExe}`,
       csPath,
       path.join(__dirname, 'ClipboardHistory.cs'),
-      path.join(__dirname, 'Updater.cs'),
     ],
     { stdio: 'inherit' },
   );

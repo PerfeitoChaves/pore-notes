@@ -47,19 +47,6 @@ Para só usar, baixe o instalador da release mais recente: [`Pore-Setup.exe`](ht
 
 As notas não ficam na pasta do programa: ficam em `%LOCALAPPDATA%\PoreNotes` e na cópia local em `Documentos\PoreVault`. Por isso atualizar ou desinstalar não apaga nada. O instalador não é assinado digitalmente, então o Windows pode mostrar o aviso do SmartScreen: clique em **Mais informações → Executar assim mesmo**.
 
-### Atualização automática
-
-O pore. se atualiza sozinho: procura uma versão nova no GitHub ao abrir e a cada 6 horas, baixa o `Pore-Setup.exe` em segundo plano, confere o SHA-256 que o GitHub informa para ele e instala quando você fica 2 minutos sem usar o PC. O app fecha, atualiza e volta para a bandeja, com um aviso da versão nova. Se aparecer o aviso de "versão baixada", clicar nele instala na hora.
-
-Como este repositório é privado, o GitHub só mostra as releases para quem está logado. Por isso, na primeira vez, o pore. pede um token seu, só de leitura (menu da bandeja → **Atualizações → Conectar ao GitHub…**):
-
-1. Abra [github.com/settings/personal-access-tokens/new](https://github.com/settings/personal-access-tokens/new).
-2. Em **Repository access**, escolha **Only select repositories** e marque `pore-notes`.
-3. Em **Permissions → Repository permissions → Contents**, escolha **Read-only**. Não marque mais nada.
-4. Gere o token e cole na janela do pore.
-
-O token fica só neste PC, criptografado com a sua conta do Windows (DPAPI, em `%LOCALAPPDATA%\PoreNotes\github-update.bin`), e só é enviado para `api.github.com`. No mesmo menu dá para procurar agora, desligar a atualização sozinha ou desconectar o token. Quando o token expirar, o pore. avisa para conectar um novo.
-
 ### Histórico de cópias (Ctrl+Alt+V)
 
 Com o pore. aberto na bandeja, tudo que você copia (Ctrl+C) em qualquer programa fica guardado: texto, imagens, GIFs e arquivos. São até 1000 itens mais os fixados, e o histórico sobrevive a reiniciar o PC. **Ctrl+Alt+V** abre a lista em cima do programa em que você está, com miniatura em cada item e uma prévia grande do item selecionado (o GIF anima):

@@ -34,7 +34,6 @@ namespace PoreDesktop
         private const string StartupValueName = "PoreNotes";
 
         private static QuickCaptureForm activeCaptureForm = null;
-        private static bool justUpdated = false;
         private static PoreMainWindow activeMainWindow = null;
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -91,11 +90,6 @@ namespace PoreDesktop
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static int RunCore(string[] args)
         {
-            if (HasArg(args, "--check-update"))
-            {
-                return Updater.CheckOnce();
-            }
-
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -128,7 +122,6 @@ namespace PoreDesktop
             bool captureOnly = HasArg(args, "--capture");
             bool openOnly = HasArg(args, "--open-only");
             bool trayOnly = HasArg(args, "--tray-only");
-            justUpdated = HasArg(args, "--updated");
 
             if (captureOnly)
             {
@@ -317,38 +310,6 @@ namespace PoreDesktop
 
             ToolStripMenuItem exitItem = new ToolStripMenuItem("Sair do pore.");
 
-            // Updates (see Updater.cs). The shutdown it calls is the same as "Sair".
-            Action shutdownApp = null;
-            Updater updater = new Updater(trayIcon, () => { if (shutdownApp != null) shutdownApp(); });
-            ToolStripMenuItem updatesItem = new ToolStripMenuItem("Atualizacoes");
-            ToolStripMenuItem updateNowItem = new ToolStripMenuItem("Procurar atualizacao agora");
-            updateNowItem.Click += (s, e) => updater.CheckNow();
-            ToolStripMenuItem autoUpdateItem = new ToolStripMenuItem("Atualizar sozinho");
-            autoUpdateItem.CheckOnClick = true;
-            autoUpdateItem.Click += (s, e) => updater.AutoUpdate = autoUpdateItem.Checked;
-            ToolStripMenuItem updateTokenItem = new ToolStripMenuItem("Conectar ao GitHub...");
-            updateTokenItem.Click += (s, e) => UpdateTokenForm.Ask(updater);
-            ToolStripMenuItem updateVersionItem = new ToolStripMenuItem("Versao instalada: -");
-            updateVersionItem.Enabled = false;
-            updatesItem.DropDownItems.Add(updateNowItem);
-            updatesItem.DropDownItems.Add(autoUpdateItem);
-            updatesItem.DropDownItems.Add(updateTokenItem);
-            updatesItem.DropDownItems.Add(new ToolStripSeparator());
-            updatesItem.DropDownItems.Add(updateVersionItem);
-            Action refreshUpdateMenu = () =>
-            {
-                string ready = updater.ReadyVersion;
-                string installed = Updater.InstalledVersion();
-                updateNowItem.Text = ready != null ? "Instalar a versao " + ready + " agora" : "Procurar atualizacao agora";
-                updatesItem.Text = ready != null ? "Atualizacoes (versao " + ready + " pronta)" : "Atualizacoes";
-                autoUpdateItem.Checked = updater.AutoUpdate;
-                updateTokenItem.Text = updater.HasToken ? "Trocar ou desconectar o token do GitHub..." : "Conectar ao GitHub...";
-                updateVersionItem.Text = "Versao instalada: " + (installed ?? "desenvolvimento");
-            };
-            updater.StateChanged += () => refreshUpdateMenu();
-            menu.Opening += (s, e) => refreshUpdateMenu();
-            refreshUpdateMenu();
-
             menu.Items.Add(openItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(vaultItem);
@@ -360,7 +321,6 @@ namespace PoreDesktop
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(desktopShortcutItem);
             menu.Items.Add(autoStartItem);
-            menu.Items.Add(updatesItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(exitItem);
 
@@ -424,11 +384,10 @@ namespace PoreDesktop
             };
             heartbeatTimer.Start();
 
-            shutdownApp = () =>
+            exitItem.Click += (s, e) =>
             {
                 ipcTimer.Stop();
                 heartbeatTimer.Stop();
-                updater.Dispose();
                 hotkeyWindow.Dispose();
                 clipWatcher.Dispose();
                 clipStore.SaveNow();
@@ -438,17 +397,8 @@ namespace PoreDesktop
                 }
                 trayIcon.Visible = false;
                 PostSimple(ByeUrl);
-            };
-            exitItem.Click += (s, e) =>
-            {
-                shutdownApp();
                 Application.Exit();
             };
-
-            if (justUpdated)
-            {
-                updater.Balloon("O pore. foi atualizado para a versao " + (Updater.InstalledVersion() ?? "nova") + ".", ToolTipIcon.Info);
-            }
 
             // Windows shutting down or signing out ends the loop too: keep the last copies.
             Application.ApplicationExit += (s, e) => clipStore.SaveNow();
@@ -457,7 +407,6 @@ namespace PoreDesktop
             Application.Run();
             ipcTimer.Dispose();
             heartbeatTimer.Dispose();
-            updater.Dispose();
             hotkeyWindow.Dispose();
             clipWatcher.Dispose();
             clipStore.SaveNow();

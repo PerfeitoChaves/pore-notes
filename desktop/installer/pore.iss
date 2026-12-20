@@ -1,3 +1,4 @@
+﻿; Saved as UTF-8 with a BOM so Inno Setup reads the accents right.
 ; Windows installer for pore. Built in CI with: ISCC /DAppVersion=1.0.N desktop\installer\pore.iss
 ; Installs per user (no admin prompt) into %LOCALAPPDATA%\Programs\pore.
 ; Notes are never stored in the install folder: the app keeps them in
@@ -56,7 +57,7 @@ Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
 
 [Messages]
 WelcomeLabel1=Bem-vindo ao pore.
-WelcomeLabel2=Notas, prompts e textos que ficam no seu PC e sincronizam com o seu Google Drive.%n%nVamos instalar o pore. [name/ver]. Leva menos de um minuto e não pede senha de administrador.%n%nSe o pore. estiver aberto, ele fecha e volta sozinho, e suas notas ficam onde estão.
+WelcomeLabel2=Notas, prompts e textos que ficam no seu PC e sincronizam com o seu Google Drive.%n%nVamos instalar o [name/ver]. Leva menos de um minuto e não pede senha de administrador.
 FinishedHeadingLabel=Pronto!
 FinishedLabelNoIcons=O pore. está instalado.%n%nEle fica na bandeja, ao lado do relógio: Ctrl+Alt+N abre uma nota rápida e Ctrl+Alt+V o histórico de cópias.
 FinishedLabel=O pore. está instalado.%n%nEle fica na bandeja, ao lado do relógio: Ctrl+Alt+N abre uma nota rápida e Ctrl+Alt+V o histórico de cópias.
@@ -84,8 +85,6 @@ Name: "{autodesktop}\pore."; Filename: "{app}\Pore.exe"; WorkingDir: "{app}"; Ta
 
 [Run]
 Filename: "{app}\Pore.exe"; Description: "Abrir o pore."; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
-; An update the app installed by itself (silent) opens it again, in the tray, where it was.
-Filename: "{app}\Pore.exe"; Parameters: "--tray-only --updated"; WorkingDir: "{app}"; Flags: nowait; Check: ShouldReopenAfterUpdate
 
 [Code]
 // Closes this install's Pore.exe and the Node server it started, and only those: other
@@ -161,7 +160,7 @@ begin
     WizardForm.WelcomeLabel2.Caption :=
       'O pore. ' + InstalledVersion + ' já está instalado neste PC. Este instalador atualiza para a versão {#AppVersion}.' + #13#10#13#10 +
       'Ele troca só os arquivos do app, na mesma pasta: suas notas, o Cofre, as cópias e a conexão com o Google Drive ficam como estão.' + #13#10#13#10 +
-      'Se o pore. estiver aberto, ele fecha e volta sozinho.';
+      'Se o pore. estiver aberto, ele é fechado para a troca dos arquivos; no fim, deixe marcado "Abrir o pore." para abri-lo de novo.';
   end
   else if Order = 0 then
   begin
@@ -177,7 +176,7 @@ begin
     WizardForm.WelcomeLabel1.Caption := 'Este instalador é mais antigo';
     WizardForm.WelcomeLabel2.Caption :=
       'O PC tem o pore. ' + InstalledVersion + ' e este instalador é da versão {#AppVersion}, que é anterior.' + #13#10#13#10 +
-      'Continuar volta o app para a versão {#AppVersion}. Suas notas ficam onde estão, mas o app só se atualiza de novo quando sair uma versão nova.';
+      'Continuar volta o app para a versão {#AppVersion}. Suas notas ficam onde estão. Para voltar à versão mais nova, rode o instalador dela.';
   end;
 end;
 
@@ -195,27 +194,17 @@ begin
   begin
     if CompareVersions(InstalledVersion, '{#AppVersion}') < 0 then
       WizardForm.NextButton.Caption := 'Atualizar'
+    else if CompareVersions(InstalledVersion, '{#AppVersion}') = 0 then
+      WizardForm.NextButton.Caption := 'Reinstalar'
     else
-      WizardForm.NextButton.Caption := 'Reinstalar';
+      WizardForm.NextButton.Caption := 'Continuar';
   end
-  else if CurPageID = wpFinished then
+  else if (CurPageID = wpFinished) and (CompareVersions(InstalledVersion, '{#AppVersion}') < 0) then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'Pronto!';
     WizardForm.FinishedLabel.Caption :=
       'O pore. foi atualizado para a versão {#AppVersion}. Suas notas continuam onde estavam.';
   end;
-end;
-
-// Set by the app's updater (Pore-Setup.exe /VERYSILENT /PORE-REOPEN): reopen it once done.
-// A plain silent install (CI, an admin) is left closed.
-function ShouldReopenAfterUpdate(): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if CompareText(ParamStr(I), '/PORE-REOPEN') = 0 then
-      Result := True;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
