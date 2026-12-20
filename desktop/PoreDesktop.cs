@@ -299,9 +299,10 @@ namespace PoreDesktop
             {
                 clipPauseItem.Checked = clipStore.Paused;
                 int count = clipStore.Items.Count;
+                header.Paused = clipStore.Paused;
                 header.Status = clipStore.Paused
                     ? "Historico de copias pausado"
-                    : "Historico de copias: " + count.ToString("N0", ClipUi.PtBr) + (count == 1 ? " item" : " itens");
+                    : "Guardando copias  ·  " + count.ToString("N0", ClipUi.PtBr) + (count == 1 ? " item" : " itens");
             };
 
             ToolStripMenuItem clipClearItem = PoreMenu.Item("Limpar copias nao fixadas", "trash", null);
@@ -324,15 +325,16 @@ namespace PoreDesktop
             ToolStripMenuItem exitItem = PoreMenu.Item("Sair do pore.", "exit", null);
 
             menu.Items.Add(header);
+            menu.Items.Add(PoreMenu.Section("Notas"));
             menu.Items.Add(openItem);
             menu.Items.Add(captureItem);
             menu.Items.Add(vaultItem);
             menu.Items.Add(extensionsItem);
-            menu.Items.Add(PoreMenu.Separator());
+            menu.Items.Add(PoreMenu.Section("Copias"));
             menu.Items.Add(clipItem);
             menu.Items.Add(clipPauseItem);
             menu.Items.Add(clipClearItem);
-            menu.Items.Add(PoreMenu.Separator());
+            menu.Items.Add(PoreMenu.Section("Sistema"));
             menu.Items.Add(desktopShortcutItem);
             menu.Items.Add(autoStartItem);
             menu.Items.Add(PoreMenu.Separator());

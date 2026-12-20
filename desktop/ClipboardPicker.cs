@@ -33,16 +33,17 @@ namespace PoreDesktop
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
         private static extern int SetWindowTheme(IntPtr hwnd, string appName, string idList);
 
-        public static readonly Color Bg = Color.FromArgb(13, 13, 15);
-        public static readonly Color Surface = Color.FromArgb(19, 19, 22);
-        public static readonly Color Field = Color.FromArgb(27, 27, 31);
-        public static readonly Color Raised = Color.FromArgb(36, 36, 41);
-        public static readonly Color Hover = Color.FromArgb(27, 27, 31);
-        public static readonly Color Selected = Color.FromArgb(37, 37, 43);
-        public static readonly Color Line = Color.FromArgb(40, 40, 46);
-        public static readonly Color Ink = Color.FromArgb(236, 236, 238);
-        public static readonly Color Muted = Color.FromArgb(150, 150, 158);
-        public static readonly Color Dim = Color.FromArgb(108, 108, 116);
+        // Zinc greys, as in pore.'s dark theme, with one blue accent.
+        public static readonly Color Bg = Color.FromArgb(17, 17, 19);
+        public static readonly Color Surface = Color.FromArgb(22, 22, 25);
+        public static readonly Color Field = Color.FromArgb(30, 30, 34);
+        public static readonly Color Raised = Color.FromArgb(39, 39, 44);
+        public static readonly Color Hover = Color.FromArgb(26, 26, 30);
+        public static readonly Color Selected = Color.FromArgb(34, 34, 39);
+        public static readonly Color Line = Color.FromArgb(39, 39, 44);
+        public static readonly Color Ink = Color.FromArgb(250, 250, 250);
+        public static readonly Color Muted = Color.FromArgb(161, 161, 170);
+        public static readonly Color Dim = Color.FromArgb(113, 113, 122);
         public static readonly Color Accent = Color.FromArgb(96, 165, 250);
         public static readonly Color Danger = Color.FromArgb(248, 113, 113);
 
@@ -55,6 +56,7 @@ namespace PoreDesktop
         public static readonly Font SearchFont = new Font("Segoe UI", 11.25f);
         public static readonly Font TextFont = new Font("Segoe UI", 10.5f);
         public static readonly Font TileFont = new Font("Segoe UI Semibold", 7.5f);
+        public static readonly Font LabelFont = new Font("Segoe UI Semibold", 7.5f);
         public static readonly CultureInfo PtBr = new CultureInfo("pt-BR");
 
         private static float scale;
@@ -361,6 +363,11 @@ namespace PoreDesktop
                         g.DrawLine(pen, 7f, 8f, 14f, 8f);
                         Poly(g, pen, 11.25f, 5.25f, 14f, 8f, 11.25f, 10.75f);
                         break;
+                    case "text":
+                        g.DrawLine(pen, 3f, 4f, 13f, 4f);
+                        g.DrawLine(pen, 3f, 8f, 13f, 8f);
+                        g.DrawLine(pen, 3f, 12f, 9f, 12f);
+                        break;
                     case "undo":
                         Poly(g, pen, 5.5f, 2.75f, 2.5f, 5.75f, 5.5f, 8.75f);
                         g.DrawLine(pen, 2.75f, 5.75f, 9.5f, 5.75f);
@@ -661,11 +668,12 @@ namespace PoreDesktop
                     ink = live ? Color.FromArgb(12, 12, 14) : ClipUi.Dim;
                     break;
                 case ButtonLook.Normal:
-                    fill = down ? Color.FromArgb(54, 54, 60) : hover ? Color.FromArgb(45, 45, 51) : Color.FromArgb(33, 33, 38);
+                    fill = down ? Color.FromArgb(52, 52, 58) : hover ? ClipUi.Raised : ClipUi.Field;
+                    border = Color.FromArgb(44, 44, 50);
                     if (!live) ink = ClipUi.Dim;
                     break;
                 case ButtonLook.Ghost:
-                    fill = !live ? Color.Empty : down ? Color.FromArgb(46, 46, 52) : hover ? Color.FromArgb(36, 36, 41) : Color.Empty;
+                    fill = !live ? Color.Empty : down ? Color.FromArgb(46, 46, 52) : hover ? ClipUi.Raised : Color.Empty;
                     ink = !live ? Color.FromArgb(80, 80, 88) : hover || isChecked ? ClipUi.Ink : ClipUi.Muted;
                     break;
                 case ButtonLook.Chip:
@@ -677,9 +685,8 @@ namespace PoreDesktop
                     }
                     else
                     {
-                        fill = hover ? Color.FromArgb(33, 33, 38) : Color.Empty;
-                        border = hover ? Color.FromArgb(62, 62, 70) : ClipUi.Line;
-                        ink = hover ? ClipUi.Ink : Color.FromArgb(184, 184, 192);
+                        fill = hover ? ClipUi.Raised : ClipUi.Field;
+                        ink = hover ? ClipUi.Ink : Color.FromArgb(200, 200, 207);
                     }
                     break;
                 case ButtonLook.Danger:
@@ -689,7 +696,7 @@ namespace PoreDesktop
             }
 
             Rectangle r = new Rectangle(0, 0, Width, Height);
-            int radius = look == ButtonLook.Chip ? Height / 2 : ClipUi.S(7);
+            int radius = look == ButtonLook.Chip ? Height / 2 : ClipUi.S(9);
             if (!fill.IsEmpty) ClipUi.FillRounded(g, fill, r, radius);
             if (!border.IsEmpty) ClipUi.StrokeRounded(g, border, r, radius);
 
@@ -725,7 +732,7 @@ namespace PoreDesktop
     {
         public Color Fill = ClipUi.Field;
         public Color Border = ClipUi.Line;
-        public int Radius = ClipUi.S(9);
+        public int Radius = ClipUi.S(12);
 
         public RoundPanel()
         {
@@ -1226,9 +1233,9 @@ namespace PoreDesktop
 
     internal sealed class DarkMenuColors : ProfessionalColorTable
     {
-        public static readonly Color Back = Color.FromArgb(26, 26, 30);
-        public static readonly Color Pick = Color.FromArgb(44, 44, 51);
-        public static readonly Color Edge = Color.FromArgb(52, 52, 59);
+        public static readonly Color Back = Color.FromArgb(24, 24, 27);
+        public static readonly Color Pick = Color.FromArgb(39, 39, 44);
+        public static readonly Color Edge = Color.FromArgb(46, 46, 52);
 
         public override Color ToolStripDropDownBackground { get { return Back; } }
         public override Color ImageMarginGradientBegin { get { return Back; } }
@@ -1261,38 +1268,67 @@ namespace PoreDesktop
             bool shortcut = e.Text != e.Item.Text;
             bool danger = "danger".Equals(e.Item.Tag);
             Color color = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
-                : shortcut ? ClipUi.Dim
                 : danger ? Color.FromArgb(252, 165, 165)
                 : ClipUi.Ink;
-            // Centred on the whole row, so text, icon and switch share one middle line.
-            int textX = ClipUi.S(44);
-            Rectangle r = new Rectangle(textX, 0, Math.Max(0, e.Item.Width - textX - ClipUi.S(12)), e.Item.Height);
             TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
                                     TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
             if (shortcut)
             {
-                r = new Rectangle(e.Item.Width - ClipUi.S(16) - ClipUi.TextWidth(e.Text, e.TextFont) - 2, 0, ClipUi.TextWidth(e.Text, e.TextFont) + 2, e.Item.Height);
-                flags |= TextFormatFlags.Right;
+                // Shortcuts as small keys, from the right edge.
+                string[] keys = e.Text.Split('+');
+                int right = e.Item.Width - ClipUi.S(14);
+                int h = ClipUi.S(20);
+                for (int i = keys.Length - 1; i >= 0; i--)
+                {
+                    string key = keys[i].Trim();
+                    if (key.Length == 0) continue;
+                    int w = Math.Max(h, ClipUi.TextWidth(key, ClipUi.SmallFont) + ClipUi.S(10));
+                    Rectangle cap = new Rectangle(right - w, (e.Item.Height - h) / 2, w, h);
+                    ClipUi.FillRounded(e.Graphics, Color.FromArgb(34, 34, 39), cap, ClipUi.S(5));
+                    ClipUi.StrokeRounded(e.Graphics, Color.FromArgb(54, 54, 61), cap, ClipUi.S(5));
+                    TextRenderer.DrawText(e.Graphics, key, ClipUi.SmallFont, cap, e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim,
+                        flags | TextFormatFlags.HorizontalCenter);
+                    right = cap.Left - ClipUi.S(4);
+                }
+                return;
             }
+            // Centred on the whole row, so text, icon and switch share one middle line.
+            int textX = ClipUi.S(50);
+            Rectangle r = new Rectangle(textX, 0, Math.Max(0, e.Item.Width - textX - ClipUi.S(12)), e.Item.Height);
             TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, r, color, flags);
         }
 
         protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
         {
-            if (e.Image == null) return;
-            int size = ClipUi.S(16);
-            Rectangle r = new Rectangle(ClipUi.S(14), (e.Item.Height - size) / 2, size, size);
-            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            e.Graphics.DrawImage(e.Image, r);
+            // Each icon sits on a small rounded tile, which lights up with the row.
+            int tileSize = ClipUi.S(26);
+            Rectangle tile = new Rectangle(ClipUi.S(13), (e.Item.Height - tileSize) / 2, tileSize, tileSize);
+            bool danger = "danger".Equals(e.Item.Tag);
+            bool lit = e.Item.Selected && e.Item.Enabled;
+            Color fill = danger ? (lit ? Color.FromArgb(96, 34, 38) : Color.FromArgb(54, 27, 30))
+                : lit ? Color.FromArgb(60, 60, 68) : Color.FromArgb(38, 38, 43);
+            ClipUi.FillRounded(e.Graphics, fill, tile, ClipUi.S(7));
+            int size = ClipUi.S(15);
+            Rectangle r = new Rectangle(tile.X + (tile.Width - size) / 2, tile.Y + (tile.Height - size) / 2, size, size);
+            if (!string.IsNullOrEmpty(e.Item.Name))
+            {
+                Color ink = danger ? Color.FromArgb(252, 165, 165) : lit ? ClipUi.Ink : Color.FromArgb(196, 196, 204);
+                ClipUi.DrawIcon(e.Graphics, e.Item.Name, r, ink, fill);
+            }
+            else if (e.Image != null)
+            {
+                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                e.Graphics.DrawImage(e.Image, r);
+            }
         }
 
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
-            Rectangle r = new Rectangle(ClipUi.S(5), 1, e.Item.Width - ClipUi.S(10), e.Item.Height - 2);
+            Rectangle r = new Rectangle(ClipUi.S(6), 1, e.Item.Width - ClipUi.S(12), e.Item.Height - 2);
             if (e.Item.Selected && e.Item.Enabled)
             {
-                Color pick = "danger".Equals(e.Item.Tag) ? Color.FromArgb(64, 28, 31) : DarkMenuColors.Pick;
-                ClipUi.FillRounded(e.Graphics, pick, r, ClipUi.S(6));
+                Color pick = "danger".Equals(e.Item.Tag) ? Color.FromArgb(56, 26, 29) : DarkMenuColors.Pick;
+                ClipUi.FillRounded(e.Graphics, pick, r, ClipUi.S(8));
             }
             ToolStripMenuItem item = e.Item as ToolStripMenuItem;
             if (item != null && "toggle".Equals(item.Tag))
@@ -1362,6 +1398,7 @@ namespace PoreDesktop
     {
         private Image logo;
         private string status = string.Empty;
+        private bool paused;
 
         public MenuHeader(Icon icon)
         {
@@ -1391,6 +1428,17 @@ namespace PoreDesktop
             }
         }
 
+        /// <summary>Amber dot while the clipboard history is paused, green while it records.</summary>
+        public bool Paused
+        {
+            get { return paused; }
+            set
+            {
+                paused = value;
+                Invalidate();
+            }
+        }
+
         public override bool CanSelect
         {
             get { return false; }
@@ -1398,23 +1446,21 @@ namespace PoreDesktop
 
         public override Size GetPreferredSize(Size constrainingSize)
         {
-            return new Size(ClipUi.S(280), ClipUi.S(58));
+            return new Size(ClipUi.S(280), ClipUi.S(64));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            int x = ClipUi.S(16);
-            int size = ClipUi.S(28);
+            int x = ClipUi.S(12);
+            int size = ClipUi.S(38);
             int top = (Height - ClipUi.S(4) - size) / 2;
+            ClipUi.FillRounded(g, Color.FromArgb(38, 38, 43), new Rectangle(x, top, size, size), ClipUi.S(10));
             if (logo != null)
             {
+                int inner = ClipUi.S(24);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(logo, new Rectangle(x, top, size, size));
-            }
-            else
-            {
-                ClipUi.FillRounded(g, ClipUi.Raised, new Rectangle(x, top, size, size), ClipUi.S(7));
+                g.DrawImage(logo, new Rectangle(x + (size - inner) / 2, top + (size - inner) / 2, inner, inner));
             }
             x += size + ClipUi.S(12);
             TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
@@ -1422,11 +1468,41 @@ namespace PoreDesktop
             int statusH = ClipUi.SmallFont.Height;
             int y = (Height - ClipUi.S(4) - titleH - statusH) / 2;
             TextRenderer.DrawText(g, "pore.", ClipUi.BrandFont, new Rectangle(x, y, Width - x - ClipUi.S(12), titleH), ClipUi.Ink, flags);
-            TextRenderer.DrawText(g, status, ClipUi.SmallFont, new Rectangle(x, y + titleH, Width - x - ClipUi.S(12), statusH), ClipUi.Dim, flags);
+            int dot = ClipUi.S(7);
+            ClipUi.FillRounded(g, paused ? Color.FromArgb(251, 191, 36) : Color.FromArgb(74, 222, 128),
+                new Rectangle(x, y + titleH + (statusH - dot) / 2, dot, dot), dot / 2);
+            int sx = x + dot + ClipUi.S(7);
+            TextRenderer.DrawText(g, status, ClipUi.SmallFont, new Rectangle(sx, y + titleH, Width - sx - ClipUi.S(12), statusH), ClipUi.Muted, flags);
             using (Pen pen = new Pen(DarkMenuColors.Edge))
             {
                 g.DrawLine(pen, ClipUi.S(12), Height - 1, Width - ClipUi.S(12), Height - 1);
             }
+        }
+    }
+
+    /// <summary>A small label over a group of menu items.</summary>
+    internal sealed class MenuSection : ToolStripItem
+    {
+        public MenuSection(string text)
+        {
+            Text = text;
+        }
+
+        public override bool CanSelect
+        {
+            get { return false; }
+        }
+
+        public override Size GetPreferredSize(Size constrainingSize)
+        {
+            return new Size(ClipUi.S(200), ClipUi.S(28));
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            TextRenderer.DrawText(e.Graphics, Text.ToUpperInvariant(), ClipUi.LabelFont,
+                new Rectangle(ClipUi.S(18), 0, Width - ClipUi.S(30), Height - ClipUi.S(4)), ClipUi.Dim,
+                TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
         }
     }
 
@@ -1443,8 +1519,8 @@ namespace PoreDesktop
             menu.ShowImageMargin = true;
             menu.ShowCheckMargin = false;
             menu.ImageScalingSize = new Size(ClipUi.S(16), ClipUi.S(16));
-            menu.Padding = new Padding(0, ClipUi.S(4), 0, ClipUi.S(4));
-            menu.MinimumSize = new Size(ClipUi.S(300), 0);
+            menu.Padding = new Padding(0, ClipUi.S(5), 0, ClipUi.S(6));
+            menu.MinimumSize = new Size(ClipUi.S(340), 0);
             menu.HandleCreated += (s, e) => ClipUi.DarkWindow(menu.Handle, true);
             return menu;
         }
@@ -1452,14 +1528,19 @@ namespace PoreDesktop
         public static ToolStripMenuItem Item(string text, string icon, string keys)
         {
             ToolStripMenuItem item = new ToolStripMenuItem(text);
-            if (!string.IsNullOrEmpty(icon)) item.Image = ClipUi.IconBitmap(icon, ClipUi.S(16), ClipUi.Muted, DarkMenuColors.Back);
+            if (!string.IsNullOrEmpty(icon))
+            {
+                // The renderer draws the icon by name; the picture only reserves its place.
+                item.Name = icon;
+                item.Image = ClipUi.IconBitmap(icon, ClipUi.S(16), ClipUi.Muted, DarkMenuColors.Back);
+            }
             if (keys != null)
             {
                 item.ShortcutKeyDisplayString = keys;
                 item.ShowShortcutKeys = true;
             }
             // The left padding only widens the menu: icon and text are placed by the renderer.
-            item.Padding = new Padding(ClipUi.S(14), ClipUi.S(4), ClipUi.S(8), ClipUi.S(4));
+            item.Padding = new Padding(ClipUi.S(20), ClipUi.S(7), ClipUi.S(30), ClipUi.S(7));
             return item;
         }
 
@@ -1469,6 +1550,11 @@ namespace PoreDesktop
             item.CheckOnClick = true;
             item.Tag = "toggle";
             return item;
+        }
+
+        public static MenuSection Section(string text)
+        {
+            return new MenuSection(text);
         }
 
         public static ToolStripSeparator Separator()
@@ -2786,7 +2872,7 @@ namespace PoreDesktop
         {
             SmoothingMode oldMode = g.SmoothingMode;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath shape = ClipUi.Rounded(box, S(7)))
+            using (GraphicsPath shape = ClipUi.Rounded(box, S(11)))
             {
                 using (SolidBrush fill = new SolidBrush(ClipUi.Field))
                 {
@@ -2807,7 +2893,7 @@ namespace PoreDesktop
                     g.Clip = old;
                     if (entry.Format == "gif" || (entry.IsFiles && entry.Files[0].EndsWith(".gif", StringComparison.OrdinalIgnoreCase)))
                     {
-                        Rectangle tag = new Rectangle(box.Right - S(28), box.Bottom - S(17), S(24), S(14));
+                        Rectangle tag = new Rectangle(box.Right - S(26), box.Bottom - S(16), S(23), S(13));
                         ClipUi.FillRounded(g, Color.FromArgb(200, 0, 0, 0), tag, S(4));
                         TextRenderer.DrawText(g, "GIF", ClipUi.TileFont, tag, Color.White,
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
@@ -2875,19 +2961,19 @@ namespace PoreDesktop
             Rectangle card = CardOf(row);
             if (selected || hover)
             {
-                ClipUi.FillRounded(g, selected ? ClipUi.Selected : ClipUi.Hover, card, S(10));
+                ClipUi.FillRounded(g, selected ? ClipUi.Selected : ClipUi.Hover, card, S(12));
             }
             if (selected)
             {
-                ClipUi.FillRounded(g, ClipUi.Ink, new Rectangle(card.X + S(4), card.Y + S(18), S(3), card.Height - S(36)), S(2));
+                ClipUi.StrokeRounded(g, Color.FromArgb(52, 52, 59), card, S(12));
             }
             Color rowBg = selected ? ClipUi.Selected : hover ? ClipUi.Hover : ClipUi.Bg;
             if (editing && entry.Id == editingId)
             {
-                ClipUi.StrokeRounded(g, Color.FromArgb(90, 90, 100), card, S(10));
+                ClipUi.StrokeRounded(g, Color.FromArgb(96, 165, 250), card, S(12));
             }
 
-            int x = card.X + S(16);
+            int x = card.X + S(12);
             int right = card.Right - S(10);
             if (hover)
             {
@@ -2923,12 +3009,21 @@ namespace PoreDesktop
                 }
             }
 
-            if (!entry.IsText)
+            // Every row starts with a square tile: a picture, a file type, or what kind of text.
+            Rectangle tile = new Rectangle(x, card.Y + (card.Height - S(44)) / 2, S(44), S(44));
+            if (entry.IsText)
             {
-                Rectangle tile = new Rectangle(x, card.Y + (card.Height - S(48)) / 2, S(76), S(48));
-                DrawVisual(g, entry, tile);
-                x = tile.Right + S(14);
+                bool isLink = ClipActions.IsLink(entry);
+                ClipUi.FillRounded(g, isLink ? Color.FromArgb(27, 37, 54) : ClipUi.Field, tile, S(11));
+                int size = S(18);
+                ClipUi.DrawIcon(g, isLink ? "link" : "text", new Rectangle(tile.X + (tile.Width - size) / 2, tile.Y + (tile.Height - size) / 2, size, size),
+                    isLink ? ClipUi.Accent : ClipUi.Muted, ClipUi.Field);
             }
+            else
+            {
+                DrawVisual(g, entry, tile);
+            }
+            x = tile.Right + S(14);
             int width = Math.Max(S(20), right - x);
             string meta = string.Join("  ·  ", MetaOf(entry));
             int metaH = ClipUi.SmallFont.Height;
@@ -2939,18 +3034,11 @@ namespace PoreDesktop
                 string text = ClipActions.Snippet(entry.Text, 400);
                 int lineH = ClipUi.UiFont.Height;
                 int textX = x;
-                if (link)
-                {
-                    int size = S(15);
-                    textX += size + S(7);
-                }
                 string[] lines = link ? new[] { text } : ClipActions.TwoLines(text, ClipUi.UiFont, width);
                 int textH = lines.Length * lineH;
                 int top = card.Y + (card.Height - (textH + S(5) + metaH)) / 2;
                 if (link)
                 {
-                    int size = S(15);
-                    ClipUi.DrawIcon(g, "link", new Rectangle(x, top + (lineH - size) / 2, size, size), ClipUi.Accent, rowBg);
                     TextRenderer.DrawText(g, text, ClipUi.UiFont, new Rectangle(textX, top, right - textX, lineH), Color.FromArgb(147, 197, 253), one);
                 }
                 else
