@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
+import { newPage } from './new-page.mjs';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -61,8 +62,7 @@ test('Fonts and animated emoji load from the app, never from Google', {
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
 
   // An animated emoji in a note plays from the app's own copy.
-  await page.keyboard.press('Alt+n');
-  await page.locator('.title-input').waitFor();
+  await newPage(page);
   await page.keyboard.type('emoji');
   await page.keyboard.press('Enter');
   await page.keyboard.type('Lancamento :anim:1f680:🚀: hoje');

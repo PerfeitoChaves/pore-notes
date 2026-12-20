@@ -10,6 +10,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
+import { newPage } from './new-page.mjs';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -48,8 +49,7 @@ test('Dragging across lines selects the lines, not the text around them', {
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
-  await page.keyboard.press('Alt+n');
-  await page.locator('.title-input').waitFor();
+  await newPage(page);
   await page.keyboard.type('lista');
   await page.keyboard.press('Enter');
   for (const line of ['capa poco f7 pro', 'Teclado silencioso', 'Cinto', 'Meia']) {

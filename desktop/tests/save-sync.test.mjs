@@ -16,6 +16,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { makeDriveFixture } from './drive-fixture.mjs';
+import { newPage } from './new-page.mjs';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -160,8 +161,7 @@ test('Save and sync: a note survives reload and travels between two devices', {
 
   // 1. Phone: write a note. It is on screen, on disk (survives a reload) and on Drive.
   const phone = await openDevice('phone');
-  await phone.page.keyboard.press('Alt+n');
-  await phone.page.locator('.title-input').waitFor();
+  await newPage(phone.page);
   await phone.page.keyboard.type(TITLE);
   await phone.page.keyboard.press('Enter');
   await phone.page.keyboard.type(BODY);
