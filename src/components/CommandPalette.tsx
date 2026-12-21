@@ -372,8 +372,8 @@ export function CommandPalette({
           {
             id: 'action-mode-blocks',
             section: 'Ações',
-            label: 'Modo Escrever (blocos interativos)',
-            shortcut: prefs.viewMode === 'read' ? 'Ctrl+E' : undefined,
+            label: 'Modo Escrever (formatação aplicada)',
+            shortcut: prefs.viewMode === 'markdown' ? 'Ctrl+E' : undefined,
             keywords: 'modo escrever editar blocos arrastar',
             icon: 'note',
             run: () => onChangeViewMode('blocks'),
@@ -381,27 +381,11 @@ export function CommandPalette({
           {
             id: 'action-mode-markdown',
             section: 'Ações',
-            label: 'Modo Markdown puro',
+            label: 'Modo Markdown (ver códigos de formatação)',
+            shortcut: prefs.viewMode !== 'markdown' ? 'Ctrl+E' : undefined,
             keywords: 'modo markdown texto puro codigo fonte',
             icon: 'note',
             run: () => onChangeViewMode('markdown'),
-          },
-          {
-            id: 'action-mode-read',
-            section: 'Ações',
-            label: 'Modo Ler (preview)',
-            shortcut: prefs.viewMode !== 'read' ? 'Ctrl+E' : undefined,
-            keywords: 'modo ler leitura preview visualizar',
-            icon: 'note',
-            run: () => onChangeViewMode('read'),
-          },
-          {
-            id: 'action-mode-split',
-            section: 'Ações',
-            label: 'Modo Dividir (editor + preview)',
-            keywords: 'modo dividir split lado a lado',
-            icon: 'note',
-            run: () => onChangeViewMode('split'),
           },
         ]
       : [];

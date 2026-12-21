@@ -83,6 +83,16 @@ export function KanbanPage({
 
   const deleteColumn = (colId: string) => {
     if (data.columns.length <= 1) return;
+    const col = data.columns.find((c) => c.id === colId);
+    const count = col?.cards.length ?? 0;
+    if (
+      count > 0 &&
+      !window.confirm(
+        `Excluir a coluna "${col?.title || 'sem nome'}" e ${count === 1 ? 'o cartão dentro dela' : `os ${count} cartões dentro dela`}? (Ctrl+Z desfaz)`,
+      )
+    ) {
+      return;
+    }
     commit((prev) => ({
       columns: prev.columns.filter((c) => c.id !== colId),
     }));
@@ -131,8 +141,9 @@ export function KanbanPage({
     cardId: string,
     fromColId: string,
     toColId: string,
-    targetIndex?: number,
+    beforeCardId?: string,
   ) => {
+    if (beforeCardId === cardId) return;
     commit((prev) => {
       let movingCard: KanbanCard | null = null;
       const stripped = prev.columns.map((col) => {
@@ -147,10 +158,10 @@ export function KanbanPage({
         columns: stripped.map((col) => {
           if (col.id !== toColId) return col;
           const nextCards = [...col.cards];
-          const insertIdx =
-            targetIndex !== undefined
-              ? Math.max(0, Math.min(targetIndex, nextCards.length))
-              : nextCards.length;
+          // Index is looked up after removing the dragged card, so it is right even
+          // when the drop target is filtered or sits below the card in the same column.
+          const targetIdx = beforeCardId ? nextCards.findIndex((k) => k.id === beforeCardId) : -1;
+          const insertIdx = targetIdx === -1 ? nextCards.length : targetIdx;
           nextCards.splice(insertIdx, 0, movingCard!);
           return { ...col, cards: nextCards };
         }),
@@ -164,11 +175,11 @@ export function KanbanPage({
     e.dataTransfer.setData('text/plain', cardId);
   };
 
-  const handleDropOnColumn = (e: DragEvent, toColId: string, targetIndex?: number) => {
+  const handleDropOnColumn = (e: DragEvent, toColId: string, beforeCardId?: string) => {
     e.preventDefault();
     e.stopPropagation();
     if (!dragState) return;
-    moveCardToColumn(dragState.cardId, dragState.fromColId, toColId, targetIndex);
+    moveCardToColumn(dragState.cardId, dragState.fromColId, toColId, beforeCardId);
     setDragState(null);
     setDropColId(null);
   };
@@ -267,7 +278,18 @@ export function KanbanPage({
                     onChange={(e) => updateColumnTitle(col.id, e.target.value)}
                     aria-label="Nome da coluna"
                   />
-                  <span className="kanban-col-count">{col.cards.length}</span>
+                  <span
+                    className="kanban-col-count"
+                    title={
+                      visibleCards.length !== col.cards.length
+                        ? `${visibleCards.length} de ${col.cards.length} cartões visíveis com o filtro`
+                        : undefined
+                    }
+                  >
+                    {visibleCards.length !== col.cards.length
+                      ? `${visibleCards.length}/${col.cards.length}`
+                      : col.cards.length}
+                  </span>
                   {data.columns.length > 1 && (
                     <button
                       type="button"
@@ -282,7 +304,7 @@ export function KanbanPage({
                 </div>
 
                 <div className="kanban-cards">
-                  {visibleCards.map((card, cardIdx) => {
+                  {visibleCards.map((card) => {
                     const isEditing =
                       editingCard?.colId === col.id && editingCard?.cardId === card.id;
                     return (
@@ -298,7 +320,7 @@ export function KanbanPage({
                           e.preventDefault();
                           setDropColId(col.id);
                         }}
-                        onDrop={(e) => handleDropOnColumn(e, col.id, cardIdx)}
+                        onDrop={(e) => handleDropOnColumn(e, col.id, card.id)}
                         className={`kanban-card${
                           dragState?.cardId === card.id ? ' kanban-card--dragging' : ''
                         }`}

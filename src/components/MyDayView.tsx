@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useTodayIso } from '../hooks/useTodayIso';
 import {
   addDays as calAddDays,
   collectCalendarPageItems,
@@ -154,7 +155,8 @@ export function MyDayView({
   hiddenSections = [],
 }: MyDayViewProps) {
   const shows = (section: MyDaySection) => !hiddenSections.includes(section);
-  const todayIso = useMemo(() => getTodayIso(), []);
+  // Follows midnight: an app left open overnight shows the new day.
+  const todayIso = useTodayIso();
   const [studyMetrics, setStudyMetrics] = useState<StudyMetricsSummary>(() =>
     getStudyMetricsSummary(),
   );

@@ -6,10 +6,10 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from 'react';
+import { useFollowToday, useTodayIso } from '../../hooks/useTodayIso';
 import {
   ROUTINE_PILLARS,
   computeWorkoutVolume,
-  getTodayIso,
   makePageItemId,
   parseRoutineData,
   type RoutineData,
@@ -366,9 +366,10 @@ export function RoutinePage({
     onUpdateContent,
   );
 
-  const todayIso = useMemo(() => getTodayIso(), []);
+  const todayIso = useTodayIso();
   const [tab, setTab] = useState<RoutineTab>('today');
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayIso());
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayIso);
+  useFollowToday(todayIso, selectedDate, setSelectedDate);
   const [areaFilter, setAreaFilter] = useState<'all' | RoutinePillar>('all');
   const [openMenu, setOpenMenu] = useState<'page' | 'area' | 'split' | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);

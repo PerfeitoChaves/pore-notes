@@ -109,6 +109,12 @@ import {
   ZapIcon,
 } from './Icons';
 import { MarkdownInline } from './MarkdownInline';
+import {
+  LINE_PREFIX_RE,
+  RichLineEditor,
+  isLineEditorElement,
+  type LineEditorElement,
+} from './RichLineEditor';
 import { NoteIcon } from './NoteIcon';
 import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
@@ -304,13 +310,15 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
     const titleRef = useRef<HTMLInputElement>(null);
     const containerRef = useRef<HTMLDivElement>(null);
-    const lineRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
+    const lineRefs = useRef<Record<string, LineEditorElement | null>>({});
     const blockRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
     const lastEmittedContentRef = useRef<string>(note.content);
     const lastNoteIdRef = useRef<string>(note.id);
     const lastActiveBlockIdRef = useRef<string | null>(null);
     const lastGutterAnchorRef = useRef<string | null>(null);
     const pendingFocusRef = useRef<{ blockId: string; start: number; end: number } | null>(null);
+    /** Click point on a line preview: the caret goes where the user clicked, not to the end. */
+    const pendingClickPointRef = useRef<{ blockId: string; x: number; y: number } | null>(null);
     const freshBlockIdsRef = useRef<Set<string>>(new Set());
     const markFreshBlock = useCallback((blockId: string) => {
       freshBlockIdsRef.current.add(blockId);
@@ -554,7 +562,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       if (document.activeElement === titleRef.current) return;
       const activeEl = document.activeElement;
       const isEditingField =
-        activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
+        activeEl instanceof HTMLInputElement ||
+        activeEl instanceof HTMLTextAreaElement ||
+        isLineEditorElement(activeEl);
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -576,6 +586,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           e.preventDefault();
           e.stopPropagation();
           onNotify('Desfeito');
+        } else if (isLineEditorElement(activeEl)) {
+          // Native contenteditable undo would desync the styled DOM from the Markdown.
+          e.preventDefault();
         }
         return;
       }
@@ -585,6 +598,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           e.preventDefault();
           e.stopPropagation();
           onNotify('Refeito (Ctrl+Shift+C)');
+        } else if (isLineEditorElement(activeEl)) {
+          e.preventDefault();
         }
         return;
       }
@@ -613,13 +628,18 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       const safeStart = Math.min(pending.start, el.value.length);
       const safeEnd = Math.min(pending.end, el.value.length);
       el.setSelectionRange(safeStart, safeEnd);
+      const point = pendingClickPointRef.current;
+      pendingClickPointRef.current = null;
+      if (point && point.blockId === pending.blockId && typeof el.placeCaretAtPoint === 'function') {
+        el.placeCaretAtPoint(point.x, point.y);
+      }
     }, [blocks, focusedBlockId]);
 
     // Auto-resize focused textarea
     useLayoutEffect(() => {
       if (!focusedBlockId) return;
       const el = lineRefs.current[focusedBlockId];
-      if (!el) return;
+      if (!el || !(el instanceof HTMLTextAreaElement)) return;
       el.style.height = 'auto';
       // scrollHeight already holds one full line plus padding, so the edited
       // line keeps the exact height of its rendered preview (no jump on click).
@@ -954,9 +974,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         },
         {
           id: 'slash-prompt',
-          label: 'Bloco de prompt',
-          hint: 'Título + prompt expansível e editável',
-          keywords: 'prompt ia chatgpt claude gemini texto copiar',
+          label: 'Prompt de IA',
+          hint: 'Nome + prompt para colar, editar, expandir ou minimizar',
+          keywords: 'ia ai prompt chatgpt claude gemini texto copiar bloco',
           run: (blockId) => {
             const p = createDefaultPromptBlock('', '', false);
             setAutoFocusPromptId(p.id);
@@ -1276,12 +1296,27 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       if (!slashState) return [];
       const q = slashState.query.trim().toLowerCase();
       if (!q) return slashCommands;
-      return slashCommands.filter(
-        (cmd) =>
-          cmd.label.toLowerCase().includes(q) ||
-          cmd.keywords.toLowerCase().includes(q) ||
-          cmd.hint.toLowerCase().includes(q),
-      );
+      // Best match first, so Enter picks it: "/ia" → Prompt de IA, not "Bloco de código"
+      // (which only contains "ia" inside a word).
+      const score = (cmd: (typeof slashCommands)[number]) => {
+        const label = cmd.label.toLowerCase();
+        const words = cmd.keywords.toLowerCase().split(/\s+/);
+        if (words[0] === q || label === q) return 0;
+        if (words.includes(q)) return 1;
+        if (label.startsWith(q) || label.split(/\s+/).some((w) => w.startsWith(q))) return 2;
+        if (words.some((w) => w.startsWith(q))) return 3;
+        return 4;
+      };
+      return slashCommands
+        .filter(
+          (cmd) =>
+            cmd.label.toLowerCase().includes(q) ||
+            cmd.keywords.toLowerCase().includes(q) ||
+            cmd.hint.toLowerCase().includes(q),
+        )
+        .map((cmd, order) => ({ cmd, order, rank: score(cmd) }))
+        .sort((a, b) => a.rank - b.rank || a.order - b.order)
+        .map((entry) => entry.cmd);
     }, [slashCommands, slashState]);
 
     useEffect(() => {
@@ -1333,6 +1368,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         }
       }
 
+      // "[] " / "[x] " at the start of a line becomes a task ("- [ ] ").
+      const taskShortcut = value.match(/^(\s*)(?:[-*]\s+)?\[([ xX]?)\]\s/);
+      if (taskShortcut && !/^\s*[-*]\s+\[[ xX]\]\s/.test(value)) {
+        // Lines already in "- [ ] " form are left alone (this runs on every keystroke).
+        const converted = `${taskShortcut[1]}- [${taskShortcut[2].trim() ? 'x' : ' '}] ${value.slice(taskShortcut[0].length)}`;
+        commitBlocks(blocks.map((b) => (b.id === blockId ? { ...b, text: converted } : b)));
+        const caretAfter = converted.length - (value.length - (lineRefs.current[blockId]?.selectionStart ?? value.length));
+        focusBlockAt(blockId, caretAfter, caretAfter);
+        return;
+      }
+
       const next = blocks.map((b) => (b.id === blockId ? { ...b, text: value } : b));
       commitBlocks(next, `line:${blockId}`);
 
@@ -1362,7 +1408,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     };
 
     const handleLineKeyDown = (
-      e: KeyboardEvent<HTMLTextAreaElement>,
+      e: KeyboardEvent<LineEditorElement>,
       block: Extract<EditorBlock, { type: 'line' }>,
       index: number,
     ) => {
@@ -1471,17 +1517,35 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       // Enter splits line into next block (continuing lists)
       if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey) {
         e.preventDefault();
+        // ``` (optionally with a language, e.g. ```python) + Enter turns the line into a code block.
+        const fence = value.match(/^\s*```([\w+#.-]*)\s*$/);
+        if (fence) {
+          insertBlockAtTarget(createDefaultCodeBlock(fence[1].toLowerCase(), ''), block.id);
+          return;
+        }
         const listInfo = getNextListPrefix(value);
-        if (listInfo && listInfo.isEmptyItem && selectionStart === value.length) {
+        // Enter on a line that is only a marker ("- ", "# ", "> "…) ends the list /
+        // heading: the line becomes plain text, whatever the caret offset.
+        const markerOnly = LINE_PREFIX_RE.exec(value)?.[0] === value && value !== '';
+        if (markerOnly || (listInfo && listInfo.isEmptyItem && selectionStart === value.length)) {
           const cleared = blocks.map((b) => (b.id === block.id ? { ...b, text: '' } : b));
           commitBlocks(cleared);
           focusBlockAt(block.id, 0, 0);
           return;
         }
 
-        const before = value.slice(0, selectionStart);
-        const after = value.slice(selectionEnd);
-        const nextPrefix = listInfo ? listInfo.prefix : '';
+        // Caret before/inside the list marker ("|- item"): open a blank line above
+        // instead of producing "- - item".
+        const currentPrefix =
+          value.match(/^\s*(?:[-*+]\s+(?:\[[ xX]\]\s*)?|\d+\.\s+)/)?.[0] ?? '';
+        const insideMarker = currentPrefix.length > 0 && selectionStart < currentPrefix.length;
+        // Keep inline markup balanced on both halves ({cor:…}, **, ==…).
+        const { before, after } = insideMarker
+          ? { before: '', after: value }
+          : typeof el.splitAt === 'function'
+            ? el.splitAt(selectionStart, selectionEnd)
+            : { before: value.slice(0, selectionStart), after: value.slice(selectionEnd) };
+        const nextPrefix = listInfo && !insideMarker ? listInfo.prefix : '';
         const newBlock = createEmptyLineBlock(`${nextPrefix}${after}`);
         markFreshBlock(newBlock.id);
 
@@ -1494,6 +1558,19 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         commitBlocks(nextBlocks);
         focusBlockAt(newBlock.id, nextPrefix.length, nextPrefix.length);
         return;
+      }
+
+      // Backspace at the start of a heading/list/task/quote turns it back into plain text
+      if (e.key === 'Backspace' && !mod && selectionStart === 0 && selectionEnd === 0) {
+        const marker = value.match(LINE_PREFIX_RE)?.[0];
+        if (marker) {
+          e.preventDefault();
+          commitBlocks(
+            blocks.map((b) => (b.id === block.id ? { ...b, text: value.slice(marker.length) } : b)),
+          );
+          focusBlockAt(block.id, 0, 0);
+          return;
+        }
       }
 
       // Backspace at start merges with previous line block or deletes empty block
@@ -1515,6 +1592,28 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         if (value === '') {
           e.preventDefault();
           commitBlocks(blocks.filter((b) => b.id !== block.id));
+          return;
+        }
+      }
+
+      // Delete at the end pulls the next line up (mirror of Backspace at the start)
+      if (
+        e.key === 'Delete' &&
+        !mod &&
+        selectionStart === value.length &&
+        selectionEnd === value.length &&
+        index < blocks.length - 1
+      ) {
+        const next = blocks[index + 1];
+        if (next.type === 'line') {
+          e.preventDefault();
+          const cursor = value.length;
+          commitBlocks([
+            ...blocks.slice(0, index),
+            { ...block, text: `${value}${next.text}` },
+            ...blocks.slice(index + 2),
+          ]);
+          focusBlockAt(block.id, cursor, cursor);
           return;
         }
       }
@@ -1968,7 +2067,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
       const active = document.activeElement;
       const isEditingField =
-        active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement;
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        isLineEditorElement(active);
 
       if (!isEditingField && selectedBlockIds.length > 0) {
         const rawClip = e.clipboardData?.getData('text/plain') || lastCopiedBlocksMarkdown;
@@ -1993,7 +2094,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       }
 
       // Auto-link when pasting a URL over selected text in a focused line
-      if (active instanceof HTMLTextAreaElement && active.selectionEnd > active.selectionStart) {
+      if (isLineEditorElement(active) && active.selectionEnd > active.selectionStart) {
         const pasted = e.clipboardData?.getData('text/plain')?.trim() ?? '';
         if (isSafeLinkUrl(pasted) && focusedBlockId) {
           const blk = blocks.find((b) => b.id === focusedBlockId && b.type === 'line');
@@ -2012,7 +2113,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       }
 
       // A lone URL pasted into an empty line becomes a link card with a preview
-      if (active instanceof HTMLTextAreaElement && focusedBlockId) {
+      if (isLineEditorElement(active) && focusedBlockId) {
         const pastedUrl = (e.clipboardData?.getData('text/plain') ?? '').trim();
         if (isPreviewableUrl(pastedUrl) && !/\s/.test(pastedUrl)) {
           const blkIdx = blocks.findIndex((b) => b.id === focusedBlockId);
@@ -2031,7 +2132,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       }
 
       // Multi-line or structured block paste inside a focused line block
-      if (active instanceof HTMLTextAreaElement && focusedBlockId) {
+      if (isLineEditorElement(active) && focusedBlockId) {
         const rawText = e.clipboardData?.getData('text/plain') ?? '';
         const isMultiLineOrBlock =
           rawText.includes('\n') ||
@@ -2728,15 +2829,13 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                               </div>
                             )}
 
-                          <textarea
+                          <RichLineEditor
                             ref={(el) => {
                               lineRefs.current[block.id] = el;
                             }}
-                            rows={1}
-                            className="block-line-textarea"
                             value={block.text}
                             placeholder="Escreva ou digite / para inserir…"
-                            onChange={(e) => handleLineChange(block.id, e.target.value)}
+                            onChangeValue={(next) => handleLineChange(block.id, next)}
                             onKeyDown={(e) => handleLineKeyDown(e, block, index)}
                             onSelect={(e) => {
                               const target = e.currentTarget;
@@ -2775,8 +2874,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                             }}
                             spellCheck={spellCheck}
                             lang={spellLang}
-                            {...extAttrs}
-                            aria-label={`Bloco de texto ${index + 1}`}
+                            extraAttrs={extAttrs}
+                            ariaLabel={`Bloco de texto ${index + 1}`}
                           />
 
                           {slashState?.blockId === block.id &&
@@ -2910,7 +3009,14 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       ) : (
                         <div
                           className="block-line-preview"
-                          onClick={() => focusBlockAt(block.id, block.text.length)}
+                          onClick={(e) => {
+                            pendingClickPointRef.current = {
+                              blockId: block.id,
+                              x: e.clientX,
+                              y: e.clientY,
+                            };
+                            focusBlockAt(block.id, block.text.length);
+                          }}
                         >
                           {renderRenderedLine(block.text, block.id)}
                         </div>

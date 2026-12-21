@@ -81,7 +81,8 @@ export function PromptBlockView({
     if (collapsed || !editable || !textareaRef.current) return;
     const el = textareaRef.current;
     el.style.height = 'auto';
-    el.style.height = `${Math.max(108, el.scrollHeight)}px`;
+    // Starts at ~3 lines and grows with the text; long prompts scroll inside.
+    el.style.height = `${Math.min(360, Math.max(44, el.scrollHeight))}px`;
   }, [collapsed, editable, body]);
 
   const stats = useMemo(() => {
@@ -216,35 +217,29 @@ export function PromptBlockView({
     return cleaned.length > 96 ? `${cleaned.slice(0, 96).trimEnd()}…` : cleaned;
   }, [body]);
 
-  const copyReadyLabel = filledCount > 0 ? 'Copiar pronto' : 'Copiar prompt';
   const headerCopyLabel = filledCount > 0 ? 'Copiar pronto' : 'Copiar';
 
+  const showFooterMeta = Boolean(editable && onChange) || model.trim() !== '' || tags.length > 0;
+
   return (
-    <div className="pore-prompt-card">
+    <div className={`pore-prompt-card${collapsed ? ' pore-prompt-card--collapsed' : ''}`}>
       <div className="pore-prompt-header">
         <button
           type="button"
           className="pore-prompt-toggle"
           onClick={toggleCollapsed}
           aria-expanded={!collapsed}
-          title={collapsed ? 'Expandir prompt' : 'Recolher prompt'}
-          aria-label={collapsed ? 'Expandir prompt' : 'Recolher prompt'}
+          title={collapsed ? 'Expandir prompt' : 'Minimizar prompt'}
+          aria-label={collapsed ? 'Expandir prompt' : 'Minimizar prompt'}
         >
           <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
-            <ChevronRightIcon size={14} />
+            <ChevronRightIcon size={13} />
           </span>
         </button>
 
-        <span className="pore-file-badge pore-prompt-badge">
-          <PromptIcon size={11} />
-          <span>PROMPT</span>
+        <span className="pore-prompt-icon" aria-hidden="true">
+          <PromptIcon size={13} />
         </span>
-
-        {model.trim() && (
-          <span className="pore-prompt-model-pill" title={`Modelo: ${model.trim()}`}>
-            {model.trim()}
-          </span>
-        )}
 
         {editable && onChange ? (
           <input
@@ -252,7 +247,7 @@ export function PromptBlockView({
             type="text"
             className="pore-prompt-title-input"
             value={title}
-            placeholder="Título do prompt (ex: Prompt para gerar uma casa da praia)"
+            placeholder="Nome do prompt"
             spellCheck={spellCheck}
             onChange={(e) => onChange({ title: e.target.value })}
             onPaste={(e) => e.stopPropagation()}
@@ -268,7 +263,7 @@ export function PromptBlockView({
                 }
               }
             }}
-            aria-label="Título do bloco de prompt"
+            aria-label="Nome do prompt"
           />
         ) : (
           <button
@@ -276,42 +271,49 @@ export function PromptBlockView({
             className="pore-prompt-title-readonly"
             onClick={toggleCollapsed}
           >
-            {title.trim() || 'Prompt sem título'}
+            {title.trim() || 'Prompt sem nome'}
           </button>
         )}
 
-        <div className="pore-prompt-actions">
-          <span
-            className="pore-prompt-count"
-            title={`${stats.words} palavras · ${stats.chars} caracteres · ~${stats.tokens} tokens`}
-          >
-            ~{stats.tokens} tok · {stats.chars} car.
-          </span>
+        {collapsed ? (
           <button
             type="button"
-            className="pore-file-btn"
+            className="pore-prompt-inline-preview"
+            onClick={toggleCollapsed}
+            title="Expandir prompt"
+          >
+            {oneLinePreview}
+          </button>
+        ) : (
+          <span className="pore-prompt-spacer" />
+        )}
+
+        {model.trim() && (
+          <span className="pore-prompt-model-pill" title={`Modelo: ${model.trim()}`}>
+            {model.trim()}
+          </span>
+        )}
+
+        <div className="pore-prompt-actions">
+          <button
+            type="button"
+            className="pore-prompt-icon-btn"
             onClick={handleCopyPrompt}
             title={
-              filledCount > 0
-                ? 'Copiar prompt preenchido com as variáveis'
-                : 'Copiar prompt'
+              copied
+                ? 'Copiado'
+                : filledCount > 0
+                  ? 'Copiar prompt preenchido com as variáveis'
+                  : 'Copiar prompt'
             }
             aria-label={headerCopyLabel}
           >
-            {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-            <span>{copied ? 'Copiado' : headerCopyLabel}</span>
-          </button>
-          <button
-            type="button"
-            className="pore-file-btn"
-            onClick={toggleCollapsed}
-          >
-            {collapsed ? 'Expandir' : 'Recolher'}
+            {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
           </button>
           {editable && onRemove && (
             <button
               type="button"
-              className="pore-block-remove"
+              className="pore-prompt-icon-btn pore-prompt-icon-btn--danger"
               onClick={onRemove}
               title="Remover bloco de prompt"
               aria-label="Remover bloco de prompt"
@@ -322,79 +324,8 @@ export function PromptBlockView({
         </div>
       </div>
 
-      {collapsed && (
-        <button
-          type="button"
-          className="pore-prompt-collapsed-preview"
-          onClick={toggleCollapsed}
-        >
-          {oneLinePreview}
-        </button>
-      )}
       <Collapsible open={!collapsed}>
         <div className="pore-prompt-body">
-          {(editable && onChange) || model.trim() || tags.length > 0 ? (
-            <div className="pore-prompt-meta-row">
-              {editable && onChange ? (
-                <select
-                  className="pore-prompt-model-select"
-                  value={model}
-                  onChange={(e) => onChange({ model: e.target.value })}
-                  onKeyDown={(e) => e.stopPropagation()}
-                  aria-label="Modelo do prompt"
-                >
-                  <option value="">Modelo: Livre</option>
-                  {modelOptions.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-
-              <div className="pore-prompt-tags">
-                {tags.map((tag) => (
-                  <span key={tag} className="pore-prompt-tag-chip">
-                    <span>#{tag}</span>
-                    {editable && onChange && (
-                      <button
-                        type="button"
-                        className="pore-prompt-tag-remove"
-                        onClick={() => removePromptTag(tag)}
-                        aria-label={`Remover tag ${tag}`}
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                ))}
-                {editable && onChange && (
-                  <input
-                    type="text"
-                    className="pore-prompt-tag-input"
-                    value={tagDraft}
-                    placeholder="+ tag"
-                    onChange={(e) => setTagDraft(e.target.value)}
-                    onPaste={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === 'Enter' || e.key === ',') {
-                        e.preventDefault();
-                        addPromptTag(tagDraft);
-                      } else if (e.key === 'Backspace' && tagDraft === '' && tags.length > 0) {
-                        removePromptTag(tags[tags.length - 1]);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (tagDraft.trim()) addPromptTag(tagDraft);
-                    }}
-                    aria-label="Adicionar tag ao prompt"
-                  />
-                )}
-              </div>
-            </div>
-          ) : null}
-
           {variables.length > 0 && (
             <div className="pore-prompt-vars">
               <div className="pore-prompt-vars-head">
@@ -434,8 +365,9 @@ export function PromptBlockView({
             <textarea
               ref={textareaRef}
               className="pore-prompt-textarea"
+              rows={1}
               value={body}
-              placeholder="Cole ou escreva o prompt aqui… Dica: use {{variavel}} para campos preenchíveis."
+              placeholder="Cole ou escreva o prompt… use {{variavel}} para campos preenchíveis"
               onChange={(e) => onChange({ body: e.target.value })}
               onKeyDown={handleTextareaKeyDown}
               onPaste={(e) => e.stopPropagation()}
@@ -449,28 +381,81 @@ export function PromptBlockView({
           )}
 
           <div className="pore-prompt-footer">
-            <span className="pore-prompt-stats">
-              {stats.words} {stats.words === 1 ? 'palavra' : 'palavras'} · {stats.chars}{' '}
-              caracteres · ~{stats.tokens} tokens
-            </span>
+            {showFooterMeta && (
+              <div className="pore-prompt-meta">
+                {editable && onChange && (
+                  <select
+                    className="pore-prompt-model-select"
+                    value={model}
+                    onChange={(e) => onChange({ model: e.target.value })}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    aria-label="Modelo do prompt"
+                  >
+                    <option value="">Qualquer modelo</option>
+                    {modelOptions.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {tags.map((tag) => (
+                  <span key={tag} className="pore-prompt-tag-chip">
+                    <span>#{tag}</span>
+                    {editable && onChange && (
+                      <button
+                        type="button"
+                        className="pore-prompt-tag-remove"
+                        onClick={() => removePromptTag(tag)}
+                        aria-label={`Remover tag ${tag}`}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </span>
+                ))}
+                {editable && onChange && (
+                  <input
+                    type="text"
+                    className="pore-prompt-tag-input"
+                    value={tagDraft}
+                    placeholder="+ tag"
+                    onChange={(e) => setTagDraft(e.target.value)}
+                    onPaste={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        addPromptTag(tagDraft);
+                      } else if (e.key === 'Backspace' && tagDraft === '' && tags.length > 0) {
+                        removePromptTag(tags[tags.length - 1]);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (tagDraft.trim()) addPromptTag(tagDraft);
+                    }}
+                    aria-label="Adicionar tag ao prompt"
+                  />
+                )}
+              </div>
+            )}
             <div className="pore-prompt-footer-actions">
+              <span
+                className="pore-prompt-stats"
+                title={`${stats.words} palavras · ${stats.chars} caracteres · ~${stats.tokens} tokens`}
+              >
+                {stats.words} {stats.words === 1 ? 'palavra' : 'palavras'} · ~{stats.tokens} tokens
+              </span>
               {editable && onChange && (
                 <button
                   type="button"
-                  className="pore-file-btn"
+                  className="pore-prompt-text-btn"
                   onClick={handlePasteFromClipboard}
+                  title="Colar da área de transferência"
                 >
                   Colar
                 </button>
               )}
-              <button
-                type="button"
-                className="pore-file-btn pore-file-btn--primary"
-                onClick={handleCopyPrompt}
-              >
-                {copied ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
-                <span>{copied ? 'Copiado' : copyReadyLabel}</span>
-              </button>
             </div>
           </div>
         </div>

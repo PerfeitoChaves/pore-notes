@@ -768,9 +768,7 @@ export function AppSettingsModal({
                     <SegmentedControl<ViewMode>
                       options={[
                         { value: 'blocks', label: 'Escrever' },
-                        { value: 'markdown', label: 'MD' },
-                        { value: 'read', label: 'Ler' },
-                        { value: 'split', label: 'Dividir' },
+                        { value: 'markdown', label: 'Markdown' },
                       ]}
                       value={prefs.viewMode}
                       onChange={(viewMode) => onUpdatePrefs({ viewMode })}

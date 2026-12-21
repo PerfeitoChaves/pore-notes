@@ -88,6 +88,16 @@ export function ChecklistPage({
 
   const deleteSection = (sectionId: string) => {
     if (data.sections.length <= 1) return;
+    const section = data.sections.find((sec) => sec.id === sectionId);
+    const count = section?.items.length ?? 0;
+    if (
+      count > 0 &&
+      !window.confirm(
+        `Excluir a seção "${section?.title || 'sem nome'}" e ${count === 1 ? 'o item dentro dela' : `os ${count} itens dentro dela`}? (Ctrl+Z desfaz)`,
+      )
+    ) {
+      return;
+    }
     commit((prev) => ({
       sections: prev.sections.filter((s) => s.id !== sectionId),
     }));
@@ -105,6 +115,8 @@ export function ChecklistPage({
       done: false,
       indent,
     };
+    // A new item is pending: under the "Concluídas" filter it would vanish as soon as it was added.
+    if (filter === 'done') setFilter('all');
     commit((prev) => ({
       sections: prev.sections.map((s) => {
         if (s.id !== sectionId) return s;

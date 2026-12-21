@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { useFollowToday, useTodayIso } from '../../hooks/useTodayIso';
 import {
-  getTodayIso,
   makePageItemId,
   parseAgendaData,
   type AgendaEvent,
@@ -83,8 +83,9 @@ export function AgendaPage({
     parseAgendaData,
     onUpdateContent,
   );
-  const todayIso = useMemo(() => getTodayIso(), []);
+  const todayIso = useTodayIso();
   const [selectedDate, setSelectedDate] = useState<string>(() => todayIso);
+  useFollowToday(todayIso, selectedDate, setSelectedDate);
   const [monthCursor, setMonthCursor] = useState<{ year: number; month: number }>(() => {
     const dt = parseIsoDate(todayIso);
     return { year: dt.getFullYear(), month: dt.getMonth() };

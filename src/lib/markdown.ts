@@ -843,6 +843,322 @@ function findClosingSingleDelimiter(text: string, delim: string, from: number): 
   return -1;
 }
 
+function escapeLiveHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** Hidden markup token: kept in the DOM (so textContent === raw text) but not shown. */
+function liveTok(raw: string): string {
+  return raw ? `<span class="md-tok">${escapeLiveHtml(raw)}</span>` : '';
+}
+
+function liveWrap(open: string, openRaw: string, inner: string, closeRaw: string, close: string): string {
+  return `${open}${liveTok(openRaw)}${renderLiveInlineHtml(inner)}${liveTok(closeRaw)}${close}`;
+}
+
+/**
+ * Renders one line of inline Markdown as WYSIWYG HTML for the "Escrever" editor.
+ * Every raw character is kept, in order, in the output's text nodes; markup tokens
+ * (`**`, `{cor:azul}`, `==`…) sit inside hidden `.md-tok` spans. So the element's
+ * `textContent` is always the exact Markdown source, and caret offsets map 1:1.
+ * Mirrors the rules of `parseInline`.
+ */
+export function renderLiveInlineHtml(text: string): string {
+  let out = '';
+  let i = 0;
+  let plain = '';
+  const flush = () => {
+    if (plain) {
+      out += escapeLiveHtml(plain);
+      plain = '';
+    }
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+
+    if (ch === '\\' && i + 1 < text.length && /[\\`*_{}[\]()#+\-.!~:=|]/.test(text[i + 1])) {
+      flush();
+      out += liveTok('\\') + escapeLiveHtml(text[i + 1]);
+      i += 2;
+      continue;
+    }
+
+    if (
+      (ch === 'h' || ch === 'H') &&
+      (i === 0 || /[\s(<"'«“]/.test(text[i - 1])) &&
+      /^https?:\/\//i.test(text.slice(i, i + 8))
+    ) {
+      const bare = matchBareUrl(text, i);
+      if (bare) {
+        flush();
+        out += `<span class="md-live-link">${escapeLiveHtml(bare)}</span>`;
+        i += bare.length;
+        continue;
+      }
+    }
+
+    if (ch === '`') {
+      const closeIdx = text.indexOf('`', i + 1);
+      if (closeIdx !== -1 && closeIdx > i + 1) {
+        flush();
+        out += `<code>${liveTok('`')}${escapeLiveHtml(text.slice(i + 1, closeIdx))}${liveTok('`')}</code>`;
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    if (text.startsWith(':anim:', i) || text.startsWith(':icon:', i)) {
+      const m = text.startsWith(':anim:', i)
+        ? /^:anim:[0-9a-f_]{1,24}:[^:]{1,12}:/i.exec(text.slice(i))
+        : /^:icon:[a-z0-9-]+(?::[a-z]+)?:/i.exec(text.slice(i));
+      if (m) {
+        flush();
+        out += `<span class="md-live-raw">${escapeLiveHtml(m[0])}</span>`;
+        i += m[0].length;
+        continue;
+      }
+    }
+
+    const tagged = (
+      openPrefix: string,
+      validate: (val: string) => boolean,
+      closeTagFor: (key: string) => string,
+      openHtml: (val: string) => string,
+      closeHtml: string,
+    ): boolean => {
+      if (!text.startsWith(openPrefix, i)) return false;
+      const openEnd = text.indexOf('}', i + openPrefix.length);
+      if (openEnd === -1) return false;
+      const val = text.slice(i + openPrefix.length, openEnd).trim().toLowerCase();
+      const closeTag = closeTagFor(openPrefix);
+      const closeIdx = text.indexOf(closeTag, openEnd + 1);
+      if (!validate(val) || closeIdx === -1) return false;
+      flush();
+      out += liveWrap(
+        openHtml(val),
+        text.slice(i, openEnd + 1),
+        text.slice(openEnd + 1, closeIdx),
+        closeTag,
+        closeHtml,
+      );
+      i = closeIdx + closeTag.length;
+      return true;
+    };
+
+    if (
+      tagged(
+        '{size:',
+        (v) => VALID_INLINE_SIZES.has(v as InlineSize),
+        () => '{/size}',
+        (v) => `<span class="md-size--${v}">`,
+        '</span>',
+      ) ||
+      tagged(
+        '{font:',
+        (v) => VALID_INLINE_FONTS.has(v as InlineFont),
+        () => '{/font}',
+        (v) => `<span class="md-font--${v}">`,
+        '</span>',
+      ) ||
+      tagged(
+        '{cor:',
+        (v) => VALID_TEXT_COLORS.has(v as TextColor),
+        () => '{/cor}',
+        (v) => `<span class="md-color md-color--${v}">`,
+        '</span>',
+      ) ||
+      tagged(
+        '{color:',
+        (v) => VALID_TEXT_COLORS.has(v as TextColor),
+        () => '{/color}',
+        (v) => `<span class="md-color md-color--${v}">`,
+        '</span>',
+      )
+    ) {
+      continue;
+    }
+
+    if (ch === '{') {
+      const closeBrace = text.indexOf('}', i + 1);
+      if (closeBrace !== -1 && closeBrace - i <= 8) {
+        const tag = text.slice(i + 1, closeBrace).trim().toLowerCase() as InlineDecoration;
+        if (VALID_INLINE_DECORATIONS.has(tag)) {
+          const closeTag = `{/${tag}}`;
+          const closeIdx = text.indexOf(closeTag, closeBrace + 1);
+          if (closeIdx !== -1) {
+            flush();
+            const [open, close] =
+              tag === 'sup'
+                ? ['<sup class="md-sup">', '</sup>']
+                : tag === 'sub'
+                  ? ['<sub class="md-sub">', '</sub>']
+                  : tag === 'kbd'
+                    ? ['<kbd class="md-kbd">', '</kbd>']
+                    : ['<span class="md-caps">', '</span>'];
+            out += liveWrap(open, text.slice(i, closeBrace + 1), text.slice(closeBrace + 1, closeIdx), closeTag, close);
+            i = closeIdx + closeTag.length;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (ch === '[' && text[i + 1] === '[') {
+      const closeIdx = text.indexOf(']]', i + 2);
+      if (closeIdx !== -1) {
+        const inner = text.slice(i + 2, closeIdx);
+        if (inner.trim() && !/^subpage:/i.test(inner.trim()) && !inner.includes('\n')) {
+          flush();
+          out += `<span class="md-live-wiki">${liveTok('[[')}${escapeLiveHtml(inner)}${liveTok(']]')}</span>`;
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+    }
+
+    if (ch === '[') {
+      const closeBracket = text.indexOf(']', i + 1);
+      if (closeBracket !== -1 && text[closeBracket + 1] === '(') {
+        const closeParen = text.indexOf(')', closeBracket + 2);
+        if (closeParen !== -1) {
+          const label = text.slice(i + 1, closeBracket);
+          const url = text.slice(closeBracket + 2, closeParen).trim();
+          if (label && isSafeLinkUrl(url)) {
+            flush();
+            out += `<span class="md-live-link">${liveTok('[')}${escapeLiveHtml(label)}${liveTok(
+              text.slice(closeBracket, closeParen + 1),
+            )}</span>`;
+            i = closeParen + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (ch === '=' && text[i + 1] === '=') {
+      const closeIdx = text.indexOf('==', i + 2);
+      if (closeIdx !== -1 && closeIdx > i + 2) {
+        let inner = text.slice(i + 2, closeIdx);
+        let openRaw = '==';
+        let color: HighlightColor = 'amarelo';
+        const colorMatch = inner.match(/^\[([a-z]+)\]([\s\S]*)$/i);
+        if (colorMatch && VALID_HIGHLIGHT_COLORS.has(colorMatch[1].toLowerCase() as HighlightColor)) {
+          color = colorMatch[1].toLowerCase() as HighlightColor;
+          openRaw = `==[${colorMatch[1]}]`;
+          inner = colorMatch[2];
+        }
+        if (inner.length > 0) {
+          flush();
+          out += liveWrap(`<mark class="md-highlight md-highlight--${color}">`, openRaw, inner, '==', '</mark>');
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+    }
+
+    if (
+      ch === '$' &&
+      text[i + 1] !== '$' &&
+      text[i + 1] !== ' ' &&
+      text[i + 1] !== '\t' &&
+      (i === 0 || !/[A-Za-z0-9\\]/.test(text[i - 1]))
+    ) {
+      const closeIdx = text.indexOf('$', i + 1);
+      if (
+        closeIdx !== -1 &&
+        closeIdx > i + 1 &&
+        text[closeIdx - 1] !== ' ' &&
+        text[closeIdx - 1] !== '\\' &&
+        !/[0-9]/.test(text[closeIdx + 1] ?? '')
+      ) {
+        flush();
+        out += `<span class="md-live-raw md-live-math">${escapeLiveHtml(text.slice(i, closeIdx + 1))}</span>`;
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    const pair = (delim: string, open: string, close: string): boolean => {
+      if (!text.startsWith(delim, i)) return false;
+      const closeIdx = text.indexOf(delim, i + 2);
+      if (closeIdx === -1 || closeIdx <= i + 2) return false;
+      flush();
+      out += liveWrap(open, delim, text.slice(i + 2, closeIdx), delim, close);
+      i = closeIdx + 2;
+      return true;
+    };
+
+    if (ch === ':' && text[i + 1] === ':' && text[i + 2] !== ':' && pair('::', '<span class="md-mark">', '</span>')) {
+      continue;
+    }
+
+    if (ch === '+' && text[i + 1] === '+') {
+      const closeIdx = text.indexOf('++', i + 2);
+      if (closeIdx !== -1 && closeIdx > i + 2) {
+        let inner = text.slice(i + 2, closeIdx);
+        let openRaw = '++';
+        let style: UnderlineStyle = 'solido';
+        const styleMatch = inner.match(/^\[([a-z]+)\]([\s\S]*)$/i);
+        if (styleMatch && VALID_UNDERLINE_STYLES.has(styleMatch[1].toLowerCase() as UnderlineStyle)) {
+          style = styleMatch[1].toLowerCase() as UnderlineStyle;
+          openRaw = `++[${styleMatch[1]}]`;
+          inner = styleMatch[2];
+        }
+        if (inner.length > 0) {
+          flush();
+          out += liveWrap(`<u class="md-underline md-underline--${style}">`, openRaw, inner, '++', '</u>');
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+    }
+
+    if (
+      pair('||', '<span class="md-live-spoiler">', '</span>') ||
+      pair('!!', '<span class="md-emphasize">', '</span>') ||
+      pair('**', '<strong>', '</strong>') ||
+      pair('__', '<strong>', '</strong>') ||
+      pair('~~', '<del>', '</del>')
+    ) {
+      continue;
+    }
+
+    if ((ch === '*' || ch === '_') && text[i + 1] !== ch && text[i + 1] !== ' ') {
+      const closeIdx = findClosingSingleDelimiter(text, ch, i + 1);
+      if (closeIdx !== -1) {
+        flush();
+        out += liveWrap('<em>', ch, text.slice(i + 1, closeIdx), ch, '</em>');
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    if (ch === '#') {
+      const prev = i === 0 ? ' ' : text[i - 1];
+      if (/[\s([{"']/.test(prev)) {
+        const tagMatch = text.slice(i + 1).match(/^([\p{L}\p{N}_-]{2,32})/u);
+        if (tagMatch && !/^[0-9a-f]{3,8}$/i.test(tagMatch[1])) {
+          flush();
+          out += `<span class="md-live-tag">${escapeLiveHtml(`#${tagMatch[1]}`)}</span>`;
+          i += 1 + tagMatch[1].length;
+          continue;
+        }
+      }
+    }
+
+    plain += ch;
+    i += 1;
+  }
+
+  flush();
+  return out;
+}
+
 /**
  * Parses Markdown content into a structured block AST with line indices preserved on task items.
  */

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getTodayIso } from '../lib/pageTypes';
 
 /**
@@ -28,4 +28,21 @@ export function useTodayIso(): string {
   }, []);
 
   return today;
+}
+
+/**
+ * When the day rolls over, a date picker that was showing "today" moves to the new
+ * today (one showing another day is left alone).
+ */
+export function useFollowToday(
+  todayIso: string,
+  selectedDate: string,
+  setSelectedDate: (iso: string) => void,
+): void {
+  const prevTodayRef = useRef(todayIso);
+  useEffect(() => {
+    const prev = prevTodayRef.current;
+    prevTodayRef.current = todayIso;
+    if (prev !== todayIso && selectedDate === prev) setSelectedDate(todayIso);
+  }, [todayIso, selectedDate, setSelectedDate]);
 }

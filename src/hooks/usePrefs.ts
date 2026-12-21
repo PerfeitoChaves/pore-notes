@@ -113,7 +113,7 @@ export function usePrefs() {
   const toggleReadWrite = useCallback(() => {
     setPrefs((prev) => ({
       ...prev,
-      viewMode: prev.viewMode === 'read' ? 'blocks' : 'read',
+      viewMode: prev.viewMode === 'markdown' ? 'blocks' : 'markdown',
     }));
   }, []);
 

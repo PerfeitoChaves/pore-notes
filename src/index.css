@@ -2013,6 +2013,122 @@ a:focus-visible {
   color: var(--ink-muted);
 }
 
+/* "Escrever": WYSIWYG line — formatting shows applied while typing. */
+.rich-line {
+  width: 100%;
+  outline: none;
+  font-family: var(--editor-font, var(--font-sans));
+  font-size: var(--editor-font-size, 16px);
+  line-height: var(--editor-line-height, 1.72);
+  min-height: calc(var(--editor-font-size, 16px) * var(--editor-line-height, 1.5));
+  color: var(--ink-primary);
+  padding: 1px 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  caret-color: var(--accent-solid, currentColor);
+}
+
+.rich-line[data-empty='1']::before {
+  content: attr(data-placeholder);
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+
+.rich-line .md-tok {
+  display: none;
+}
+
+.rich-line .md-live-prefix {
+  color: var(--ink-faint);
+}
+
+/* Hidden block markers drawn as bullet / number / checkbox (the raw "- " stays in the DOM). */
+.rich-line .md-live-bullet::before,
+.rich-line .md-live-ol::before,
+.rich-line .md-live-check::before {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 4px;
+  color: var(--ink-muted);
+  user-select: none;
+}
+
+.rich-line .md-live-bullet::before {
+  content: '•';
+  text-align: center;
+}
+
+.rich-line .md-live-ol::before {
+  content: attr(data-n);
+}
+
+.rich-line .md-live-check {
+  cursor: pointer;
+}
+
+.rich-line .md-live-check::before {
+  content: '';
+  width: 14px;
+  min-width: 14px;
+  height: 14px;
+  margin-right: 8px;
+  vertical-align: -2px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+}
+
+.rich-line .md-live-check[data-checked='1']::before {
+  content: '✓';
+  font-size: 11px;
+  line-height: 11px;
+  text-align: center;
+  color: var(--bg-canvas);
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+}
+
+.rich-line.rich-line--task-done {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+}
+
+.rich-line .md-live-ph::before {
+  content: attr(data-ph);
+  position: absolute;
+  color: var(--ink-faint);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.rich-line.rich-line--quote {
+  border-left: 3px solid var(--border-hairline);
+  padding-left: 12px;
+  color: var(--ink-secondary, var(--ink-primary));
+}
+
+.rich-line .md-live-link,
+.rich-line .md-live-wiki {
+  color: var(--accent-solid);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rich-line .md-live-tag {
+  color: var(--accent-solid);
+}
+
+.rich-line .md-live-raw {
+  color: var(--ink-muted);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.9em;
+}
+
+.rich-line .md-live-spoiler {
+  background: var(--bg-hover);
+  border-radius: 3px;
+  outline: 1px dashed var(--border-hairline);
+}
+
 .block-line-preview {
   font-family: var(--editor-font, var(--font-sans));
   font-size: var(--editor-font-size, 16px);
@@ -5527,6 +5643,7 @@ a:focus-visible {
 
 .agenda-event-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 10px;
   padding: 10px 12px;
@@ -5565,7 +5682,8 @@ a:focus-visible {
 }
 
 .agenda-event-main {
-  flex: 1;
+  /* Narrow panes: tag/notes buttons wrap below instead of squeezing the title to 3 letters. */
+  flex: 1 1 160px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -24896,3 +25014,114 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     grid-template-columns: 1fr;
   }
 }
+
+/* Marker of a line with no text yet: invisible but still a text node for the caret. */
+.rich-line .md-live-ghost {
+  color: transparent;
+}
+
+/* Compact prompt block: one header row, the text, a slim footer. */
+.pore-prompt-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background-color: var(--bg-canvas);
+  margin: 2px 0;
+}
+.pore-prompt-header {
+  gap: 6px;
+  padding: 3px 6px 3px 4px;
+  min-height: 30px;
+  background-color: transparent;
+}
+.pore-prompt-icon {
+  display: inline-flex;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+.pore-prompt-title-input,
+.pore-prompt-title-readonly {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 60px;
+  max-width: 45%;
+  font-size: 13px;
+  field-sizing: content;
+}
+.pore-prompt-card--collapsed .pore-prompt-title-input:placeholder-shown { max-width: 120px; }
+.pore-prompt-spacer { flex: 1; }
+.pore-prompt-inline-preview {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pore-prompt-inline-preview:hover { color: var(--ink-secondary); }
+.pore-prompt-actions { gap: 1px; }
+.pore-prompt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+.pore-prompt-card:hover .pore-prompt-icon-btn,
+.pore-prompt-card:focus-within .pore-prompt-icon-btn { opacity: 1; }
+.pore-prompt-icon-btn:hover { background-color: var(--bg-hover); color: var(--ink-primary); }
+.pore-prompt-icon-btn--danger:hover { color: var(--danger, #d14343); }
+.pore-prompt-body {
+  border-top: 1px solid var(--border-hairline);
+  background-color: transparent;
+}
+.pore-prompt-textarea {
+  min-height: 44px;
+  max-height: 360px;
+  padding: 8px 12px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  resize: none;
+}
+.pore-prompt-readonly { padding: 8px 12px; font-size: 13.5px; line-height: 1.6; }
+.pore-prompt-footer {
+  gap: 6px;
+  padding: 2px 6px 3px 10px;
+  border-top: none;
+  background-color: transparent;
+  min-height: 26px;
+}
+.pore-prompt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.pore-prompt-model-select {
+  height: 20px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.pore-prompt-model-select:hover { color: var(--ink-primary); }
+.pore-prompt-tag-input { height: 20px; font-size: 11px; width: 60px; }
+.pore-prompt-footer-actions { gap: 4px; margin-left: auto; }
+.pore-prompt-stats { font-size: 10.5px; }
+.pore-prompt-text-btn {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+.pore-prompt-text-btn:hover { background-color: var(--bg-hover); color: var(--ink-primary); }
+.pore-prompt-vars { margin: 0; }

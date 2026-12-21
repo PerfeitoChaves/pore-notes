@@ -168,7 +168,8 @@ const VALID_FONTS = new Set<EditorFont>([
   'caveat',
 ]);
 
-const VALID_VIEW_MODES = new Set<ViewMode>(['blocks', 'markdown', 'read', 'split']);
+// Old 'read' / 'split' prefs fall back to the default ('blocks').
+const VALID_VIEW_MODES = new Set<ViewMode>(['blocks', 'markdown']);
 
 const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
 

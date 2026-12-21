@@ -1892,9 +1892,23 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
   return '';
 }
 
+/**
+ * Removes inline style markup ({cor:azul}…{/cor}, **, ==[verde], ++…) so search
+ * matches what the reader sees: searching "azul" no longer hits every blue word,
+ * a phrase spanning a colored word still matches, and snippets show no codes.
+ */
+export function stripInlineFormatting(text: string): string {
+  return text
+    .replace(/\{(?:cor|color|size|font):[^}\n]*\}|\{\/(?:cor|color|size|font)\}/gi, '')
+    .replace(/\{\/?(?:sup|sub|kbd|caps)\}/gi, '')
+    .replace(/(==|\+\+)\[[a-z]+\]/gi, '$1')
+    // Only paired markers on one line, so 'C++' or 'a || b' stay searchable.
+    .replace(/(\*\*|__|~~|==|\+\+|!!|\|\|)(?=\S)([^\n]*?\S)\1/g, '$2');
+}
+
 export function getNoteSearchableText(note: Note): string {
   const pageType = getNotePageType(note);
-  if (pageType === 'note') return note.content;
+  if (pageType === 'note') return stripInlineFormatting(note.content);
   if (pageType === 'flashcards') {
     const deck = parseFlashcardsData(note.content);
     return deck.cards

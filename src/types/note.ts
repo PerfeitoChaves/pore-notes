@@ -94,7 +94,8 @@ export interface Note {
   updatedAt: number;
 }
 
-export type ViewMode = 'blocks' | 'markdown' | 'read' | 'split';
+/** Note editing modes: "Escrever" (WYSIWYG blocks) and raw "Markdown". */
+export type ViewMode = 'blocks' | 'markdown';
 
 export type EditorFont =
   | 'inter'

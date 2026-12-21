@@ -150,7 +150,7 @@ import {
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
-import type { Note, PageType, SheetStyle, SideView, SurfaceTone } from './types/note';
+import type { Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
 const BooksScreen = lazy(() =>
   import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
@@ -1287,9 +1287,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      if (pageType === 'note' && prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       setFocusTitleToken((prev) => prev + 1);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
@@ -1312,9 +1309,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      if (prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       recordActivity({
         category: 'note',
         action: 'Página vinculada criada',
@@ -1335,9 +1329,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       });
       setActiveFolderId(null);
       setMyDayOpen(false);
-      if (pageType === 'note' && prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       setFocusTitleToken((prev) => prev + 1);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
@@ -1374,9 +1365,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
       setActiveFolderId(null);
       setMyDayOpen(false);
-      if (prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       showFeedback(`Template "${template.label}" criado`);
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setSidebarOpen(false);
@@ -1398,9 +1386,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         showFeedback(`O caderno já existe em ${where}`);
       } else {
         setActiveFolderId(null);
-        if (prefs.viewMode === 'read') {
-          setViewMode('blocks');
-        }
         showFeedback(`Caderno criado em ${where}`);
       }
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
@@ -2161,9 +2146,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         const { noteCount, folderCount } = importVaultPayload(parsed);
         setActiveFolderId(null);
         setMyDayOpen(false);
-        if (prefs.viewMode === 'read') {
-          setViewMode('blocks');
-        }
         if (noteCount === 1 && folderCount === 0) {
           showFeedback('Página importada');
         } else {
@@ -2218,9 +2200,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleFormatInline = useCallback(
     (action: InlineFormatAction) => {
-      if (prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       window.requestAnimationFrame(() => {
         editorHandleRef.current?.applyInlineFormat(action);
       });
@@ -2234,9 +2213,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (action === 'subpage') {
         handleCreateSubpage(activeNote.id);
         return;
-      }
-      if (prefs.viewMode === 'read') {
-        setViewMode('blocks');
       }
       if (action === 'emoji') {
         setEmojiPicker({ open: true, mode: 'insert', initialTab: 'static' });
@@ -2273,9 +2249,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleMediaInsert = useCallback(
     (result: MediaInsertResult) => {
-      if (prefs.viewMode === 'read') {
-        setViewMode('blocks');
-      }
       window.requestAnimationFrame(() => {
         const handle = editorHandleRef.current;
         if (!handle) return;
@@ -2787,13 +2760,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       activeNote &&
       secondaryNote.id !== activeNote.id,
   );
-  const effectiveViewMode = readOnly
+  // 'read' is only used internally for read-only / locked notes.
+  const effectiveViewMode: ViewMode | 'read' = readOnly
     ? 'read'
     : isEditLocked && activePageType === 'note'
       ? 'read'
-      : isNarrowScreen && prefs.viewMode === 'split'
-        ? 'blocks'
-        : prefs.viewMode;
+      : prefs.viewMode;
 
   useEffect(() => {
     setFindBar((prev) => (prev.open ? { open: false, replace: false } : prev));
@@ -2814,9 +2786,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         return;
       }
       editorHandleRef.current?.scrollToLine?.(lineIndex);
-      if (effectiveViewMode === 'split' && previewEl) {
-        previewEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
     },
     [effectiveViewMode],
   );
@@ -3524,7 +3493,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               : null
           }
           readOnly={readOnly}
-          viewMode={effectiveViewMode}
+          viewMode={prefs.viewMode}
           theme={prefs.theme}
           focusMode={focusMode}
           hasActiveNote={Boolean(activeNote)}
@@ -3997,41 +3966,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                       onOpenOrCreateDeck={handleOpenOrCreateStudyDeck}
                       onExit={() => setStudyRecallMode(false)}
                     />
-                  ) : effectiveViewMode === 'split' ? (
-                    <div className="editor-stage editor-stage--split">
-                      <div className="split-grid">
-                        <div className="split-pane split-pane--left">
-                          <EditorPane
-                            ref={editorHandleRef}
-                            note={activeNote}
-                            font={effectiveNoteFont}
-                            fontSize={prefs.fontSize}
-                            spellCheck={effectiveActiveSpellCheck}
-                            spellLang={resolvedSpellLang}
-                            disableExtensions={activeNoteDisableExtensions}
-                            focusTitleToken={focusTitleToken}
-                            onUpdateTitle={(title) => updateNote(activeNote.id, { title })}
-                            onUpdateContent={(content) => updateNote(activeNote.id, { content })}
-                            onTypingActivity={handleTypingActivity}
-                            onNotify={showFeedback}
-                          />
-                        </div>
-                        <div className="split-pane">
-                          <MarkdownPreview
-                            note={activeNote}
-                            allNotes={notes}
-                            unlockedIds={unlockedIds}
-                            font={effectiveNoteFont}
-                            fontSize={prefs.fontSize}
-                            onToggleTask={handleToggleTask}
-                            onSelectTag={handleSelectTagFromPreview}
-                            onSelectNote={handleSelectNote}
-                            onCreateLinkedNote={handleCreateLinkedNote}
-                            onOpenNewNote={handleOpenAsNewNote}
-                          />
-                        </div>
-                      </div>
-                    </div>
                   ) : effectiveViewMode === 'read' ? (
                     <div className="editor-stage">
                       <MarkdownPreview

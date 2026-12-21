@@ -87,8 +87,6 @@ interface TopBarProps {
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
   { value: 'blocks', label: 'Escrever' },
   { value: 'markdown', label: 'Markdown' },
-  { value: 'read', label: 'Ler' },
-  { value: 'split', label: 'Dividir', hideBelowLg: true },
 ];
 
 export function TopBar({
@@ -233,10 +231,11 @@ export function TopBar({
             <>
               <button
                 type="button"
-                className={`mobile-mode-pill${viewMode === 'read' ? ' is-reading' : ''}`}
-                onClick={() => onChangeViewMode(viewMode === 'read' ? 'blocks' : 'read')}
+                className={`mobile-mode-pill${viewMode === 'markdown' ? ' is-reading' : ''}`}
+                onClick={() => onChangeViewMode(viewMode === 'markdown' ? 'blocks' : 'markdown')}
+                title={viewMode === 'markdown' ? 'Voltar para Escrever' : 'Ver Markdown'}
               >
-                {viewMode === 'read' ? 'Editar' : 'Ler'}
+                {viewMode === 'markdown' ? 'Escrever' : 'MD'}
               </button>
               {onToggleStudyRecall && (
                 <button

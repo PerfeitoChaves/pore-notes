@@ -88,7 +88,9 @@ function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaE
 }
 
 /** Cut / copy / paste / select-all for any text box, keeping the native undo stack. */
-export function buildTextFieldMenu(field: HTMLInputElement | HTMLTextAreaElement): MenuEntry[] {
+export type TextFieldLike = Pick<HTMLInputElement, 'selectionStart' | 'selectionEnd' | 'readOnly' | 'focus' | 'select'>;
+
+export function buildTextFieldMenu(field: TextFieldLike): MenuEntry[] {
   const hasSelection = (field.selectionEnd ?? 0) > (field.selectionStart ?? 0);
   const editable = !field.readOnly;
   const refocus = () => field.focus({ preventScroll: true });
