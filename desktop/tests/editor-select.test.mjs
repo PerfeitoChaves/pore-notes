@@ -33,7 +33,7 @@ test('Dragging across lines selects the lines, not the text around them', {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     if (path.startsWith('/__')) return res.writeHead(404).end();
     let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || path.endsWith('/')) file = join(outDir, 'index.html');
+    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
     res.end(readFileSync(file));
   });
@@ -81,10 +81,10 @@ test('Dragging across lines selects the lines, not the text around them', {
 
   // Text in a line can still be selected by hand afterwards.
   await page.keyboard.press('Escape');
-  // The row, not getByText: a line being edited holds its text in a textarea, where
+  // The row, not getByText: a line being edited holds its text in an editor where
   // getByText cannot see it, so clicking by text depended on which line was open.
   await page.locator('.block-row').nth(1).locator('.block-content').click();
-  await page.locator('textarea.block-line-textarea').first().waitFor();
+  await page.locator('[data-rich-line]').first().waitFor();
   await page.keyboard.press('Home');
   await page.keyboard.press('Shift+End');
   const picked = await page.evaluate(() => {

@@ -34,7 +34,7 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     if (path.startsWith('/__')) return res.writeHead(404).end();
     let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || path.endsWith('/')) file = join(outDir, 'index.html');
+    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
     res.end(readFileSync(file));
   });
@@ -55,7 +55,7 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
   const rows = () => page.locator('.block-row').count();
   const title = () => page.locator('.title-input').inputValue();
   const lineTexts = () => page.locator('.block-row').evaluateAll((els) =>
-    els.map((e) => (e.querySelector('textarea.block-line-textarea')?.value ?? e.textContent ?? '').trim()));
+    els.map((e) => (e.querySelector('[data-rich-line]')?.value ?? e.textContent ?? '').trim()));
 
   // Ctrl+T opens a new page.
   await newPage(page, 'Control+t');
@@ -126,7 +126,7 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
   assert.equal((await marks()).all, 0, 'closing cleared the marks');
   const picked = await page.evaluate(() => {
     const el = document.activeElement;
-    return el instanceof HTMLTextAreaElement ? el.value.slice(el.selectionStart, el.selectionEnd) : null;
+    return el && 'selectionStart' in el ? el.value.slice(el.selectionStart, el.selectionEnd) : null;
   });
   assert.equal(picked, 'novo', 'the caret went to the hit');
 

@@ -650,7 +650,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       // Ctrl+A selects the whole page, from a line or from the page itself. Other fields
       // (code, tables, prompts) keep selecting just their own text.
       if (mod && !e.altKey && !e.shiftKey && key === 'a') {
-        const inLine = activeEl instanceof HTMLTextAreaElement && activeEl.classList.contains('block-line-textarea');
+        const inLine = isLineEditorElement(activeEl);
         if (inLine || !isEditingField) {
           e.preventDefault();
           e.stopPropagation();

@@ -48,7 +48,7 @@ test('Save and sync: a note survives reload and travels between two devices', {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     if (path.startsWith('/__')) return res.writeHead(404).end();
     let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || path.endsWith('/')) file = join(outDir, 'index.html');
+    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
     res.end(readFileSync(file));
   });
@@ -128,7 +128,7 @@ test('Save and sync: a note survives reload and travels between two devices', {
   /** Waits until `text` is on screen, counting what sits inside inputs and editors too. */
   const waitForText = (page, text, label) =>
     page.waitForFunction(
-      (wanted) => [document.body.innerText, ...[...document.querySelectorAll('input, textarea')].map((e) => e.value)]
+      (wanted) => [document.body.innerText, ...[...document.querySelectorAll('input, textarea, [data-rich-line]')].map((e) => e.value)]
         .some((t) => t.includes(wanted)),
       text,
       { timeout: 30000, polling: 300 },
@@ -152,7 +152,7 @@ test('Save and sync: a note survives reload and travels between two devices', {
   /** Clicks the line holding `anchor` (only the focused line is a text box) and adds a line after it. */
   const typeAfter = async (page, anchor, text) => {
     await page.getByText(anchor).last().click();
-    const field = page.locator('textarea.block-line-textarea, textarea.body-textarea').first();
+    const field = page.locator('[data-rich-line], textarea.body-textarea').first();
     await field.waitFor({ timeout: 10000 });
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
