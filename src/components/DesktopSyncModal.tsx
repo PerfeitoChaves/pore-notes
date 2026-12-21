@@ -218,6 +218,8 @@ export function DesktopSyncModal({
           </div>
         )}
 
+        {/* Android's WebView has no folder picker, so the PC mirror only exists off the phone. */}
+        {!isAndroidRuntime && (
         <div className="desktop-sync-card">
           <div className="desktop-sync-row">
             <span className="desktop-sync-label">Espelhamento automático em pasta do PC</span>
@@ -301,6 +303,7 @@ export function DesktopSyncModal({
             </>
           )}
         </div>
+        )}
 
         {statusMsg && (
           <p className="desktop-sync-status" role="status">

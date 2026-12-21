@@ -120,5 +120,15 @@ describe('full media screens', () => {
       ['Fevereiro de 2026', 2],
       ['Janeiro de 2026', 1],
     ]);
+
+    const invalidGroups = groupByMonth([
+      media({ id: 'bad', name: 'x.png', mime: 'image/png', kind: 'image', createdAt: Number.NaN }),
+    ]);
+    assert.deepEqual(invalidGroups.map((g) => [g.key, g.label]), [['unknown', 'Data desconhecida']]);
+
+    const badSizeGroups = groupWorkspaceFiles([
+      media({ id: 'f1', name: 'a.pdf', mime: 'application/pdf', kind: 'document', size: -50 }),
+    ]);
+    assert.equal(badSizeGroups[0]?.bytes, 0);
   });
 });

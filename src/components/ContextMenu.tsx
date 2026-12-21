@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { CheckIcon, ChevronRightIcon } from './Icons';
 
 /**
@@ -330,6 +331,8 @@ function MenuList({
 /** Wraps the app; renders the active menu and offers a fallback menu for unclaimed areas. */
 export function ContextMenuProvider({ children }: { children: ReactNode }) {
   const [menu, setMenu] = useState<OpenMenu | null>(null);
+  // Android's back closes an open menu.
+  useBackLayer(menu !== null, () => setMenu(null));
   /** Menu for areas no component claimed (blank space, toolbars…); the app registers it. */
   const fallbackRef = useRef<FallbackBuilder | null>(null);
   const setFallback = useCallback((build: FallbackBuilder | null) => {
@@ -463,17 +466,26 @@ export function copyText(text: string): Promise<boolean> {
     .catch(() => false) ?? Promise.resolve(false);
 }
 
-/** Actions for any http(s)/mailto link. */
+import { isSafeLinkUrl } from '../lib/mediaSafety';
+export { isSafeLinkUrl };
+
+/** Actions for any safe http(s)/mailto link. */
 export function buildLinkMenu(href: string, extra: MenuEntry[] = []): MenuEntry[] {
-  const isMail = /^mailto:/i.test(href);
+  const trimmed = href.trim();
+  const isMail = /^mailto:/i.test(trimmed);
+  const safe = isSafeLinkUrl(trimmed);
   return [
-    {
-      label: isMail ? 'Escrever e-mail' : 'Abrir link',
-      onSelect: () => window.open(href, '_blank', 'noopener,noreferrer'),
-    },
+    ...(safe
+      ? [
+          {
+            label: isMail ? 'Escrever e-mail' : 'Abrir link',
+            onSelect: () => window.open(trimmed, '_blank', 'noopener,noreferrer'),
+          },
+        ]
+      : []),
     {
       label: isMail ? 'Copiar e-mail' : 'Copiar endereço do link',
-      onSelect: () => void copyText(isMail ? href.replace(/^mailto:/i, '') : href),
+      onSelect: () => void copyText(isMail ? trimmed.replace(/^mailto:/i, '') : trimmed),
     },
     ...extra,
   ];

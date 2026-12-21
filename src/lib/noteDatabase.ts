@@ -52,7 +52,15 @@ export function openDb(): Promise<IDBDatabase> {
         if (previous === undefined) return;
         try {
           if (!Number.isFinite(previous.savedAt)) throw Error('Revisão inválida.');
-          const notes = indexNotes(previous.data);
+          const rawNotes = previous.data;
+          const sanitized = Array.isArray(rawNotes)
+            ? rawNotes.map((entry) =>
+                entry && typeof entry === 'object' && 'lock' in entry && entry.lock && 'content' in entry && entry.content !== ''
+                  ? { ...entry, content: '' }
+                  : entry,
+              )
+            : rawNotes;
+          const notes = indexNotes(sanitized);
           for (const note of notes.values()) rows.add(note);
           meta.put([...notes.keys()], ORDER);
           meta.put({ savedAt: previous.savedAt, count: notes.size }, 'notes');

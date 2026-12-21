@@ -22,6 +22,7 @@ import {
   TEXT_COLORS,
   UNDERLINE_STYLES,
 } from '../data/mediaCatalog';
+import { findAllFoldedMatches } from './NoteFindBar';
 import { NOTE_TEMPLATES } from '../data/noteTemplates';
 import {
   applyFormatToLineContent,
@@ -33,6 +34,7 @@ import {
   createDefaultPromptBlock,
   createDefaultTableBlock,
   createDefaultToggleBlock,
+  blockContentOffsets,
   createEmptyLineBlock,
   createGifBlock,
   createLinkCardBlock,
@@ -64,6 +66,7 @@ import { resolveSrcToBlob } from '../lib/mediaStore';
 import { getNotePageType } from '../lib/pageTypes';
 import { getNoteBacklinks } from '../lib/storage';
 import type { CalloutKind, EditorFont, Note, PageCoverId, PostitColor } from '../types/note';
+import { BackLayer } from './BackLayer';
 import { CodeBlockView } from './CodeBlockView';
 import type { InlineFormatAction } from './FormatToolbar';
 import {
@@ -152,7 +155,32 @@ export interface EditorCommandHandle {
   undo: () => boolean;
   redo: () => boolean;
   scrollToLine?: (lineIndex: number) => void;
-  revealMatch?: (start: number, end: number) => void;
+  /** Scrolls to a find match. Only `select` moves the caret there; while the find bar is
+   *  being typed in, the focus must stay in it or the next keys land in the note. */
+  revealMatch?: (start: number, end: number, opts?: { select?: boolean }) => void;
+  /** Marks every match of `query` on the page, and `current` more strongly. */
+  paintFind?: (query: string, current: { start: number; end: number } | null) => void;
+}
+
+/** Finds the block that holds a character offset of the page's serialized content. */
+function locateContentOffset(blocks: EditorBlock[], offset: number) {
+  const offsets = blockContentOffsets(blocks);
+  for (let i = 0; i < blocks.length; i += 1) {
+    if (offset <= offsets[i].start + offsets[i].length) {
+      return { block: blocks[i], blockStart: offsets[i].start };
+    }
+  }
+  return null;
+}
+
+type HighlightRegistry = Map<string, unknown>;
+function getHighlightRegistry(): HighlightRegistry | null {
+  const w = window as Window & { CSS?: { highlights?: HighlightRegistry }; Highlight?: unknown };
+  return w.Highlight ? w.CSS?.highlights ?? null : null;
+}
+function makeHighlight(ranges: Range[]): unknown {
+  const Ctor = (window as unknown as { Highlight: new (...r: Range[]) => unknown }).Highlight;
+  return new Ctor(...ranges);
 }
 
 interface BlockEditorProps {
@@ -558,6 +586,57 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       [blocks, commitBlocks, note, onNotify],
     );
 
+    const selectAllBlocks = useCallback(() => {
+      if (blocks.length === 0) return;
+      setSlashState(null);
+      setWikiState(null);
+      setSelectedBlockIds(blocks.map((b) => b.id));
+      // Leave the line so the next keys act on the selection, not on one line's text.
+      window.getSelection()?.removeAllRanges();
+      containerRef.current?.focus({ preventScroll: true });
+    }, [blocks]);
+
+    const replaceSelectionWith = (text: string) => {
+      const selectedSet = new Set(selectedBlockIds);
+      const firstIdx = blocks.findIndex((b) => selectedSet.has(b.id));
+      if (firstIdx === -1) return;
+      const fresh = createEmptyLineBlock(text);
+      // The new line takes the place of the first selected block.
+      const before = blocks.slice(0, firstIdx).filter((b) => !selectedSet.has(b.id));
+      const after = blocks.slice(firstIdx + 1).filter((b) => !selectedSet.has(b.id));
+      commitBlocks([...before, fresh, ...after]);
+      setSelectedBlockIds([]);
+      focusBlockAt(fresh.id, text.length, text.length);
+    };
+
+    useEffect(() => {
+      const onSelectAll = (e: Event) => {
+        const detail = (e as CustomEvent<{ noteId?: string }>).detail;
+        if (detail?.noteId && detail.noteId !== note.id) return;
+        selectAllBlocks();
+      };
+      window.addEventListener('pore:select-all', onSelectAll);
+      return () => window.removeEventListener('pore:select-all', onSelectAll);
+    }, [note.id, selectAllBlocks]);
+
+    // A plain click anywhere but the group bar, a row's handle or an open menu drops
+    // the block selection, the way clicking away drops a text selection.
+    const hasBlockSelection = selectedBlockIds.length > 0;
+    useEffect(() => {
+      if (!hasBlockSelection) return;
+      const onPointerDown = (e: PointerEvent) => {
+        if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
+        const target = e.target as Element | null;
+        if (!target || !(target instanceof Element)) return;
+        if (target.closest('.group-action-bar, .block-gutter, [role="menu"], [role="dialog"]')) return;
+        // A press on a scrollbar scrolls; it is not a click away.
+        if (target instanceof HTMLElement && e.offsetX > target.clientWidth && target.clientWidth > 0) return;
+        setSelectedBlockIds([]);
+      };
+      window.addEventListener('pointerdown', onPointerDown, true);
+      return () => window.removeEventListener('pointerdown', onPointerDown, true);
+    }, [hasBlockSelection]);
+
     const handleContainerKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
       if (document.activeElement === titleRef.current) return;
       const activeEl = document.activeElement;
@@ -567,6 +646,40 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         isLineEditorElement(activeEl);
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+
+      // Ctrl+A selects the whole page, from a line or from the page itself. Other fields
+      // (code, tables, prompts) keep selecting just their own text.
+      if (mod && !e.altKey && !e.shiftKey && key === 'a') {
+        const inLine = activeEl instanceof HTMLTextAreaElement && activeEl.classList.contains('block-line-textarea');
+        if (inLine || !isEditingField) {
+          e.preventDefault();
+          e.stopPropagation();
+          selectAllBlocks();
+        }
+        return;
+      }
+
+      if (selectedBlockIds.length > 0 && !isEditingField) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setSelectedBlockIds([]);
+          return;
+        }
+        // Typing over a selection replaces it, as in any text editor.
+        if (!mod && !e.altKey && !e.nativeEvent.isComposing && e.key.length === 1) {
+          e.preventDefault();
+          e.stopPropagation();
+          replaceSelectionWith(e.key);
+          return;
+        }
+        if (!mod && !e.altKey && e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          replaceSelectionWith('');
+          return;
+        }
+      }
 
       if (!mod && !e.altKey && (e.key === 'Delete' || e.key === 'Backspace')) {
         if (!isEditingField && selectedBlockIds.length > 0) {
@@ -900,20 +1013,11 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
           }
         },
-        revealMatch: (start, end) => {
-          let charCursor = 0;
-          let matchedBlock: EditorBlock | null = null;
-          let blockStart = 0;
-          for (const blk of blocks) {
-            const len = serializeBlocksToContent([blk]).length;
-            if (start <= charCursor + len) {
-              matchedBlock = blk;
-              blockStart = charCursor;
-              break;
-            }
-            charCursor += len + 1;
-          }
-          if (!matchedBlock) return;
+        revealMatch: (start, end, opts) => {
+          const located = locateContentOffset(blocks, start);
+          if (!located) return;
+          const matchedBlock = located.block;
+          const blockStart = located.blockStart;
           if (matchedBlock.type === 'prompt' && matchedBlock.collapsed) {
             commitBlocks(
               blocks.map((b) =>
@@ -929,11 +1033,50 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             rowEl.classList.add('pore-outline-flash');
             window.setTimeout(() => rowEl.classList.remove('pore-outline-flash'), 1100);
           }
-          if (matchedBlock.type === 'line') {
+          if (opts?.select && matchedBlock.type === 'line') {
             const localStart = Math.max(0, start - blockStart);
             const localEnd = Math.max(localStart, Math.min(matchedBlock.text.length, end - blockStart));
             focusBlockAt(matchedBlock.id, localStart, localEnd);
           }
+        },
+        paintFind: (query, current) => {
+          const highlights = getHighlightRegistry();
+          if (!highlights) return;
+          highlights.delete('pore-find');
+          highlights.delete('pore-find-current');
+          const list = containerRef.current?.querySelector('.block-list');
+          if (!list || !query.trim()) return;
+
+          const rangesIn = (root: Element) => {
+            const out: Range[] = [];
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+              for (const span of findAllFoldedMatches(node.data, query)) {
+                const range = document.createRange();
+                range.setStart(node, span.start);
+                range.setEnd(node, span.end);
+                out.push(range);
+              }
+            }
+            return out;
+          };
+          const all = rangesIn(list);
+          if (all.length === 0) return;
+          highlights.set('pore-find', makeHighlight(all));
+
+          if (!current) return;
+          const located = locateContentOffset(blocks, current.start);
+          const rowEl = located ? blockRowRefs.current[located.block.id] : null;
+          if (!located || !rowEl) return;
+          // The rendered line hides its markdown, so count which hit of this line it is
+          // rather than mapping offsets.
+          const raw = serializeBlocksToContent([located.block]);
+          const nth = findAllFoldedMatches(raw, query).filter(
+            (span) => span.start < current.start - located.blockStart,
+          ).length;
+          const inRow = rangesIn(rowEl);
+          const pick = inRow[nth] ?? inRow[0];
+          if (pick) highlights.set('pore-find-current', makeHighlight([pick]));
         },
       }),
       [
@@ -1931,7 +2074,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         typeItems.push(...buildTextFieldMenu(field), { kind: 'separator' });
       }
       const img = target.closest('img') as HTMLImageElement | null;
-      if (img && /^(https?:|blob:|data:)/.test(img.src) && block.type !== 'linkCard') {
+      if (img && /^(https?:|blob:|data:image\/(?!svg\+xml))/i.test(img.src) && block.type !== 'linkCard') {
         typeItems.push(
           { label: 'Abrir imagem', onSelect: () => window.open(img.src, '_blank', 'noopener,noreferrer') },
           { kind: 'separator' },
@@ -2185,7 +2328,13 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const dx = Math.abs(moveEvt.clientX - startX);
         const dy = Math.abs(moveEvt.clientY - startY);
         if (!started && dx < 6 && dy < 6) return;
+        if (!started) {
+          // This drag selects blocks, not text: without this the browser also selects
+          // every word it crosses, the title and the toolbar included.
+          document.documentElement.classList.add('pore-marquee-dragging');
+        }
         started = true;
+        window.getSelection()?.removeAllRanges();
 
         const rect: MarqueeRect = {
           left: Math.min(startX, moveEvt.clientX),
@@ -2215,7 +2364,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         window.removeEventListener('mousemove', handleMove);
         window.removeEventListener('mouseup', handleUp);
         setMarqueeRect(null);
+        document.documentElement.classList.remove('pore-marquee-dragging');
         if (started) {
+          window.getSelection()?.removeAllRanges();
           containerRef.current?.focus({ preventScroll: true });
         }
       };
@@ -2447,6 +2598,10 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         <div className={`block-list${selectedBlockIds.length > 0 ? ' block-list--selecting' : ''}`}>
           {blocks.map((block, index) => {
             const isSelected = selectedBlockIds.includes(block.id);
+            // Neighbouring selected lines join into one highlight instead of separate stripes.
+            const joinsAbove = isSelected && index > 0 && selectedBlockIds.includes(blocks[index - 1].id);
+            const joinsBelow =
+              isSelected && index < blocks.length - 1 && selectedBlockIds.includes(blocks[index + 1].id);
             const isDragging = draggingIds.includes(block.id);
             const isDropBefore = dropTarget?.index === index && dropTarget.position === 'before';
             const isDropAfter = dropTarget?.index === index && dropTarget.position === 'after';
@@ -2455,6 +2610,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               'block-row',
               freshBlockIdsRef.current.has(block.id) ? 'block-row--fresh' : '',
               isSelected ? 'block-row--selected' : '',
+              joinsAbove ? 'block-row--joins-above' : '',
+              joinsBelow ? 'block-row--joins-below' : '',
               isDragging ? 'block-row--dragging' : '',
               isDropBefore ? 'block-drop-before' : '',
               isDropAfter ? 'block-drop-after' : '',
@@ -2508,6 +2665,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 className="selection-toolbar"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                {/* Android's back closes an open submenu, as it does the slash and [[link]] menus. */}
+                                {selectionMenu && <BackLayer onBack={() => setSelectionMenu(null)} />}
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -2885,6 +3044,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 role="listbox"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                <BackLayer onBack={() => setSlashState(null)} />
                                 {filteredSlashCommands.map((cmd, cmdIdx) => (
                                   <button
                                     key={cmd.id}
@@ -2962,6 +3122,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 aria-label="Vincular página"
                                 onMouseDown={(e) => e.preventDefault()}
                               >
+                                <BackLayer onBack={() => setWikiState(null)} />
                                 <div className="wiki-ac-head">Vincular página [[…]]</div>
                                 {filteredWikiOptions.map((candidate, idx) => {
                                   const label = candidate.title.trim() || 'Sem título';
@@ -3693,7 +3854,10 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         {selectedBlockIds.length > 0 && (
           <div className="group-action-bar" role="toolbar" aria-label="Ações em grupo">
             <span className="group-action-count">
-              {selectedBlockIds.length}{' '}
+              {/* Keyed on the count so it bumps each time the selection grows or shrinks. */}
+              <span key={selectedBlockIds.length} className="group-action-count-num">
+                {selectedBlockIds.length}
+              </span>{' '}
               {selectedBlockIds.length === 1 ? 'selecionado' : 'selecionados'}
             </span>
             <button

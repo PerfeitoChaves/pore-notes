@@ -110,7 +110,10 @@ export function groupWorkspaceFiles<T extends MediaLike>(
       id,
       label: FILE_GROUP_LABELS[id],
       items: list,
-      bytes: list.reduce((sum, item) => sum + item.size, 0),
+      bytes: list.reduce(
+        (sum, item) => sum + (Number.isFinite(item.size) && item.size > 0 ? item.size : 0),
+        0,
+      ),
     };
   });
 }
@@ -190,11 +193,18 @@ export function groupByMonth<T extends MediaLike>(
 ): { key: string; label: string; items: T[] }[] {
   const groups: { key: string; label: string; items: T[] }[] = [];
   for (const item of items) {
-    const d = new Date(item.createdAt);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const ts = Number.isFinite(item.createdAt) ? item.createdAt : NaN;
+    const d = new Date(ts);
+    const valid = Number.isFinite(ts) && !Number.isNaN(d.getTime());
+    const key = valid
+      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+      : 'unknown';
+    const label = valid
+      ? `${MONTHS_PT[d.getMonth()]} de ${d.getFullYear()}`
+      : 'Data desconhecida';
     let group = groups[groups.length - 1];
     if (!group || group.key !== key) {
-      group = { key, label: `${MONTHS_PT[d.getMonth()]} de ${d.getFullYear()}`, items: [] };
+      group = { key, label, items: [] };
       groups.push(group);
     }
     group.items.push(item);

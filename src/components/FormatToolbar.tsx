@@ -7,6 +7,7 @@ import {
   TEXT_COLORS,
   UNDERLINE_STYLES,
 } from '../data/mediaCatalog';
+import { useBackLayer } from '../hooks/useBackLayer';
 import type {
   EditorFont,
   HighlightColor,
@@ -122,6 +123,12 @@ export function FormatToolbar({
     }
   });
   const barRef = useRef<HTMLDivElement>(null);
+  // Android's back closes the open menu before it can leave the page. The style, font
+  // and size menus sit in the "more" row, so they are on screen only while it is open.
+  const menuOnScreen =
+    openMenu !== null &&
+    (moreOpen || (openMenu !== 'styles' && openMenu !== 'font' && openMenu !== 'size'));
+  useBackLayer(menuOnScreen, () => setOpenMenu(null));
 
   const toggleMoreOpen = () => {
     setMoreOpen((prev) => {

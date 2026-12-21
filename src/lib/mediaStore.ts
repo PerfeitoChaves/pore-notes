@@ -1,5 +1,8 @@
 import type { AttachmentKind } from '../types/note';
+import { isNativeAndroid, saveNativeFile } from './poreNative';
+import { hasPdfMagic, isSafeLinkUrl, isSvgMedia, normalizeMimeType } from './mediaSafety';
 import { readMediaHistory } from './versionHistory';
+export { hasPdfMagic, isSvgMedia, normalizeMimeType };
 import {
   decryptBytesWithSessionKey,
   encryptBytesWithSessionKey,
@@ -35,25 +38,55 @@ const blobUrlCache = new Map<string, string>();
 const blobMimeMap = new Map<string, string>();
 const blobOwnerMap = new Map<string, string>();
 const pendingUrlCache = new Map<string, Promise<string | null>>();
+const cacheCleaners = new Set<(ids?: Set<string>) => void>();
 let dbPromise: Promise<IDBDatabase> | null = null;
+
+export function registerMediaCacheCleaner(fn: (ids?: Set<string>) => void): () => void {
+  cacheCleaners.add(fn);
+  return () => {
+    cacheCleaners.delete(fn);
+  };
+}
+
+function notifyCacheCleaners(ids?: Set<string>): void {
+  for (const fn of cacheCleaners) {
+    try {
+      fn(ids);
+    } catch {
+      // Ignore cleaner errors
+    }
+  }
+}
 
 function openMediaDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null;
       reject(new Error('IndexedDB indisponível neste navegador.'));
       return;
     }
 
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('Banco de mídia bloqueado por outra aba.'));
+    };
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     request.onerror = () => {
       dbPromise = null;
       reject(request.error ?? new Error('Erro ao abrir banco de mídia.'));
@@ -205,11 +238,24 @@ function evictMediaUrl(id: string): void {
  * Revokes all cached object URLs belonging to a note when it is locked.
  */
 export function revokeNoteMediaBlobUrls(noteId: string): void {
+  const evicted = new Set<string>();
   for (const [mediaId, owner] of Array.from(blobOwnerMap.entries())) {
     if (owner === noteId) {
+      evicted.add(mediaId);
       evictMediaUrl(mediaId);
     }
   }
+  notifyCacheCleaners(evicted.size > 0 ? evicted : undefined);
+}
+
+/**
+ * Revokes every cached blob URL and clears external media caches (e.g. parsed EPUB cache).
+ */
+export function clearAllMediaBlobUrls(): void {
+  for (const id of Array.from(blobUrlCache.keys())) {
+    evictMediaUrl(id);
+  }
+  notifyCacheCleaners();
 }
 
 async function readRawMediaRecord(db: IDBDatabase, id: string): Promise<StoredMediaRecord | null> {
@@ -247,7 +293,7 @@ export async function saveMediaFile(
   let mime = file.type || inferMimeFromFilename(name);
   let safeBlob: Blob = file;
 
-  if (mime === 'image/svg+xml' || name.toLowerCase().endsWith('.svg')) {
+  if (isSvgMedia(mime, name)) {
     mime = 'image/svg+xml';
     safeBlob = await sanitizeSvgBlob(file);
   }
@@ -286,11 +332,15 @@ export async function saveMediaFile(
 
   await writeRawMediaRecord(db, record);
 
-  // Warm cache immediately
-  blobUrlCache.set(id, URL.createObjectURL(safeBlob));
-  blobMimeMap.set(id, mime);
-  if (ownerNoteId) {
-    blobOwnerMap.set(id, ownerNoteId);
+  const normalizedMime = normalizeMimeType(mime);
+  const isEpub = normalizedMime === 'application/epub+zip' || name.toLowerCase().endsWith('.epub');
+  if (!isEpub) {
+    // Warm cache immediately for previewable media; EPUBs are read directly from IDB.
+    blobUrlCache.set(id, URL.createObjectURL(safeBlob));
+    blobMimeMap.set(id, mime);
+    if (ownerNoteId) {
+      blobOwnerMap.set(id, ownerNoteId);
+    }
   }
 
   return {
@@ -340,9 +390,22 @@ export async function getMediaBlobUrl(
   id: string,
   options?: { expectedMime?: string },
 ): Promise<string | null> {
+  const expectedNormalized = options?.expectedMime ? normalizeMimeType(options.expectedMime) : null;
+  const matchesExpected = (mime: string | undefined) =>
+    !expectedNormalized || (mime ? normalizeMimeType(mime) === expectedNormalized : false);
+
+  if (expectedNormalized === 'application/pdf') {
+    const rec = await getMediaRecord(id);
+    if (!rec?.blob) return null;
+    const mime = rec.mime || rec.blob.type || 'application/octet-stream';
+    if (!matchesExpected(mime) || !(await hasPdfMagic(rec.blob))) {
+      return null;
+    }
+  }
+
   const cached = blobUrlCache.get(id);
   if (cached) {
-    if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+    if (!matchesExpected(blobMimeMap.get(id))) {
       return null;
     }
     return cached;
@@ -352,16 +415,21 @@ export async function getMediaBlobUrl(
   if (inflight) {
     const resolved = await inflight;
     if (!resolved) return null;
-    if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+    if (!matchesExpected(blobMimeMap.get(id))) {
       return null;
     }
     return resolved;
   }
 
   const promise = getMediaRecord(id)
-    .then((record) => {
+    .then(async (record) => {
       if (!record?.blob) return null;
       const mime = record.mime || record.blob.type || 'application/octet-stream';
+      if (expectedNormalized === 'application/pdf') {
+        if (!matchesExpected(mime) || !(await hasPdfMagic(record.blob))) {
+          return null;
+        }
+      }
       const typedBlob =
         record.blob.type === mime ? record.blob : new Blob([record.blob], { type: mime });
       const objUrl = URL.createObjectURL(typedBlob);
@@ -380,7 +448,7 @@ export async function getMediaBlobUrl(
   pendingUrlCache.set(id, promise);
   const resolved = await promise;
   if (!resolved) return null;
-  if (options?.expectedMime && blobMimeMap.get(id) !== options.expectedMime) {
+  if (!matchesExpected(blobMimeMap.get(id))) {
     return null;
   }
   return resolved;
@@ -506,6 +574,7 @@ export async function putRawMediaRecords(records: StoredMediaRecord[], remove: s
   });
   const ids = records.map(r => r.id).concat(remove);
   ids.forEach(evictMediaUrl);
+  if (ids.length > 0) notifyCacheCleaners(new Set(ids));
   window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids } }));
 }
 
@@ -568,6 +637,7 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
       tx.onabort = () => reject(tx.error ?? new Error('Erro ao excluir mídias.'));
     });
     for (const id of unique) evictMediaUrl(id);
+    notifyCacheCleaners(new Set(unique));
     return unique.length;
   } catch {
     return 0;
@@ -607,32 +677,71 @@ export async function resolveSrcToBlob(src: string): Promise<Blob | null> {
 }
 
 /**
+ * Downloads a Blob cleanly across Web/Desktop and native Android WebView.
+ */
+export async function downloadBlob(blob: Blob, filename: string): Promise<boolean> {
+  const safeName = filename || 'arquivo';
+  if (isNativeAndroid()) {
+    return saveNativeFile(blob, safeName, blob.type || 'application/octet-stream');
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = safeName;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    return true;
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+}
+
+/**
  * Triggers browser download for either a local IndexedDB media:<id> or remote/data URL.
  */
 export async function downloadMediaSrc(src: string, filename: string): Promise<void> {
   const mediaId = extractMediaId(src);
-  let href = src;
-  let shouldRevoke = false;
-
   if (mediaId) {
     const record = await getMediaRecord(mediaId);
-    if (!record?.blob) return;
-    href = URL.createObjectURL(record.blob);
-    shouldRevoke = true;
+    if (!record?.blob) throw new Error('Arquivo indisponível.');
+    const ok = await downloadBlob(record.blob, filename || record.name || 'arquivo');
+    if (!ok) throw new Error('Falha ao salvar o arquivo.');
+    return;
+  }
+
+  if (isNativeAndroid()) {
+    let blob: Blob | null = null;
+    try {
+      const res = await fetch(src);
+      if (res.ok) blob = await res.blob();
+    } catch {
+      // Most file servers do not allow cross-origin reads from the app's origin.
+    }
+    if (blob) {
+      const ok = await downloadBlob(blob, filename || 'arquivo');
+      if (!ok) throw new Error('Falha ao salvar o arquivo.');
+      return;
+    }
+    if (/^https?:/i.test(src.trim()) && isSafeLinkUrl(src)) {
+      // The system browser downloads it without the app's CORS limits.
+      window.open(src.trim(), '_blank', 'noopener,noreferrer');
+      return;
+    }
+    throw new Error('Falha ao baixar arquivo.');
   }
 
   const link = document.createElement('a');
-  link.href = href;
+  link.href = src;
   link.download = filename || 'arquivo';
   link.target = '_blank';
   link.rel = 'noopener noreferrer';
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-
-  if (shouldRevoke) {
-    window.setTimeout(() => URL.revokeObjectURL(href), 1500);
-  }
 }
 
 export type DroppedFileKind =

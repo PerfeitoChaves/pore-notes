@@ -601,6 +601,31 @@ export function serializeBlocksToContent(blocks: EditorBlock[]): string {
 }
 
 /**
+ * Where each block starts in serializeBlocksToContent(blocks), using the same separators
+ * (a blank line between blocks, a single newline between list or quote lines).
+ */
+export function blockContentOffsets(blocks: EditorBlock[]): { start: number; length: number }[] {
+  const out: { start: number; length: number }[] = [];
+  let cursor = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const current = blocks[i];
+    if (i > 0) {
+      const prev = blocks[i - 1];
+      const bothTightLists =
+        prev.type === 'line' &&
+        current.type === 'line' &&
+        isListOrQuoteLine(prev.text) &&
+        isListOrQuoteLine(current.text);
+      cursor += bothTightLists ? 1 : 2;
+    }
+    const length = serializeSingleBlock(current).length;
+    out.push({ start: cursor, length });
+    cursor += length;
+  }
+  return out;
+}
+
+/**
  * Reorders one or multiple selected blocks to the target insertion index,
  * preserving relative order among moved blocks.
  */

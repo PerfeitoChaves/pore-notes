@@ -42,6 +42,16 @@ async function run() {
     () => ++checks < 2).then(() => { throw Error('Expected rollback'); }, () => {});
   check(checks === 2 && await (await getMediaRecord(media.id))!.blob!.text() === 'text', 'Media rollback');
   check((readRecord('notes') as unknown[]).length === 1, 'Notes rollback');
+  const beforeChange = readRecord('notes') as typeof note[];
+  const replacement = [createNote({ title: 'Restored' })];
+  let staleWrite: Promise<boolean> | undefined;
+  await commitWorkspaceChange({ notes: replacement, versions: [], media: [] }, () => {
+    staleWrite ??= saveNotes(beforeChange);
+    return true;
+  });
+  check(staleWrite && await staleWrite === false, 'Stale write reported as saved');
+  check((readRecord('notes') as typeof note[])[0]?.title === 'Restored', 'Stale write undid the change');
+  check(await saveNotes(beforeChange), 'Put notes back');
 
   let app!: ReturnType<typeof useNotes>;
   function Probe() { app = useNotes({ readOnly: false }); return null; }

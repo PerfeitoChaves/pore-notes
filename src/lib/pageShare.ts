@@ -1,7 +1,8 @@
 import { resolveIconAccentColors, resolveShareAppearance } from '../data/appearanceCatalog';
 import { parsePoreIconToken, renderPoreIconSvgMarkup } from '../data/poreIconCatalog';
+import { downloadBlob } from './mediaStore';
 import { exportPageToMarkdown, getNotePageType } from './pageTypes';
-import type { Note, PageWidth, SheetStyle, SurfaceTone, ThemeMode } from '../types/note';
+import type { IconAccent, Note, PageWidth, SheetStyle, SurfaceTone, ThemeMode } from '../types/note';
 
 function escapeHtml(raw: string): string {
   return raw
@@ -86,11 +87,13 @@ function renderShareIconHtml(
   surface: SurfaceTone,
   theme: ThemeMode,
   size: number,
+  fallbackAccent?: IconAccent,
+  customAccent?: string,
 ): string {
   if (!rawIcon) return '';
   const parsed = parsePoreIconToken(rawIcon);
   if (parsed) {
-    const colors = resolveIconAccentColors(parsed.tint, surface, theme);
+    const colors = resolveIconAccentColors(parsed.tint ?? fallbackAccent, surface, theme, customAccent);
     return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, size);
   }
   const animMatch = /^:anim:[0-9a-f_]+:([^:\n]+):$/i.exec(rawIcon.trim());
@@ -100,7 +103,13 @@ function renderShareIconHtml(
   return escapeHtml(rawIcon);
 }
 
-function renderInlineHtml(raw: string, surface: SurfaceTone, theme: ThemeMode): string {
+function renderInlineHtml(
+  raw: string,
+  surface: SurfaceTone,
+  theme: ThemeMode,
+  fallbackAccent?: IconAccent,
+  customAccent?: string,
+): string {
   const codePlaceholders: string[] = [];
   let out = escapeHtml(raw);
   out = out.replace(/`([^`\n]+)`/g, (_m, code: string) => {
@@ -111,7 +120,7 @@ function renderInlineHtml(raw: string, surface: SurfaceTone, theme: ThemeMode): 
   out = out.replace(/:icon:([a-z0-9-]+)(?::([a-z]+))?:/gi, (full) => {
     const parsed = parsePoreIconToken(full.toLowerCase());
     if (!parsed) return full;
-    const colors = resolveIconAccentColors(parsed.tint, surface, theme);
+    const colors = resolveIconAccentColors(parsed.tint ?? fallbackAccent, surface, theme, customAccent);
     return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, 26);
   });
   out = out.replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1');
@@ -148,7 +157,14 @@ function renderInlineHtml(raw: string, surface: SurfaceTone, theme: ThemeMode): 
   return out;
 }
 
-function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode): string {
+function markdownBodyToHtml(
+  md: string,
+  surface: SurfaceTone,
+  theme: ThemeMode,
+  fallbackAccent?: IconAccent,
+  customAccent?: string,
+): string {
+  const inline = (s: string) => renderInlineHtml(s, surface, theme, fallbackAccent, customAccent);
   const lines = md.replace(/\r\n/g, '\n').split('\n');
   const html: string[] = [];
   let inCode = false;
@@ -196,7 +212,7 @@ function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode):
     if (heading) {
       closeList();
       const lvl = heading[1].length;
-      html.push(`<h${lvl}>${renderInlineHtml(heading[2], surface, theme)}</h${lvl}>`);
+      html.push(`<h${lvl}>${inline(heading[2])}</h${lvl}>`);
       continue;
     }
 
@@ -208,7 +224,7 @@ function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode):
       }
       const checked = task[1].toLowerCase() === 'x';
       html.push(
-        `<li class="task">${checked ? '&#9745;' : '&#9744;'} ${renderInlineHtml(task[2], surface, theme)}</li>`,
+        `<li class="task">${checked ? '&#9745;' : '&#9744;'} ${inline(task[2])}</li>`,
       );
       continue;
     }
@@ -219,13 +235,13 @@ function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode):
         html.push('<ul class="list">');
         inList = true;
       }
-      html.push(`<li>${renderInlineHtml(bullet[1], surface, theme)}</li>`);
+      html.push(`<li>${inline(bullet[1])}</li>`);
       continue;
     }
 
     closeList();
     if (trimmed.startsWith('>')) {
-      html.push(`<blockquote>${renderInlineHtml(trimmed.replace(/^>\s?/, ''), surface, theme)}</blockquote>`);
+      html.push(`<blockquote>${inline(trimmed.replace(/^>\s?/, ''))}</blockquote>`);
       continue;
     }
 
@@ -256,7 +272,7 @@ function markdownBodyToHtml(md: string, surface: SurfaceTone, theme: ThemeMode):
     }
     if (trimmed === ':::') continue;
 
-    html.push(`<p>${renderInlineHtml(line, surface, theme)}</p>`);
+    html.push(`<p>${inline(line)}</p>`);
   }
 
   closeList();
@@ -313,6 +329,9 @@ export function exportNoteAsShareableHtml(
   fallbackTheme: ThemeMode,
   fallbackSurface: SurfaceTone = 'pure',
   fallbackSheet: SheetStyle = 'plain',
+  fallbackWidth: PageWidth = 'normal',
+  fallbackIconAccent?: IconAccent,
+  customAccent?: string,
 ): void {
   const title = note.title.trim() || 'Sem título';
   const appearance = resolveShareAppearance(note, fallbackTheme, fallbackSurface, fallbackSheet);
@@ -321,11 +340,11 @@ export function exportNoteAsShareableHtml(
     note.pageTheme === 'light' || note.pageTheme === 'dark'
       ? 'pure'
       : note.pageTheme ?? fallbackSurface;
-  const maxWidth = getWidthCssValue(note.pageWidth);
+  const maxWidth = getWidthCssValue(note.pageWidth ?? fallbackWidth);
   const bodyMd =
     getNotePageType(note) !== 'note' ? exportPageToMarkdown(note) : note.content;
-  const renderedBody = markdownBodyToHtml(bodyMd, effectiveSurface, theme);
-  const titleIconHtml = renderShareIconHtml(note.icon, effectiveSurface, theme, 44);
+  const renderedBody = markdownBodyToHtml(bodyMd, effectiveSurface, theme, fallbackIconAccent, customAccent);
+  const titleIconHtml = renderShareIconHtml(note.icon, effectiveSurface, theme, 44, fallbackIconAccent, customAccent);
   const sheetCss = getSheetCss(sheet, appearance);
   const tcRules = Object.entries(SHARE_TEXT_COLORS)
     .map(([name, val]) => `.tc-${name} { color: ${theme === 'dark' ? val.dark : val.light}; }`)
@@ -394,14 +413,7 @@ export function exportNoteAsShareableHtml(
 </html>`;
 
   const blob = new Blob([doc], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `${slugifyFilename(title)}.html`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlob(blob, `${slugifyFilename(title)}.html`);
 }
 
 export function canUseNativeShare(): boolean {

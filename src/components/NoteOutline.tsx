@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { parsePromptHeader } from '../lib/markdown';
 import { ListTreeIcon, PromptIcon } from './Icons';
 
@@ -73,6 +74,8 @@ export function NoteOutline({
   onJumpToItem,
 }: NoteOutlineProps) {
   const items = useMemo(() => extractNoteOutline(content), [content]);
+  // Android's back closes the outline popover before it can leave the page.
+  useBackLayer(open && items.length >= 2, onToggleOpen);
 
   if (items.length < 2) return null;
 

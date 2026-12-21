@@ -23,6 +23,14 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 - Ao restaurar, exporte uma cópia antes de confirmar. A restauração substitui notas e pastas. Durante a operação, o app mantém um registro temporário para desfazer alterações incompletas nos anexos e no histórico. Reabra o app se uma gravação for interrompida.
 - Use o menu da aba para reabrir uma aba fechada. O atalho Ctrl+Shift+T também funciona onde o navegador não o reserva.
 
+## Sem internet
+
+Escrever, editar, buscar e ler livros já importados funciona sem internet, e o que você muda offline vai pro Google Drive quando a conexão volta. As fontes do app e do leitor (`public/fonts`, licença SIL OFL) e os emojis animados do seletor (`public/emoji`, Noto Animated Emoji, CC BY 4.0) vêm dentro do app, então o visual é o mesmo offline e o app não consulta o Google Fonts. Precisam de internet: o sync e o login do Google, a busca de livros e capas, o dicionário, vídeos do YouTube/Vimeo e imagens coladas por link. Para trocar a lista de fontes ou de emojis, rode `node scripts/vendor-fonts.mjs` ou `python3 scripts/vendor-emoji.py`.
+
+## Diagnóstico
+
+Em **Configurações → Dados & nuvem → Diagnóstico** ficam os últimos erros de sincronização, login e gravação deste aparelho, além de erros inesperados do app. O registro não guarda o texto das notas e troca e-mails e tokens por marcadores. Use **Exportar** para gerar um `.json` e anexe esse arquivo ao relatar um problema. A versão mostrada ali é a mesma do APK (`1.0.<build>`).
+
 ## Atualização do banco local
 
 Antes de atualizar, exporte um backup com os anexos e feche outras abas ou janelas do Pore. Na primeira abertura, a versão 2 do IndexedDB migra as notas em uma transação e conserva a ordem. Depois, uma edição simples grava apenas a nota alterada e os metadados do conjunto. Versões antigas que abrem o banco na versão 1 não conseguem ler o banco atualizado. Guarde o backup para poder voltar à versão anterior em um perfil separado.
@@ -31,9 +39,34 @@ Em Configurações, o filtro de mídias órfãs permite selecionar e confirmar a
 
 ## Testes
 
-Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado. Os testes cobrem a migração de 10 mil notas, gravação incremental, conflitos entre duas instâncias com Drive simulado, proteção por PIN, restauração de backup e limpeza seletiva de anexos.
+Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado. Os testes cobrem a migração de 10 mil notas, gravação incremental, conflitos entre duas instâncias com Drive simulado, proteção por PIN, restauração de backup e limpeza seletiva de anexos. O teste de layout no celular compila o app, abre cada tela com 412 px de largura e falha se algo passar da borda direita ou se a página lançar erro. O teste de salvar e sincronizar usa o app compilado em dois perfis separados (celular e PC) ligados a um Drive simulado. Ele confere que uma nota digitada continua lá depois de recarregar e chega no outro aparelho. Também confere que a edição feita no outro aparelho volta e que o texto escrito sem internet é guardado e enviado quando a conexão volta.
 
 ## Executar como software instalado no Windows (Desktop)
+
+Para só usar, baixe o instalador da release mais recente: [`Pore-Setup.exe`](https://github.com/PerfeitoChaves/pore-notes/releases/latest/download/Pore-Setup.exe). Ele instala para o seu usuário, sem pedir administrador, e já traz o Node.js, então não precisa instalar mais nada. Requer Windows 10 ou 11 de 64 bits com o WebView2, que já vem no Windows 11. Se o pore. já estiver instalado, o instalador mostra a versão de agora e a nova e atualiza no lugar (mesma pasta, sem perguntar de novo pelo atalho).
+
+As notas não ficam na pasta do programa: ficam em `%LOCALAPPDATA%\PoreNotes` e na cópia local em `Documentos\PoreVault`. Por isso atualizar ou desinstalar não apaga nada. O instalador não é assinado digitalmente, então o Windows pode mostrar o aviso do SmartScreen: clique em **Mais informações → Executar assim mesmo**.
+
+### Histórico de cópias (Ctrl+Alt+V)
+
+Com o pore. aberto na bandeja, tudo que você copia (Ctrl+C) em qualquer programa fica guardado: texto, imagens, GIFs e arquivos. São até 1000 itens mais os fixados (dá para mudar), e o histórico sobrevive a reiniciar o PC. **Ctrl+Alt+V** abre a janela em cima do programa em que você está: filtros (Tudo, Texto, Links, Imagens, Arquivos, Fixados), miniatura em cada item e uma prévia grande do item selecionado (o GIF anima). A janela pode ser arrastada pelo topo e redimensionada pelas bordas, e lembra o tamanho:
+
+- digite para buscar (ignora acentos; várias palavras filtram juntas; acha arquivos pelo nome e imagens com "imagem" ou "gif"); **Tab** troca o filtro;
+- **Enter** ou clique cola; **Shift+Enter** cola só o texto, sem formatação (num item de arquivos, cola os caminhos como texto); **Ctrl+1…9** cola direto um dos 9 primeiros; **Ctrl+C** só copia, sem colar;
+- **Ctrl+P** fixa (o item fixado fica no topo e não sai com o limite nem ao limpar);
+- **Ctrl+E** edita o texto ali mesmo (**Ctrl+S** salva, **Esc** cancela; fechar a janela salva o que você digitou);
+- **Ctrl+O** abre o item numa janela grande: texto inteiro com letra ajustável, quebra de linha e fonte mono, imagem em tamanho real, todos os arquivos de uma cópia;
+- **Del** apaga, com **Desfazer** (Ctrl+Z) logo depois; um item fixado pede confirmação;
+- passar o mouse num item mostra os botões de fixar, ver e apagar; o clique direito (ou o botão ⋯) tem o resto: salvar como nota, abrir link no navegador, salvar imagem como, mostrar o arquivo na pasta;
+- copiar o mesmo texto, imagem ou arquivo de novo não duplica: ele só sobe pro topo.
+
+A engrenagem (**Ctrl+,**) abre a memória do histórico: quantos itens guardar (100 a 5.000), quanto espaço dar para imagens e arquivos (256 MB a 10 GB), apagar sozinho o que não for usado há um dia, uma semana, um mês, três meses ou um ano, e se guarda imagens e arquivos. Antes de aplicar um limite menor ela mostra quantos itens antigos vão sair e pede confirmação; os fixados nunca saem.
+
+Arquivos copiados no Explorador ficam guardados pelo caminho e colam de volta como arquivo. Imagens e GIFs de até 25 MB entre eles também ganham uma cópia guardada, então ainda colam mesmo se o original for apagado ou estiver numa pasta temporária. O GIF colado vai como arquivo `.gif`, que é como os apps de chat mantêm a animação. Atenção: quando você usa "Copiar imagem" num GIF no navegador, o navegador costuma entregar só o primeiro quadro; para manter a animação, copie o arquivo.
+
+O histórico fica só neste PC, em `%LOCALAPPDATA%\PoreNotes\clipboard-history.bin`, com as imagens em `clipboard-blobs` na mesma pasta, tudo criptografado para o seu usuário do Windows (DPAPI), e **nunca vai para o Google Drive**. Imagens e cópias de arquivos ocupam até 1 GB por padrão (os fixados não contam); passando disso, os itens mais antigos saem primeiro. Senhas copiadas de gerenciadores que marcam a cópia como privada (Bitwarden, 1Password, KeePass etc.) não entram. Pelo menu da bandeja dá para pausar o histórico ou limpar tudo menos os fixados.
+
+Para compilar a partir do código:
 
 ```bash
 npm install

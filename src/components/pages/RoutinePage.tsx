@@ -6,6 +6,8 @@ import {
   type FormEvent,
   type MutableRefObject,
 } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { BackLayer } from '../BackLayer';
 import { useFollowToday, useTodayIso } from '../../hooks/useTodayIso';
 import {
   ROUTINE_PILLARS,
@@ -372,6 +374,8 @@ export function RoutinePage({
   useFollowToday(todayIso, selectedDate, setSelectedDate);
   const [areaFilter, setAreaFilter] = useState<'all' | RoutinePillar>('all');
   const [openMenu, setOpenMenu] = useState<'page' | 'area' | 'split' | null>(null);
+  // Android's back closes the open menu, like Escape.
+  useBackLayer(openMenu !== null, () => setOpenMenu(null));
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   // Habit create / edit states
@@ -1349,6 +1353,8 @@ export function RoutinePage({
 
             {habitCreateOpen && (
               <form className="routine-inline-panel" onSubmit={handleCreateHabit}>
+                {/* Android's back closes these forms, like Cancelar, while they are on screen. */}
+                <BackLayer onBack={() => setHabitCreateOpen(false)} />
                 <div className="routine-form-grid">
                   <input
                     type="text"
@@ -1531,6 +1537,12 @@ export function RoutinePage({
                                 className="routine-inline-panel"
                                 onSubmit={saveEditHabit}
                               >
+                                <BackLayer
+                                  onBack={() => {
+                                    setEditingHabitId(null);
+                                    setEditHabitDraft(null);
+                                  }}
+                                />
                                 <div className="routine-form-grid">
                                   <input
                                     type="text"
@@ -2142,6 +2154,7 @@ export function RoutinePage({
 
             {splitCreateOpen && (
               <form className="folder-inline-create" onSubmit={handleCreateSplit}>
+                <BackLayer onBack={() => setSplitCreateOpen(false)} />
                 <input
                   type="text"
                   autoFocus
@@ -2500,6 +2513,7 @@ export function RoutinePage({
 
                 {exerciseCreateOpen ? (
                   <form className="routine-inline-panel" onSubmit={handleAddExercise}>
+                    <BackLayer onBack={() => setExerciseCreateOpen(false)} />
                     <div className="routine-form-grid">
                       <input
                         type="text"

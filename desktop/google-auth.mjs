@@ -376,6 +376,7 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
   };
 
   const server = http.createServer(async (req, res) => {
+    try {
     const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${flow.port || 80}`);
     if (reqUrl.pathname === '/favicon.ico') {
       res.writeHead(204);
@@ -493,6 +494,12 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
     } finally {
       closeFlowServer(flow);
       wakeFlowWaiters(flow);
+    }
+    } catch {
+      if (!res.headersSent) {
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      }
+      res.end('Erro interno no callback de autenticação.');
     }
   });
 
@@ -646,9 +653,10 @@ async function disconnectGoogle(vaultDir) {
   const tokenToRevoke = stored?.refreshToken || stored?.accessToken;
   if (tokenToRevoke) {
     try {
-      await fetch(`${REVOKE_ENDPOINT}?token=${encodeURIComponent(tokenToRevoke)}`, {
+      await fetch(REVOKE_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: tokenToRevoke }).toString(),
       });
     } catch {
       // best-effort revoke

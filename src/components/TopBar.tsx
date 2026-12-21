@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
 import { getNotePageType, getPageTypeMeta } from '../lib/pageTypes';
 import { getStudyTimerState, subscribeStudyTimer } from '../lib/studyTimer';
 import type {
@@ -23,6 +24,7 @@ import {
   MoreHorizontalIcon,
   PinIcon,
   SettingsIcon,
+  CloudIcon,
   SidebarIcon,
   SunIcon,
   UnlockIcon,
@@ -82,6 +84,11 @@ interface TopBarProps {
   onOpenAppSettings?: () => void;
   studyRecallMode?: boolean;
   onToggleStudyRecall?: () => void;
+  /** Google Drive sync state for the phone header; 'off' (or absent) hides the button. */
+  cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
+  cloudPending?: boolean;
+  cloudTitle?: string;
+  onOpenSync?: () => void;
 }
 
 const VIEW_MODES: { value: ViewMode; label: string; hideBelowLg?: boolean }[] = [
@@ -135,12 +142,18 @@ export function TopBar({
   onOpenAppSettings,
   studyRecallMode = false,
   onToggleStudyRecall,
+  cloudPhase = 'off',
+  cloudPending = false,
+  cloudTitle,
+  onOpenSync,
 }: TopBarProps) {
   // The Matrix page has its own focus timer, but a study session in progress stays visible.
   const studyTimer = useSyncExternalStore(subscribeStudyTimer, getStudyTimerState);
   const studyTimerActive = studyTimer.running || studyTimer.accumulatedSec[studyTimer.mode] > 0;
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
+  // Android's back closes the PIN menu (shown only for a protected note) before it can leave the page.
+  useBackLayer(pinMenuOpen && isProtected, () => setPinMenuOpen(false));
 
   useEffect(() => {
     setPinMenuOpen(false);
@@ -262,6 +275,20 @@ export function TopBar({
               noteId={activeNote?.id ?? null}
               onNotify={onNotify}
             />
+          )}
+
+          {onOpenSync && cloudPhase !== 'off' && (
+            <button
+              type="button"
+              className={`icon-btn mobile-topbar-btn mobile-cloud mobile-cloud--${cloudPhase}${
+                cloudPending && cloudPhase === 'idle' ? ' mobile-cloud--pending' : ''
+              }`}
+              onClick={onOpenSync}
+              aria-label={cloudTitle ?? 'Sincronização'}
+              title={cloudTitle ?? 'Sincronização'}
+            >
+              <CloudIcon size={18} />
+            </button>
           )}
 
           {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings ? (

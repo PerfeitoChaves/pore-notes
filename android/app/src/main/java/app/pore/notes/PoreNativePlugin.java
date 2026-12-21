@@ -4,12 +4,15 @@ import android.Manifest;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
+import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
@@ -17,10 +20,12 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -36,13 +41,23 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -76,6 +91,7 @@ public class PoreNativePlugin extends Plugin {
     private static final int MAX_SHARED_IMAGES = 6;
     private static final int MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
+    private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
 
@@ -87,6 +103,14 @@ public class PoreNativePlugin extends Plugin {
         if (activity != null && activity.getIntent() != null) {
             consumeInboundIntent(activity.getIntent());
         }
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        super.handleOnDestroy();
+        ioExecutor.shutdownNow();
+        for (File part : pendingSaves.values()) part.delete();
+        pendingSaves.clear();
     }
 
     @Override
@@ -167,25 +191,38 @@ public class PoreNativePlugin extends Plugin {
                 }
             }
 
-            JSArray imagesArray = new JSArray();
-            ContentResolver resolver = getContext().getContentResolver();
-            for (Uri uri : uris) {
-                JSObject img = readSharedImage(resolver, uri);
-                if (img != null) {
-                    imagesArray.put(img);
-                }
-            }
-
             boolean hasText = (sharedText != null && !sharedText.trim().isEmpty())
                 || (subject != null && !subject.trim().isEmpty());
-            if (!hasText && imagesArray.length() == 0) return;
+            if (!hasText && uris.isEmpty()) return;
 
-            JSObject shareObj = new JSObject();
-            shareObj.put("kind", "share");
-            if (subject != null) shareObj.put("title", subject);
-            if (sharedText != null) shareObj.put("text", sharedText);
-            shareObj.put("images", imagesArray);
-            enqueueOrEmit(shareObj);
+            if (uris.isEmpty()) {
+                JSObject shareObj = new JSObject();
+                shareObj.put("kind", "share");
+                if (subject != null) shareObj.put("title", subject);
+                if (sharedText != null) shareObj.put("text", sharedText);
+                shareObj.put("images", new JSArray());
+                enqueueOrEmit(shareObj);
+                return;
+            }
+
+            final ContentResolver resolver = getContext().getApplicationContext().getContentResolver();
+            final List<Uri> uriList = new ArrayList<>(uris);
+            ioExecutor.execute(() -> {
+                JSArray imagesArray = new JSArray();
+                for (Uri uri : uriList) {
+                    JSObject img = readSharedImage(resolver, uri);
+                    if (img != null) {
+                        imagesArray.put(img);
+                    }
+                }
+                if (!hasText && imagesArray.length() == 0) return;
+                JSObject shareObj = new JSObject();
+                shareObj.put("kind", "share");
+                if (subject != null) shareObj.put("title", subject);
+                if (sharedText != null) shareObj.put("text", sharedText);
+                shareObj.put("images", imagesArray);
+                enqueueOrEmit(shareObj);
+            });
         }
     }
 
@@ -235,6 +272,22 @@ public class PoreNativePlugin extends Plugin {
         }
     }
 
+    /**
+     * The page says whether it has a use for back right now. MainActivity only
+     * takes the back gesture while it does, so at the root the system handles
+     * back and can play its predictive back-to-home animation.
+     */
+    @PluginMethod
+    public void setBackHandler(PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", Boolean.TRUE));
+        final AppCompatActivity activity = getActivity();
+        if (activity instanceof MainActivity) {
+            final MainActivity main = (MainActivity) activity;
+            main.runOnUiThread(() -> main.setPageHandlesBack(enabled));
+        }
+        call.resolve();
+    }
+
     @PluginMethod
     public synchronized void drainInboundActions(PluginCall call) {
         jsReadyForInbound = true;
@@ -246,6 +299,224 @@ public class PoreNativePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("items", arr);
         call.resolve(ret);
+    }
+
+    /* ─────────────────────────── Save to Downloads ─────────────────────────── */
+
+    // The web side streams a file in through begin → append × n → finish, so a large backup never
+    // sits in memory whole: not as one base64 string, nor as one decoded byte array.
+    private final Map<String, File> pendingSaves = new ConcurrentHashMap<>();
+    private static final long STALE_EXPORT_MS = 24L * 60 * 60 * 1000;
+
+    @PluginMethod
+    public void beginSaveFile(PluginCall call) {
+        ioExecutor.execute(() -> {
+            try {
+                File dir = exportsCacheDir();
+                pruneStaleExports(dir);
+                String token = UUID.randomUUID().toString();
+                File part = new File(dir, "." + token + ".part");
+                if (!part.createNewFile()) {
+                    throw new IOException("Não foi possível criar o arquivo temporário.");
+                }
+                pendingSaves.put(token, part);
+                JSObject ret = new JSObject();
+                ret.put("token", token);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao preparar o arquivo."));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void appendSaveFile(PluginCall call) {
+        final String token = call.getString("token", "");
+        final String chunk = call.getString("dataBase64", "");
+        final File part = token == null ? null : pendingSaves.get(token);
+        if (part == null) {
+            call.reject("Gravação desconhecida ou já encerrada.");
+            return;
+        }
+        if (chunk == null || chunk.isEmpty()) {
+            call.reject("Pedaço do arquivo vazio.");
+            return;
+        }
+        ioExecutor.execute(() -> {
+            try (FileOutputStream fos = new FileOutputStream(part, true)) {
+                fos.write(Base64.decode(chunk, Base64.DEFAULT));
+                call.resolve();
+            } catch (Exception e) {
+                discardSave(token);
+                call.reject(messageOf(e, "Falha ao gravar o arquivo."));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelSaveFile(PluginCall call) {
+        final String token = call.getString("token", "");
+        ioExecutor.execute(() -> {
+            discardSave(token);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void finishSaveFile(PluginCall call) {
+        final String token = call.getString("token", "");
+        final File part = token == null ? null : pendingSaves.remove(token);
+        if (part == null) {
+            call.reject("Gravação desconhecida ou já encerrada.");
+            return;
+        }
+        final String safeName = sanitizeFilename(call.getString("filename", "arquivo"));
+        final String rawMime = call.getString("mimeType", "application/octet-stream");
+        final String safeMime = (rawMime != null && !rawMime.trim().isEmpty())
+            ? rawMime.trim()
+            : "application/octet-stream";
+        final Context appCtx = getContext().getApplicationContext();
+
+        ioExecutor.execute(() -> {
+            try {
+                if (part.length() == 0) {
+                    throw new IOException("Conteúdo do arquivo vazio.");
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    Uri itemUri = copyToDownloads(appCtx, part, safeName, safeMime);
+                    JSObject ret = new JSObject();
+                    ret.put("saved", true);
+                    ret.put("filename", safeName);
+                    ret.put("uri", itemUri.toString());
+                    call.resolve(ret);
+                    return;
+                }
+                // Android 7–9: the shared Downloads folder needs a storage permission, and a file in
+                // the app's own folder is hidden from the person and goes away on uninstall. Hand it
+                // to the share sheet instead, so they choose where it goes (Files, Drive, e-mail).
+                File out = uniqueTargetFile(exportsCacheDir(), safeName);
+                if (!part.renameTo(out)) {
+                    throw new IOException("Não foi possível preparar o arquivo.");
+                }
+                Uri shareUri = FileProvider.getUriForFile(
+                    appCtx, appCtx.getPackageName() + ".fileprovider", out);
+                Intent send = new Intent(Intent.ACTION_SEND);
+                send.setType(safeMime);
+                send.putExtra(Intent.EXTRA_STREAM, shareUri);
+                send.setClipData(ClipData.newRawUri(out.getName(), shareUri));
+                send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Intent chooser = Intent.createChooser(send, out.getName());
+                chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                AppCompatActivity activity = getActivity();
+                if (activity == null) {
+                    throw new IOException("O app não está em primeiro plano.");
+                }
+                activity.runOnUiThread(() -> {
+                    try {
+                        activity.startActivity(chooser);
+                        JSObject ret = new JSObject();
+                        ret.put("saved", true);
+                        ret.put("shared", true);
+                        ret.put("filename", out.getName());
+                        ret.put("uri", shareUri.toString());
+                        call.resolve(ret);
+                    } catch (Exception e) {
+                        call.reject(messageOf(e, "Nenhum app disponível para receber o arquivo."));
+                    }
+                });
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao salvar arquivo."));
+            } finally {
+                if (part.exists()) part.delete();
+            }
+        });
+    }
+
+    @RequiresApi(api = Build.VERSION_CODES.Q)
+    private static Uri copyToDownloads(Context ctx, File source, String name, String mime) throws IOException {
+        ContentResolver resolver = ctx.getContentResolver();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+        values.put(MediaStore.Downloads.IS_PENDING, 1);
+
+        Uri itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (itemUri == null) {
+            throw new IOException("Não foi possível criar arquivo em Downloads.");
+        }
+        boolean written = false;
+        try (InputStream in = new FileInputStream(source);
+             OutputStream os = resolver.openOutputStream(itemUri)) {
+            if (os == null) {
+                throw new IOException("Não foi possível abrir o arquivo de destino.");
+            }
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                os.write(buffer, 0, read);
+            }
+            os.flush();
+            written = true;
+        } finally {
+            if (written) {
+                ContentValues done = new ContentValues();
+                done.put(MediaStore.Downloads.IS_PENDING, 0);
+                resolver.update(itemUri, done, null, null);
+            } else {
+                resolver.delete(itemUri, null, null);
+            }
+        }
+        return itemUri;
+    }
+
+    private File exportsCacheDir() throws IOException {
+        File dir = new File(getContext().getCacheDir(), "exports");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IOException("Não foi possível preparar a pasta temporária.");
+        }
+        return dir;
+    }
+
+    /** Shared files must outlive the share sheet, so they are cleaned up a day later instead. */
+    private void pruneStaleExports(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        long cutoff = System.currentTimeMillis() - STALE_EXPORT_MS;
+        for (File f : files) {
+            if (f.isFile() && f.lastModified() < cutoff && !pendingSaves.containsValue(f)) {
+                f.delete();
+            }
+        }
+    }
+
+    private void discardSave(String token) {
+        File part = token == null ? null : pendingSaves.remove(token);
+        if (part != null && part.exists()) part.delete();
+    }
+
+    private static String messageOf(Exception e, String fallback) {
+        return e.getMessage() != null ? e.getMessage() : fallback;
+    }
+
+    private static String sanitizeFilename(String raw) {
+        if (raw == null) return "arquivo";
+        String base = new File(raw).getName().replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]+", "_").trim();
+        while (base.startsWith(".")) base = base.substring(1).trim();
+        return base.isEmpty() ? "arquivo" : base;
+    }
+
+    private static File uniqueTargetFile(File dir, String name) {
+        File candidate = new File(dir, name);
+        if (!candidate.exists()) return candidate;
+        int dot = name.lastIndexOf('.');
+        String stem = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : "";
+        for (int i = 1; i < 1000; i++) {
+            File alt = new File(dir, stem + "-" + i + ext);
+            if (!alt.exists()) return alt;
+        }
+        return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
     }
 
     /* ─────────────────────────── Audio & Notification Permissions ─────────────────────────── */

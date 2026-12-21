@@ -35,3 +35,6 @@ pnpm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+Pore-Setup.exe
+/node/
+desktop/installer/art-build/

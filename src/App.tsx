@@ -3,9 +3,11 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
 } from 'react';
 import type { BackupModalState } from './components/BackupModal';
@@ -74,11 +76,13 @@ import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
 import { useDriveSync } from './hooks/useDriveSync';
 import type { SyncAdapter } from './lib/driveSync';
+import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import type { RestorableBackup } from './lib/backupArchive';
 import { createDefaultBookData, parseBookData } from './lib/bookData';
+import { saveReaderPrefs } from './lib/readerPrefs';
 import {
   createAttachmentBlock,
   createAudioBlock,
@@ -95,7 +99,7 @@ import {
   syncWorkspaceToDirectory,
 } from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
-import { saveMediaFile } from './lib/mediaStore';
+import { downloadBlob, saveMediaFile } from './lib/mediaStore';
 import {
   countMyDayPendingItems,
   createDefaultPageContent,
@@ -124,9 +128,19 @@ import {
 } from './lib/studySystem';
 import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
 import {
+  canHandleBack,
+  closeTopBackLayer,
+  hasBackLayer,
+  nextBackStep,
+  subscribeBackLayers,
+  type BackOverlay,
+  type BackState,
+} from './lib/backNavigation';
+import {
   base64ToBlob,
   drainInboundNativeActions,
   isNativeAndroid,
+  reportNativeBackHandling,
   subscribeInboundNativeActions,
   syncNativeHomeWidgets,
   type InboundNativeAction,
@@ -149,6 +163,11 @@ import {
 } from './lib/versionHistory';
 import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
+import {
+  animatePanelToggle,
+  animateStageEntrance,
+  type StageEntrance,
+} from './lib/motion/runtime';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
@@ -281,6 +300,9 @@ type PageCreateTarget =
   | { kind: 'folder'; folderId: string }
   | { kind: 'category'; categoryId: string; folderId: string | null };
 
+/** For stores App reads but need not re-render for. */
+const subscribeNothing = () => () => {};
+
 export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const {
     notes,
@@ -306,6 +328,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setSelectedTag,
     allTags,
     saveState,
+    flushSave,
     lastDeleted,
     createNewNote,
     createSubpage,
@@ -360,6 +383,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleFocusMode,
     updatePrefs,
     resetPrefs,
+    resetVisualPrefs,
     toggleTheme,
     setFont,
     stepFontSize,
@@ -370,7 +394,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleLockOnHide,
     toggleTypingAnimation,
     applyPrefs,
-  } = usePrefs();
+  } = usePrefs({ readOnly });
 
   const {
     canInstall: pwaCanInstall,
@@ -386,6 +410,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    * for a page or folder also leaves these screens.
    */
   const [libraryScreen, setLibraryScreen] = useState<'books' | 'gallery' | 'files' | null>(null);
+  /** Books/Gallery/Files was opened from Meu Dia, so Android's back returns there. */
+  const [libraryOverMyDay, setLibraryOverMyDay] = useState(false);
   useEffect(() => {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
@@ -486,9 +512,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [isTyping, setIsTyping] = useState(false);
   const [focusTitleToken, setFocusTitleToken] = useState(0);
   const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
-  const [isNarrowScreen, setIsNarrowScreen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 900 : false,
-  );
   const [isMobileScreen, setIsMobileScreen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
   );
@@ -516,6 +539,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const lastActivityRef = useRef<number>(Date.now());
   const editorHandleRef = useRef<EditorCommandHandle>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
+  const appStageRef = useRef<HTMLDivElement>(null);
+  /** Set by history back/forward so the next page slides in from that side. */
+  const stageNavDirRef = useRef<{ dir: 'back' | 'forward'; at: number } | null>(null);
   const didInitStartupRef = useRef(false);
 
   const handleThemeToggle = useCallback(
@@ -567,7 +593,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId]);
 
   useEdgeSwipe({
-    enabled: !focusMode && isNarrowScreen,
+    enabled: !focusMode && isMobileScreen,
+    // The Android app leaves the left edge to the system back gesture.
+    openFromEdge: !isNativeAndroid(),
     sidebarOpen: prefs.sidebarOpen,
     onOpenSidebar: () => setSidebarOpen(true),
     onCloseSidebar: () => setSidebarOpen(false),
@@ -690,7 +718,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   useEffect(() => {
     const handleResize = () => {
-      setIsNarrowScreen(window.innerWidth < 900);
       setIsMobileScreen(window.innerWidth <= 767);
     };
     window.addEventListener('resize', handleResize);
@@ -726,7 +753,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setLastArchived(null);
   }, []);
 
-  const showFeedback = useCallback((message: string) => {
+  const showFeedback = useCallback((message: string, durationMs = 2600) => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
     }
@@ -736,7 +763,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     feedbackTimerRef.current = window.setTimeout(() => {
       setFeedbackToast(null);
       feedbackTimerRef.current = null;
-    }, 2600);
+    }, durationMs);
   }, [dismissArchived]);
 
   // Drain pending quick captures queued by the desktop server (tray / --capture hotkey)
@@ -978,6 +1005,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleOpenLibrary = useCallback(
     (screen: 'books' | 'gallery' | 'files') => {
+      // Switching between library screens keeps where the first one came from.
+      if (!libraryScreen) setLibraryOverMyDay(myDayOpen);
       setActiveFolderId(null);
       setLibraryScreen(screen);
       setMyDayOpen(true);
@@ -985,7 +1014,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [setSidebarOpen],
+    [libraryScreen, myDayOpen, setSidebarOpen],
   );
 
   const handleImportEpubFiles = useCallback(
@@ -1151,14 +1180,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         includeMedia: options.includeMedia,
         password: options.password,
       });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const ok = await downloadBlob(blob, filename);
+      if (!ok) {
+        throw new Error('Não foi possível salvar o backup no dispositivo.');
+      }
 
       showFeedback(`Download solicitado (${mediaCount} mídias)`);
     },
@@ -1200,6 +1225,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       await restoreWorkspaceBackup(parsed);
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
+      }
+      if (parsed.readerPrefs) {
+        saveReaderPrefs(parsed.readerPrefs);
       }
       applyPrefs({ ...parsed.prefs, onlineGrammar: false });
       setActiveFolderId(null);
@@ -1539,6 +1567,20 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     categories,
     readOnly,
   );
+
+  // A page edited on two devices between syncs keeps the newest edit; say so, and where
+  // the other one went, instead of leaving it to the sync panel.
+  const lastDriveResult = driveStatus.lastResult;
+  useEffect(() => {
+    const n = lastDriveResult?.conflicts ?? 0;
+    if (n <= 0) return;
+    showFeedback(
+      n === 1
+        ? 'Uma página mudou em dois aparelhos: ficou a edição mais recente, a outra está no histórico da página'
+        : `${n} páginas mudaram em dois aparelhos: ficaram as edições mais recentes, as outras estão no histórico de cada página`,
+      7000,
+    );
+  }, [lastDriveResult, showFeedback]);
 
   /** Opens the first calendar page, creating one when none exists. */
   const handleOpenCalendar = useCallback(() => {
@@ -1883,6 +1925,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     const targetId = navHistory.stack[validBackIndex];
     if (!targetId) return;
     isNavJumpRef.current = true;
+    stageNavDirRef.current = { dir: 'back', at: performance.now() };
     setNavHistory((prev) => ({ ...prev, index: validBackIndex }));
     setMyDayOpen(false);
     setActiveFolderId(null);
@@ -1894,6 +1937,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     const targetId = navHistory.stack[validForwardIndex];
     if (!targetId) return;
     isNavJumpRef.current = true;
+    stageNavDirRef.current = { dir: 'forward', at: performance.now() };
     setNavHistory((prev) => ({ ...prev, index: validForwardIndex }));
     setMyDayOpen(false);
     setActiveFolderId(null);
@@ -1927,7 +1971,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleCloseTab = useCallback(
     (id: string) => {
-      if (openTabIds.includes(id)) closedTabs.current = [...closedTabs.current.slice(-19), id];
+      if (openTabIds.includes(id) || activeNoteId === id) {
+        closedTabs.current = [...closedTabs.current.filter((t) => t !== id).slice(-19), id];
+      }
       if (secondaryNoteId === id) {
         setSecondaryNoteId(null);
       }
@@ -1939,6 +1985,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         if (fallbackId) {
           handleSelectNote(fallbackId);
         }
+      } else if (activeNoteId === id) {
+        // Closing the last page shows Meu Dia, so Ctrl+W always visibly closes something.
+        setActiveFolderId(null);
+        setMyDayOpen(true);
       }
     },
     [activeNoteId, handleSelectNote, openTabIds, secondaryNoteId],
@@ -2358,6 +2408,82 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback('Nada desfeito para voltar');
   }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
 
+  // Page and tab shortcuts, read before any field sees the key: Ctrl+Tab must switch pages
+  // even from inside a code block, which would otherwise indent. In a normal browser tab
+  // Chrome keeps Ctrl+T, Ctrl+W, Ctrl+N and Ctrl+Tab for itself; the desktop app and
+  // Android get them, and Alt+N / Alt+W stay as aliases.
+  const noteOnScreen = Boolean(activeNote) && !activeFolderId && !myDayOpen;
+  useEffect(() => {
+    const handlePageKeys = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod || e.altKey || e.isComposing) return;
+      const key = e.key.toLowerCase();
+      const stop = () => {
+        e.preventDefault();
+        e.stopPropagation();
+      };
+
+      if (!e.shiftKey && (key === 't' || key === 'n')) {
+        stop();
+        if (readOnly) {
+          showFeedback('Modo somente leitura: não dá para criar página');
+          return;
+        }
+        handleCreateNote();
+        return;
+      }
+
+      if (!e.shiftKey && key === 'w') {
+        stop();
+        if (activeNote && noteOnScreen) handleCloseTab(activeNote.id);
+        return;
+      }
+
+      if (!e.shiftKey && key === 's') {
+        stop();
+        if (readOnly) return;
+        flushSave();
+        showFeedback('Salvo. (O pore. já salva sozinho enquanto vc escreve.)');
+        return;
+      }
+
+      const step =
+        key === 'tab' ? (e.shiftKey ? -1 : 1)
+        : !e.shiftKey && key === 'pagedown' ? 1
+        : !e.shiftKey && key === 'pageup' ? -1
+        : 0;
+      let target: string | undefined;
+      if (step !== 0) {
+        stop();
+        if (openTabs.length === 0) return;
+        const current = activeNote && noteOnScreen ? openTabs.findIndex((t) => t.id === activeNote.id) : -1;
+        const next =
+          current === -1
+            ? step > 0 ? 0 : openTabs.length - 1
+            : (current + step + openTabs.length) % openTabs.length;
+        target = openTabs[next]?.id;
+      } else if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
+        stop();
+        const n = Number(e.key);
+        target = (n === 9 ? openTabs[openTabs.length - 1] : openTabs[n - 1])?.id;
+      }
+      if (target && !(noteOnScreen && activeNote?.id === target)) handleSelectNote(target);
+    };
+
+    window.addEventListener('keydown', handlePageKeys, true);
+    return () => window.removeEventListener('keydown', handlePageKeys, true);
+  }, [
+    activeNote,
+    flushSave,
+    handleCloseTab,
+    handleCreateNote,
+    handleSelectNote,
+    noteOnScreen,
+    openTabs,
+    readOnly,
+    showFeedback,
+  ]);
+
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
@@ -2444,6 +2570,29 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         } else if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'book') {
           e.preventDefault();
           window.dispatchEvent(new CustomEvent('pore:book-find'));
+          return;
+        }
+        // Anywhere else Ctrl+F searches every page.
+        e.preventDefault();
+        handleSelectSideView('search', { keepOpen: true });
+        return;
+      }
+
+      // Ctrl+A outside any field selects every block of the open page. A focused line
+      // is handled by the editor itself, which marks the event as handled.
+      if (mod && !e.shiftKey && !e.altKey && key === 'a' && !e.defaultPrevented) {
+        const t = e.target as HTMLElement | null;
+        const inField =
+          !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+        if (
+          !inField &&
+          noteOnScreen &&
+          activeNote &&
+          !isNoteLocked(activeNote) &&
+          getNotePageType(activeNote) === 'note'
+        ) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('pore:select-all', { detail: { noteId: activeNote.id } }));
           return;
         }
       }
@@ -2549,7 +2698,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
 
       if (e.altKey && !mod && !e.shiftKey && key === 'w') {
-        if (activeNote) {
+        if (activeNote && noteOnScreen) {
           e.preventDefault();
           handleCloseTab(activeNote.id);
           return;
@@ -2623,7 +2772,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleGlobalKeyDown);
+    };
   }, [
     activeFolderId,
     activeNote,
@@ -2664,6 +2815,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleFocusMode,
     handleThemeToggle,
     setFocusMode,
+    noteOnScreen,
   ]);
 
   const activeFolder = useMemo(
@@ -2673,6 +2825,191 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         : null,
     [activeFolderId, activeFolders],
   );
+
+  // Everything Android's back can undo, in one place. The handler below walks
+  // it, and the native side hears whether there is anything at all: only then
+  // does it take the gesture, so at the root the system plays its predictive
+  // back-to-home animation. Open layers (menus, editors inside pages) only
+  // need a re-render where there is a native side to tell; the handler reads
+  // them live.
+  const backLayerOpen = useSyncExternalStore(
+    isNativeAndroid() ? subscribeBackLayers : subscribeNothing,
+    hasBackLayer,
+  );
+  const backState = useMemo<BackState>(
+    () => ({
+      open: {
+        layer: backLayerOpen,
+        reviewer: reviewerOpen,
+        imageStudio: Boolean(imageStudioTarget),
+        workspaceSearch: workspaceSearchOpen,
+        graph: graphOpen,
+        appSettings: appSettingsOpen,
+        pageQuickMenu: Boolean(pageQuickMenu),
+        pageSettings: Boolean(pageSettingsAnchor),
+        desktopSync: desktopSyncOpen,
+        versionHistory: historyOpen,
+        findBar: findBar.open,
+        backup: Boolean(backupModal),
+        palette: paletteOpen,
+        pageCreate: pageCreateTarget !== null,
+        pinModal: Boolean(pinModal),
+        emojiPicker: emojiPicker.open,
+        gifPicker: gifPickerOpen,
+        mediaModal: Boolean(mediaModalKind),
+        drawer: isMobileScreen && prefs.sidebarOpen,
+        studyPdf: Boolean(studyPdfTarget),
+        secondaryPane: Boolean(secondaryNoteId),
+        focusMode,
+      },
+      // The same precedence the stage renders with.
+      screen: myDayOpen ? (libraryScreen ? 'library' : 'my-day') : activeFolder ? 'folder' : 'page',
+      libraryOverMyDay,
+      pageBehind: Boolean(activeNote),
+      historyBack: validBackIndex >= 0,
+    }),
+    [
+      backLayerOpen,
+      reviewerOpen,
+      imageStudioTarget,
+      workspaceSearchOpen,
+      graphOpen,
+      appSettingsOpen,
+      pageQuickMenu,
+      pageSettingsAnchor,
+      desktopSyncOpen,
+      historyOpen,
+      findBar.open,
+      backupModal,
+      paletteOpen,
+      pageCreateTarget,
+      pinModal,
+      emojiPicker.open,
+      gifPickerOpen,
+      mediaModalKind,
+      isMobileScreen,
+      prefs.sidebarOpen,
+      studyPdfTarget,
+      secondaryNoteId,
+      focusMode,
+      myDayOpen,
+      libraryScreen,
+      activeFolder,
+      libraryOverMyDay,
+      activeNote,
+      validBackIndex,
+    ],
+  );
+
+  useEffect(() => {
+    const closeOverlay = (overlay: BackOverlay) => {
+      switch (overlay) {
+        case 'layer':
+          // A menu, the lightbox or an editor inside the page: the newest goes.
+          closeTopBackLayer();
+          break;
+        case 'reviewer':
+          setReviewerOpen(false);
+          break;
+        case 'imageStudio':
+          setImageStudioTarget(null);
+          break;
+        case 'workspaceSearch':
+          setWorkspaceSearchOpen(false);
+          break;
+        case 'graph':
+          setGraphOpen(false);
+          break;
+        case 'appSettings':
+          setAppSettingsOpen(false);
+          break;
+        case 'pageQuickMenu':
+          setPageQuickMenu(null);
+          break;
+        case 'pageSettings':
+          setPageSettingsAnchor(null);
+          break;
+        case 'desktopSync':
+          setDesktopSyncOpen(false);
+          break;
+        case 'versionHistory':
+          setHistoryOpen(false);
+          break;
+        case 'findBar':
+          setFindBar((prev) => ({ ...prev, open: false }));
+          break;
+        case 'backup':
+          setBackupModal(null);
+          break;
+        case 'palette':
+          setPaletteOpen(false);
+          break;
+        case 'pageCreate':
+          setPageCreateTarget(null);
+          break;
+        case 'pinModal':
+          setPinModal(null);
+          break;
+        case 'emojiPicker':
+          setEmojiPicker((prev) => ({ ...prev, open: false }));
+          break;
+        case 'gifPicker':
+          setGifPickerOpen(false);
+          break;
+        case 'mediaModal':
+          setMediaModalKind(null);
+          break;
+        case 'drawer':
+          setSidebarOpen(false);
+          break;
+        case 'studyPdf':
+          setStudyPdfTarget(null);
+          break;
+        case 'secondaryPane':
+          setSecondaryNoteId(null);
+          break;
+        case 'focusMode':
+          setFocusMode(false);
+          break;
+      }
+    };
+
+    const handleAndroidBack = (e: Event) => {
+      const step = nextBackStep({ ...backState, open: { ...backState.open, layer: hasBackLayer() } });
+      // Nothing left in the app: the native side hands back to the system.
+      if (!step) return;
+      e.preventDefault();
+      if (step.kind === 'overlay') {
+        closeOverlay(step.overlay);
+        return;
+      }
+      // Every other step unmounts the page or screen. Blur the focused field first, as a
+      // tap elsewhere would, so a field that saves on blur (a folder's title) keeps its text.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      if (step.kind === 'history') {
+        handleNavBack();
+        return;
+      }
+      // Leaving a screen: the page underneath comes in as it would from Alt+←.
+      stageNavDirRef.current = { dir: 'back', at: performance.now() };
+      if (step.kind === 'library') {
+        if (step.to === 'my-day') setLibraryScreen(null);
+        else setMyDayOpen(false);
+      } else if (step.kind === 'folder') {
+        setActiveFolderId(null);
+      } else {
+        setMyDayOpen(false);
+      }
+    };
+
+    window.addEventListener('pore:android-back', handleAndroidBack);
+    return () => window.removeEventListener('pore:android-back', handleAndroidBack);
+  }, [backState, handleNavBack, setFocusMode, setSidebarOpen]);
+
+  const backHasUse = canHandleBack(backState);
+  useEffect(() => {
+    reportNativeBackHandling(backHasUse);
+  }, [backHasUse]);
 
   const activeCategory = useMemo(() => {
     if (activeFolder || !activeNote?.categoryId) return null;
@@ -2748,6 +3085,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [pageQuickMenu, pageQuickMenuNote, pageSettingsAnchor, pageSettingsNote]);
 
   const effectiveSidebarOpen = prefs.sidebarOpen && !focusMode && !panelAutoHidden;
+
+  // Desktop side panel: animate the toggle (not the focus-mode hide, which
+  // changes the whole layout at once).
+  const panelMotionRef = useRef({ open: effectiveSidebarOpen, focus: focusMode });
+  useLayoutEffect(() => {
+    const before = panelMotionRef.current;
+    panelMotionRef.current = { open: effectiveSidebarOpen, focus: focusMode };
+    if (before.open === effectiveSidebarOpen || before.focus !== focusMode) return;
+    if (isMobileScreen || !appStageRef.current) return;
+    animatePanelToggle(appStageRef.current, effectiveSidebarOpen);
+  }, [effectiveSidebarOpen, focusMode, isMobileScreen]);
   const showStudyPdfPane = Boolean(
     !focusMode && !myDayOpen && !activeFolder && studyPdfTarget && activeNote,
   );
@@ -2796,6 +3144,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     },
     [],
   );
+
+  const handlePaintFind = useCallback((query: string, current: FindMatchSpan | null) => {
+    editorHandleRef.current?.paintFind?.(query, current);
+  }, []);
+
+  // Closing the find bar puts the caret on the match it was showing, as browsers do.
+  const handleCloseFind = useCallback((current: FindMatchSpan | null) => {
+    setFindBar((prev) => ({ ...prev, open: false }));
+    if (current) editorHandleRef.current?.revealMatch?.(current.start, current.end, { select: true });
+  }, []);
 
   const handleRestoreVersionSnapshot = useCallback(
     async (snap: DecodedVersionSnapshot) => {
@@ -3007,6 +3365,28 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ? `stage:locked:${activeNote.id}`
           : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
 
+  // Each new page arrives with motion that says where it came from.
+  const shownStageKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const before = shownStageKeyRef.current;
+    shownStageKeyRef.current = stageMotionKey;
+    const nav = stageNavDirRef.current;
+    stageNavDirRef.current = null;
+    const direction = nav && performance.now() - nav.at < 1000 ? nav.dir : null;
+    const el = stageWrapRef.current;
+    if (!el || before === stageMotionKey) return;
+    const pageOf = (key: string | null) => key?.match(/^stage:(?:note|locked):([^:]+)/)?.[1] ?? null;
+    let entrance: StageEntrance = 'page';
+    if (before === null) entrance = 'launch';
+    else if (direction) entrance = direction;
+    else if (pageOf(before) !== null && pageOf(before) === pageOf(stageMotionKey)) {
+      entrance = before.startsWith('stage:locked') ? 'screen' : 'swap';
+    } else if (stageMotionKey.startsWith('stage:myday') || stageMotionKey.startsWith('stage:library')) {
+      entrance = 'screen';
+    }
+    animateStageEntrance(el, entrance);
+  }, [stageMotionKey]);
+
   const stageFallback = (
     <div className="stage-loading" aria-busy="true">
       <span className="stage-loading-dot" />
@@ -3204,7 +3584,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const buildTabMenu = (noteId: string): MenuEntry[] => {
     const idx = openTabIds.indexOf(noteId);
     return [
-      { label: 'Fechar aba', shortcut: 'Alt+W', onSelect: () => handleCloseTab(noteId) },
+      { label: 'Fechar aba', shortcut: 'Ctrl+W', onSelect: () => handleCloseTab(noteId) },
       { label: 'Reabrir aba fechada', shortcut: 'Ctrl+Shift+T', onSelect: reopenTab },
       {
         label: 'Fechar outras abas',
@@ -3238,7 +3618,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       !readOnly && {
         label: 'Nova nota',
         icon: <FilePlusIcon size={13} />,
-        shortcut: 'Alt+N',
+        shortcut: 'Ctrl+T',
         onSelect: () => handleCreateNote(),
       },
       !readOnly && {
@@ -3276,13 +3656,19 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         ? 'Google Drive: clique para reconectar'
         : driveStatus.phase === 'error'
           ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-          : driveStatus.lastSyncAt
-            ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-            : 'Google Drive';
+          : driveStatus.pending
+            ? 'Google Drive: alterações aguardando envio'
+            : driveStatus.lastSyncAt
+              ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+              : 'Google Drive';
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
+  // Without the rail the top of the window changes colour: the Windows title bar follows.
+  useEffect(() => {
+    syncWindowFrame();
+  }, [showRail]);
   // With the rail, the galaxy fills the stage card like any other view, so
   // going anywhere else from the rail closes it first.
   const leaveGalaxy = (go: () => void) => () => {
@@ -3330,7 +3716,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           showBadge={prefs.railBadge}
         />
       )}
-      <div className="app-stage">
+      <div ref={appStageRef} className="app-stage">
       <Sidebar
         open={effectiveSidebarOpen}
         readOnly={readOnly}
@@ -3391,12 +3777,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         booksActive={myDayOpen && libraryScreen === 'books'}
         cloudPhase={driveStatus.phase}
         cloudTitle={driveCloudTitle}
-        onOpenSync={() => setDesktopSyncOpen(true)}
+        onOpenSync={() => {
+          if (isMobileScreen) setSidebarOpen(false);
+          setDesktopSyncOpen(true);
+        }}
         onOpenTemplates={() => {
           setPageCreateTab('templates');
           setPageCreateTarget({ kind: 'root' });
         }}
-        onOpenAppSettings={() => setAppSettingsOpen(true)}
+        onOpenAppSettings={() => {
+          if (isMobileScreen) setSidebarOpen(false);
+          setAppSettingsOpen(true);
+        }}
         onLockAll={handleLockAllWithFeedback}
         onSearchChange={setSearchQuery}
         onSelectTag={setSelectedTag}
@@ -3551,6 +3943,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenAppSettings={() => setAppSettingsOpen(true)}
           studyRecallMode={studyRecallMode}
           onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
+          cloudPhase={driveStatus.phase}
+          cloudPending={driveStatus.pending}
+          cloudTitle={driveCloudTitle}
+          onOpenSync={() => setDesktopSyncOpen(true)}
         />
 
         {prefs.showTabsBar &&
@@ -3716,8 +4112,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               onToggleReplace={() =>
                 setFindBar((prev) => ({ ...prev, replace: !prev.replace }))
               }
-              onClose={() => setFindBar((prev) => ({ ...prev, open: false }))}
+              onClose={handleCloseFind}
               onRevealMatch={handleRevealFindMatch}
+              onPaint={handlePaintFind}
               onUpdateContent={(content) => updateNote(activeNote.id, { content })}
               onNotify={showFeedback}
             />
@@ -4078,22 +4475,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         </div>
 
         {showStudyPdfPane && studyPdfTarget && (
-          <Suspense fallback={null}>
-            <StudyPdfSplitPane
-              target={studyPdfTarget}
-              ownerNoteId={activeNote?.id}
-              canAppendToNote={Boolean(
-                !readOnly &&
-                  !isEditLocked &&
-                  activeNote &&
-                  !activeLocked &&
-                  activePageType === 'note',
-              )}
-              onChangeTarget={setStudyPdfTarget}
-              onAppendMarkdownToNote={handleAppendStudyPdfSnippet}
-              onClose={() => setStudyPdfTarget(null)}
-            />
-          </Suspense>
+          <PageBoundary key={`study-pdf-${studyPdfTarget.src}`} onExport={handleExportBackup}>
+            <Suspense fallback={null}>
+              <StudyPdfSplitPane
+                target={studyPdfTarget}
+                ownerNoteId={activeNote?.id}
+                canAppendToNote={Boolean(
+                  !readOnly &&
+                    !isEditLocked &&
+                    activeNote &&
+                    !activeLocked &&
+                    activePageType === 'note',
+                )}
+                onChangeTarget={setStudyPdfTarget}
+                onAppendMarkdownToNote={handleAppendStudyPdfSnippet}
+                onClose={() => setStudyPdfTarget(null)}
+              />
+            </Suspense>
+          </PageBoundary>
         )}
 
         {showSecondaryPane &&
@@ -4127,35 +4526,37 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               />
             </aside>
           ) : (
-            <Suspense fallback={null}>
-              <SecondaryNotePane
-                note={secondaryNote}
-                allNotes={notes}
-                unlockedIds={unlockedIds}
-                font={secondaryNote.pageFont ?? prefs.font}
-                fontSize={prefs.fontSize}
-                spellCheck={effectiveSecondarySpellCheck}
-                spellLang={resolvedSpellLang}
-                disableExtensions={secondaryNoteDisableExtensions}
-                readOnly={readOnly || Boolean(secondaryNote.lockedEdit)}
-                mode={secondaryPaneMode}
-                onChangeMode={setSecondaryPaneMode}
-                onSwapWithPrimary={handleSwapPanes}
-                onPromoteToPrimary={() => {
-                  const targetId = secondaryNote.id;
-                  setSecondaryNoteId(null);
-                  handleSelectNote(targetId);
-                }}
-                onClose={() => setSecondaryNoteId(null)}
-                onUpdateTitle={(id, title) => updateNote(id, { title })}
-                onUpdateContent={(id, content) => updateNote(id, { content })}
-                onSelectTag={handleSelectTagFromPreview}
-                onSelectNote={handleSelectNote}
-                onCreateLinkedNote={handleCreateLinkedNote}
-                onOpenNewNote={handleOpenAsNewNote}
-                onNotify={showFeedback}
-              />
-            </Suspense>
+            <PageBoundary key={`secondary-${secondaryNote.id}`} onExport={handleExportBackup}>
+              <Suspense fallback={null}>
+                <SecondaryNotePane
+                  note={secondaryNote}
+                  allNotes={notes}
+                  unlockedIds={unlockedIds}
+                  font={secondaryNote.pageFont ?? prefs.font}
+                  fontSize={prefs.fontSize}
+                  spellCheck={effectiveSecondarySpellCheck}
+                  spellLang={resolvedSpellLang}
+                  disableExtensions={secondaryNoteDisableExtensions}
+                  readOnly={readOnly || Boolean(secondaryNote.lockedEdit)}
+                  mode={secondaryPaneMode}
+                  onChangeMode={setSecondaryPaneMode}
+                  onSwapWithPrimary={handleSwapPanes}
+                  onPromoteToPrimary={() => {
+                    const targetId = secondaryNote.id;
+                    setSecondaryNoteId(null);
+                    handleSelectNote(targetId);
+                  }}
+                  onClose={() => setSecondaryNoteId(null)}
+                  onUpdateTitle={(id, title) => updateNote(id, { title })}
+                  onUpdateContent={(id, content) => updateNote(id, { content })}
+                  onSelectTag={handleSelectTagFromPreview}
+                  onSelectNote={handleSelectNote}
+                  onCreateLinkedNote={handleCreateLinkedNote}
+                  onOpenNewNote={handleOpenAsNewNote}
+                  onNotify={showFeedback}
+                />
+              </Suspense>
+            </PageBoundary>
           ))}
         </div>
 
@@ -4621,6 +5022,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         globalSurface={prefs.surfaceTone}
         globalSheet={prefs.defaultSheetStyle}
         globalPageWidth={prefs.defaultPageWidth}
+        globalIconAccent={prefs.iconAccent}
+        globalCustomAccent={prefs.customAccent}
         globalFont={prefs.font}
         readOnly={readOnly}
         onClose={() => setPageSettingsAnchor(null)}
@@ -4753,6 +5156,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             }}
             onUpdatePrefs={updatePrefs}
             onResetPrefs={resetPrefs}
+            onResetVisualPrefs={resetVisualPrefs}
             onChangeThemePreference={handleChangeThemePreference}
             onChangeSurfaceTone={handleChangeSurfaceTone}
             onLockAll={handleLockAllWithFeedback}
@@ -4782,6 +5186,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         enabled={prefs.typingAnimation}
         theme={effectiveCanvasTheme}
         styleMode={prefs.typingAnimationStyle}
+        motionLevel={prefs.motionLevel}
       />
 
       {proactiveMounted && (

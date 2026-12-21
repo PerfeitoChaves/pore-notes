@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { defineConfig, type Plugin } from 'vite';
@@ -9,8 +9,8 @@ import { handleGoogleAuthRoute, resolveVaultDir } from './desktop/google-auth.mj
 const PRODUCTION_CSP = [
   "default-src 'self'",
   "script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style chrome-extension: moz-extension:",
-  "font-src 'self' https://fonts.gstatic.com data: blob: chrome-extension: moz-extension:",
+  "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style chrome-extension: moz-extension:",
+  "font-src 'self' data: blob: chrome-extension: moz-extension:",
   "img-src 'self' blob: data: https: http: chrome-extension: moz-extension:",
   "media-src 'self' blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:",
@@ -23,14 +23,14 @@ const PRODUCTION_CSP = [
 ].join('; ');
 
 const ANDROID_CSP = [
-  "default-src 'self' https://localhost http://localhost capacitor:",
-  "script-src 'self' https://localhost http://localhost capacitor: 'unsafe-inline'",
-  "style-src 'self' 'unsafe-inline' https://localhost http://localhost https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com data: blob:",
-  "img-src 'self' https://localhost http://localhost blob: data: https: http:",
-  "media-src 'self' https://localhost http://localhost blob: data: https: http:",
+  "default-src 'self' https://localhost capacitor:",
+  "script-src 'self' https://localhost capacitor:",
+  "style-src 'self' 'unsafe-inline' https://localhost",
+  "font-src 'self' data: blob:",
+  "img-src 'self' https://localhost blob: data: https: http:",
+  "media-src 'self' https://localhost blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
-  "connect-src 'self' https://localhost http://localhost capacitor: blob: data: https:",
+  "connect-src 'self' https://localhost capacitor: blob: data: https:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'self' blob:",
@@ -152,9 +152,14 @@ function precachePlugin(): Plugin {
     apply: 'build',
     async writeBundle(output, bundle) {
       const dir = output.dir ?? 'dist';
-      const files = Object.keys(bundle).filter(file => /\.(?:js|css|woff2?)$/.test(file)).sort();
-      const path = join(dir, 'sw.js');
       if (!output.dir) return;
+      // The app's fonts (public/fonts) are cached up front too, so it looks right offline
+      // from the first visit; pictures such as the bundled emoji are cached once shown.
+      const fonts = (await readdir(join(dir, 'fonts')).catch(() => [] as string[]))
+        .filter(file => /\.(?:css|woff2)$/.test(file))
+        .map(file => 'fonts/' + file);
+      const files = [...Object.keys(bundle).filter(file => /\.(?:js|css|woff2?)$/.test(file)), ...fonts].sort();
+      const path = join(dir, 'sw.js');
       const template = await readFile('public/sw.js', 'utf8');
       const version = createHash('sha256').update(template).update(JSON.stringify(files))
         .update(await readFile(join(dir, 'index.html'))).update(await readFile(join(dir, 'theme-init.js')))
@@ -188,6 +193,9 @@ export default defineConfig({
             normalized.includes('/src/components/Icons.tsx') ||
             normalized.includes('/src/data/poreIconCatalog.ts') ||
             normalized.includes('/src/components/NoteIcon.tsx') ||
+            normalized.includes('/src/components/AnimatedEmoji.tsx') ||
+            normalized.includes('/src/lib/localMedia.ts') ||
+            normalized.includes('/src/data/mediaCatalog.ts') ||
             normalized.includes('/src/components/EmptyStateArt.tsx') ||
             normalized.includes('/src/components/PageTypeIcon.tsx')
           ) {

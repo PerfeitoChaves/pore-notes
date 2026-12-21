@@ -54,7 +54,18 @@ function openVersionDb(): Promise<IDBDatabase> {
         store.createIndex('byNote', 'noteId', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('Feche outras abas para atualizar o histórico de versões.'));
+    };
+    req.onsuccess = () => {
+      const database = req.result;
+      database.onversionchange = () => {
+        database.close();
+        dbPromise = null;
+      };
+      resolve(database);
+    };
     req.onerror = () => {
       dbPromise = null;
       reject(req.error ?? new Error('Erro ao abrir histórico de versões.'));

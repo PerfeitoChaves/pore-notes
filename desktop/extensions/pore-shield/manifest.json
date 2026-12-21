@@ -4,7 +4,6 @@
   "version": "1.0.0",
   "description": "Bloqueia scripts de rastreamento e redes comuns de anúncios terceiros sem sair do pore.",
   "permissions": ["declarativeNetRequest"],
-  "host_permissions": ["<all_urls>"],
   "declarative_net_request": {
     "rule_resources": [
       {

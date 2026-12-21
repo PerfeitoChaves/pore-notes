@@ -1,3 +1,4 @@
+import { DiagnosticsCard } from './DiagnosticsCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ICON_ACCENT_OPTIONS,
@@ -15,8 +16,9 @@ import {
   type MediaDiagnosticItem,
   type MediaDiagnosticsReport,
 } from '../lib/mediaDiagnostics';
-import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
-import { normalizeHexColor, parsePrefsJson, serializePrefs } from '../lib/storage';
+import { downloadBlob, downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { loadReaderPrefs, resetReaderPrefs, saveReaderPrefs } from '../lib/readerPrefs';
+import { normalizeHexColor, parsePrefsBundle, serializePrefs } from '../lib/storage';
 import type {
   EditorFont,
   EditorLineHeight,
@@ -89,6 +91,7 @@ interface AppSettingsModalProps {
   onEditMediaInNote?: (noteId: string, mediaUrl: string, alt: string) => void;
   onUpdatePrefs: (patch: Partial<UserPrefs>) => void;
   onResetPrefs: () => void;
+  onResetVisualPrefs?: () => void;
   onChangeThemePreference: (
     pref: ThemePreference,
     origin?: { x: number; y: number },
@@ -189,46 +192,51 @@ function VisibilityChips<T extends string>({
   );
 }
 
-const SETTINGS_INDEX: Array<[AppSettingsSection, string, string]> = [
-  ['appearance', 'Tema do aplicativo', 'claro escuro sistema'],
-  ['appearance', 'Paleta de cores', 'cor fundo'],
-  ['appearance', 'Cor de destaque', 'cor ícones personalizada acento'],
-  ['appearance', 'Fonte da interface', 'tipografia'],
-  ['appearance', 'Densidade visual', 'compacto espaçamento'],
-  ['appearance', 'Contraste', 'acessibilidade legibilidade texto'],
-  ['appearance', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
-  ['sidebar', 'Nomes sob os ícones', 'rótulos barra lateral ícones'],
-  ['sidebar', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário'],
-  ['sidebar', 'Contador do Meu Dia', 'badge número pendentes'],
-  ['sidebar', 'Barra de abas abertas', 'guias'],
-  ['motion', 'Animações', 'animação movimento calma rápida nenhuma'],
-  ['motion', 'Cursor na cor de destaque', 'caret cor'],
-  ['motion', 'Animação rápida de digitação', 'cursor deslizante'],
-  ['myday', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
-  ['editor', 'Modo padrão das notas', 'markdown blocos leitura'],
-  ['editor', 'Fonte padrão das notas', 'tipografia'],
-  ['editor', 'Tamanho do texto', 'zoom'],
-  ['editor', 'Altura de linha', 'espaçamento'],
-  ['editor', 'Largura padrão das páginas', 'margem'],
-  ['editor', 'Estilo padrão da folha', 'papel'],
-  ['editor', 'Corretor ortográfico', 'sublinhado'],
-  ['editor', 'Idioma do corretor', 'linguagem'],
-  ['editor', 'Revisão automática online', 'gramática LanguageTool nuvem privacidade'],
-  ['editor', 'Bloquear extensões em páginas com PIN', 'grammarly'],
-  ['editor', 'Barra de formatação', 'ferramentas'],
-  ['editor', 'Barra inferior de status', 'rodapé'],
-  ['editor', 'Foco suave ao digitar', 'escrita'],
-  ['sidebar', 'Ao iniciar o pore.', 'inicialização'],
-  ['sidebar', 'Largura da barra lateral', 'menu'],
-  ['privacy', 'Trava automática', 'bloqueio senha PIN'],
-  ['privacy', 'Trancar ao sair da aba', 'bloqueio'],
-  ['privacy', 'Sessão do cofre', 'protegidas'],
-  ['data', 'Dados & nuvem', 'sincronização backup importar exportar drive pasta'],
-  ['data', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
-  ['data', 'Exportar configurações', 'arquivo copiar outro computador'],
-  ['data', 'Importar configurações', 'arquivo restaurar'],
-  ['data', 'Restaurar padrões', 'reset'],
-  ['shortcuts', 'Atalhos de teclado', 'comandos teclas'],
+const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
+  ['appearance', 'theme', 'Tema do aplicativo', 'claro escuro sistema'],
+  ['appearance', 'surfaceTone', 'Paleta de cores', 'cor fundo'],
+  ['appearance', 'iconAccent', 'Cor de destaque', 'cor ícones personalizada acento'],
+  ['appearance', 'uiFont', 'Fonte da interface', 'tipografia'],
+  ['appearance', 'uiDensity', 'Densidade visual', 'compacto espaçamento'],
+  ['appearance', 'contrast', 'Contraste', 'acessibilidade legibilidade texto'],
+  ['appearance', 'reduceTransparency', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
+  ['appearance', 'resetVisual', 'Restaurar aparência padrão', 'reset cores tema visual'],
+  ['sidebar', 'railLabels', 'Nomes sob os ícones', 'rótulos barra lateral ícones'],
+  ['sidebar', 'railHidden', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário'],
+  ['sidebar', 'railBadge', 'Contador do Meu Dia', 'badge número pendentes'],
+  ['sidebar', 'showTabsBar', 'Barra de abas abertas', 'guias'],
+  ['sidebar', 'startupView', 'Ao iniciar o pore.', 'inicialização tela inicial'],
+  ['sidebar', 'sidebarWidth', 'Largura da barra lateral', 'menu'],
+  ['motion', 'motionLevel', 'Animações', 'animação movimento fluida mola física calma rápida nenhuma'],
+  ['motion', 'caretAccent', 'Cursor na cor de destaque', 'caret cor'],
+  ['motion', 'typingAnimation', 'Animação rápida de digitação', 'cursor deslizante'],
+  ['motion', 'typingAnimationStyle', 'Estilo do cursor', 'rastro pulso deslize digitação'],
+  ['myday', 'myDayHidden', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
+  ['myday', 'myDayStartup', 'Abrir o Meu Dia ao iniciar', 'inicialização tela inicial'],
+  ['editor', 'viewMode', 'Modo padrão das notas', 'markdown blocos leitura'],
+  ['editor', 'font', 'Fonte padrão das notas', 'tipografia'],
+  ['editor', 'fontSize', 'Tamanho do texto', 'zoom'],
+  ['editor', 'lineHeight', 'Altura de linha', 'espaçamento'],
+  ['editor', 'defaultPageWidth', 'Largura padrão das páginas', 'margem'],
+  ['editor', 'defaultSheetStyle', 'Estilo padrão da folha', 'papel'],
+  ['editor', 'wordGoal', 'Meta de palavras', 'objetivo contagem rodapé escrita'],
+  ['editor', 'spellCheck', 'Corretor ortográfico', 'sublinhado'],
+  ['editor', 'spellLang', 'Idioma do corretor', 'linguagem'],
+  ['editor', 'onlineGrammar', 'Revisão automática online', 'gramática LanguageTool nuvem privacidade'],
+  ['editor', 'blockExtensionsOnLockedNotes', 'Bloquear extensões em páginas com PIN', 'grammarly'],
+  ['editor', 'showFormatToolbar', 'Barra de formatação', 'ferramentas'],
+  ['editor', 'showFooterBar', 'Barra inferior de status', 'rodapé'],
+  ['editor', 'dimChromeWhenTyping', 'Foco suave ao digitar', 'escrita'],
+  ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
+  ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
+  ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
+  ['data', 'dataSync', 'Sincronização e backup', 'dados nuvem importar exportar drive pasta lixeira'],
+  ['data', 'exportPrefs', 'Exportar configurações', 'arquivo copiar outro computador leitor'],
+  ['data', 'importPrefs', 'Importar configurações', 'arquivo restaurar leitor'],
+  ['data', 'resetAllPrefs', 'Restaurar todos os padrões', 'reset tudo privacidade leitor'],
+  ['data', 'mediaDiagnostics', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
+  ['data', 'diagnostics', 'Diagnóstico', 'erros problemas log relatório versão exportar suporte'],
+  ['shortcuts', 'shortcutsList', 'Atalhos de teclado', 'comandos teclas'],
 ];
 
 function searchKey(text: string) {
@@ -237,7 +245,13 @@ function searchKey(text: string) {
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + T / Ctrl + N', desc: 'Criar nova página (no navegador comum, use Alt + N)' },
+  { keys: 'Ctrl + W', desc: 'Fechar a página aberta (no navegador comum, use Alt + W)' },
   { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
+  { keys: 'Ctrl + Tab / Ctrl + Shift + Tab', desc: 'Próxima / anterior aba (tb Ctrl + PgDn / PgUp)' },
+  { keys: 'Ctrl + 1 … 8 / Ctrl + 9', desc: 'Ir para a aba N / para a última aba' },
+  { keys: 'Ctrl + A', desc: 'Selecionar a página inteira (digitar substitui, Esc ou clique fora desfaz)' },
+  { keys: 'Ctrl + S', desc: 'Salvar agora (o pore. já salva sozinho)' },
   { keys: 'Ctrl + Alt + F', desc: 'Busca e substituição em todo o espaço' },
   { keys: 'Ctrl + ,', desc: 'Abrir configurações globais do pore.' },
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
@@ -253,7 +267,7 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
     keys: 'Ctrl + Y / Ctrl + Shift + C',
     desc: 'Refazer (Ctrl+Y ou Ctrl+Shift+Z evita conflito com DevTools no navegador)',
   },
-  { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota' },
+  { keys: 'Ctrl + F / H', desc: 'Localizar e substituir na nota (fora de uma nota, busca em todas)' },
   { keys: 'Ctrl + Shift + O', desc: 'Sumário flutuante da nota (Outline)' },
   { keys: 'Ctrl + Shift + H', desc: 'Log de atividades e histórico de versões' },
   { keys: 'Ctrl + Shift + G', desc: 'Galáxia de notas (grafo de conexões)' },
@@ -300,6 +314,7 @@ export function AppSettingsModal({
   onEditMediaInNote,
   onUpdatePrefs,
   onResetPrefs,
+  onResetVisualPrefs,
   onChangeThemePreference,
   onChangeSurfaceTone,
   onLockAll,
@@ -315,7 +330,13 @@ export function AppSettingsModal({
   const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
   const section = TAB_OF[rawSection];
   const [query, setQuery] = useState('');
-  const matches = SETTINGS_INDEX.filter(([, title, keywords]) =>
+  const [highlightedSetting, setHighlightedSetting] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    return window.matchMedia('(max-width: 767px)').matches;
+  });
+  const matches = SETTINGS_INDEX.filter(([, , title, keywords]) =>
     searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
@@ -336,6 +357,45 @@ export function AppSettingsModal({
   const dialogRef = useRef<HTMLDivElement>(null);
   const prefsFileRef = useRef<HTMLInputElement>(null);
   useFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const sync = () => setIsNarrowViewport(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const jumpToSetting = useCallback((targetSection: AppSettingsSection, settingId: string) => {
+    setQuery('');
+    setSection(targetSection);
+    requestAnimationFrame(() => {
+      const pane = dialogRef.current?.querySelector('.app-settings-content');
+      const match = pane?.querySelector(`[data-setting-id="${settingId}"]`);
+      if (match) {
+        match.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        setHighlightedSetting(settingId);
+        if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = window.setTimeout(() => setHighlightedSetting(null), 1400);
+      } else {
+        pane?.scrollTo(0, 0);
+      }
+    });
+  }, []);
+
+  const settingRowProps = (settingId: string) => ({
+    'data-setting-id': settingId,
+  });
+
+  const hitClass = (settingId: string) =>
+    highlightedSetting === settingId ? ' is-search-hit' : '';
 
   const loadMediaDiagnostics = useCallback(async () => {
     const seq = ++scanSeq.current;
@@ -405,6 +465,7 @@ export function AppSettingsModal({
   const activeSheetOption =
     SHEET_STYLE_OPTIONS.find((item) => item.id === prefs.defaultSheetStyle) ??
     SHEET_STYLE_OPTIONS[0];
+  const typingSuppressed = prefs.motionLevel === 'minimal' || prefs.motionLevel === 'calm';
 
   const renderNavIcon = (id: AppSettingsSection) => {
     switch (id) {
@@ -477,25 +538,18 @@ export function AppSettingsModal({
 
           <div className="app-settings-content">
             <input type="search" aria-label="Buscar configuração" placeholder="Buscar configuração…"
-              style={{ width: '100%', padding: '9px 12px', borderRadius: 10, font: 'inherit',
-                fontSize: 14, color: 'inherit', border: '1px solid #8885', background: 'transparent', marginBottom: 12 }}
+              className="app-settings-search"
               value={query} onChange={event => setQuery(event.target.value)} />
             {query.trim() ? (
               <div className="page-settings-body">
                 {!matches.length && <p role="status">Nenhuma configuração encontrada.</p>}
-                {matches.map(([id, title]) => (
-                  <button type="button" className="app-settings-nav-btn" key={title}
-                    onClick={() => {
-                      setQuery('');
-                      setSection(id);
-                      requestAnimationFrame(() => {
-                        const pane = dialogRef.current?.querySelector('.app-settings-content');
-                        const match = Array.from(pane?.querySelectorAll('.page-settings-row-title, .app-settings-subhead, .cascade-section-label') ?? [])
-                          .find(el => el.textContent?.trim().startsWith(title));
-                        if (match) match.scrollIntoView({ block: 'center' });
-                        else pane?.scrollTo(0, 0);
-                      });
-                    }}>
+                {matches.map(([id, settingId, title]) => (
+                  <button
+                    type="button"
+                    className="app-settings-nav-btn"
+                    key={settingId}
+                    onClick={() => jumpToSetting(id, settingId)}
+                  >
                     {renderNavIcon(id)} {title}
                   </button>
                 ))}
@@ -515,7 +569,7 @@ export function AppSettingsModal({
                   </span>
                 </div>
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('theme')}`} {...settingRowProps('theme')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Tema do aplicativo</span>
                       <span className="page-settings-row-sub">
@@ -538,7 +592,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row page-settings-row--stacked">
+                  <div className={`page-settings-row page-settings-row--stacked${hitClass('surfaceTone')}`} {...settingRowProps('surfaceTone')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Paleta de cores</span>
                       <span className="page-settings-row-sub">
@@ -606,7 +660,7 @@ export function AppSettingsModal({
                     </div>
                   </div>
 
-                  <div className="page-settings-row page-settings-row--stacked">
+                  <div className={`page-settings-row page-settings-row--stacked${hitClass('iconAccent')}`} {...settingRowProps('iconAccent')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Cor de destaque</span>
                       <span className="page-settings-row-sub">
@@ -673,7 +727,7 @@ export function AppSettingsModal({
                     </div>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('uiFont')}`} {...settingRowProps('uiFont')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Fonte da interface</span>
                       <span className="page-settings-row-sub">
@@ -694,7 +748,7 @@ export function AppSettingsModal({
                     </select>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('uiDensity')}`} {...settingRowProps('uiDensity')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Densidade visual</span>
                       <span className="page-settings-row-sub">
@@ -713,7 +767,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('contrast')}`} {...settingRowProps('contrast')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Contraste</span>
                       <span className="page-settings-row-sub">
@@ -733,7 +787,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('reduceTransparency')}`} {...settingRowProps('reduceTransparency')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Superfícies sólidas</span>
                       <span className="page-settings-row-sub">
@@ -752,13 +806,38 @@ export function AppSettingsModal({
                     </button>
                   </div>
                 </div>
+
+                <div className="page-settings-card">
+                  <div className={`page-settings-row${hitClass('resetVisual')}`} {...settingRowProps('resetVisual')}>
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Restaurar aparência padrão</span>
+                      <span className="page-settings-row-sub">
+                        Volta tema, cores, fonte da interface, densidade e contraste para o padrão; privacidade e notas não mudam
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      disabled={readOnly}
+                      title={readOnly ? 'Indisponível em aba somente leitura' : undefined}
+                      onClick={() => {
+                        if (readOnly) return;
+                        if (onResetVisualPrefs) onResetVisualPrefs();
+                        else onResetPrefs();
+                        onNotify('Aparência padrão restaurada');
+                      }}
+                    >
+                      <span>Restaurar aparência</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
             {section === 'editor' && (
               <div className="page-settings-body">
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('viewMode')}`} {...settingRowProps('viewMode')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Modo padrão das notas</span>
                       <span className="page-settings-row-sub">
@@ -776,7 +855,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('font')}`} {...settingRowProps('font')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Fonte padrão das notas</span>
                       <span className="page-settings-row-sub">
@@ -797,7 +876,7 @@ export function AppSettingsModal({
                     </select>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('fontSize')}`} {...settingRowProps('fontSize')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Tamanho do texto</span>
                       <span className="page-settings-row-sub">Escala global (13px–24px)</span>
@@ -817,7 +896,7 @@ export function AppSettingsModal({
                     </div>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('lineHeight')}`} {...settingRowProps('lineHeight')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Altura de linha</span>
                       <span className="page-settings-row-sub">Ritmo vertical da leitura</span>
@@ -834,7 +913,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('defaultPageWidth')}`} {...settingRowProps('defaultPageWidth')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Largura padrão das páginas</span>
                       <span className="page-settings-row-sub">
@@ -853,7 +932,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row page-settings-row--stacked">
+                  <div className={`page-settings-row page-settings-row--stacked${hitClass('defaultSheetStyle')}`} {...settingRowProps('defaultSheetStyle')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Estilo padrão da folha</span>
                       <span className="page-settings-row-sub">
@@ -892,7 +971,39 @@ export function AppSettingsModal({
                 </div>
 
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('wordGoal')}`} {...settingRowProps('wordGoal')}>
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Meta de palavras</span>
+                      <span className="page-settings-row-sub">
+                        {prefs.wordGoal > 0
+                          ? `Meta ativa: ${prefs.wordGoal} palavras por nota (exibida no rodapé)`
+                          : 'Defina uma meta diária ou por texto (exibida no rodapé)'}
+                      </span>
+                    </div>
+                    <div className="sidebar-autolock-pills app-settings-autolock app-settings-word-goal-pills">
+                      {[
+                        { value: 0, label: 'Sem meta' },
+                        { value: 300, label: '300' },
+                        { value: 500, label: '500' },
+                        { value: 1000, label: '1000' },
+                        { value: 2000, label: '2000' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`sidebar-autolock-btn${
+                            prefs.wordGoal === opt.value ? ' is-active' : ''
+                          }`}
+                          aria-pressed={prefs.wordGoal === opt.value}
+                          onClick={() => onUpdatePrefs({ wordGoal: opt.value })}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className={`page-settings-row${hitClass('spellCheck')}`} {...settingRowProps('spellCheck')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Corretor ortográfico</span>
                       <span className="page-settings-row-sub">
@@ -911,7 +1022,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('spellLang')}`} {...settingRowProps('spellLang')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Idioma do corretor</span>
                       <span className="page-settings-row-sub">
@@ -933,22 +1044,29 @@ export function AppSettingsModal({
                     </select>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('onlineGrammar')}`} {...settingRowProps('onlineGrammar')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Revisão automática online</span>
                       <span className="page-settings-row-sub">
-                        Envia trechos do editor ao LanguageTool enquanto você escreve. Desativada com PIN ou em tela dividida.
+                        {!prefs.spellCheck
+                          ? 'Ative o corretor ortográfico acima para usar a revisão automática online.'
+                          : 'Envia trechos do editor ao LanguageTool enquanto você escreve. Desativada com PIN ou em tela dividida.'}
                       </span>
                     </div>
-                    <button type="button" role="switch" aria-label="Revisão automática online"
-                      aria-checked={prefs.onlineGrammar} disabled={!prefs.spellCheck}
-                      className={`pore-switch${prefs.onlineGrammar ? ' is-on' : ''}`}
-                      onClick={() => onUpdatePrefs({ onlineGrammar: !prefs.onlineGrammar })}>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label="Revisão automática online"
+                      aria-checked={prefs.spellCheck && prefs.onlineGrammar}
+                      disabled={!prefs.spellCheck}
+                      className={`pore-switch${prefs.spellCheck && prefs.onlineGrammar ? ' is-on' : ''}`}
+                      onClick={() => onUpdatePrefs({ onlineGrammar: !prefs.onlineGrammar })}
+                    >
                       <span className="pore-switch-thumb" />
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('blockExtensionsOnLockedNotes')}`} {...settingRowProps('blockExtensionsOnLockedNotes')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">
                         Bloquear extensões em páginas com PIN
@@ -976,7 +1094,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('showFormatToolbar')}`} {...settingRowProps('showFormatToolbar')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Barra de formatação</span>
                       <span className="page-settings-row-sub">
@@ -997,7 +1115,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('showFooterBar')}`} {...settingRowProps('showFooterBar')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Barra inferior de status</span>
                       <span className="page-settings-row-sub">
@@ -1016,7 +1134,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('dimChromeWhenTyping')}`} {...settingRowProps('dimChromeWhenTyping')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Foco suave ao digitar</span>
                       <span className="page-settings-row-sub">
@@ -1044,20 +1162,23 @@ export function AppSettingsModal({
               <div className="page-settings-body">
                 <h4 className="app-settings-subhead">Movimento e cursor</h4>
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('motionLevel')}`} {...settingRowProps('motionLevel')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Animações</span>
                       <span className="page-settings-row-sub">
                         {prefs.motionLevel === 'fluid'
-                          ? 'Esmaecimentos curtos, sem saltos'
-                          : prefs.motionLevel === 'snappy'
-                            ? 'Ainda mais curtas'
-                            : 'Tudo aparece na hora'}
+                          ? 'Física de molas: tudo segue o toque e assenta suave'
+                          : prefs.motionLevel === 'calm'
+                            ? 'Só esmaecimentos curtos, sem movimento'
+                            : prefs.motionLevel === 'snappy'
+                              ? 'As mesmas molas, mais firmes e rápidas'
+                              : 'Tudo aparece na hora'}
                       </span>
                     </div>
                     <SegmentedControl<MotionLevel>
                       options={[
-                        { value: 'fluid', label: 'Calma' },
+                        { value: 'fluid', label: 'Fluida' },
+                        { value: 'calm', label: 'Calma' },
                         { value: 'snappy', label: 'Rápida' },
                         { value: 'minimal', label: 'Nenhuma' },
                       ]}
@@ -1067,7 +1188,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('caretAccent')}`} {...settingRowProps('caretAccent')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Cursor na cor de destaque</span>
                       <span className="page-settings-row-sub">
@@ -1086,19 +1207,22 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('typingAnimation')}`} {...settingRowProps('typingAnimation')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Animação rápida de digitação</span>
                       <span className="page-settings-row-sub">
-                        Cursor deslizante em GPU ao digitar
+                        {typingSuppressed
+                          ? `Pausada enquanto Animações estiver em “${prefs.motionLevel === 'minimal' ? 'Nenhuma' : 'Calma'}”`
+                          : 'Cursor deslizante em GPU ao digitar'}
                       </span>
                     </div>
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={prefs.typingAnimation}
+                      disabled={typingSuppressed}
+                      aria-checked={!typingSuppressed && prefs.typingAnimation}
                       aria-label="Alternar animação rápida de digitação"
-                      className={`pore-switch${prefs.typingAnimation ? ' is-on' : ''}`}
+                      className={`pore-switch${!typingSuppressed && prefs.typingAnimation ? ' is-on' : ''}`}
                       onClick={() =>
                         onUpdatePrefs({ typingAnimation: !prefs.typingAnimation })
                       }
@@ -1107,8 +1231,8 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  {prefs.typingAnimation && (
-                    <div className="page-settings-row">
+                  {prefs.typingAnimation && !typingSuppressed && (
+                    <div className={`page-settings-row${hitClass('typingAnimationStyle')}`} {...settingRowProps('typingAnimationStyle')}>
                       <div className="page-settings-row-info">
                         <span className="page-settings-row-title">Estilo do cursor</span>
                         <span className="page-settings-row-sub">
@@ -1136,9 +1260,14 @@ export function AppSettingsModal({
 
             {section === 'sidebar' && (
               <div className="page-settings-body">
+                {isNarrowViewport && (
+                  <p className="app-settings-context-note" role="note">
+                    Opções da barra de ícones, abas e largura lateral aplicam-se em telas maiores / desktop.
+                  </p>
+                )}
                 <h4 className="app-settings-subhead">Barra de ícones</h4>
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('railLabels')}`} {...settingRowProps('railLabels')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Nomes sob os ícones</span>
                       <span className="page-settings-row-sub">
@@ -1157,7 +1286,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row page-settings-row--stacked">
+                  <div className={`page-settings-row page-settings-row--stacked${hitClass('railHidden')}`} {...settingRowProps('railHidden')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Itens da barra de ícones</span>
                       <span className="page-settings-row-sub">
@@ -1172,7 +1301,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('railBadge')}`} {...settingRowProps('railBadge')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Contador do Meu Dia</span>
                       <span className="page-settings-row-sub">
@@ -1194,7 +1323,7 @@ export function AppSettingsModal({
 
                 <h4 className="app-settings-subhead">Páginas e abas</h4>
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('showTabsBar')}`} {...settingRowProps('showTabsBar')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Barra de abas abertas</span>
                       <span className="page-settings-row-sub">
@@ -1213,7 +1342,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('startupView')}`} {...settingRowProps('startupView')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Ao iniciar o pore.</span>
                       <span className="page-settings-row-sub">
@@ -1232,7 +1361,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('sidebarWidth')}`} {...settingRowProps('sidebarWidth')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Largura da barra lateral</span>
                       <span className="page-settings-row-sub">
@@ -1268,7 +1397,7 @@ export function AppSettingsModal({
             {section === 'myday' && (
               <div className="page-settings-body">
                 <div className="page-settings-card">
-                  <div className="page-settings-row page-settings-row--stacked">
+                  <div className={`page-settings-row page-settings-row--stacked${hitClass('myDayHidden')}`} {...settingRowProps('myDayHidden')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Cartões do Meu Dia</span>
                       <span className="page-settings-row-sub">
@@ -1283,25 +1412,34 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('myDayStartup')}`} {...settingRowProps('myDayStartup')}>
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Abrir o Meu Dia ao iniciar</span>
+                      <span className="page-settings-row-title">Tela inicial ao abrir</span>
                       <span className="page-settings-row-sub">
-                        Começa o dia pela visão geral em vez da última nota
+                        {prefs.startupView === 'myday'
+                          ? 'O pore. já abre direto no Meu Dia'
+                          : prefs.startupView === 'new'
+                            ? 'Atual: abrir em uma nova nota'
+                            : 'Atual: reabrir a última nota'}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={prefs.startupView === 'myday'}
-                      aria-label="Abrir o Meu Dia ao iniciar"
-                      className={`pore-switch${prefs.startupView === 'myday' ? ' is-on' : ''}`}
-                      onClick={() =>
-                        onUpdatePrefs({ startupView: prefs.startupView === 'myday' ? 'last' : 'myday' })
-                      }
-                    >
-                      <span className="pore-switch-thumb" />
-                    </button>
+                    {prefs.startupView !== 'myday' ? (
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => onUpdatePrefs({ startupView: 'myday' })}
+                      >
+                        <span>Abrir no Meu Dia</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => jumpToSetting('sidebar', 'startupView')}
+                      >
+                        <span>Alterar em Navegação</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1310,7 +1448,7 @@ export function AppSettingsModal({
             {section === 'privacy' && (
               <div className="page-settings-body">
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('autoLockMinutes')}`} {...settingRowProps('autoLockMinutes')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Trava automática (PIN / Senha)</span>
                       <span className="page-settings-row-sub">
@@ -1338,7 +1476,7 @@ export function AppSettingsModal({
                     </div>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('lockOnHide')}`} {...settingRowProps('lockOnHide')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Trancar ao sair da aba</span>
                       <span className="page-settings-row-sub">
@@ -1357,7 +1495,7 @@ export function AppSettingsModal({
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('vaultSession')}`} {...settingRowProps('vaultSession')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Sessão do cofre</span>
                       <span className="page-settings-row-sub">
@@ -1388,7 +1526,7 @@ export function AppSettingsModal({
 
             {section === 'data' && (
               <div className="page-settings-body">
-                <div className="page-settings-card">
+                <div className={`page-settings-card${hitClass('dataSync')}`} {...settingRowProps('dataSync')}>
                   <div className="app-settings-stats-grid">
                     <div className="app-settings-stat">
                       <strong>{stats.activeCount}</strong>
@@ -1499,42 +1637,43 @@ export function AppSettingsModal({
 
                 <h4 className="app-settings-subhead">Configurações</h4>
                 <div className="page-settings-card">
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('exportPrefs')}`} {...settingRowProps('exportPrefs')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Exportar configurações</span>
                       <span className="page-settings-row-sub">
-                        Salva só as preferências num arquivo, para levar a outro computador
+                        Salva preferências do aplicativo e do leitor num arquivo, para levar a outro aparelho
                       </span>
                     </div>
                     <button
                       type="button"
                       className="spec-ghost-btn"
                       onClick={() => {
-                        const blob = new Blob([serializePrefs(prefs)], { type: 'application/json' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = 'pore-configuracoes.json';
-                        a.click();
-                        setTimeout(() => URL.revokeObjectURL(url), 1000);
-                        onNotify('Configurações exportadas');
+                        const blob = new Blob([serializePrefs(prefs, loadReaderPrefs())], { type: 'application/json' });
+                        void downloadBlob(blob, 'pore-configuracoes.json').then((ok) => {
+                          onNotify(ok ? 'Configurações exportadas' : 'Não foi possível exportar as configurações');
+                        });
                       }}
                     >
                       <span>Exportar</span>
                     </button>
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('importPrefs')}`} {...settingRowProps('importPrefs')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Importar configurações</span>
                       <span className="page-settings-row-sub">
-                        Aplica um arquivo exportado antes; suas notas não mudam
+                        Aplica preferências do aplicativo e do leitor de um arquivo; suas notas não mudam
                       </span>
                     </div>
                     <button
                       type="button"
                       className="spec-ghost-btn"
-                      onClick={() => prefsFileRef.current?.click()}
+                      disabled={readOnly}
+                      title={readOnly ? 'Indisponível em aba somente leitura' : undefined}
+                      onClick={() => {
+                        if (readOnly) return;
+                        prefsFileRef.current?.click();
+                      }}
                     >
                       <span>Importar</span>
                     </button>
@@ -1543,62 +1682,60 @@ export function AppSettingsModal({
                       type="file"
                       accept="application/json,.json"
                       hidden
+                      disabled={readOnly}
                       onChange={async (e) => {
+                        if (readOnly) return;
                         const file = e.target.files?.[0];
                         e.target.value = '';
                         if (!file) return;
-                        const next = parsePrefsJson(await file.text());
-                        if (!next) {
+                        const bundle = parsePrefsBundle(await file.text());
+                        if (!bundle) {
                           onNotify('Esse arquivo não tem configurações do pore.');
                           return;
                         }
-                        onUpdatePrefs(next);
-                        onNotify('Configurações importadas');
+                        onUpdatePrefs({ ...bundle.prefs, onlineGrammar: false });
+                        if (bundle.readerPrefs) saveReaderPrefs(bundle.readerPrefs);
+                        onNotify(
+                          bundle.readerPrefs
+                            ? 'Configurações do app e do leitor importadas'
+                            : 'Configurações importadas',
+                        );
                       }}
                     />
                   </div>
 
-                  <div className="page-settings-row">
+                  <div className={`page-settings-row${hitClass('resetAllPrefs')}`} {...settingRowProps('resetAllPrefs')}>
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Restaurar padrões</span>
+                      <span className="page-settings-row-title">Restaurar todos os padrões</span>
                       <span className="page-settings-row-sub">
-                        Reinicia apenas preferências visuais; suas notas continuam intactas
+                        Reinicia aparência, navegação, escrita, movimento, privacidade e leitor; suas notas continuam intactas
                       </span>
                     </div>
                     <button
                       type="button"
                       className="spec-ghost-btn"
+                      disabled={readOnly}
+                      title={readOnly ? 'Indisponível em aba somente leitura' : undefined}
                       onClick={() => {
+                        if (readOnly) return;
+                        if (
+                          !window.confirm(
+                            'Restaurar todas as configurações (incluindo privacidade, navegação e leitor) para o padrão? Suas notas não serão alteradas.',
+                          )
+                        ) {
+                          return;
+                        }
                         onResetPrefs();
-                        onNotify('Preferências padrão restauradas');
+                        resetReaderPrefs();
+                        onNotify('Todas as configurações foram restauradas para o padrão');
                       }}
                     >
-                      <span>Restaurar</span>
+                      <span>Restaurar tudo</span>
                     </button>
                   </div>
                 </div>
-              </div>
-            )}
 
-            {section === 'shortcuts' && (
-              <div className="page-settings-body">
-                <div className="page-settings-card">
-                  <div className="cascade-section-label">Atalhos de teclado</div>
-                  <div className="app-settings-shortcuts">
-                    {SHORTCUTS_LIST.map((s) => (
-                      <div key={s.keys} className="app-settings-shortcut-row">
-                        <span>{s.desc}</span>
-                        <kbd>{s.keys}</kbd>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {section === 'data' && (
-              <div className="page-settings-body">
-                <h4 className="app-settings-subhead">Mídias e espaço</h4>
+                <h4 className={`app-settings-subhead${hitClass('mediaDiagnostics')}`} {...settingRowProps('mediaDiagnostics')}>Mídias e espaço</h4>
                 <div className="page-settings-card">
                   <div className="app-settings-stats-grid">
                     <div className="app-settings-stat">
@@ -1778,6 +1915,31 @@ export function AppSettingsModal({
                       )}
                     </div>
                   )}
+                </div>
+
+                <div className={hitClass('diagnostics').trim() || undefined} {...settingRowProps('diagnostics')}>
+                  <DiagnosticsCard onNotify={onNotify} />
+                </div>
+              </div>
+            )}
+
+            {section === 'shortcuts' && (
+              <div className="page-settings-body">
+                {isNarrowViewport && (
+                  <p className="app-settings-context-note" role="note">
+                    Atalhos de teclado disponíveis no desktop ou com teclado físico conectado.
+                  </p>
+                )}
+                <div className={`page-settings-card${hitClass('shortcutsList')}`} {...settingRowProps('shortcutsList')}>
+                  <div className="cascade-section-label">Atalhos de teclado</div>
+                  <div className="app-settings-shortcuts">
+                    {SHORTCUTS_LIST.map((s) => (
+                      <div key={s.keys} className="app-settings-shortcut-row">
+                        <span>{s.desc}</span>
+                        <kbd>{s.keys}</kbd>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}

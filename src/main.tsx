@@ -1,3 +1,4 @@
+import { installGlobalDiagnostics } from './lib/diagnostics';
 import { StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
@@ -19,7 +20,10 @@ import {
   releaseTabLock,
   requestTakeover,
 } from './lib/tabLock';
+import { installMotionRuntime } from './lib/motion/runtime';
 import './index.css';
+
+installMotionRuntime();
 
 const container = document.getElementById('root')!;
 let root: Root = createRoot(container);
@@ -98,6 +102,7 @@ async function start(): Promise<void> {
   render(getPersistenceStatus() === 'unavailable' ? <StorageUnavailable /> : <App />);
 }
 
+installGlobalDiagnostics();
 void start();
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !Capacitor.isNativePlatform()) {

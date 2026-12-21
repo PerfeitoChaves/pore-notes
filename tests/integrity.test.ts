@@ -10,4 +10,9 @@ test('backup detects corrupted or missing files and accepts legacy archives', as
   assert.equal(await verifyArchive({ 'checksums.json': checksum, 'workspace.json': content }), true);
   assert.equal(await verifyArchive({ 'checksums.json': checksum, 'workspace.json': encode('other') }), false);
   assert.equal(await verifyArchive({ 'checksums.json': checksum }), false);
+
+  const v2Manifest = encode(JSON.stringify({ version: 2, notes: [] }));
+  assert.equal(await verifyArchive({ 'workspace.json': v2Manifest }), false);
+  assert.equal(await verifyArchive({ 'checksums.json': encode('{bad'), 'workspace.json': content }), false);
+  assert.equal(await verifyArchive({ 'checksums.json': encode('[]'), 'workspace.json': content }), false);
 });

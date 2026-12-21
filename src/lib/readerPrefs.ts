@@ -85,7 +85,8 @@ export const READER_LIMITS = {
   letterSpacing: [0, 0.1] as const,
 };
 
-const STORAGE_KEY = 'pore.reader.prefs.v1';
+export const READER_PREFS_STORAGE_KEY = 'pore.reader.prefs.v1';
+export const READER_PREFS_EVENT = 'pore:reader-prefs-updated';
 
 const pick = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
   allowed.includes(v as T) ? (v as T) : fallback;
@@ -125,18 +126,32 @@ export function normalizeReaderPrefs(raw: unknown): ReaderPrefs {
 
 export function loadReaderPrefs(): ReaderPrefs {
   try {
-    return normalizeReaderPrefs(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'));
+    return normalizeReaderPrefs(JSON.parse(localStorage.getItem(READER_PREFS_STORAGE_KEY) ?? 'null'));
   } catch {
-    return DEFAULT_READER_PREFS;
+    return { ...DEFAULT_READER_PREFS };
   }
 }
 
 export function saveReaderPrefs(prefs: ReaderPrefs): void {
+  const normalized = normalizeReaderPrefs(prefs);
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    localStorage.setItem(READER_PREFS_STORAGE_KEY, JSON.stringify(normalized));
   } catch {
     // storage full or blocked: the prefs still apply for this session
   }
+  try {
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(new CustomEvent<ReaderPrefs>(READER_PREFS_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // Non-browser environment or blocked CustomEvent
+  }
+}
+
+export function resetReaderPrefs(): ReaderPrefs {
+  const defaults: ReaderPrefs = { ...DEFAULT_READER_PREFS };
+  saveReaderPrefs(defaults);
+  return defaults;
 }
 
 export interface ReaderPalette {
@@ -183,22 +198,23 @@ export function resolveReaderPalette(theme: ReaderTheme, appIsDark: boolean): Re
   return READER_PALETTES[theme];
 }
 
-export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; google?: string }> = {
+/** `file`: the font's stylesheet in public/fonts, shipped with the app (scripts/vendor-fonts.mjs). */
+export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; file?: string }> = {
   book: { label: 'Original do livro', stack: '' },
   literata: {
     label: 'Literata',
     stack: "'Literata', Georgia, serif",
-    google: 'Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;1,7..72,400',
+    file: 'literata',
   },
   newsreader: {
     label: 'Newsreader',
     stack: "'Newsreader', Georgia, serif",
-    google: 'Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400',
+    file: 'newsreader',
   },
   lora: {
     label: 'Lora',
     stack: "'Lora', Georgia, serif",
-    google: 'Lora:ital,wght@0,400;0,600;1,400',
+    file: 'lora',
   },
   charter: {
     label: 'Charter',
@@ -211,17 +227,17 @@ export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; go
   inter: {
     label: 'Inter',
     stack: "'Inter', system-ui, sans-serif",
-    google: 'Inter:wght@400;600',
+    file: 'inter',
   },
   plex: {
     label: 'IBM Plex Sans',
     stack: "'IBM Plex Sans', system-ui, sans-serif",
-    google: 'IBM+Plex+Sans:ital,wght@0,400;0,600;1,400',
+    file: 'ibm-plex-sans',
   },
   atkinson: {
     label: 'Atkinson',
     stack: "'Atkinson Hyperlegible', Verdana, sans-serif",
-    google: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400',
+    file: 'atkinson-hyperlegible',
   },
 };
 

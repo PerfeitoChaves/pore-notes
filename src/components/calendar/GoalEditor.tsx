@@ -1,5 +1,6 @@
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   CALENDAR_COLORS,
   GOAL_PERIODS,
@@ -72,6 +73,8 @@ export function GoalEditor({
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [onClose]);
+  // Android's back closes the sheet, like Escape.
+  useBackLayer(true, onClose);
 
   const set = (patch: Partial<CalGoal>) => setDraft((d) => ({ ...d, ...patch }));
   const setPeriod = (period: GoalPeriod) => set({ period, start: periodRange(period, draft.start, weekStartsOn).from });

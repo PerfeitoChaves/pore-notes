@@ -147,7 +147,7 @@ export function WorkspaceTabsBar({
                       e.stopPropagation();
                       onCloseTab(note.id);
                     }}
-                    title="Fechar aba (Alt+W)"
+                    title="Fechar aba (Ctrl+W ou Alt+W)"
                     aria-label={`Fechar aba ${label}`}
                   >
                     <CloseIcon size={10} />

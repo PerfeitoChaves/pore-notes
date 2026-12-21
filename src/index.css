@@ -63,6 +63,15 @@
   --font-serif: var(--font-newsreader);
 
   --sidebar-width: 268px;
+
+  /* Unified control & chrome scale */
+  --ctl-h-sm: 28px;
+  --ctl-h-md: 32px;
+  --ctl-h-lg: 34px;
+  --ctl-radius-sm: 6px;
+  --ctl-radius-md: 8px;
+  --ctl-radius-lg: 10px;
+  --chrome-header-h: 46px;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Calm motion: plain ease-out curves that settle without overshoot, and
@@ -543,12 +552,52 @@ html[data-motion='minimal'] *,
 html[data-motion='minimal'] *::before,
 html[data-motion='minimal'] *::after {
   animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  animation-delay: 0s !important;
   transition-duration: 0.01ms !important;
 }
 
+html[data-motion='minimal'] .sidebar-backdrop {
+  transition-delay: 0s !important;
+}
+
+/* Calm motion: short fades in place, no sliding or exit blur. */
+html[data-motion='calm'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='exit'] {
+  opacity: 0;
+  transform: none;
+  translate: none;
+  scale: none;
+  filter: none;
+}
+
+html[data-motion='calm'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='enter'] {
+  opacity: 1;
+  transform: none;
+  translate: none;
+  scale: none;
+  filter: none;
+}
+
+html[data-motion='calm'] .toast[data-motion='exit'] {
+  opacity: 0;
+  transform: translate3d(-50%, 0, 0);
+  translate: none;
+  scale: none;
+}
+
+html[data-motion='calm'] .toast[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+  translate: none;
+  scale: none;
+}
+
 /* UI Density presets */
+html[data-density='compact'] {
+  --chrome-header-h: 40px;
+}
+
 html[data-density='compact'] .topbar {
-  height: 40px;
   padding: 0 16px;
 }
 
@@ -561,8 +610,11 @@ html[data-density='compact'] .sidebar-header {
   padding: 10px 10px 6px;
 }
 
+html[data-density='spacious'] {
+  --chrome-header-h: 52px;
+}
+
 html[data-density='spacious'] .topbar {
-  height: 52px;
   padding: 0 28px;
 }
 
@@ -695,7 +747,7 @@ a:focus-visible {
 }
 
 .sidebar-header {
-  height: 48px;
+  height: var(--chrome-header-h);
   padding: 0 12px 0 18px;
   display: flex;
   align-items: center;
@@ -1139,7 +1191,7 @@ a:focus-visible {
 
 /* Top bar */
 .topbar {
-  height: 46px;
+  height: var(--chrome-header-h);
   padding: 0 22px;
   display: flex;
   align-items: center;
@@ -1312,9 +1364,10 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
+  height: 30px;
   padding: 2px;
   border: 1px solid var(--border-hairline);
-  border-radius: 7px;
+  border-radius: var(--ctl-radius-md);
   background-color: var(--bg-sidebar);
 }
 
@@ -1323,7 +1376,7 @@ a:focus-visible {
   top: 2px;
   bottom: 2px;
   left: 0;
-  border-radius: 5px;
+  border-radius: var(--ctl-radius-sm);
   background-color: var(--bg-canvas);
   box-shadow:
     0 0 0 1px var(--border-hairline),
@@ -1342,11 +1395,12 @@ a:focus-visible {
   align-items: center;
   justify-content: center;
   white-space: nowrap;
+  height: 24px;
   font-size: 12px;
   font-weight: 500;
-  line-height: 1.2;
-  padding: 3px 9px;
-  border-radius: 5px;
+  line-height: 1;
+  padding: 0 10px;
+  border-radius: var(--ctl-radius-sm);
   color: var(--ink-muted);
   transition:
     background-color var(--dur-fast) var(--spring-tactile),
@@ -1376,15 +1430,17 @@ a:focus-visible {
 .cmd-trigger {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   flex-shrink: 0;
   white-space: nowrap;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 5px;
+  height: var(--ctl-h-md);
+  padding: 0 10px;
+  border-radius: 7px;
   border: 1px solid var(--border-hairline);
   color: var(--ink-secondary);
   font-size: 11.5px;
+  line-height: 1;
   transition:
     border-color var(--dur-fast) ease,
     color var(--dur-fast) ease,
@@ -2719,9 +2775,9 @@ a:focus-visible {
 }
 
 .pore-table-th-inner {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 6px;
 }
 
@@ -2740,25 +2796,41 @@ a:focus-visible {
 
 .pore-table-input--head {
   font-weight: 600;
+  min-width: 0;
+  flex: 1;
 }
 
 .pore-table-col-tools {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  padding-left: 14px;
+  background: linear-gradient(90deg, transparent 0%, var(--bg-sidebar) 14px);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-fast) ease;
 }
 
 .pore-table th:hover .pore-table-col-tools,
 .pore-table th:focus-within .pore-table-col-tools {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .pore-table-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
   font-size: 10px;
-  padding: 1px 4px;
-  border-radius: 3px;
+  line-height: 1;
+  padding: 0 5px;
+  border-radius: 4px;
   color: var(--ink-muted);
   border: 1px solid var(--border-hairline);
 }
@@ -2776,6 +2848,9 @@ a:focus-visible {
 }
 
 .pore-table-del-row {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
   color: var(--ink-muted);
   display: inline-flex;
   align-items: center;
@@ -2796,10 +2871,16 @@ a:focus-visible {
 }
 
 .pore-table-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
   font-size: 11.5px;
+  line-height: 1;
   color: var(--ink-secondary);
-  padding: 2px 7px;
-  border-radius: 4px;
+  padding: 0 8px;
+  border-radius: 5px;
 }
 
 .pore-table-add-btn:hover {
@@ -3853,14 +3934,17 @@ a:focus-visible {
 .primary-mono-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  height: 34px;
+  height: var(--ctl-h-lg);
   padding: 0 14px;
-  border-radius: 6px;
+  border-radius: var(--ctl-radius-md);
   background-color: var(--accent-solid);
   color: var(--accent-contrast);
   font-size: 13px;
   font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   transition: opacity var(--dur-fast) ease;
 }
 
@@ -5324,14 +5408,16 @@ a:focus-visible {
 .spec-primary-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 28px;
+  height: var(--ctl-h-sm);
   padding: 0 11px;
-  border-radius: 6px;
+  border-radius: var(--ctl-radius-sm);
   background-color: var(--accent-solid);
   color: var(--accent-contrast);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   transition: opacity var(--dur-fast) ease;
 }
@@ -5348,15 +5434,17 @@ a:focus-visible {
 .spec-ghost-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 28px;
+  height: var(--ctl-h-sm);
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--ctl-radius-sm);
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-sidebar);
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   white-space: nowrap;
   transition:
     border-color var(--dur-fast) ease,
@@ -5610,21 +5698,25 @@ a:focus-visible {
 
 .agenda-time-input,
 .agenda-tag-select {
-  height: 30px;
+  height: var(--ctl-h-md);
   border: 1px solid var(--border-hairline);
-  border-radius: 5px;
+  border-radius: var(--ctl-radius-sm);
   background-color: var(--bg-canvas);
-  padding: 0 7px;
+  padding: 0 8px;
   font-size: 12px;
   color: var(--ink-primary);
+}
+
+.agenda-add-bar .spec-primary-btn {
+  height: var(--ctl-h-md);
 }
 
 .agenda-title-input {
   flex: 1;
   min-width: 180px;
-  height: 30px;
+  height: var(--ctl-h-md);
   border: 1px solid var(--border-hairline);
-  border-radius: 5px;
+  border-radius: var(--ctl-radius-sm);
   background-color: var(--bg-canvas);
   padding: 0 10px;
   font-size: 13px;
@@ -6076,7 +6168,7 @@ a:focus-visible {
 
 .matrix-add-input {
   width: 100%;
-  height: 30px;
+  height: var(--ctl-h-md);
   border: 1px dashed var(--border-strong);
   border-radius: 6px;
   background: transparent;
@@ -7736,14 +7828,16 @@ a:focus-visible {
 .spec-chip {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 28px;
+  height: var(--ctl-h-sm);
   padding: 0 10px;
-  border-radius: 6px;
+  border-radius: var(--ctl-radius-sm);
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-canvas);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   color: var(--ink-secondary);
   white-space: nowrap;
   transition:
@@ -7851,7 +7945,7 @@ a:focus-visible {
   width: 100%;
   max-width: 920px;
   margin: 0 auto;
-  padding: 28px 36px 64px;
+  padding: 32px 32px 72px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -7922,10 +8016,11 @@ a:focus-visible {
 }
 
 .folder-add-btn {
-  height: 30px;
-  padding: 0 11px;
+  height: var(--ctl-h-md);
+  padding: 0 12px;
   font-size: 12px;
   gap: 6px;
+  border-radius: var(--ctl-radius-md);
 }
 
 .folder-overview-stats {
@@ -7945,7 +8040,7 @@ a:focus-visible {
 .folder-inline-create input {
   flex: 1;
   max-width: 280px;
-  height: 30px;
+  height: var(--ctl-h-md);
   border: 1px solid var(--ink-primary);
   border-radius: 6px;
   background-color: var(--bg-canvas);
@@ -7956,9 +8051,10 @@ a:focus-visible {
 }
 
 .folder-inline-save {
-  height: 30px;
+  height: var(--ctl-h-md);
   padding: 0 12px;
   font-size: 12px;
+  border-radius: var(--ctl-radius-md);
 }
 
 .folder-filter-bar {
@@ -9787,7 +9883,7 @@ a:focus-visible {
 .myday-view {
   width: min(860px, 100%);
   margin: 0 auto;
-  padding: 36px 28px 80px;
+  padding: 32px 32px 72px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -9819,6 +9915,14 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+
+.myday-header-actions .spec-chip {
+  height: var(--ctl-h-lg);
+  padding: 0 12px;
+  border-radius: var(--ctl-radius-md);
+  font-size: 12.5px;
+  gap: 6px;
 }
 
 .myday-kpis {
@@ -10639,6 +10743,17 @@ a:focus-visible {
 
 .pore-outline-flash {
   animation: pore-outline-flash-anim 1050ms var(--spring-fluid);
+}
+
+/* Ctrl+F hits on the page: every match, and the one the find bar is showing. */
+::highlight(pore-find) {
+  background-color: rgba(250, 204, 21, 0.32);
+  color: inherit;
+}
+
+::highlight(pore-find-current) {
+  background-color: rgba(249, 115, 22, 0.55);
+  color: inherit;
 }
 
 @keyframes pore-outline-flash-anim {
@@ -11711,6 +11826,7 @@ a:focus-visible {
 
 .page-settings-tabs .segmented-control {
   width: 100%;
+  height: var(--ctl-h-md);
   display: flex;
 }
 
@@ -12134,10 +12250,12 @@ a:focus-visible {
   align-items: center;
   gap: 9px;
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 8px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--ctl-radius-md);
   font-size: 12.5px;
   font-weight: 500;
+  line-height: 1;
   color: var(--ink-secondary);
   text-align: left;
   transition:
@@ -12160,6 +12278,25 @@ a:focus-visible {
   min-width: 0;
   overflow-y: auto;
   padding: 14px 18px 20px;
+}
+
+.app-settings-search {
+  width: 100%;
+  height: var(--ctl-h-lg);
+  padding: 0 12px;
+  margin-bottom: 12px;
+  border-radius: var(--ctl-radius-md);
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color var(--dur-fast) ease;
+}
+
+.app-settings-search:focus {
+  border-color: var(--border-strong);
 }
 
 .app-settings-readout {
@@ -12264,16 +12401,23 @@ a:focus-visible {
     flex-direction: row;
     overflow-x: auto;
     overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
     border-right: none;
     border-bottom: 1px solid var(--border-hairline);
     padding: 8px 10px;
     gap: 4px;
   }
 
+  .app-settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+
   .app-settings-nav-btn {
     width: auto;
     flex-shrink: 0;
-    padding: 6px 10px;
+    min-height: 34px;
+    padding: 0 12px;
   }
 
   .app-settings-stats-grid {
@@ -12719,8 +12863,9 @@ a:focus-visible {
 }
 
 .workspace-tab-add {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   flex-shrink: 0;
 }
 
@@ -13254,8 +13399,10 @@ a:focus-visible {
 .pomodoro-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  height: 28px;
+  min-width: var(--ctl-h-md);
+  height: var(--ctl-h-md);
   padding: 0 8px;
   border-radius: 7px;
   color: var(--ink-muted);
@@ -14029,8 +14176,9 @@ a:focus-visible {
 }
 
 .pore-table-summary-picker select {
-  padding: 3px 6px;
-  border-radius: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
   border: 1px solid var(--border-hairline);
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
@@ -14962,7 +15110,12 @@ a:focus-visible {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
+  }
+
+  .sidebar-backdrop {
+    transition-delay: 0s !important;
   }
 }
 
@@ -14970,7 +15123,7 @@ a:focus-visible {
    BARRA LATERAL — layout limpo (atalhos, seções, rodapé)
    ========================================================= */
 .sidebar-header {
-  height: 44px;
+  height: var(--chrome-header-h);
 }
 
 .sidebar-search-wrap {
@@ -15370,17 +15523,40 @@ a:focus-visible {
   flex-wrap: wrap;
 }
 
+.cal-toolbar .icon-btn {
+  width: var(--ctl-h-md);
+  height: var(--ctl-h-md);
+  border-radius: var(--ctl-radius-md);
+}
+
+.cal-toolbar .spec-ghost-btn {
+  height: var(--ctl-h-md);
+  padding: 0 12px;
+  border-radius: var(--ctl-radius-md);
+}
+
+.cal-toolbar .segmented-control {
+  height: var(--ctl-h-md);
+  border-radius: var(--ctl-radius-md);
+}
+
+.cal-toolbar .segmented-btn {
+  height: 26px;
+  border-radius: var(--ctl-radius-sm);
+}
+
 .cal-title-input {
   width: 150px;
   min-width: 80px;
+  height: var(--ctl-h-md);
   font-size: 15px;
   font-weight: 600;
   background: transparent;
   border: 0;
   outline: none;
   color: var(--ink-primary);
-  padding: 4px 6px;
-  border-radius: 5px;
+  padding: 0 8px;
+  border-radius: var(--ctl-radius-md);
 }
 .cal-title-input:focus { background: var(--bg-hover); }
 
@@ -16884,6 +17060,21 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   vertical-align: middle;
   overflow: visible;
 }
+
+:is(
+  button,
+  a,
+  [role='tab'],
+  .folder-eyebrow,
+  .myday-card-title,
+  .library-search,
+  .side-search-field,
+  .sidebar-search,
+  .note-find-input-wrap
+) > svg {
+  display: block;
+  flex-shrink: 0;
+}
 .pore-ico-accent {
   stroke: var(--icon-accent);
   transition: stroke var(--dur-fluid) ease;
@@ -16932,14 +17123,17 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .icon-accent-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 5px 10px;
+  height: var(--ctl-h-sm);
+  padding: 0 10px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-secondary);
   font: inherit;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
   transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease;
 }
@@ -17087,7 +17281,15 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .sidebar-cloud { position: relative; }
 .sidebar-cloud--syncing { animation: drive-pulse 1s ease-in-out infinite; }
 .sidebar-cloud--error::after, .sidebar-cloud--needs-auth::after { content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 50%; background: #e37400; }
+.mobile-cloud { position: relative; color: var(--ink-muted); }
+.mobile-cloud--syncing { animation: drive-pulse 1s ease-in-out infinite; color: var(--ink-primary); }
+.mobile-cloud--error, .mobile-cloud--needs-auth { color: #e37400; }
+.mobile-cloud--error::after, .mobile-cloud--needs-auth::after, .mobile-cloud--pending::after { content: ''; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #e37400; box-shadow: 0 0 0 2px var(--bg-canvas); }
+.mobile-cloud--pending::after { background: var(--ink-muted); }
 .app-settings-subhead { margin: 18px 2px 8px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-muted); }
+.app-settings-context-note { margin: 0 0 10px; padding: 8px 12px; font-size: 12px; line-height: 1.4; color: var(--ink-muted); background: var(--bg-sidebar); border: 1px solid var(--border-hairline); border-radius: var(--ctl-radius-md); }
+.app-settings-word-goal-pills { flex-wrap: wrap; justify-content: flex-end; }
+[data-setting-id].is-search-hit { outline: 2px solid var(--icon-accent); outline-offset: -2px; border-radius: var(--ctl-radius-md); }
 
 
 /* ─────────────────────────── Structured Database Page (Table + Board) ─────────────────────────── */
@@ -19110,8 +19312,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 
   .topbar--mobile .pomodoro-pill {
-    height: 38px;
-    min-width: 38px;
+    height: 42px;
+    min-width: 42px;
     padding: 0 10px;
     border-radius: 12px;
     font-size: 13px;
@@ -19223,7 +19425,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   /* 3. Spacious Mobile Sidebar Drawer */
   .sidebar {
     width: min(88vw, 356px) !important;
-    z-index: 75 !important;
+    z-index: 46 !important;
     box-shadow: 16px 0 44px rgba(0, 0, 0, 0.28);
   }
 
@@ -19239,9 +19441,13 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 
   .sidebar-backdrop {
-    z-index: 70 !important;
+    z-index: 44 !important;
     backdrop-filter: blur(3px);
     -webkit-backdrop-filter: blur(3px);
+  }
+
+  .side-lightbox {
+    z-index: 90;
   }
 
   .sidebar-header {
@@ -19660,9 +19866,16 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     border-radius: 11px !important;
   }
 
+  .library-search,
+  .library-select {
+    min-height: 42px !important;
+    border-radius: 11px !important;
+  }
+
   .spec-primary-btn,
   .spec-ghost-btn,
   .spec-chip,
+  .library-ghost-btn,
   .primary-mono-btn {
     min-height: 42px !important;
     padding: 0 14px !important;
@@ -19673,10 +19886,18 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
   .segmented-control {
     max-width: 100%;
+    height: auto;
+    min-height: 42px;
     overflow-x: auto;
     scrollbar-width: none;
     padding: 3px;
     border-radius: 11px;
+  }
+
+  .segmented-thumb {
+    top: 3px;
+    bottom: 3px;
+    border-radius: 8px;
   }
 
   .segmented-control::-webkit-scrollbar {
@@ -19684,8 +19905,9 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 
   .segmented-btn {
-    min-height: 36px;
-    padding: 6px 13px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 13px;
     font-size: 13.5px;
     border-radius: 8px;
   }
@@ -19697,7 +19919,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
   .myday-grid,
   .folder-card-grid {
-    grid-template-columns: 1fr !important;
+    /* minmax(0, …): a bare 1fr grows to the widest line inside and pushes cards off screen. */
+    grid-template-columns: minmax(0, 1fr) !important;
     gap: 10px !important;
   }
 
@@ -23252,10 +23475,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .library-screen {
   width: min(1180px, 100%);
   margin: 0 auto;
-  padding: 34px 32px 80px;
+  padding: 32px 32px 72px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 20px;
 }
 
 .library-head {
@@ -23287,18 +23510,34 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: var(--ink-muted);
 }
 
-.library-ghost-btn {
+.folder-eyebrow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.library-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl-h-lg);
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: var(--ctl-radius-md);
   border: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--ink-secondary);
   font: inherit;
   font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -23317,6 +23556,23 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   gap: 8px;
   padding: 8px 0;
   background-color: var(--bg-canvas);
+}
+
+.library-toolbar .segmented-control {
+  height: var(--ctl-h-lg);
+  padding: 3px;
+  border-radius: 9px;
+}
+
+.library-toolbar .segmented-thumb {
+  top: 3px;
+  bottom: 3px;
+  border-radius: var(--ctl-radius-sm);
+}
+
+.library-toolbar .segmented-btn {
+  height: 26px;
+  border-radius: var(--ctl-radius-sm);
 }
 
 .library-search {
@@ -23710,6 +23966,18 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
   .library-head > .library-ghost-btn span {
     display: none;
+  }
+
+  /* Keyboard shortcuts mean nothing on a touch screen and crowd the command list. */
+  .palette-dialog .kbd-hint {
+    display: none;
+  }
+
+  /* Books: the three actions would squeeze the title into a narrow column. */
+  .books-screen-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
   }
 
   .library-table th:nth-child(5),
@@ -24576,6 +24844,16 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   padding: 20px;
   background: rgba(10, 10, 14, 0.52);
   backdrop-filter: blur(6px);
+  transition: opacity var(--dur-fast) var(--spring-fluid);
+}
+
+.book-modal-backdrop[data-motion='exit'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.book-modal-backdrop[data-motion='enter'] {
+  opacity: 1;
 }
 
 .book-modal {
@@ -24589,14 +24867,28 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: var(--ink-primary);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.32);
   overflow: hidden;
+  transform-origin: center center;
+  transition:
+    opacity var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fluid) var(--spring-pop);
+}
+
+.book-modal[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.book-modal[data-motion='exit'] {
+  opacity: 0;
+  transform: none;
 }
 
 .book-modal-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 18px 20px 14px;
+  gap: 12px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -24765,6 +25057,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-online-searchbar input {
   flex: 1;
   min-width: 0;
+  height: var(--ctl-h-lg);
   border: 0;
   outline: none;
   background: transparent;
@@ -24972,6 +25265,17 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     gap: 16px 12px;
   }
 
+  .books-layout-toggle {
+    height: 42px;
+    border-radius: 11px;
+  }
+
+  .books-layout-toggle button {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+  }
+
   .book-shelf-edit-btn {
     opacity: 0.92;
   }
@@ -25013,6 +25317,688 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   .book-online-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ==========================================================================
+   Fluid motion (Animações → Fluida / Rápida)
+   Movement runs on springs. The linear() curves below are written by
+   src/lib/motion/spring.ts, and tests/motion.test.ts keeps them in step,
+   so CSS and the JavaScript animations share the same physics. Opacity and
+   colour keep short plain fades, so nothing glows past its target.
+   Rules that need springs sit under html[data-springs='on'], which usePrefs
+   sets for Fluida and Rápida unless the system asks for reduced motion.
+   ========================================================================== */
+
+/* Calm (and the fallback): plain curves, short durations, no stretch. */
+:root {
+  --motion-pop: cubic-bezier(0.2, 0, 0, 1);
+  --motion-pop-dur: var(--dur-fluid);
+  --motion-move: cubic-bezier(0.2, 0, 0, 1);
+  --motion-move-dur: var(--dur-sheet);
+  --motion-glide: cubic-bezier(0.2, 0, 0, 1);
+  --motion-glide-dur: var(--dur-fluid);
+  --motion-lead: cubic-bezier(0.2, 0, 0, 1);
+  --motion-lead-dur: var(--dur-fluid);
+  --motion-trail: cubic-bezier(0.2, 0, 0, 1);
+  --motion-trail-dur: var(--dur-fluid);
+  --motion-bounce: cubic-bezier(0.2, 0, 0, 1);
+  --motion-bounce-dur: var(--dur-fluid);
+  --motion-press: cubic-bezier(0.2, 0, 0, 1);
+  --motion-press-dur: var(--dur-instant);
+  --motion-release: cubic-bezier(0.2, 0, 0, 1);
+  --motion-release-dur: var(--dur-fast);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-exit-dur: var(--dur-fast);
+  --motion-fade-in: var(--dur-fluid);
+  --motion-fade-out: var(--dur-fast);
+}
+
+html[data-motion='fluid'] {
+  /* springs */
+  --motion-pop: linear(0, 0.0081 1.47%, 0.0303 2.94%, 0.0634 4.41%, 0.1049 5.88%, 0.2045 8.82%, 0.4257 14.71%, 0.5309 17.65%, 0.6485 21.32%, 0.7291 24.26%, 0.7972 27.21%, 0.8534 30.15%, 0.8985 33.09%, 0.9412 36.76%, 0.9713 40.44%, 0.9915 44.12%, 1.0059 48.53%, 1.0129 52.94%, 1.0148 61.03%, 1);
+  --motion-pop-dur: 543ms;
+  --motion-move: linear(0, 0.0066 1.42%, 0.0245 2.84%, 0.0514 4.26%, 0.0851 5.67%, 0.1664 8.51%, 0.3969 15.6%, 0.5057 19.15%, 0.603 22.7%, 0.6712 25.53%, 0.7307 28.37%, 0.7934 31.91%, 0.8441 35.46%, 0.8844 39.01%, 0.9212 43.26%, 0.9516 48.23%, 0.9717 53.19%, 0.986 58.87%, 0.9949 65.25%, 0.9998 73.05%, 1);
+  --motion-move-dur: 560ms;
+  --motion-glide: linear(0, 0.0023 0.78%, 0.0193 2.33%, 0.0496 3.88%, 0.0898 5.43%, 0.1898 8.53%, 0.4152 14.73%, 0.522 17.83%, 0.6182 20.93%, 0.702 24.03%, 0.7727 27.13%, 0.831 30.23%, 0.8779 33.33%, 0.9226 37.21%, 0.9546 41.09%, 0.9765 44.96%, 0.9931 49.61%, 1.0031 55.04%, 1.0077 65.89%, 1);
+  --motion-glide-dur: 513ms;
+  --motion-lead: linear(0, 0.0037 1.02%, 0.0142 2.04%, 0.0304 3.06%, 0.0513 4.08%, 0.1041 6.12%, 0.2006 9.18%, 0.4112 15.31%, 0.5102 18.37%, 0.5997 21.43%, 0.6782 24.49%, 0.7455 27.55%, 0.8019 30.61%, 0.8484 33.67%, 0.8968 37.76%, 0.9323 41.84%, 0.9575 45.92%, 0.9784 51.02%, 0.9926 57.14%, 1.0025 70.41%, 1);
+  --motion-lead-dur: 388ms;
+  --motion-trail: linear(0, 0.0061 1.27%, 0.0229 2.53%, 0.0484 3.8%, 0.0994 5.7%, 0.206 8.86%, 0.4204 14.56%, 0.5337 17.72%, 0.6357 20.89%, 0.7239 24.05%, 0.7977 27.22%, 0.8575 30.38%, 0.9047 33.54%, 0.9408 36.71%, 0.9719 40.51%, 0.9924 44.3%, 1.0064 48.73%, 1.0131 53.16%, 1.0147 61.39%, 1.004 82.91%, 1);
+  --motion-trail-dur: 629ms;
+  --motion-bounce: linear(0, 0.0067 1.09%, 0.0255 2.17%, 0.0545 3.26%, 0.113 4.89%, 0.1597 5.98%, 0.2376 7.61%, 0.5201 13.04%, 0.6268 15.22%, 0.7459 17.93%, 0.8275 20.11%, 0.8961 22.28%, 0.9637 25%, 1.0041 27.17%, 1.0396 29.89%, 1.0539 31.52%, 1.0662 33.7%, 1.072 35.87%, 1.0728 38.04%, 1.0626 42.93%, 1.015 56.52%, 0.9995 64.67%, 0.9947 75%, 1);
+  --motion-bounce-dur: 732ms;
+  --motion-press: linear(0, 0.0108 1.67%, 0.0389 3.33%, 0.0793 5%, 0.1813 8.33%, 0.3502 13.33%, 0.457 16.67%, 0.5529 20%, 0.6362 23.33%, 0.7068 26.67%, 0.7655 30%, 0.8138 33.33%, 0.8529 36.67%, 0.8977 41.67%, 0.9295 46.67%, 0.9518 51.67%, 0.9712 58.33%, 0.983 65%, 0.9913 73.33%, 1);
+  --motion-press-dur: 236ms;
+  --motion-release: linear(0, 0.0026 0.59%, 0.0103 1.18%, 0.0389 2.35%, 0.0824 3.53%, 0.1376 4.71%, 0.2018 5.88%, 0.2721 7.06%, 0.5359 11.18%, 0.6791 13.53%, 0.8056 15.88%, 0.8866 17.65%, 0.9548 19.41%, 0.9929 20.59%, 1.0254 21.76%, 1.064 23.53%, 1.0982 25.88%, 1.1088 27.06%, 1.1177 28.82%, 1.1195 30.59%, 1.1157 32.35%, 1.097 35.88%, 1.0399 43.53%, 1.0178 47.06%, 0.9996 51.18%, 0.9885 55.88%, 0.9863 62.94%, 1.001 84.12%, 1);
+  --motion-release-dur: 679ms;
+  --motion-exit: linear(0, 0.005 1.12%, 0.0188 2.25%, 0.0395 3.37%, 0.0961 5.62%, 0.1652 7.87%, 0.3539 13.48%, 0.4613 16.85%, 0.5574 20.22%, 0.6407 23.6%, 0.7111 26.97%, 0.7695 30.34%, 0.8174 33.71%, 0.8562 37.08%, 0.8961 41.57%, 0.9256 46.07%, 0.9513 51.69%, 0.9711 58.43%, 0.983 65.17%, 0.9917 74.16%, 1);
+  --motion-exit-dur: 353ms;
+}
+
+html[data-motion='snappy'] {
+  /* springs */
+  --motion-pop: linear(0, 0.004 1.02%, 0.0152 2.04%, 0.0326 3.06%, 0.0552 4.08%, 0.1124 6.12%, 0.2177 9.18%, 0.4479 15.31%, 0.5554 18.37%, 0.6516 21.43%, 0.7348 24.49%, 0.8045 27.55%, 0.8613 30.61%, 0.9063 33.67%, 0.9409 36.73%, 0.9669 39.8%, 0.9905 43.88%, 1.0046 47.96%, 1.013 53.06%, 1.0147 61.22%, 1.0041 82.65%, 1);
+  --motion-pop-dur: 391ms;
+  --motion-move: linear(0, 0.0032 0.98%, 0.0263 2.94%, 0.0445 3.92%, 0.0908 5.88%, 0.1767 8.82%, 0.4005 15.69%, 0.4914 18.63%, 0.6004 22.55%, 0.6714 25.49%, 0.7331 28.43%, 0.8013 32.35%, 0.8429 35.29%, 0.8873 39.22%, 0.9209 43.14%, 0.9511 48.04%, 0.9712 52.94%, 0.9862 58.82%, 0.9955 65.69%, 1 73.53%, 1);
+  --motion-move-dur: 404ms;
+  --motion-glide: linear(0, 0.0044 1.08%, 0.0166 2.15%, 0.0354 3.23%, 0.0883 5.38%, 0.1921 8.6%, 0.3877 13.98%, 0.5007 17.2%, 0.6029 20.43%, 0.6919 23.66%, 0.7669 26.88%, 0.8284 30.11%, 0.8775 33.33%, 0.9157 36.56%, 0.9528 40.86%, 0.9772 45.16%, 0.9925 49.46%, 1.0028 54.84%, 1.0077 65.59%, 1);
+  --motion-glide-dur: 369ms;
+  --motion-lead: linear(0, 0.0072 1.43%, 0.0267 2.86%, 0.0558 4.29%, 0.0923 5.71%, 0.1799 8.57%, 0.4242 15.71%, 0.5157 18.57%, 0.5989 21.43%, 0.6726 24.29%, 0.7364 27.14%, 0.8146 31.43%, 0.856 34.29%, 0.9044 38.57%, 0.9391 42.86%, 0.9632 47.14%, 0.9795 51.43%, 0.9925 57.14%, 0.9991 62.86%, 1.0027 71.43%, 1);
+  --motion-lead-dur: 279ms;
+  --motion-trail: linear(0, 0.003 0.88%, 0.0246 2.63%, 0.0628 4.39%, 0.113 6.14%, 0.2028 8.77%, 0.4337 14.91%, 0.5278 17.54%, 0.6409 21.05%, 0.7146 23.68%, 0.7783 26.32%, 0.8481 29.82%, 0.9021 33.33%, 0.9422 36.84%, 0.9709 40.35%, 0.9905 43.86%, 1.0053 48.25%, 1.0134 53.51%, 1.0147 61.4%, 1.0041 82.46%, 1);
+  --motion-trail-dur: 453ms;
+  --motion-bounce: linear(0, 0.0033 0.76%, 0.0128 1.52%, 0.0278 2.27%, 0.0716 3.79%, 0.13 5.3%, 0.2359 7.58%, 0.5117 12.88%, 0.6236 15.15%, 0.6925 16.67%, 0.7558 18.18%, 0.8393 20.45%, 0.9085 22.73%, 0.9636 25%, 1.0056 27.27%, 1.0437 30.3%, 1.056 31.82%, 1.0677 34.09%, 1.0729 37.88%, 1.0642 42.42%, 1.0163 56.06%, 0.9998 64.39%, 0.9947 75%, 1);
+  --motion-bounce-dur: 527ms;
+  --motion-press: linear(0, 0.0164 2.08%, 0.0579 4.17%, 0.1152 6.25%, 0.1814 8.33%, 0.3915 14.58%, 0.4572 16.67%, 0.5752 20.83%, 0.6267 22.92%, 0.6733 25%, 0.7521 29.17%, 0.814 33.33%, 0.8617 37.5%, 0.8979 41.67%, 0.9251 45.83%, 0.9534 52.08%, 0.9713 58.33%, 0.9825 64.58%, 0.991 72.92%, 1);
+  --motion-press-dur: 170ms;
+  --motion-release: linear(0, 0.005 0.81%, 0.0193 1.63%, 0.0416 2.44%, 0.071 3.25%, 0.1466 4.88%, 0.1909 5.69%, 0.2883 7.32%, 0.5491 11.38%, 0.696 13.82%, 0.8242 16.26%, 0.8968 17.89%, 0.9584 19.51%, 0.9851 20.33%, 1.0302 21.95%, 1.065 23.58%, 1.0997 26.02%, 1.1126 27.64%, 1.1187 29.27%, 1.1151 32.52%, 1.0977 35.77%, 1.0429 43.09%, 1.0172 47.15%, 0.9994 51.22%, 0.9882 56.1%, 0.9862 62.6%, 1.0009 83.74%, 1);
+  --motion-release-dur: 489ms;
+  --motion-exit: linear(0, 0.0095 1.56%, 0.0344 3.13%, 0.0706 4.69%, 0.1633 7.81%, 0.3727 14.06%, 0.471 17.19%, 0.5594 20.31%, 0.6367 23.44%, 0.703 26.56%, 0.7588 29.69%, 0.8054 32.81%, 0.8602 37.5%, 0.9005 42.19%, 0.9298 46.88%, 0.9508 51.56%, 0.9696 57.81%, 0.9835 65.63%, 0.9912 73.44%, 1);
+  --motion-exit-dur: 254ms;
+}
+
+html[data-springs='on'] {
+  --motion-fade-in: 220ms;
+  --motion-fade-out: 150ms;
+}
+
+@property --glide-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --glide-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes motion-pop-in {
+  from {
+    scale: 0.94;
+  }
+}
+
+@keyframes motion-rise-in {
+  from {
+    translate: 0 10px;
+  }
+}
+
+/* 1. Dialogs: grow out of the spot that opened them (runtime.ts sets the
+   transform-origin at the tap) and shrink back to it when they close. */
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion] {
+  transform: none;
+  filter: none;
+  transition:
+    scale var(--motion-pop-dur) var(--motion-pop),
+    translate var(--motion-pop-dur) var(--motion-pop),
+    opacity var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='exit'] {
+  scale: 0.9;
+  opacity: 0;
+  transition:
+    scale var(--motion-exit-dur) var(--motion-exit),
+    translate var(--motion-exit-dur) var(--motion-exit),
+    opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='enter'] {
+  scale: 1;
+  translate: 0 0;
+  opacity: 1;
+}
+
+html[data-springs='on'] .note-find-bar[data-motion='exit'] {
+  scale: 0.96;
+  translate: 0 -6px;
+}
+
+/* The galaxy fills the stage in rail mode: it only fades. */
+html[data-springs='on'] .app-shell--rail .knowledge-graph-modal.galaxy-modal[data-motion] {
+  scale: none;
+  translate: none;
+}
+
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion='enter'] {
+  transition: opacity 260ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Dialogs unmount 180–210ms after closing starts, so the dim clears sooner. */
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion='exit'] {
+  transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Phones: dialogs are bottom sheets that rise on a spring and drop away. */
+@media (max-width: 767px) {
+  /* Opaque at once: the sheet starts below the screen, and a fade would
+     make it look see-through as it rises. */
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion] {
+    scale: none;
+    transition:
+      translate var(--motion-move-dur) var(--motion-move),
+      opacity 80ms linear;
+  }
+
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion='exit'] {
+    translate: 0 100%;
+    opacity: 0;
+    transition:
+      translate var(--motion-exit-dur) var(--motion-exit),
+      opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1) 60ms;
+  }
+
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion='enter'] {
+    translate: 0 0;
+  }
+}
+
+/* 2. Toast: rises from below and settles. */
+html[data-springs='on'] .toast[data-motion] {
+  /* The toast is centred with translateX(-50%), so its layout box's left
+     edge is its visual centre. */
+  transform-origin: left bottom;
+  transition:
+    translate var(--motion-pop-dur) var(--motion-pop),
+    scale var(--motion-pop-dur) var(--motion-pop),
+    opacity var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-springs='on'] .toast[data-motion='exit'] {
+  translate: 0 18px;
+  scale: 0.94;
+  opacity: 0;
+  transition:
+    translate var(--motion-exit-dur) var(--motion-exit),
+    scale var(--motion-exit-dur) var(--motion-exit),
+    opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-springs='on'] .toast[data-motion='enter'] {
+  translate: 0 0;
+  scale: 1;
+}
+
+@media (max-width: 767px) {
+  html[data-springs='on'] .toast[data-motion] {
+    transform-origin: center bottom;
+  }
+}
+
+/* 3. Menus and popovers: pop open from their anchor. */
+html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card) {
+  animation:
+    motion-pop-in var(--motion-pop-dur) var(--motion-pop) both,
+    motion-fade-in var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .page-quick-menu) {
+  transform-origin: top left;
+}
+
+/* 4. Press: a quick, firm press and a release that springs a touch past rest. */
+html[data-springs='on'] :is(.icon-btn, .primary-mono-btn, .spec-chip, .fmt-btn, .cascade-item, .subpage-card, .page-type-card, .cmd-trigger) {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--motion-release-dur) var(--motion-release);
+}
+
+html[data-springs='on'] :is(.icon-btn, .primary-mono-btn, .spec-chip, .fmt-btn, .cascade-item, .subpage-card, .page-type-card, .cmd-trigger):active {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--motion-press-dur) var(--motion-press);
+}
+
+html[data-springs='on'] .app-rail-btn {
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--motion-release-dur) var(--motion-release);
+}
+
+html[data-springs='on'] .app-rail-btn:active {
+  transform: scale(0.9);
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--motion-press-dur) var(--motion-press);
+}
+
+html[data-springs='on'] :is(.library-card-image, .library-type-card, .side-gallery-thumb, .app-settings-chip, .routine-kpi-card) {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    scale var(--motion-release-dur) var(--motion-release);
+}
+
+html[data-springs='on'] :is(.library-card-image, .library-type-card, .side-gallery-thumb, .app-settings-chip):active {
+  scale: 0.96;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    scale var(--motion-press-dur) var(--motion-press);
+}
+
+html[data-springs='on'] :is(.books-reading-card, .book-shelf-open-cover, .books-list-row) {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) ease,
+    scale var(--motion-release-dur) var(--motion-release);
+}
+
+html[data-springs='on'] :is(.books-reading-card, .book-shelf-open-cover, .books-list-row):active {
+  scale: 0.96;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease,
+    transform var(--dur-fast) ease,
+    scale var(--motion-press-dur) var(--motion-press);
+}
+
+/* 5. Controls: the segmented thumb glides, switch knobs bounce and stretch
+   under the finger. */
+html[data-springs='on'] .segmented-thumb {
+  transition:
+    transform var(--motion-glide-dur) var(--motion-glide),
+    width var(--motion-glide-dur) var(--motion-glide);
+}
+
+html[data-springs='on'] .segmented-btn {
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--motion-release-dur) var(--motion-release);
+}
+
+html[data-springs='on'] .segmented-btn:active {
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--motion-press-dur) var(--motion-press);
+}
+
+html[data-springs='on'] .pore-switch-thumb {
+  transition:
+    transform var(--motion-bounce-dur) var(--motion-bounce),
+    width var(--motion-release-dur) var(--motion-release),
+    background-color var(--dur-fast) ease;
+}
+
+html[data-springs='on'] .pore-switch:active .pore-switch-thumb {
+  width: 18px;
+  transition:
+    transform var(--motion-bounce-dur) var(--motion-bounce),
+    width var(--motion-press-dur) var(--motion-press),
+    background-color var(--dur-fast) ease;
+}
+
+/* Stretched to the left when on, so the knob keeps its right edge. */
+html[data-springs='on'] .pore-switch.is-on:active .pore-switch-thumb {
+  transform: translate3d(10px, 0, 0);
+}
+
+/* Check marks pop from the runtime (on change only), not on every load. */
+html[data-springs='on'] :is(.task-checkbox:checked, .spec-check-box--on) {
+  animation: none;
+}
+
+/* 6. Pages and panels: runtime.ts moves them (direction-aware page entrances,
+   the side panel slid in and out with the page in step). */
+html[data-springs='on'] .stage-motion-wrap {
+  animation: none;
+}
+
+@media (min-width: 768px) {
+  html[data-springs='on'] .sidebar {
+    transition: border-color var(--dur-fast) ease;
+  }
+
+  html[data-springs='on'] .app-shell--rail > .app-stage {
+    position: relative;
+  }
+
+  /* Closing: the panel stays drawn over the page's edge while it slides out. */
+  html[data-springs='on'] .sidebar.sidebar--closed[data-leaving] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    width: var(--sidebar-width);
+    opacity: 1;
+    border-right-color: var(--border-hairline);
+    pointer-events: none;
+  }
+}
+
+/* Phones: the drawer follows the finger (useEdgeSwipe) and settles on a spring. */
+@media (max-width: 767px) {
+  html[data-springs='on'] .sidebar {
+    transition: transform var(--motion-move-dur) var(--motion-move);
+  }
+}
+
+/* 7. Lists cascade in when a screen opens: each item rises a few pixels,
+   24ms after the one before it (capped, so long lists still feel quick). */
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > * {
+  animation:
+    motion-rise-in var(--motion-move-dur) var(--motion-move) both,
+    motion-fade-in var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(2) {
+  animation-delay: 24ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(3) {
+  animation-delay: 48ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(4) {
+  animation-delay: 72ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(5) {
+  animation-delay: 96ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(6) {
+  animation-delay: 120ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(7) {
+  animation-delay: 144ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(8) {
+  animation-delay: 168ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(9) {
+  animation-delay: 192ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(10) {
+  animation-delay: 216ms;
+}
+
+html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(n + 11) {
+  animation-delay: 240ms;
+}
+
+html[data-springs='on'] :is(.myday-header, .library-head) {
+  animation:
+    motion-rise-in var(--motion-move-dur) var(--motion-move) both,
+    motion-fade-in var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Settings: each section slides up into place. */
+html[data-springs='on'] .app-settings-modal .page-settings-body {
+  animation:
+    motion-rise-in var(--motion-glide-dur) var(--motion-glide) both,
+    motion-fade-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* The lightbox zooms from its thumbnail in SidePanelViews; the picture
+   stays hidden until it has loaded and can start from the thumbnail. */
+html[data-springs='on'] .side-lightbox {
+  animation: none;
+}
+
+.side-lightbox-stage img[data-pending] {
+  opacity: 0;
+}
+
+/* Phones: the drawer's dimmed backdrop stays mounted so it can fade with the
+   drawer and follow a drag. */
+@media (max-width: 767px) {
+  .sidebar-backdrop {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-move-dur) cubic-bezier(0.2, 0, 0, 1),
+      visibility 0s linear var(--motion-move-dur);
+  }
+
+  .sidebar-backdrop.is-open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity var(--motion-move-dur) cubic-bezier(0.2, 0, 0, 1),
+      visibility 0s;
+  }
+}
+
+/* 8. Rail: one indicator per group glides to the active item. While it
+   travels, the leading edge runs ahead on a firmer spring and the trailing
+   edge catches up, so it stretches like a drop of liquid. */
+.app-rail-group {
+  position: relative;
+}
+
+.app-rail-glider {
+  position: absolute;
+  top: var(--glide-top);
+  height: calc(var(--glide-bottom) - var(--glide-top));
+  border-radius: 11px;
+  background-color: var(--rail-active);
+  pointer-events: none;
+  opacity: 0;
+  scale: 0.7;
+  transition:
+    --glide-top var(--motion-glide-dur) var(--motion-glide),
+    --glide-bottom var(--motion-glide-dur) var(--motion-glide),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-dir='down'] {
+  transition:
+    --glide-top var(--motion-trail-dur) var(--motion-trail),
+    --glide-bottom var(--motion-lead-dur) var(--motion-lead),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-dir='up'] {
+  transition:
+    --glide-top var(--motion-lead-dur) var(--motion-lead),
+    --glide-bottom var(--motion-trail-dur) var(--motion-trail),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-visible='true'] {
+  opacity: 1;
+  scale: 1;
+}
+
+.app-rail-glider[data-snap] {
+  transition: none;
+}
+
+/* The accent pip rides on the indicator. */
+.app-rail-glider::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--rail-accent);
+  translate: 0 -50%;
+}
+
+.app-rail--labels .app-rail-glider::before {
+  left: -7px;
+}
+
+.app-rail-group--glide > .app-rail-btn {
+  z-index: 1;
+}
+
+.app-rail-group--glide > .app-rail-btn.is-active {
+  background-color: transparent;
+}
+
+.app-rail-group--glide > .app-rail-btn.is-active::before {
+  content: none;
+}
+
+/* 9. Theme: the new colours spread from the button in a circle. */
+html.vt-reveal::view-transition {
+  pointer-events: none;
+}
+
+html.vt-reveal::view-transition-old(root),
+html.vt-reveal::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ─────────────────────────── Settings → Diagnóstico ─────────────────────────── */
+.diag-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.diag-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--ink-muted); }
+.diag-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.diag-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--border-hairline);
+  background: var(--bg-hover);
+  font-size: 12px;
+  min-width: 0;
+}
+.diag-entry--warn { border-left-color: #e37400; }
+.diag-entry--error { border-left-color: #d93025; }
+.diag-entry-meta { display: flex; gap: 8px; color: var(--ink-muted); font-size: 11px; }
+.diag-entry-source { font-weight: 600; color: var(--ink-secondary); }
+.diag-entry-msg { color: var(--ink-primary); overflow-wrap: anywhere; }
+
+/* Dragging in the editor margin selects blocks, not text. */
+.pore-marquee-dragging,
+.pore-marquee-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Controls, not content: never part of a text selection. */
+.group-action-bar,
+.block-append-area,
+.block-gutter {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Line selection motion
+   Selected lines form one continuous highlight: corners round only where the group starts
+   and ends, and morph as lines join or leave it. The highlight eases in, the checkbox pops
+   and the count bumps. Motion presets and reduced motion shorten all of it like elsewhere. */
+.block-row {
+  transition:
+    background-color var(--dur-fluid) var(--spring-fluid),
+    border-radius var(--dur-fluid) var(--spring-fluid),
+    box-shadow var(--dur-fluid) var(--spring-fluid);
+}
+
+.block-row--selected {
+  background-color: var(--bg-active);
+  border-radius: 8px;
+  animation: block-select-in var(--dur-fluid) var(--spring-fluid) both;
+}
+
+.block-row--selected.block-row--joins-above {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.block-row--selected.block-row--joins-below {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  /* Fills the 1px gap to the next line, so the group reads as one piece. */
+  box-shadow: 0 1px 0 0 var(--bg-active);
+}
+
+@keyframes block-select-in {
+  from {
+    background-color: transparent;
+  }
+}
+
+.block-select-dot {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fluid) var(--motion-pop, var(--spring-pop));
+}
+
+.block-select-dot--active {
+  animation: block-dot-pop calc(var(--dur-fluid) * 1.6) var(--motion-pop, var(--spring-pop)) both;
+}
+
+.block-select-dot--active svg {
+  animation: block-check-in var(--dur-fluid) var(--spring-fluid) both;
+}
+
+@keyframes block-dot-pop {
+  0% { transform: scale(0.7); }
+  60% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes block-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.marquee-box {
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 55%, transparent);
+  background-color: color-mix(in srgb, var(--icon-accent) 9%, transparent);
+  border-radius: 6px;
+  animation: marquee-in var(--dur-fast) ease-out both;
+}
+
+@keyframes marquee-in {
+  from { opacity: 0; }
+}
+
+.group-action-count-num {
+  display: inline-block;
+  animation: count-bump calc(var(--dur-fluid) * 1.5) var(--motion-pop, var(--spring-pop)) both;
+}
+
+@keyframes count-bump {
+  0% { transform: translateY(-3px); opacity: 0.4; }
+  100% { transform: none; opacity: 1; }
 }
 
 /* Marker of a line with no text yet: invisible but still a text node for the caret. */

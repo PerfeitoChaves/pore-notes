@@ -70,17 +70,21 @@ import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
-import { extractMediaId, formatFileSize, getMediaRecord, saveMediaFile } from '../../lib/mediaStore';
+import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheCleaner, saveMediaFile } from '../../lib/mediaStore';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   DEFAULT_READER_PREFS,
   READER_FONTS,
   READER_LIMITS,
+  READER_PREFS_EVENT,
+  READER_PREFS_STORAGE_KEY,
   READER_THEMES,
   READER_WIDTHS,
   buildReaderCss,
   countPages,
   fractionForPage,
   loadReaderPrefs,
+  normalizeReaderPrefs,
   pageForFraction,
   resolveReaderPalette,
   saveReaderPrefs,
@@ -211,6 +215,7 @@ const FOOTER_MODE_LABELS: Record<ReaderFooterMode, string> = {
 
 /* Opened books stay parsed for a moment, so switching pages back and forth is instant. */
 const bookCache = new Map<string, Promise<EpubBook>>();
+registerMediaCacheCleaner(() => bookCache.clear());
 function loadBook(src: string): Promise<EpubBook> {
   const cached = bookCache.get(src);
   if (cached) return cached;
@@ -250,11 +255,12 @@ const attrsToString = (attrs: Record<string, string>) =>
 
 const FRAME_CSP =
   "default-src 'none'; img-src blob: data:; media-src blob: data:; " +
-  "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src blob: data: https://fonts.gstatic.com";
+  "style-src 'unsafe-inline' 'self'; font-src blob: data: 'self'";
 
+// The reader's fonts ship with the app: the chapter frame shares the app's origin.
 function fontHref(prefs: ReaderPrefs): string {
-  const g = READER_FONTS[prefs.font].google;
-  return g ? `https://fonts.googleapis.com/css2?family=${g}&display=swap` : '';
+  const file = READER_FONTS[prefs.font].file;
+  return file ? `/fonts/${file}.css` : '';
 }
 
 function isAppDark(): boolean {
@@ -335,6 +341,32 @@ export function BookPage({
   const [prefs, setPrefsState] = useState<ReaderPrefs>(loadReaderPrefs);
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  useEffect(() => {
+    const syncIfChanged = (next: ReaderPrefs) => {
+      setPrefsState((prev) =>
+        JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
+      );
+    };
+    const onReaderPrefsEvent = (e: Event) => {
+      const detail = (e as CustomEvent<ReaderPrefs>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      syncIfChanged(normalizeReaderPrefs(detail));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== READER_PREFS_STORAGE_KEY || !e.newValue) return;
+      try {
+        syncIfChanged(normalizeReaderPrefs(JSON.parse(e.newValue)));
+      } catch {
+        // Ignore malformed cross-tab writes
+      }
+    };
+    window.addEventListener(READER_PREFS_EVENT, onReaderPrefsEvent);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(READER_PREFS_EVENT, onReaderPrefsEvent);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
   const setPrefs = useCallback((patch: Partial<ReaderPrefs>) => {
     if (patch.layout && (patch.layout === 'scroll') !== (prefsRef.current.layout === 'scroll')) {
       pendingRef.current = { fraction: currentFractionRef.current() };
@@ -402,6 +434,8 @@ export function BookPage({
 
   useEffect(
     () => () => {
+      frameCleanupRef.current?.();
+      frameCleanupRef.current = null;
       resRef.current?.dispose();
       resRef.current = null;
     },
@@ -1199,7 +1233,10 @@ export function BookPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [book, handleKey]);
 
+  const frameCleanupRef = useRef<(() => void) | null>(null);
   const onFrameLoad = useCallback(() => {
+    frameCleanupRef.current?.();
+    frameCleanupRef.current = null;
     const frame = frameRef.current;
     const doc = frame?.contentDocument;
     const win = frame?.contentWindow;
@@ -1269,7 +1306,10 @@ export function BookPage({
         } else if (a.hasAttribute('data-pore-next')) {
           handlersRef.current.next();
         } else if (a.getAttribute('data-pore-external')) {
-          window.open(a.getAttribute('data-pore-external') ?? '', '_blank', 'noopener,noreferrer');
+          const ext = (a.getAttribute('data-pore-external') ?? '').trim();
+          if (/^(https?|mailto):/i.test(ext)) {
+            window.open(ext, '_blank', 'noopener,noreferrer');
+          }
         } else if (a.getAttribute('data-pore-href')) {
           const href = a.getAttribute('data-pore-href') ?? '';
           if (isFootnoteLink(a) && bookRef.current) {
@@ -1505,6 +1545,15 @@ export function BookPage({
       if (frameRef.current?.contentDocument === doc) remeasure();
     });
 
+    const cleanupFrame = () => {
+      window.clearTimeout(selTimer);
+      window.clearTimeout(scrollTimer);
+      cancelAnimationFrame(raf);
+      cancelAnimationFrame(tickRaf);
+    };
+    win.addEventListener('pagehide', cleanupFrame, { once: true });
+    frameCleanupRef.current = cleanupFrame;
+
     relayoutRef.current();
     setReadyKey(frameKeyRef.current);
 
@@ -1572,6 +1621,13 @@ export function BookPage({
     };
   }, [book, commit, flushSave]);
 
+  // Android's back closes one surface per press, newest first. The panel, the card and
+  // the picture each get a layer, so a picture opened over a panel closes on its own.
+  // (Escape still clears all three at once.)
+  useBackLayer(panel !== null, () => openPanel(null));
+  useBackLayer(popover !== null, () => setPopover(null));
+  useBackLayer(lightbox !== null, () => setLightbox(null));
+
   /* ───────────── Marks, notes, post-its and stickers ───────────── */
   const canAnnotate = canSaveProgress;
   const [markPrefs, setMarkPrefsState] = useState(loadMarkPrefs);
@@ -1588,6 +1644,8 @@ export function BookPage({
   };
   const bodyRef = useRef<HTMLDivElement>(null);
   const [pickerTarget, setPickerTarget] = useState<StickerTarget | null>(null);
+  // Android's back closes the sticker picker, like Escape, before the popover under it.
+  useBackLayer(pickerTarget !== null, () => setPickerTarget(null));
   const [undo, setUndo] = useState<{ label: string; restore: () => void } | null>(null);
   useEffect(() => {
     if (!undo) return;

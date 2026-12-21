@@ -634,7 +634,21 @@ export function resolveIconAccentColors(
   accent: IconAccent | undefined,
   surface: SurfaceTone,
   mode: ThemeMode,
+  customAccent?: string,
 ): { accent: string; soft: string } {
+  if (accent === 'custom' && typeof customAccent === 'string') {
+    const m = /^#?([0-9a-f]{6}|[0-9a-f]{3})$/i.exec(customAccent.trim());
+    if (m) {
+      const hex = (m[1].length === 3 ? m[1].replace(/./g, (c) => c + c) : m[1]).toLowerCase();
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      return {
+        accent: `#${hex}`,
+        soft: `rgba(${r}, ${g}, ${b}, ${mode === 'dark' ? 0.2 : 0.15})`,
+      };
+    }
+  }
   if (accent && accent !== 'theme') {
     const found = ICON_ACCENT_OPTIONS.find((x) => x.id === accent);
     if (found) {

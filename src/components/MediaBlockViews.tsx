@@ -6,6 +6,8 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { bundledCopyOf } from '../lib/localMedia';
+import { isSafeLinkUrl } from './ContextMenu';
 import {
   extractVimeoId,
   extractYouTubeId,
@@ -75,6 +77,11 @@ export function ImageBlockView({
   onBlockDragEnd,
 }: ImageBlockViewProps) {
   const { url: resolvedUrl, loading, error } = useMediaUrl(url);
+  // An animated emoji GIF from the picker that cannot load (offline) shows the copy
+  // shipped with the app instead.
+  const [useBundled, setUseBundled] = useState(false);
+  useEffect(() => setUseBundled(false), [url]);
+  const bundledCopy = bundledCopyOf(url);
   const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
   const figureRef = useRef<HTMLElement>(null);
 
@@ -130,10 +137,13 @@ export function ImageBlockView({
             <div className="pore-media-placeholder">Imagem indisponível.</div>
           ) : (
             <img
-              src={resolvedUrl}
+              src={useBundled && bundledCopy ? bundledCopy : resolvedUrl}
               alt={alt || 'Imagem'}
               loading="lazy"
               draggable={false}
+              onError={() => {
+                if (bundledCopy && !useBundled) setUseBundled(true);
+              }}
               onDoubleClick={() => {
                 if (editable) onEditImage?.();
               }}
@@ -943,52 +953,66 @@ export function LinkBookmarkView({
     );
   }
 
+  const safeUrl = isSafeLinkUrl(url) ? url.trim() : '';
+
+  const cardMainContent = (
+    <>
+      <div className="pore-link-card-text">
+        <div className="pore-link-card-title">{shownTitle}</div>
+        {shownDescription ? (
+          <div className="pore-link-card-desc">{shownDescription}</div>
+        ) : previewState.status === 'loading' ? (
+          <div className="pore-link-card-desc pore-link-card-desc--loading">Carregando prévia…</div>
+        ) : null}
+        <div className="pore-link-card-domain">
+          {favicon ? (
+            <img
+              src={favicon}
+              alt=""
+              width={14}
+              height={14}
+              referrerPolicy="no-referrer"
+              onError={() => setFaviconFailed(true)}
+            />
+          ) : (
+            <LinkIcon size={11} />
+          )}
+          <span>{siteLabel}</span>
+        </div>
+      </div>
+      {image && (
+        <img
+          className="pore-link-card-thumb"
+          src={image}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setImageFailed(true)}
+        />
+      )}
+    </>
+  );
+
   return (
     <div
       className={`pore-link-card${image ? ' has-image' : ''}${
         previewState.status === 'loading' ? ' is-loading' : ''
       }`}
     >
-      <a
-        href={url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="pore-link-card-main"
-      >
-        <div className="pore-link-card-text">
-          <div className="pore-link-card-title">{shownTitle}</div>
-          {shownDescription ? (
-            <div className="pore-link-card-desc">{shownDescription}</div>
-          ) : previewState.status === 'loading' ? (
-            <div className="pore-link-card-desc pore-link-card-desc--loading">Carregando prévia…</div>
-          ) : null}
-          <div className="pore-link-card-domain">
-            {favicon ? (
-              <img
-                src={favicon}
-                alt=""
-                width={14}
-                height={14}
-                referrerPolicy="no-referrer"
-                onError={() => setFaviconFailed(true)}
-              />
-            ) : (
-              <LinkIcon size={11} />
-            )}
-            <span>{siteLabel}</span>
-          </div>
+      {safeUrl ? (
+        <a
+          href={safeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="pore-link-card-main"
+        >
+          {cardMainContent}
+        </a>
+      ) : (
+        <div className="pore-link-card-main" aria-disabled="true" title="URL inválida ou bloqueada">
+          {cardMainContent}
         </div>
-        {image && (
-          <img
-            className="pore-link-card-thumb"
-            src={image}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => setImageFailed(true)}
-          />
-        )}
-      </a>
+      )}
       <div className="pore-link-card-tools">
         <button
           type="button"

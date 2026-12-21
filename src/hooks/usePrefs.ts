@@ -1,19 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { springsOn } from '../lib/motion/runtime';
+import { syncWindowFrame } from '../lib/windowFrame';
 import {
+  PREFS_STORAGE_KEY,
   clampFontSize,
   getDefaultPrefs,
+  getVisualResetPrefs,
   loadPrefs,
   normalizeAutoLockMinutes,
+  normalizeUserPrefs,
   resolveSystemTheme,
   savePrefs,
 } from '../lib/storage';
 import type { EditorFont, ThemeMode, UserPrefs, ViewMode } from '../types/note';
 
-export function usePrefs() {
+export function usePrefs(options?: { readOnly?: boolean }) {
+  const readOnly = Boolean(options?.readOnly);
   const [prefs, setPrefs] = useState<UserPrefs>(() => loadPrefs());
   const [focusMode, setFocusMode] = useState(false);
+  const skipNextSaveRef = useRef(readOnly);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ds = document.documentElement.dataset;
     ds.theme = prefs.theme;
     ds.surface = prefs.surfaceTone;
@@ -21,6 +28,9 @@ export function usePrefs() {
     ds.density = prefs.uiDensity;
     ds.uiFont = prefs.uiFont;
     ds.motion = prefs.motionLevel;
+    // Spring-only CSS rules key off this, so the system's reduced motion
+    // switches them off even when the setting says Fluida.
+    ds.springs = springsOn() ? 'on' : 'off';
     ds.lineHeight = prefs.lineHeight;
     ds.sheet = prefs.defaultSheetStyle;
     ds.contrast = prefs.contrast;
@@ -40,8 +50,45 @@ export function usePrefs() {
       rootStyle.removeProperty('--icon-accent');
       rootStyle.removeProperty('--icon-accent-soft');
     }
+    // The Windows app paints its title bar in the colour now at the top of the page.
+    syncWindowFrame();
+  }, [prefs]);
+
+  useEffect(() => {
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
     savePrefs(prefs);
   }, [prefs]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== PREFS_STORAGE_KEY || !e.newValue) return;
+      try {
+        const parsed = JSON.parse(e.newValue) as unknown;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+        const normalized = normalizeUserPrefs(parsed as Record<string, unknown>);
+        skipNextSaveRef.current = true;
+        setPrefs(normalized);
+      } catch {
+        // Ignore malformed cross-tab writes
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      document.documentElement.dataset.springs = springsOn() ? 'on' : 'off';
+    };
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
 
   useEffect(() => {
     if (
@@ -67,20 +114,24 @@ export function usePrefs() {
 
   const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
     setPrefs((prev) => {
-      const next = { ...prev, ...patch };
+      const merged = { ...prev, ...patch };
       if (patch.themePreference === 'system') {
-        next.theme = resolveSystemTheme();
+        merged.theme = resolveSystemTheme();
       } else if (patch.themePreference === 'light' || patch.themePreference === 'dark') {
-        next.theme = patch.themePreference;
+        merged.theme = patch.themePreference;
       } else if (patch.theme && patch.themePreference === undefined) {
-        next.themePreference = patch.theme;
+        merged.themePreference = patch.theme;
       }
-      return next;
+      return normalizeUserPrefs(merged as unknown as Record<string, unknown>);
     });
   }, []);
 
   const resetPrefs = useCallback(() => {
     setPrefs(getDefaultPrefs());
+  }, []);
+
+  const resetVisualPrefs = useCallback(() => {
+    setPrefs((prev) => getVisualResetPrefs(prev));
   }, []);
 
   const setTheme = useCallback((theme: ThemeMode) => {
@@ -146,7 +197,7 @@ export function usePrefs() {
   }, []);
 
   const applyPrefs = useCallback((next: UserPrefs) => {
-    setPrefs(next);
+    setPrefs(normalizeUserPrefs(next as unknown as Record<string, unknown>));
   }, []);
 
   const toggleFocusMode = useCallback(() => {
@@ -160,6 +211,7 @@ export function usePrefs() {
     toggleFocusMode,
     updatePrefs,
     resetPrefs,
+    resetVisualPrefs,
     setTheme,
     toggleTheme,
     setFont,

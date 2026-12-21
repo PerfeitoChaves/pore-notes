@@ -346,12 +346,23 @@ export function DriveSyncPanel({
               {helpOpen && (
                 <ol className="drive-help">
                   <li>
-                    No <strong>mesmo projeto</strong> do Google Cloud usado no PC, vá em{' '}
-                    <em>Google Auth Platform → Clientes → Criar cliente</em> e escolha <strong>Android</strong>.
+                    Já configurou o PC? Use <strong>o mesmo projeto</strong> do Google Cloud e pule para o passo 4: o
+                    Drive separa os dados por projeto, então outro projeto não enxerga as notas do PC.
                   </li>
                   <li>
-                    Cole o <strong>Pacote Android</strong> e o <strong>SHA-1</strong> acima e salve (aguarde ~5 min se
-                    acabou de criar).
+                    Sem projeto ainda: em <strong>console.cloud.google.com</strong> crie um (ex.: <em>pore</em>) e em{' '}
+                    <em>APIs e serviços → Biblioteca</em> ative a <strong>Google Drive API</strong>.
+                  </li>
+                  <li>
+                    Em <em>Google Auth Platform</em>: dê o nome <em>pore.</em>, escolha o público{' '}
+                    <strong>Externo</strong>, adicione o escopo <code>…/auth/drive.appdata</code> em{' '}
+                    <em>Acesso a dados</em> e clique em <strong>Publicar app</strong> (em modo de teste o login expira
+                    em 7 dias).
+                  </li>
+                  <li>
+                    Em <em>Clientes → Criar cliente</em> escolha <strong>Android</strong>, cole o{' '}
+                    <strong>Pacote Android</strong> e o <strong>SHA-1</strong> acima e salve. A liberação pode levar
+                    alguns minutos.
                   </li>
                   <li>
                     Toque em <strong>Conectar ao Google</strong> abaixo e escolha sua conta na janela nativa do Android.

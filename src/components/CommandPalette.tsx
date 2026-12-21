@@ -434,7 +434,7 @@ export function CommandPalette({
               id: 'action-new',
               section: 'Ações' as const,
               label: 'Nova nota',
-              shortcut: 'Alt+N',
+              shortcut: 'Ctrl+T',
               keywords: 'criar nova nota adicionar',
               icon: 'plus' as const,
               run: onCreateNote,

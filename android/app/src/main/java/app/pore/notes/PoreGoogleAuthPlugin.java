@@ -55,10 +55,12 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private ActivityResultLauncher<IntentSenderRequest> intentSenderLauncher;
     private String pendingConnectCallId;
+    private volatile String cachedAccessToken;
 
     @Override
     public void load() {
         super.load();
+        prefs().edit().remove(KEY_LAST_TOKEN).apply();
         intentSenderLauncher = bridge.getActivity().registerForActivityResult(
             new ActivityResultContracts.StartIntentSenderForResult(),
             result -> {
@@ -137,6 +139,15 @@ public class PoreGoogleAuthPlugin extends Plugin {
             return;
         }
 
+        if (pendingConnectCallId != null) {
+            PluginCall stale = bridge.getSavedCall(pendingConnectCallId);
+            pendingConnectCallId = null;
+            if (stale != null) {
+                bridge.releaseCall(stale);
+                stale.reject("Nova autenticação iniciada.");
+            }
+        }
+
         Identity.getAuthorizationClient(activity)
             .authorize(buildAuthRequest())
             .addOnSuccessListener(authResult -> {
@@ -171,9 +182,10 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private void completeConnect(PluginCall call, String accessToken) {
         SharedPreferences sp = prefs();
         String existingEmail = sp.getString(KEY_EMAIL, null);
+        cachedAccessToken = accessToken;
         sp.edit()
             .putBoolean(KEY_CONNECTED, true)
-            .putString(KEY_LAST_TOKEN, accessToken)
+            .remove(KEY_LAST_TOKEN)
             .apply();
 
         long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
@@ -211,9 +223,10 @@ public class PoreGoogleAuthPlugin extends Plugin {
         }
 
         boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
-        String lastToken = sp.getString(KEY_LAST_TOKEN, null);
+        String lastToken = cachedAccessToken;
 
         if (forceRefresh && lastToken != null && !lastToken.isEmpty()) {
+            cachedAccessToken = null;
             ClearTokenRequest clearReq = ClearTokenRequest.builder()
                 .setToken(lastToken)
                 .build();
@@ -231,6 +244,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
             .authorize(buildAuthRequest())
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
+                    cachedAccessToken = null;
                     sp.edit().putBoolean(KEY_CONNECTED, false).remove(KEY_LAST_TOKEN).apply();
                     JSObject ret = new JSObject();
                     ret.put("ok", false);
@@ -250,7 +264,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                     return;
                 }
 
-                sp.edit().putString(KEY_LAST_TOKEN, token).apply();
+                cachedAccessToken = token;
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("accessToken", token);
@@ -278,7 +292,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
     @PluginMethod
     public void disconnect(PluginCall call) {
         SharedPreferences sp = prefs();
-        String lastToken = sp.getString(KEY_LAST_TOKEN, null);
+        String lastToken = cachedAccessToken;
+        cachedAccessToken = null;
         sp.edit().clear().apply();
 
         if (lastToken != null && !lastToken.isEmpty()) {
