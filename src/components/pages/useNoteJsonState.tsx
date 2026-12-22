@@ -44,6 +44,8 @@ export function useNoteJsonState<T>(
       return;
     }
     if (content !== lastEmittedRef.current) {
+      // Remember what came in: if another device later returns to our last text, that is news too.
+      lastEmittedRef.current = content;
       const parsed = parserRef.current(content);
       latestDataRef.current = parsed;
       setData(parsed);

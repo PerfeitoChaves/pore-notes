@@ -540,11 +540,13 @@ export interface DueReminder {
 export function dueReminders(notes: Note[], unlockedIds: Set<string>, sinceMs: number, untilMs: number): DueReminder[] {
   const out: DueReminder[] = [];
   const from = toIso(new Date(sinceMs));
-  const to = addDays(toIso(new Date(untilMs)), 8); // reminders can be up to a week ahead
   for (const note of notes) {
     if (!isReadable(note, unlockedIds) || getNotePageType(note) !== 'calendar') continue;
     const data = parseCalendarData(note.content);
-    if (!data.items.some((i) => i.reminders?.length)) continue;
+    const furthest = Math.max(-1, ...data.items.flatMap((i) => i.reminders ?? []));
+    if (furthest < 0) continue;
+    // Imported events may ring weeks ahead: look as far as the longest reminder.
+    const to = addDays(toIso(new Date(untilMs)), Math.ceil(furthest / 1440) + 1);
     const byId = new Map(data.items.map((i) => [i.id, i]));
     const sources: CalendarSourceInfo[] = data.calendars.map((c) => ({
       id: `native:${c.id}`,
@@ -563,7 +565,8 @@ export function dueReminders(notes: Note[], unlockedIds: Set<string>, sinceMs: n
         if (at <= sinceMs || at > untilMs) continue;
         const when = occ.allDay || !occ.start ? formatLongDate(occ.date) : `${formatLongDate(occ.date)} · ${occ.start}${occ.end ? `–${occ.end}` : ''}`;
         out.push({
-          key: `${note.id}|${occ.itemId}|${occ.seriesDate}|${minutes}`,
+          // The time is part of the key: an event moved after it rang rings again.
+          key: `${note.id}|${occ.itemId}|${occ.seriesDate}|${minutes}|${at}`,
           noteId: note.id,
           itemId: occ.itemId,
           seriesDate: occ.seriesDate,
@@ -1105,20 +1108,58 @@ export function buildOverride(series: CalItem, seriesDate: string, edited: CalIt
   return ov as OccurrenceOverride;
 }
 
-function shiftDateKeys<T>(record: Record<string, T> | undefined, keep: (key: string) => boolean, shift: number) {
+type DateShift = number | ((date: string) => string);
+const shifted = (date: string, shift: DateShift) =>
+  typeof shift === 'function' ? shift(date) : shift ? addDays(date, shift) : date;
+
+function shiftDateKeys<T>(record: Record<string, T> | undefined, keep: (key: string) => boolean, shift: DateShift) {
   if (!record) return undefined;
   const out: Record<string, T> = {};
-  for (const [key, value] of Object.entries(record)) if (keep(key)) out[shift ? addDays(key, shift) : key] = value;
+  for (const [key, value] of Object.entries(record)) if (keep(key)) out[shifted(key, shift)] = value;
   return Object.keys(out).length ? out : undefined;
 }
 
-function shiftDates(list: string[] | undefined, keep: (d: string) => boolean, shift: number) {
-  const out = (list ?? []).filter(keep).map((d) => (shift ? addDays(d, shift) : d));
+function shiftDates(list: string[] | undefined, keep: (d: string) => boolean, shift: DateShift) {
+  const out = (list ?? []).filter(keep).map((d) => shifted(d, shift));
   return out.length ? out.sort() : undefined;
 }
 
-function sameRule(a: RepeatRule | undefined, b: RepeatRule | undefined): boolean {
-  return sameValue(a, b);
+/** Same days, whatever the end: an occurrence of one rule is an occurrence of the other. */
+function samePattern(a: RepeatRule | undefined, b: RepeatRule | undefined): boolean {
+  const pattern = (r: RepeatRule | undefined) =>
+    r ? [r.freq, r.interval || 1, r.byWeekday ?? null, r.freq === 'monthly' ? (r.monthlyBy ?? 'monthday') : null] : null;
+  return sameValue(pattern(a), pattern(b));
+}
+
+/** A weekly rule after its `from` day became the `to` day: "every Monday" moved to Tuesday. */
+export function moveRepeatDay(rule: RepeatRule, from: string, to: string): RepeatRule {
+  if (rule.freq !== 'weekly' || !rule.byWeekday?.length) return rule;
+  const [a, b] = [weekday(from), weekday(to)];
+  if (a === b || !rule.byWeekday.includes(a)) return rule;
+  const days = new Set(rule.byWeekday.map((d) => (d === a ? b : d)));
+  return { ...rule, byWeekday: [...days].sort((x, y) => x - y) };
+}
+
+/**
+ * An occurrence changed on its own before (moved to Wednesday, say) shows those changes in the
+ * editor. What this edit left alone is still only its own: it must not spread to the series.
+ */
+function splitOwnChanges(series: CalItem, seriesDate: string, edited: CalItem) {
+  const own = series.overrides?.[seriesDate] as Record<string, unknown> | undefined;
+  if (!own) return { edited, own: undefined };
+  const shown = resolveOccurrence(series, seriesDate) as unknown as Record<string, unknown>;
+  const inherited = resolveOccurrence({ ...series, overrides: undefined }, seriesDate) as unknown as Record<string, unknown>;
+  const next = { ...edited } as unknown as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  for (const field of new Set([...Object.keys(own), 'endDate'])) {
+    if (!sameValue(next[field], shown[field])) continue;
+    next[field] = inherited[field];
+    if (field in own) kept[field] = own[field];
+  }
+  return {
+    edited: next as unknown as CalItem,
+    own: Object.keys(kept).length ? (kept as OccurrenceOverride) : undefined,
+  };
 }
 
 /** Applies an edit of one occurrence of a series with the chosen scope. */
@@ -1126,15 +1167,16 @@ export function editRecurring(
   items: CalItem[],
   itemId: string,
   seriesDate: string,
-  edited: CalItem,
+  edit: CalItem,
   scope: EditScope,
 ): CalItem[] {
   const series = items.find((i) => i.id === itemId);
   if (!series) return items;
   const now = Date.now();
-  if (!series.repeat) return items.map((i) => (i.id === itemId ? { ...edited, id: itemId, updatedAt: now } : i));
+  if (!series.repeat) return items.map((i) => (i.id === itemId ? { ...edit, id: itemId, updatedAt: now } : i));
 
   if (scope === 'one') {
+    const edited = edit;
     const ov = buildOverride(series, seriesDate, edited);
     const overrides = { ...(series.overrides ?? {}) };
     if (Object.keys(ov).length) overrides[seriesDate] = ov;
@@ -1149,23 +1191,49 @@ export function editRecurring(
     return items.map((i) => (i.id === itemId ? next : i));
   }
 
-  const shift = diffDays(seriesDate, edited.date);
-  const ruleChanged = !sameRule(series.repeat, edited.repeat);
+  const { edited, own } = splitOwnChanges(series, seriesDate, edit);
+  const rule = series.repeat;
+  const moved = diffDays(seriesDate, edited.date);
+  // Moving an occurrence changes the weekday the series repeats on, unless the edit chose its own days.
+  const movedRule = moveRepeatDay(rule, seriesDate, edited.date);
+  const keptDays = samePattern(rule, edited.repeat);
+  const ruleChanged = !keptDays && !samePattern(movedRule, edited.repeat);
+  // In a series of several weekdays only the moved day goes to its new place; the others stay.
+  const oneOfMany = !ruleChanged && movedRule !== rule && (rule.byWeekday?.length ?? 0) > 1;
+  const withinWeek = weekday(edited.date) - weekday(seriesDate);
+  const shift: DateShift = oneOfMany
+    ? (d) => (weekday(d) === weekday(seriesDate) ? addDays(d, withinWeek) : d)
+    : moved;
+  let repeat = edited.repeat;
+  if (repeat && keptDays) repeat = { ...repeat, byWeekday: movedRule.byWeekday };
+  // An untouched end date follows the move, so the last occurrence is not cut off.
+  if (repeat?.until && repeat.until === rule.until && !ruleChanged && !oneOfMany && moved !== 0) {
+    repeat = { ...repeat, until: addDays(repeat.until, moved) };
+  }
+  if (repeat && !repeat.byWeekday) delete repeat.byWeekday;
   const restOf = (from: string) => (d: string) => d >= from && d !== seriesDate;
+  const withOwn = (kept: Record<string, OccurrenceOverride> | undefined) =>
+    own ? { ...kept, [shifted(seriesDate, shift)]: own } : kept;
+  const earlier = expandRepeat(series.date, rule, series.date, addDays(seriesDate, -1)).length;
 
-  if (scope === 'all' || seriesDate <= series.date) {
-    const date = addDays(series.date, shift);
+  if (scope === 'all' || earlier === 0) {
+    let date = shifted(series.date, moved);
+    if (oneOfMany) {
+      // Start on the earliest of the first week's days, wherever the move left them.
+      const first = expandRepeat(series.date, { ...rule, count: undefined, until: undefined }, series.date, addDays(startOfWeek(series.date, 0), 6));
+      date = (first.length ? first : [series.date]).map((d) => shifted(d, shift)).sort()[0];
+    }
     const span = edited.endDate ? diffDays(edited.date, edited.endDate) : 0;
     const next: CalItem = {
       ...edited,
       id: series.id,
       date,
       endDate: span > 0 ? addDays(date, span) : undefined,
-      repeat: edited.repeat,
+      repeat,
       done: undefined,
       doneDates: shiftDates(series.doneDates, () => true, shift),
       exdates: ruleChanged ? undefined : shiftDates(series.exdates, () => true, shift),
-      overrides: ruleChanged ? undefined : shiftDateKeys(series.overrides, (k) => k !== seriesDate, shift),
+      overrides: ruleChanged ? undefined : withOwn(shiftDateKeys(series.overrides, (k) => k !== seriesDate, shift)),
       createdAt: series.createdAt,
       updatedAt: now,
     };
@@ -1181,7 +1249,6 @@ export function editRecurring(
 
   // "Esta e as seguintes": end the old series the day before, start a new one here.
   const before = (d: string) => d < seriesDate;
-  const rule = series.repeat;
   const old: CalItem = {
     ...series,
     repeat: { ...rule, until: addDays(seriesDate, -1), count: undefined },
@@ -1190,10 +1257,8 @@ export function editRecurring(
     overrides: shiftDateKeys(series.overrides, before, 0),
     updatedAt: now,
   };
-  let repeat = edited.repeat;
-  if (repeat && !ruleChanged && rule.count) {
-    const used = expandRepeat(series.date, rule, series.date, addDays(seriesDate, -1)).length;
-    repeat = { ...repeat, count: Math.max(1, rule.count - used) };
+  if (repeat && rule.count && repeat.count === rule.count) {
+    repeat = { ...repeat, count: Math.max(1, rule.count - earlier) };
   }
   const fresh: CalItem = {
     ...edited,
@@ -1202,7 +1267,7 @@ export function editRecurring(
     done: undefined,
     doneDates: repeat ? shiftDates(series.doneDates, restOf(seriesDate), shift) : undefined,
     exdates: repeat && !ruleChanged ? shiftDates(series.exdates, restOf(seriesDate), shift) : undefined,
-    overrides: repeat && !ruleChanged ? shiftDateKeys(series.overrides, restOf(seriesDate), shift) : undefined,
+    overrides: repeat && !ruleChanged ? withOwn(shiftDateKeys(series.overrides, restOf(seriesDate), shift)) : undefined,
     createdAt: now,
     updatedAt: now,
   };
@@ -1475,15 +1540,36 @@ export function layoutTimedDay(items: CalOccurrence[]): PlacedOccurrence[] {
 
 export function getCalendarExcerpt(raw: string): string {
   const data = parseCalendarData(raw);
-  const today = todayIso();
-  const upcoming = data.items
-    .filter((i) => i.date >= today || i.repeat)
-    .sort((a, b) => (a.date < b.date ? -1 : 1));
   if (data.items.length === 0) return 'Calendário vazio';
-  const next = upcoming[0];
-  return next
-    ? `${data.items.length} itens · próximo: ${next.title || 'Sem título'}`
-    : `${data.items.length} itens`;
+  const count = `${data.items.length} ${data.items.length === 1 ? 'item' : 'itens'}`;
+  const today = todayIso();
+  let next: { date: string; start: string; title: string } | null = null;
+  for (const item of data.items) {
+    const found = nextOccurrence(item, today);
+    if (!found) continue;
+    const start = found.allDay ? '' : (found.start ?? '');
+    if (!next || found.date < next.date || (found.date === next.date && start < next.start)) {
+      next = { date: found.date, start, title: found.title };
+    }
+  }
+  return next ? `${count} · próximo: ${next.title || 'Sem título'}` : count;
+}
+
+/** The first occurrence of an item from `today` on that is not done or deleted, within a year or so. */
+function nextOccurrence(item: CalItem, today: string): CalItem | null {
+  if (!item.repeat) return item.date >= today && !item.done ? item : null;
+  let best: CalItem | null = null;
+  const consider = (seriesDate: string) => {
+    if (item.exdates?.includes(seriesDate) || item.doneDates?.includes(seriesDate)) return;
+    const occ = resolveOccurrence(item, seriesDate);
+    if (occ.date >= today && (!best || occ.date < best.date)) best = occ;
+  };
+  for (const date of Object.keys(item.overrides ?? {})) consider(date);
+  for (const date of expandRepeat(item.date, item.repeat, today, addDays(today, 400))) {
+    if (best && date > (best as CalItem).date) break;
+    consider(date);
+  }
+  return best;
 }
 
 export function getCalendarSearchText(raw: string): string {

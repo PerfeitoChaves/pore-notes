@@ -372,6 +372,9 @@ export function FlashcardsPage({
       ) {
         return;
       }
+      // Ctrl+1 and the like belong to the app, and keys typed over a dialog or menu to it.
+      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      if (target?.closest?.('[role="dialog"], [role="menu"]') || document.querySelector('[aria-modal="true"]')) return;
       // Holding Space would reveal and then grade "Bom" through key auto-repeat.
       if (e.repeat) return;
       if (!revealed && (e.key === ' ' || e.key === 'Enter')) {

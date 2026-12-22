@@ -9,6 +9,7 @@ import {
   isIsoDate,
   isValidCover,
   mapUrlOf,
+  moveRepeatDay,
   minutesOf,
   parseIso,
   toIso,
@@ -839,7 +840,12 @@ export function EventEditor({
                       ? Math.round((parseIso(draft.endDate).getTime() - parseIso(draft.date).getTime()) / 86_400_000)
                       : 0;
                     const end = span > 0 ? new Date(parseIso(v).getTime() + span * 86_400_000) : null;
-                    set({ date: v, endDate: end ? toIso(end) : undefined });
+                    // A rule chosen in this form follows the date. A saved series keeps its own
+                    // here, so "only this one" stays on offer; saving "all" moves its weekday.
+                    const own = JSON.stringify(draft.repeat ?? null) !== JSON.stringify(item.repeat ?? null);
+                    const repeat =
+                      own && draft.repeat?.byWeekday?.length === 1 ? moveRepeatDay(draft.repeat, draft.date, v) : draft.repeat;
+                    set({ date: v, endDate: end ? toIso(end) : undefined, repeat });
                   }}
                   aria-label="Data"
                   required

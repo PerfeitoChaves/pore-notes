@@ -446,7 +446,11 @@ export function parseIcs(text: string, calendarId: string): IcsImport {
     const master = masters.get(uid);
     if (!master) {
       const item = toItem(event);
-      if (item && get(event, 'STATUS')?.value.trim().toUpperCase() !== 'CANCELLED') singles.push(item);
+      if (item && get(event, 'STATUS')?.value.trim().toUpperCase() !== 'CANCELLED') {
+        // Several of these can share the series' UID; each needs its own to survive a refresh.
+        item.uid = `${uid.slice(0, 480)}#${recurrence.date}`;
+        singles.push(item);
+      }
       continue;
     }
     const seriesDate = recurrence.date;

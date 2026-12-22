@@ -11,6 +11,7 @@ import { isSafeLinkUrl } from '../../lib/markdown';
 import {
   convertDatabaseColumnType,
   createDefaultDatabaseOptions,
+  decodeCsvBytes,
   exportDatabaseToCsv,
   formatDatabaseCellDisplay,
   importCsvIntoDatabase,
@@ -55,7 +56,8 @@ interface DatabasePageProps {
   onUpdateContent: (content: string) => void;
   onCreateSubpage: () => void;
   onSelectNote: (id: string) => void;
-  onCreateLinkedNote?: (title: string) => void;
+  /** Creates the page and opens it; returns its id. */
+  onCreateLinkedNote?: (title: string) => string | undefined;
   onNotify?: (msg: string) => void;
 }
 
@@ -153,7 +155,7 @@ export function DatabasePage({
   );
 
   const [query, setQuery] = useState('');
-  const [filterOptionId, setFilterOptionId] = useState<string>('all');
+  const [chosenFilterId, setFilterOptionId] = useState<string>('all');
   const [openColMenuId, setOpenColMenuId] = useState<string | null>(null);
   // Android's back closes the column menu, like Escape.
   useBackLayer(Boolean(openColMenuId), () => setOpenColMenuId(null));
@@ -199,6 +201,9 @@ export function DatabasePage({
   );
 
   const filterCol = activeGroupCol;
+  // A filter whose option is gone (deleted, or the board groups by another column) would
+  // hide every row with no pill to turn it off.
+  const filterOptionId = filterCol?.options?.some((o) => o.id === chosenFilterId) ? chosenFilterId : 'all';
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -247,11 +252,18 @@ export function DatabasePage({
 
   const addRow = (presetCells?: Record<string, DatabaseCellValue>) => {
     if (readOnly) return;
+    // The new row must be visible: it takes the filter's option, and a text search is cleared.
+    const preset: Record<string, DatabaseCellValue> = { ...presetCells };
+    if (filterCol && filterOptionId !== 'all') {
+      if (!(filterCol.id in preset)) preset[filterCol.id] = filterOptionId;
+      else if (preset[filterCol.id] !== filterOptionId) setFilterOptionId('all');
+    }
+    if (normalizedQuery) setQuery('');
     commit((prev) => {
       const cells: Record<string, DatabaseCellValue> = {};
       for (const col of prev.columns) {
-        if (presetCells && col.id in presetCells) {
-          cells[col.id] = presetCells[col.id];
+        if (col.id in preset) {
+          cells[col.id] = preset[col.id];
         } else if (col.type === 'checkbox') {
           cells[col.id] = false;
         } else if (col.type === 'number') {
@@ -486,8 +498,19 @@ export function DatabasePage({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file || readOnly) return;
-    const text = await file.text();
-    const imported = importCsvIntoDatabase(text);
+    const imported = importCsvIntoDatabase(decodeCsvBytes(await file.arrayBuffer()));
+    if (!imported) {
+      onNotify?.('Este CSV está vazio: nada foi alterado');
+      return;
+    }
+    if (
+      data.rows.length > 0 &&
+      !window.confirm(
+        `Importar substitui a base inteira: ${data.rows.length} ${data.rows.length === 1 ? 'registro sai' : 'registros saem'} e ${imported.rows.length} ${imported.rows.length === 1 ? 'entra' : 'entram'}. Continuar?`,
+      )
+    ) {
+      return;
+    }
     commit(imported);
     onNotify?.(`CSV importado (${imported.rows.length} registros)`);
   };
@@ -500,22 +523,27 @@ export function DatabasePage({
         return;
       }
     }
-    const rowTitle = String(row.cells[titleCol.id] ?? '').trim() || 'Novo item';
-    const matchByTitle = allNotes.find(
-      (n) => !n.trashedAt && n.title.trim().toLowerCase() === rowTitle.toLowerCase(),
-    );
-    if (matchByTitle) {
+    const linkRow = (noteId: string) =>
       commit((prev) => ({
         ...prev,
-        rows: prev.rows.map((r) =>
-          r.id === row.id ? { ...r, linkedNoteId: matchByTitle.id } : r,
-        ),
+        rows: prev.rows.map((r) => (r.id === row.id ? { ...r, linkedNoteId: noteId } : r)),
       }));
+    const typed = String(row.cells[titleCol.id] ?? '').trim();
+    const rowTitle = typed || 'Novo item';
+    const matchByTitle = typed
+      ? allNotes.find(
+          (n) => n.id !== note.id && !n.trashedAt && n.title.trim().toLowerCase() === typed.toLowerCase(),
+        )
+      : undefined;
+    if (matchByTitle) {
+      linkRow(matchByTitle.id);
       onSelectNote(matchByTitle.id);
       return;
     }
     if (onCreateLinkedNote) {
-      onCreateLinkedNote(rowTitle);
+      // Keep the link by id, so renaming the row or the page later does not lose it.
+      const createdId = onCreateLinkedNote(rowTitle);
+      if (createdId) linkRow(createdId);
     }
   };
 
