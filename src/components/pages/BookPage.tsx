@@ -65,6 +65,7 @@ import {
 } from '../../lib/bookView';
 import { motionMode } from '../../lib/motion/runtime';
 import { holdReadingScreen, readsFullScreen } from '../../lib/readingScreen';
+import { syncWindowFrame } from '../../lib/windowFrame';
 import { extractFootnote, isFootnoteLink } from '../../lib/bookFootnotes';
 import {
   MARK_COLOR_HEX,
@@ -2256,6 +2257,12 @@ export function BookPage({
     if (!book) return;
     return holdReadingScreen({ fullScreen, lastActivity: () => lastActivityRef.current });
   }, [book, fullScreen]);
+
+  // What the system draws around a phone's screen takes the colour of the page, and gives it back.
+  useEffect(() => {
+    syncWindowFrame();
+    return syncWindowFrame;
+  }, [book, phone, palette.bg]);
 
   // On a phone the bars show where things are when the book opens, then leave by themselves.
   const introRef = useRef(phone);

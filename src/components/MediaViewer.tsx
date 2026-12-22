@@ -24,6 +24,7 @@ import {
 } from '../lib/motion/runtime';
 import { mediaDayLabel } from '../lib/sidePanel';
 import { thumbOf } from '../lib/thumbs';
+import { syncWindowFrame } from '../lib/windowFrame';
 import { FilePreview } from './FilePreview';
 import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from './Icons';
 
@@ -331,7 +332,14 @@ export function MediaViewer({
   }, [item, onClose]);
 
   // Android's back closes the viewer, like Escape.
-  useBackLayer(Boolean(item), requestClose);
+  const showing = Boolean(item);
+  useBackLayer(showing, requestClose);
+
+  // A phone's clock has to show over the dark, and over the app again after it.
+  useEffect(() => {
+    syncWindowFrame();
+    return syncWindowFrame;
+  }, [showing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -104,6 +104,23 @@ describe('Android reading-screen bridge', () => {
   });
 });
 
+describe('Android window-colour bridge', () => {
+  const body = javaMethod('setFrame');
+
+  it('sends exactly what the plugin reads', () => {
+    const reads = [...body.matchAll(/call\.get(?:String|Boolean)\("([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(reads, ['color', 'dark']);
+    const call = ts.slice(ts.indexOf('PoreNative.setFrame({'));
+    const sent = call.slice(0, call.indexOf('})'));
+    for (const field of reads) assert.match(sent, new RegExp(`\\b${field}\\b`), `TS does not send ${field}`);
+  });
+
+  it('paints on the main thread, and again after Android changes the look of the window', () => {
+    assert.match(body, /runOnUiThread\(this::paintFrame\)/);
+    assert.match(java, /handleOnConfigurationChanged[\s\S]*?post\(this::paintFrame\)/);
+  });
+});
+
 describe('Android reading-aloud bridge', () => {
   const plugin = read('../android/app/src/main/java/app/pore/notes/PoreSpeechPlugin.java');
   const service = read('../android/app/src/main/java/app/pore/notes/PoreSpeechService.java');

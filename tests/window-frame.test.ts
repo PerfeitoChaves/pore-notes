@@ -1,20 +1,33 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-const { cssColorToHex, frameTextFor } = await import('../src/lib/windowFrame.ts');
+const { frameTextFor, layeredColor } = await import('../src/lib/windowFrame.ts');
 
-describe('Windows title bar colour', () => {
+describe('The colour of what is around the page', () => {
   it('reads the computed colours the app uses for its frame', () => {
-    assert.equal(cssColorToHex('rgb(12, 12, 13)'), '#0c0c0d');
-    assert.equal(cssColorToHex('rgb(0, 0, 0)'), '#000000');
-    assert.equal(cssColorToHex('rgba(255, 255, 255, 1)'), '#ffffff');
-    assert.equal(cssColorToHex('rgb(250 248 240 / 0.9)'), '#faf8f0');
+    assert.equal(layeredColor(['rgb(12, 12, 13)']), '#0c0c0d');
+    assert.equal(layeredColor(['rgb(0, 0, 0)']), '#000000');
+    assert.equal(layeredColor(['rgba(255, 255, 255, 1)']), '#ffffff');
+    assert.equal(layeredColor(['rgb(250 248 240 / 1)']), '#faf8f0');
   });
 
   it('skips transparent and unreadable colours, so the parent colour is used', () => {
-    assert.equal(cssColorToHex('rgba(0, 0, 0, 0)'), null);
-    assert.equal(cssColorToHex('transparent'), null);
-    assert.equal(cssColorToHex('color(srgb 1 1 1)'), null);
+    for (const none of ['rgba(0, 0, 0, 0)', 'transparent', 'color(srgb 1 1 1)']) {
+      assert.equal(layeredColor([none, 'rgb(12, 12, 13)']), '#0c0c0d');
+    }
+  });
+
+  it('sees through glass to what is behind it', () => {
+    // The top bar of a phone, over the page.
+    assert.equal(layeredColor(['rgba(252, 249, 252, 0.92)', 'rgba(0, 0, 0, 0)', 'rgb(254, 253, 254)']), '#fcf9fc');
+    assert.equal(layeredColor(['rgba(0, 0, 0, 0.5)', 'rgba(255, 255, 255, 0.5)', 'rgb(0, 0, 0)']), '#404040');
+    // What is behind a solid colour does not show.
+    assert.equal(layeredColor(['rgb(25, 17, 28)', 'rgb(255, 255, 255)']), '#19111c');
+  });
+
+  it('knows no colour when nothing solid is there', () => {
+    assert.equal(layeredColor(['rgba(255, 255, 255, 0.5)', 'rgba(0, 0, 0, 0)']), null);
+    assert.equal(layeredColor([]), null);
   });
 
   it('puts light text on a dark frame and dark text on a light one', () => {

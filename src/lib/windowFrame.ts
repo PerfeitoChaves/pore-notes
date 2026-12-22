@@ -1,20 +1,41 @@
-// Tells the Windows app (Pore.exe, a WebView2 window) which colour the top of the page
-// is, so it paints its title bar to match and the bar reads as part of the app.
-// Anywhere else (browser, Android) there is no window to tell, and this does nothing.
+// Tells whatever the app lives in which colour the top of the page is, so that what the
+// system draws around the page reads as part of it: the title bar of the Windows app
+// (Pore.exe, a WebView2 window), and on Android the clock and the strips beside the page.
+// In a browser there is nobody to tell, and this does nothing.
+import { isNativeAndroid, setNativeFrame } from './poreNative.ts';
 
 type WebViewHost = { postMessage: (message: string) => void };
+
+/** What may cover the top of a phone's screen, the topmost first. */
+const PHONE_TOPS = ['.viewer-backdrop', '.book-page.is-phone', '.topbar--mobile'];
 
 function webViewHost(): WebViewHost | null {
   const chrome = (window as unknown as { chrome?: { webview?: WebViewHost } }).chrome;
   return chrome?.webview && typeof chrome.webview.postMessage === 'function' ? chrome.webview : null;
 }
 
-/** `rgb(12, 12, 13)` → `#0c0c0d`; null for a transparent or unreadable colour. */
-export function cssColorToHex(css: string): string | null {
-  const m = css.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+))?\s*\)$/);
-  if (!m) return null;
-  if (m[4] !== undefined && Number(m[4]) === 0) return null;
-  return '#' + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('');
+/**
+ * What a stack of computed colours shows, front to back, as `#rrggbb`: glass lets through
+ * what is behind it. Null when nothing in the stack is solid.
+ */
+export function layeredColor(layers: string[]): string | null {
+  const seen = [0, 0, 0];
+  let through = 1;
+  for (const layer of layers) {
+    const m = layer.match(/^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+))?\s*\)$/);
+    if (!m) continue;
+    const alpha = m[4] === undefined ? 1 : Number(m[4]);
+    for (let i = 0; i < 3; i++) seen[i] += Number(m[i + 1]) * alpha * through;
+    if (alpha === 1) return '#' + seen.map((n) => Math.round(n).toString(16).padStart(2, '0')).join('');
+    through *= 1 - alpha;
+  }
+  return null;
+}
+
+function shownColor(el: Element | null): string | null {
+  const layers: string[] = [];
+  for (; el; el = el.parentElement) layers.push(getComputedStyle(el).backgroundColor);
+  return layeredColor(layers);
 }
 
 /** Light text on a dark frame, dark text on a light one. */
@@ -26,20 +47,20 @@ export function frameTextFor(hex: string): { text: string; dark: boolean } {
 
 let lastSent = '';
 
-/** Sends the colour at the top of the window, once it has settled after a theme change. */
+/** Sends the colour at the top of the page, once it has settled after a change. */
 export function syncWindowFrame(): void {
   const host = webViewHost();
-  if (!host) return;
+  if (!host && !isNativeAndroid()) return;
   requestAnimationFrame(() => {
-    const shell = document.querySelector('.app-shell');
-    let el: Element | null = shell ?? document.body;
-    let hex: string | null = null;
-    while (el && !(hex = cssColorToHex(getComputedStyle(el).backgroundColor))) el = el.parentElement;
-    if (!hex) return;
-    const { text, dark } = frameTextFor(hex);
-    const message = JSON.stringify({ type: 'window-frame', color: hex, text, dark });
+    const covers = host ? [] : PHONE_TOPS;
+    const top = [...covers, '.app-shell', 'body'].map((s) => document.querySelector(s)).find(Boolean);
+    const color = shownColor(top ?? null);
+    if (!color) return;
+    const { text, dark } = frameTextFor(color);
+    const message = JSON.stringify({ type: 'window-frame', color, text, dark });
     if (message === lastSent) return;
     lastSent = message;
-    host.postMessage(message);
+    if (host) host.postMessage(message);
+    else setNativeFrame({ color, dark });
   });
 }

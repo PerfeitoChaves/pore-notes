@@ -8,7 +8,9 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -18,6 +20,7 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
@@ -99,6 +102,9 @@ public class PoreNativePlugin extends Plugin {
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
+    /** The colour at the top of the page, once the page has told it. */
+    private volatile Integer frameColor;
+    private volatile boolean frameDark;
 
     @Override
     public void load() {
@@ -322,6 +328,53 @@ public class PoreNativePlugin extends Plugin {
             });
         }
         call.resolve();
+    }
+
+    /**
+     * What Android draws around the page takes the page's colour: the strips
+     * beside it on WebViews that cannot draw behind the system bars, and a
+     * clock and buttons that show on it.
+     */
+    @PluginMethod
+    public void setFrame(PluginCall call) {
+        try {
+            frameColor = Color.parseColor(call.getString("color", "none"));
+        } catch (IllegalArgumentException e) {
+            call.reject("Not a colour");
+            return;
+        }
+        frameDark = Boolean.TRUE.equals(call.getBoolean("dark", Boolean.FALSE));
+        final AppCompatActivity activity = getActivity();
+        if (activity != null) activity.runOnUiThread(this::paintFrame);
+        call.resolve();
+    }
+
+    private void paintFrame() {
+        final AppCompatActivity activity = getActivity();
+        final Integer color = frameColor;
+        if (activity != null && color != null) paintFrame(activity.getWindow(), color, frameDark);
+    }
+
+    @SuppressWarnings("deprecation")
+    static void paintFrame(Window window, int color, boolean dark) {
+        final View root = window.getDecorView();
+        root.setBackgroundColor(color);
+        final WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(window, root);
+        bars.setAppearanceLightStatusBars(!dark);
+        bars.setAppearanceLightNavigationBars(!dark);
+        // From Android 15 on the bars are clear, over the app; before it they have a colour of their own.
+        if (Build.VERSION.SDK_INT >= 35) return;
+        window.setStatusBarColor(color);
+        // Android 7 only has white buttons.
+        if (dark || Build.VERSION.SDK_INT >= 26) window.setNavigationBarColor(color);
+    }
+
+    /** Capacitor goes back to the phone's own colours at each of these; it does so first. */
+    @Override
+    protected void handleOnConfigurationChanged(Configuration newConfig) {
+        super.handleOnConfigurationChanged(newConfig);
+        final AppCompatActivity activity = getActivity();
+        if (activity != null) activity.getWindow().getDecorView().post(this::paintFrame);
     }
 
     @PluginMethod
