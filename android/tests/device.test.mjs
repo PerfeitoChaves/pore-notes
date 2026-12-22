@@ -27,6 +27,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const adb = async (...args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer' })).stdout;
 const shell = async (command) => String(await adb('shell', command)).trim();
 const press = (key) => shell(`input keyevent KEYCODE_${key}`);
+const airplane = (change) => shell(`cmd connectivity airplane-mode ${change}`);
 
 /** Waits for something to be so. What it saw last is told when it never is. */
 async function until(what, look, seconds = 20) {
@@ -190,6 +191,36 @@ describe('The app on an Android', () => {
     await shell(`am force-stop ${APP}`);
     await until('it is gone', async () => !(await shell(`pidof ${APP} || true`)));
   };
+  /**
+   * Whether the page seems to go on to the edges of the glass, and the clock, when it is there,
+   * shows. Says what is wrong, or nothing.
+   */
+  const seam = async ({ clock = true } = {}) => {
+    const { height } = await aim();
+    const raw = await adb('exec-out', 'screencap');
+    const wide = raw.readUInt32LE(0);
+    const tall = raw.readUInt32LE(4);
+    const dots = raw.subarray(raw.length - wide * tall * 4);
+    const color = (x, y) => [...dots.subarray((Math.round(y) * wide + x) * 4).subarray(0, 3)];
+    const apart = (a, b) => Math.max(...a.map((n, i) => Math.abs(n - b[i])));
+    const top = Math.round(glass.y);
+    const bottom = Math.round(glass.y + height * glass.scale);
+    for (const [edge, inside] of [[4, top + 4], [tall - 4, Math.min(bottom, tall) - 4]]) {
+      const [around, within] = [color(12, edge), color(12, inside)];
+      if (apart(around, within) > 3) return `at ${edge} it is ${around}, and the page ${within}`;
+    }
+    if (!clock) return '';
+    let most = 0;
+    for (let y = 40; y < 100; y += 2) for (let x = 30; x < wide / 3; x += 2) most = Math.max(most, apart(color(x, y), color(12, 4)));
+    return most > 110 ? '' : `the clock is only ${most} away from ${color(12, 4)}`;
+  };
+  const fits = (what, options) =>
+    until(what, async () => {
+      const wrong = await seam(options);
+      if (wrong) throw new Error(wrong);
+      return true;
+    });
+
   const command = async (words, label) => {
     await tap(page.getByRole('button', { name: 'Buscar páginas e comandos' }));
     await page.locator('.palette-dialog input').fill(words);
@@ -226,6 +257,8 @@ describe('The app on an Android', () => {
     await shell(`pm uninstall ${APP} || true`);
     // Its screen only goes off when it is told to.
     await shell('settings put system screen_off_timeout 1800000');
+    await airplane('disable');
+    await shell('cmd uimode night no');
     await shell('logcat -c || true');
     // With -g, it may show notifications without asking first.
     assert.match(String(await adb('install', '-g', APK)), /Success/);
@@ -237,6 +270,7 @@ describe('The app on an Android', () => {
   }, { timeout: 600_000 * PATIENCE });
   after(async () => {
     if (SHOTS) writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
+    await airplane('disable');
     await device?.close();
   }, { timeout: 60_000 * PATIENCE });
 
@@ -247,9 +281,14 @@ describe('The app on an Android', () => {
     const title = page.locator('.title-input').first();
     await until('it is a new note', async () => (await title.inputValue()) === '');
     await tap(title);
-    // Through the phone's own input, not the page's.
-    await shell('input text Escrito%sno%stelefone');
-    await until('the title is there', async () => (await title.inputValue()) === 'Escrito no telefone');
+    // Through the phone's own input, not the page's, and a word at a time: Android throws away
+    // keys that have waited for ten seconds, and a new keyboard may take that long here.
+    let typed = '';
+    for (const word of ['Escrito', ' no', ' telefone']) {
+      typed += word;
+      await shell(`input text ${word.replace(' ', '%s')}`);
+      await until(`"${typed}" is there`, async () => (await title.inputValue()) === typed);
+    }
     await shoot('1-nota');
   });
 
@@ -273,6 +312,28 @@ describe('The app on an Android', () => {
     }
   }, { anew: true });
 
+  step('looks whole on a phone by day and by night, light or dark itself', async () => {
+    const phone = async (night) => {
+      await shell(`cmd uimode night ${night ? 'yes' : 'no'}`);
+      // The news takes a moment to reach the app.
+      await wait(2000 * PATIENCE);
+    };
+    const turn = async (words, label, theme) => {
+      await command(words, label);
+      await until(`the app is ${theme}`, async () => (await page.evaluate(() => document.documentElement.dataset.theme)) === theme);
+    };
+    await fits('a light app by day');
+    await phone(true);
+    await fits('a light app by night');
+    await shoot('2-claro-de-noite');
+    await turn('modo escuro', 'Ativar modo escuro', 'dark');
+    await fits('a dark app by night');
+    await phone(false);
+    await fits('a dark app by day');
+    await shoot('2-escuro-de-dia');
+    await turn('modo claro', 'Ativar modo claro', 'light');
+  }, { anew: true });
+
   step('takes a book in, and turns its pages', async () => {
     await command('abrir livros', 'Abrir Livros');
     await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub(14, 80) });
@@ -284,6 +345,7 @@ describe('The app on an Android', () => {
     await until('the page turned', async () => (await place()) !== first);
     await swipe(0.2, 0.85);
     await until('and came back', async () => (await place()) === first);
+    await fits('the page of the book goes on to the edges', { clock: false });
     await shoot('3-livro');
   }, { anew: true });
 
@@ -291,8 +353,9 @@ describe('The app on an Android', () => {
     await bars(true);
     await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
     // With no voice on the phone, where to get one opens by itself. With one, it is reading.
-    await panel().or(capsule()).first().waitFor();
-    if (!(await panel().count())) {
+    const reading = capsule().getByText('Falta');
+    await panel().or(reading).first().waitFor();
+    if (await reading.count()) {
       await tap(capsule().getByRole('button', { name: 'Pausar leitura' }));
       await tap(capsule().locator('.book-listen-info'));
     }
@@ -321,7 +384,8 @@ describe('The app on an Android', () => {
     await capsule().waitFor({ state: 'detached' });
   }, { seconds: 320 });
 
-  step('reads the book aloud, lighting what it says', async (t) => {
+  step('reads the book aloud without the internet, lighting what it says', async (t) => {
+    await airplane('enable');
     // Everything the voice tells the page, as it comes.
     await page.evaluate(() => {
       window.told = [];
@@ -342,13 +406,18 @@ describe('The app on an Android', () => {
     t.diagnostic(`lines, in ms: ${lines.map((e) => e.duration).join(', ')}`);
   }, { seconds: 150 });
 
-  step('goes on with the screen off', async (t) => {
+  step('goes on with the screen off, however deep the phone sleeps', async (t) => {
     const from = await paragraph();
     await press('SLEEP');
     await until('it sleeps', async () => /mWakefulness=(Asleep|Dozing)/.test(await shell('dumpsys power')));
+    // As after an hour on the table, when Android lets almost nothing run.
+    assert.match(await shell('dumpsys deviceidle force-idle'), /Now forced in to deep idle/);
     await wait(20_000);
     const asleep = await player();
     assert.ok(isPlaying(asleep), JSON.stringify(asleep));
+    // An emulator's processor never stops. A phone's would, if Android did not honour this.
+    assert.match(await shell('dumpsys power'), /PARTIAL_WAKE_LOCK\s+'pore:listen'(?! DISABLED)/);
+    await shell('dumpsys deviceidle unforce');
     await press('WAKEUP');
     await shell('wm dismiss-keyguard');
     // The page catches up with the voice.
