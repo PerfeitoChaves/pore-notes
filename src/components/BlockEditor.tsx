@@ -123,10 +123,9 @@ import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import {
   AudioBlockView,
+  FileBlockView,
   ImageBlockView,
   LinkBookmarkView,
-  OfficeFileBlockView,
-  PdfBlockView,
   VideoBlockView,
 } from './MediaBlockViews';
 import type { MediaModalKind } from './MediaInsertModal';
@@ -3677,18 +3676,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     />
                   )}
 
-                  {block.type === 'attachment' && block.kind === 'pdf' && (
-                    <PdfBlockView
-                      src={block.src}
-                      name={block.name}
-                      sizeLabel={block.sizeLabel}
-                      editable
-                      onRemove={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
-                    />
-                  )}
-
-                  {block.type === 'attachment' && block.kind !== 'pdf' && (
-                    <OfficeFileBlockView
+                  {block.type === 'attachment' && (
+                    <FileBlockView
                       kind={block.kind}
                       src={block.src}
                       name={block.name}

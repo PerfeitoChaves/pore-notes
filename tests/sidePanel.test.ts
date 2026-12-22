@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { dayPageTitle, findDayPage } from '../src/lib/dayPage.ts';
 import {
-  documentKindOf,
   fileBadgeOf,
   fileGroupOf,
   groupWorkspaceFiles,
@@ -61,11 +60,11 @@ describe('side panel files', () => {
     assert.equal(fileGroupOf({ mime: 'application/zip', name: 'backup.zip' }), 'other');
   });
 
-  it('knows which documents the app can show', () => {
-    assert.equal(documentKindOf({ mime: '', name: 'a.docx' }), 'docx');
-    assert.equal(documentKindOf({ mime: 'text/csv', name: 'dados' }), 'excel');
-    assert.equal(documentKindOf({ mime: '', name: 'Notas.TXT' }), 'md');
-    assert.equal(documentKindOf({ mime: '', name: 'slides.pptx' }), null);
+  it('keeps documents it cannot open with the documents', () => {
+    assert.equal(fileGroupOf({ mime: '', name: 'antigo.doc' }), 'docs');
+    assert.equal(fileGroupOf({ mime: '', name: 'slides.pptx' }), 'docs');
+    assert.equal(fileGroupOf({ mime: '', name: 'app.py' }), 'docs');
+    assert.equal(fileGroupOf({ mime: '', name: 'programa.exe' }), 'other');
   });
 
   it('labels files by extension, or by type when there is none', () => {

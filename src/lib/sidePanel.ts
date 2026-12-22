@@ -3,6 +3,7 @@
  * functions, so the ordering and grouping rules are easy to test.
  */
 import type { MediaDiagnosticItem } from './mediaDiagnostics';
+import { readerOf, type ReaderId } from './fileKinds.ts';
 import { matchesSearch } from './search.ts';
 
 /**
@@ -56,27 +57,16 @@ export const FILE_GROUP_LABELS: Record<FileGroupId, string> = {
 
 export const FILE_GROUP_ORDER: FileGroupId[] = ['books', 'pdf', 'docs', 'audio', 'video', 'other'];
 
-export function fileGroupOf(item: { mime: string; name: string }): FileGroupId {
-  const mime = item.mime.toLowerCase();
-  const name = item.name.toLowerCase();
-  if (mime === 'application/epub+zip' || name.endsWith('.epub')) return 'books';
-  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
-  if (mime.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/.test(name)) return 'video';
-  if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(name)) return 'audio';
-  if (documentKindOf(item) || /\.(doc|pptx?|od[tsp]|rtf)$/.test(name)) return 'docs';
-  return 'other';
-}
+const GROUP_OF_READER: Record<ReaderId, FileGroupId> = {
+  book: 'books', pdf: 'pdf', audio: 'audio', video: 'video', image: 'other', zip: 'other',
+  docx: 'docs', sheet: 'docs', slides: 'docs', markdown: 'docs', web: 'docs', json: 'docs', text: 'docs',
+};
 
-/** The document formats the app itself can show, by the reader that opens them. */
-export function documentKindOf(item: { mime: string; name: string }): 'docx' | 'excel' | 'md' | null {
-  const mime = item.mime.toLowerCase();
-  const name = item.name.toLowerCase();
-  if (name.endsWith('.docx') || mime.endsWith('wordprocessingml.document')) return 'docx';
-  if (/\.(xlsx?|csv|tsv)$/.test(name) || mime === 'text/csv' || mime.endsWith('spreadsheetml.sheet')) {
-    return 'excel';
-  }
-  if (/\.(md|markdown|txt)$/.test(name) || mime === 'text/plain' || mime === 'text/markdown') return 'md';
-  return null;
+export function fileGroupOf(item: { mime: string; name: string }): FileGroupId {
+  const reader = readerOf(item);
+  if (reader) return GROUP_OF_READER[reader];
+  // Documents the app cannot open are still documents.
+  return /\.(doc|ppt|od[tsp]|rtf)$/i.test(item.name) ? 'docs' : 'other';
 }
 
 /** Short extension-like tag for a file row, e.g. "EPUB", "PDF", "MP3". */

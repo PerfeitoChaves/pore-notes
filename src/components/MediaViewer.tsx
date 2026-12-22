@@ -336,9 +336,15 @@ export function MediaViewer({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (closingRef.current) return;
-      const typing = e.target instanceof HTMLInputElement;
-      if (e.key === 'Escape') requestClose();
-      else if (typing) return;
+      const from = e.target instanceof Element ? e.target : null;
+      const wide = from?.closest('.reader-body');
+      if (e.key === 'Escape') {
+        // A search inside a file closes before the file does.
+        if (from?.closest('[data-keeps-escape]')) return;
+        requestClose();
+      } else if (from instanceof HTMLInputElement) return;
+      // A zoomed page and a wide table scroll sideways.
+      else if (wide && wide.scrollWidth > wide.clientWidth + 1) return;
       else if (e.key === 'ArrowRight') step(1);
       else if (e.key === 'ArrowLeft') step(-1);
       else if (isImage && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) {

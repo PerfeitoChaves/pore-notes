@@ -10,6 +10,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
+import { strToU8, zipSync } from 'fflate';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -38,6 +39,32 @@ function png(name, width, height, [r, g, b]) {
   ]);
   return { name, mimeType: 'image/png', buffer };
 }
+
+/** A PDF with one line of text on each page. */
+function pdf(name, lines) {
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Count ${lines.length} /Kids [${lines.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  lines.forEach((line, i) => {
+    const text = `BT /F1 24 Tf 72 700 Td (${line}) Tj ET`;
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
+      `<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+  });
+  let out = '%PDF-1.4\n';
+  const at = objects.map((body, i) => {
+    const start = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return start;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
+    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return { name, mimeType: 'application/pdf', buffer: Buffer.from(out) };
+}
+
+const MANUAL = pdf('manual.pdf', ['Capa', 'Primeiros passos', 'Rede sem fio', 'Rede com cabo', 'Garantia', 'Contato']);
 
 const PICTURES = [
   png('larga.png', 1600, 600, [200, 80, 80]),
@@ -161,18 +188,91 @@ test('Gallery and files', {
     await page.keyboard.press('Escape');
     await page.locator('.viewer').waitFor({ state: 'detached' });
 
+    // The same pictures as squares and as lines; the choice is there the next time.
+    const view = (name) => page.locator('.media-views').getByRole('button', { name, exact: true });
+    await view('Quadrados').click();
+    const tall = page.locator('.gallery-tile', { has: page.getByRole('button', { name: 'Ver alta.png' }) });
+    await settled(tall);
+    const square = await box(tall);
+    assert.ok(Math.abs(square.width - square.height) < 1, JSON.stringify(square));
+    await view('Lista').click();
+    const row = page.locator('.file-row');
+    assert.match(await row.filter({ hasText: 'alta.png' }).innerText(), /PNG · 400 × 1600/);
+    assert.equal(await row.count(), 5);
+
     // Documents open inside the app from anywhere on their row.
     await page.locator('.app-rail [aria-label^="Arquivos"]').first().click();
     await add(page, 'arquivos', [
       { name: 'leituras.csv', mimeType: 'text/csv', buffer: Buffer.from('dia,temp\n1,21\n2,22') },
-      { name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('PK') },
+      { name: 'firmware.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([0, 1, 2, 3, 0, 255]) },
+      { name: 'projeto.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({
+        'projeto/leia.md': strToU8('# Homelab\n\nComo subir.'),
+        'projeto/app/main.py': strToU8('import os\nprint(os.name)\n'),
+      })) },
+      MANUAL,
     ]);
-    const row = page.locator('.file-row');
-    await row.first().waitFor();
-    assert.equal(await row.count(), 1);
-    assert.match(await page.locator('body').innerText(), /backup\.zip não entrou/);
-    const r = await box(row.first());
+    await row.nth(3).waitFor();
+    assert.equal(await row.count(), 4, 'any format is accepted');
+    const table = row.filter({ hasText: 'leituras.csv' });
+    const r = await box(table);
     await page.mouse.click(r.left + r.width * 0.45, r.top + r.height / 2);
+    await page.locator('.viewer-sheet td', { hasText: '22' }).waitFor();
+    const close = async () => {
+      await page.keyboard.press('Escape');
+      await page.locator('.viewer').waitFor({ state: 'detached' });
+    };
+    await close();
+
+    // A file of a ZIP opens without leaving it.
+    await page.getByRole('button', { name: 'Ver projeto.zip' }).click();
+    await page.locator('.zip-row', { hasText: 'app' }).click();
+    await page.locator('.zip-row', { hasText: 'main.py' }).click();
+    await page.locator('.source-line').first().waitFor();
+    assert.equal(await page.locator('.source-line').count(), 2);
+    await page.locator('.zip-back').click();
+    await page.locator('.zip-row', { hasText: 'leia.md' }).click();
+    await page.locator('.zip-inside h1, .zip-inside h2', { hasText: 'Homelab' }).waitFor();
+    await close();
+
+    // A PDF is drawn by the app itself, with words that can be searched.
+    await page.getByRole('button', { name: 'Ver manual.pdf' }).click();
+    const onPage = page.locator('.reader-page input');
+    await page.locator('.pdf-sheet[data-page="1"] canvas').waitFor();
+    await page.getByRole('button', { name: 'Buscar no PDF' }).click();
+    await page.keyboard.type('REDE');
+    const count = page.locator('.reader-search .reader-count');
+    await page.waitForFunction((el) => el.textContent === '1 de 2', await count.elementHandle());
+    await page.keyboard.press('Enter');
+    assert.equal(await count.textContent(), '2 de 2');
+    await page.keyboard.press('Escape');
+    assert.equal(await onPage.inputValue(), '4', 'Escape closes the search and not the file');
+    await onPage.fill('2');
+    await onPage.press('Enter');
+    await page.getByRole('button', { name: 'Aumentar' }).click();
+    assert.equal(await onPage.inputValue(), '2', 'zooming stays on the page');
+    await close();
+
+    // Cards show the beginning of each file.
+    await view('Grade').click();
+    await page.waitForFunction(() => document.querySelector('.file-tile img.peek-paper')?.naturalWidth > 0);
+    await page.locator('.peek-table td', { hasText: '22' }).waitFor();
+    await page.locator('.peek-names', { hasText: 'main.py' }).waitFor();
+
+    // The list and the picked file side by side.
+    await view('Painel').click();
+    const options = page.getByRole('option');
+    await options.filter({ hasText: 'manual.pdf' }).click();
+    await page.locator('.files-panel-preview .pdf-sheet canvas').first().waitFor();
+    const names = await options.locator('.files-panel-name').allTextContents();
+    await options.first().click();
+    await page.keyboard.press('ArrowDown');
+    await page.locator('.files-panel-title strong', { hasText: names[1] }).waitFor();
+    assert.equal(await options.nth(1).getAttribute('aria-selected'), 'true');
+    await page.keyboard.press('Enter');
+    await page.locator('.viewer').waitFor();
+    await close();
+
+    await options.filter({ hasText: 'leituras.csv' }).dblclick();
     await page.locator('.viewer-sheet td', { hasText: '22' }).waitFor();
 
     // Its page opens at the block that shows it.
@@ -260,6 +360,25 @@ test('Gallery and files', {
     await page.locator('.viewer-sheet td').first().waitFor();
     const sheet = await box(page.locator('.viewer-sheet'));
     assert.ok(sheet.left >= 0 && sheet.right <= width, JSON.stringify(sheet));
+    await page.getByRole('button', { name: 'Fechar', exact: true }).tap();
+    await page.locator('.viewer').waitFor({ state: 'detached' });
+
+    // Two columns do not fit here, so they are not offered.
+    assert.deepEqual(await page.locator('.media-views button').evaluateAll((all) => all.map((el) => el.title)), ['Lista', 'Grade']);
+
+    // Two fingers zoom a PDF around the point between them.
+    await add(page, 'arquivos', [MANUAL]);
+    await page.getByRole('button', { name: 'Ver manual.pdf' }).tap();
+    const paper = page.locator('.pdf-sheet[data-page="1"]');
+    await paper.locator('canvas').waitFor();
+    await settled(paper);
+    const small = await box(paper);
+    await drag([[180, 400], [230, 400]], [[130, 400], [280, 400]]);
+    await settled(paper);
+    const large = await box(paper);
+    assert.ok(large.width / small.width > 2, `${small.width} → ${large.width}`);
+    const place = (b) => (400 - b.top) / b.height;
+    assert.ok(Math.abs(place(large) - place(small)) < 0.02, `${place(small)} → ${place(large)}`);
     assert.deepEqual(errors, []);
   });
 });

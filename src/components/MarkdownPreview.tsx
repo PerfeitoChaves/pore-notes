@@ -10,10 +10,9 @@ import { MarkdownInline } from './MarkdownInline';
 import { NoteIcon } from './NoteIcon';
 import {
   AudioBlockView,
+  FileBlockView,
   ImageBlockView,
   LinkBookmarkView,
-  OfficeFileBlockView,
-  PdfBlockView,
   VideoBlockView,
 } from './MediaBlockViews';
 import { PageCoverBanner } from './PageCoverBanner';
@@ -396,17 +395,13 @@ function renderBlock(
     case 'attachment':
       return (
         <div key={key} className="preview-block-gap">
-          {block.kind === 'pdf' ? (
-            <PdfBlockView src={block.src} name={block.name} sizeLabel={block.sizeLabel} />
-          ) : (
-            <OfficeFileBlockView
-              kind={block.kind}
-              src={block.src}
-              name={block.name}
-              sizeLabel={block.sizeLabel}
-              onOpenAsNewNote={onOpenNewNote}
-            />
-          )}
+          <FileBlockView
+            kind={block.kind}
+            src={block.src}
+            name={block.name}
+            sizeLabel={block.sizeLabel}
+            onOpenAsNewNote={onOpenNewNote}
+          />
         </div>
       );
     case 'linkCard':
@@ -450,6 +445,20 @@ function renderBlock(
     }
   }
 }
+
+const nothing = () => {};
+
+/** The formatted text on its own, without a page around it: a file being looked at. */
+export const MarkdownBody = memo(function MarkdownBody({ content }: { content: string }) {
+  const blocks = useMemo(() => parseMarkdown(content), [content]);
+  return (
+    <div className="markdown-preview">
+      {blocks.map((block, index) =>
+        renderBlock(block, index, null, [], new Map(), undefined, nothing, nothing, nothing),
+      )}
+    </div>
+  );
+});
 
 export const MarkdownPreview = memo(function MarkdownPreview({
   note,

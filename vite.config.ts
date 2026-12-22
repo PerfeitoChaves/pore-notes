@@ -146,6 +146,36 @@ function productionCspPlugin(): Plugin {
   };
 }
 
+/**
+ * What the PDF reader fetches by name while it draws: the standard fonts, for
+ * files that rely on the reader having them, and the decoders of scanned pages,
+ * in plain JavaScript because the app's content policy does not allow WebAssembly.
+ */
+function pdfFilesPlugin(): Plugin {
+  const root = 'node_modules/pdfjs-dist';
+  const folders = { wasm: /_nowasm_fallback\.js$|^LICENSE_(JBIG2|OPENJPEG|PDFJS_JBIG2|PDFJS_OPENJPEG)$/, standard_fonts: /./ };
+  const list = async () =>
+    (await Promise.all(Object.entries(folders).map(async ([folder, wanted]) =>
+      (await readdir(join(root, folder))).filter(name => wanted.test(name)).map(name => ({ name, path: join(root, folder, name) })),
+    ))).flat();
+  return {
+    name: 'pore-pdf-files',
+    async generateBundle() {
+      for (const { name, path } of await list()) {
+        this.emitFile({ type: 'asset', fileName: 'pdf/' + name, source: await readFile(path) });
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use('/pdf/', async (req, res, next) => {
+        const file = (await list()).find(({ name }) => '/' + name === req.url?.split('?')[0]);
+        if (!file) return next();
+        res.setHeader('Content-Type', file.name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream');
+        res.end(await readFile(file.path));
+      });
+    },
+  };
+}
+
 function precachePlugin(): Plugin {
   return {
     name: 'pore-offline-assets',
@@ -172,7 +202,7 @@ function precachePlugin(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), precachePlugin(), productionCspPlugin(), webBridgeDevPlugin()],
+  plugins: [react(), pdfFilesPlugin(), precachePlugin(), productionCspPlugin(), webBridgeDevPlugin()],
   build: {
     rollupOptions: {
       output: {

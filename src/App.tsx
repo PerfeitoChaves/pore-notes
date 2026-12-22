@@ -180,10 +180,10 @@ const BooksScreen = lazyScreen(() =>
   import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
 );
 const GalleryScreen = lazyScreen(() =>
-  import('./components/MediaLibraryScreens').then((m) => ({ default: m.GalleryScreen })),
+  import('./components/GalleryScreen').then((m) => ({ default: m.GalleryScreen })),
 );
 const FilesScreen = lazyScreen(() =>
-  import('./components/MediaLibraryScreens').then((m) => ({ default: m.FilesScreen })),
+  import('./components/FilesScreen').then((m) => ({ default: m.FilesScreen })),
 );
 const CalendarPage = lazyScreen(() =>
   import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
@@ -1163,8 +1163,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         refused.length === 0
           ? ''
           : refused.length === 1
-            ? `${refused[0]} não entrou: formato não aceito`
-            : `${refused.length} não entraram: formato não aceito`;
+            ? `${refused[0]} não entrou: não foi possível salvar`
+            : `${refused.length} não entraram: não foi possível salvar`;
       showFeedback([done, failed].filter(Boolean).join('. '), failed ? 5200 : 3200);
     },
     [activeNoteId, createNewNote, handleImportEpubFiles, readOnly, setActiveNoteId, showFeedback, updateNote],

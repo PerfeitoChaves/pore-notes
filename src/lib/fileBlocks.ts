@@ -10,6 +10,7 @@ import { detectDroppedFileKind, formatFileSize, saveMediaFile } from './mediaSto
 
 /**
  * Persists a dropped or pasted File into IndexedDB and builds the corresponding EditorBlock.
+ * Any format has one; only books do not, because they go to the shelf.
  */
 export async function fileToEditorBlock(
   file: File,
@@ -36,6 +37,7 @@ export async function fileToEditorBlock(
     case 'docx':
     case 'excel':
     case 'md':
+    case 'file':
       return createAttachmentBlock(kind, src, file.name, sizeLabel);
   }
 }

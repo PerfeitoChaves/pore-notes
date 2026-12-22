@@ -1,4 +1,5 @@
 import type { AttachmentKind } from '../types/note';
+import { readerOf } from './fileKinds';
 import { isNativeAndroid, saveNativeFile } from './poreNative';
 import { hasPdfMagic, isSafeLinkUrl, isSvgMedia, normalizeMimeType } from './mediaSafety';
 import { readMediaHistory } from './versionHistory';
@@ -753,49 +754,26 @@ export type DroppedFileKind =
   | AttachmentKind
   | 'other';
 
-export function detectDroppedFileKind(file: File): DroppedFileKind {
-  const name = file.name.toLowerCase();
-  const type = file.type.toLowerCase();
-
-  if (name.endsWith('.gif') || type === 'image/gif') return 'gif';
-  if (
-    type.startsWith('image/') ||
-    /\.(png|jpe?g|webp|svg|bmp|avif)$/i.test(name)
-  ) {
-    return 'image';
+export function detectDroppedFileKind(file: { name: string; type: string }): DroppedFileKind {
+  const reader = readerOf({ name: file.name, mime: file.type });
+  switch (reader) {
+    case 'image':
+      return /\.gif$/i.test(file.name) || file.type === 'image/gif' ? 'gif' : 'image';
+    case 'audio':
+    case 'video':
+    case 'pdf':
+    case 'docx':
+      return reader;
+    case 'sheet':
+      return 'excel';
+    case 'markdown':
+      return 'md';
+    case 'text':
+      return /\.txt$/i.test(file.name) ? 'md' : 'file';
+    // Books go to the shelf, where they can be read.
+    case 'book':
+      return 'other';
+    default:
+      return 'file';
   }
-  if (
-    type.startsWith('audio/') ||
-    /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/i.test(name)
-  ) {
-    return 'audio';
-  }
-  if (
-    type.startsWith('video/') ||
-    /\.(mp4|webm|mov|m4v|ogv)$/i.test(name)
-  ) {
-    return 'video';
-  }
-  if (type === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
-  if (
-    type === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    name.endsWith('.docx')
-  ) {
-    return 'docx';
-  }
-  if (
-    type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    type === 'application/vnd.ms-excel' ||
-    type === 'text/csv' ||
-    /\.(xlsx|xls|csv|tsv)$/i.test(name)
-  ) {
-    return 'excel';
-  }
-  if (
-    type === 'text/markdown' ||
-    /\.(md|markdown|txt)$/i.test(name)
-  ) {
-    return 'md';
-  }
-  return 'other';
 }

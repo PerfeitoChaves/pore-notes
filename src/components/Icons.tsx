@@ -1416,3 +1416,36 @@ export function SortIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+/** Rows of equal height with pictures of any width. */
+export function MosaicIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4" width="11" height="7" rx="1.5" />
+      <rect x="17" y="4" width="4" height="7" rx="1.5" />
+      <rect x="3" y="14" width="5" height="6" rx="1.5" />
+      <rect x="11" y="14" width="10" height="6" rx="1.5" />
+    </SvgBase>
+  );
+}
+
+/** One item per line, each with its picture. */
+export function RowsIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4.5" width="5" height="5" rx="1.2" />
+      <rect x="3" y="14.5" width="5" height="5" rx="1.2" />
+      <path d="M12 7h9M12 17h9" />
+    </SvgBase>
+  );
+}
+
+/** A list at one side, and what is picked in it at the other. */
+export function ListPreviewIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M10.5 4v16M6 8.5h1.5M6 12h1.5M6 15.5h1.5" />
+    </SvgBase>
+  );
+}
