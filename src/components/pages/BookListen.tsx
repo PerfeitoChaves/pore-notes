@@ -208,10 +208,10 @@ function PackRow({ pack, rate, onChange }: { pack: VoicePack; rate: number; onCh
   );
 }
 
-/** Open while there is none yet; then the voices themselves are what matters. */
+/** Open while there is none that reads well here, and says why; then the voices themselves are what matters. */
 function Packs({ packs, rate, onChange }: { packs: VoicePack[]; rate: number; onChange: BookListening['changePack'] }) {
   const [chosen, setChosen] = useState<boolean | null>(null);
-  const open = chosen ?? (packs.some(isArriving) || !packs.some((p) => p.state === 'ready'));
+  const open = chosen ?? (packs.some(isArriving) || !packs.some((p) => p.state === 'ready' && keepsUp(p, rate)));
   return (
     <>
       <button

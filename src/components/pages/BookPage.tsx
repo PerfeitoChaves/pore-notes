@@ -731,11 +731,8 @@ export function BookPage({
       cover: isNativeAndroid() ? await smallCover(dataRef.current.coverSrc) : '',
     }),
     onNotify: (message) => onNotify?.(message),
-    onNoVoice: () => {
-      onNotify?.('Nenhuma voz instalada neste aparelho');
-      // Where one can be downloaded.
-      openPanel('listen');
-    },
+    // The panel says so, and has where to download one.
+    onNoVoice: () => openPanel('listen'),
   });
   const heard = listening.state.line;
   const isListening = listening.state.status !== 'off';

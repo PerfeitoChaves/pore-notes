@@ -49,7 +49,7 @@ function pretendVoice() {
 function pretendServer() {
   const voice = { id: 'pore|faber/faber', name: 'Faber', lang: 'pt-BR', engine: 'Faber', online: false, quality: 85 };
   const pack = { id: 'faber', name: 'Faber', about: 'A mais leve', license: '', voice: voice.id, bytes: 63e6, done: 0, fits: true, speed: 0, error: '', state: 'absent' };
-  const server = { said: [], atOnce: 0, broken: false };
+  const server = { said: [], atOnce: 0, broken: false, looks: 0, speed: 0.5 };
   // A second of a low hum: 16-bit mono at 22050 Hz.
   const sound = Buffer.alloc(44 + 44100);
   sound.write('RIFF', 0);
@@ -70,9 +70,11 @@ function pretendServer() {
       return route.fulfill(server.broken ? { status: 503, json: { ok: false } } : { contentType: 'audio/wav', body: sound });
     }
     if (what === 'install') pack.state = 'downloading';
-    else if (pack.state === 'downloading') {
+    else if (what === 'remove') pack.state = 'absent';
+    else server.looks++;
+    if (what === 'packs' && pack.state === 'downloading') {
       pack.done += 25e6;
-      if (pack.done > pack.bytes) Object.assign(pack, { state: 'ready', done: 0, speed: 6 });
+      if (pack.done > pack.bytes) Object.assign(pack, { state: 'ready', done: 0, speed: server.speed });
     }
     return route.fulfill({ json: { ok: true, packs: [pack], voices: pack.state === 'ready' ? [voice] : [] } });
   };
@@ -370,12 +372,23 @@ test('Reading a book', {
       await page.keyboard.press('l');
       await panel.getByText('Nenhuma voz no idioma deste livro').waitFor();
       assert.equal(await capsule.count(), 0);
-      await panel.getByRole('button', { name: 'Baixar: Faber' }).click();
-      await panel.getByRole('progressbar', { name: 'Baixando Faber' }).waitFor();
-      // It arrives, is chosen, and lets itself be heard.
+      const download = async () => {
+        await panel.getByRole('button', { name: 'Baixar: Faber' }).click();
+        await panel.getByRole('progressbar', { name: 'Baixando Faber' }).waitFor();
+      };
+      await download();
+      // One too slow for this device is not chosen, and it says why.
+      await panel.getByText('Lenta neste aparelho').waitFor();
+      assert.equal(await page.evaluate(() => window.speeds.length), 0);
+      await panel.getByRole('button', { name: 'Remover: Faber' }).click();
+      await panel.getByRole('button', { name: 'Remover mesmo?: Faber' }).click();
+      // Any other is chosen as it arrives, and lets itself be heard.
+      server.speed = 6;
+      await download();
       await panel.getByRole('radio', { name: 'Faber', checked: true }).waitFor();
       await until('a sample is heard', () => window.speeds.length === 1);
       assert.equal(server.said.length, 1);
+      const { looks } = server;
       await panel.getByRole('button', { name: 'Fechar' }).click();
 
       // It reads line after line, with the next ones made one at a time.
@@ -384,6 +397,7 @@ test('Reading a book', {
       await until('the next line comes by itself', () => window.lit().text.startsWith('Trecho 1.1') && window.lit().seen);
       assert.equal(server.said[1], 'A partida');
       assert.equal(server.atOnce, 1);
+      assert.equal(server.looks, looks, 'nobody goes on asking about a voice that arrived');
 
       // Another speed is up to the player: no line is made twice for it.
       await capsule.getByRole('button', { name: /Faltam?/ }).click();

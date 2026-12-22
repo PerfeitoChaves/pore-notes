@@ -195,12 +195,8 @@ export function useBookListening(options: ListeningOptions) {
   const arriving = packs.some(isArriving);
   useEffect(() => {
     if (!arriving) return;
-    let timer = 0;
-    const look = () => {
-      timer = window.setTimeout(() => void loadPacks().then(look), LOOK_MS);
-    };
-    look();
-    return () => window.clearTimeout(timer);
+    const timer = window.setInterval(() => void loadPacks(), LOOK_MS);
+    return () => window.clearInterval(timer);
   }, [arriving, loadPacks]);
 
   return {
