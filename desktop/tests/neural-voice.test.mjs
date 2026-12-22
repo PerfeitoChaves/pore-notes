@@ -79,16 +79,17 @@ describe('voices that live inside the app, on a computer', () => {
        process.on('disconnect', () => process.exit(0));`,
     );
   });
-  afterEach(() => {
+  afterEach(async () => {
     for (const v of open.splice(0)) {
       v.cancel('teste');
       v.close();
     }
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+    // Windows keeps the folder until the process that worked in it is gone.
+    await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10 });
   });
 
-  const start = () => {
-    const v = createNeuralVoice({ assets, home, workerFile: path.join(root, 'worker.mjs') });
+  const start = (options) => {
+    const v = createNeuralVoice({ assets, home, workerFile: path.join(root, 'worker.mjs'), ...options });
     open.push(v);
     return v;
   };
@@ -184,5 +185,18 @@ describe('voices that live inside the app, on a computer', () => {
     const after = await said(v, 'pore|teste/um', 'voltei');
     assert.equal(after[2], 'voltei');
     assert.notEqual(after[3], pid);
+  });
+
+  // The library itself, with the voice that get-voice.mjs left there.
+  const voices = process.env.PORE_TEST_VOICES;
+  it('speaks for real, and lets go of a voice still in memory', { skip: voices ? false : 'no voice in PORE_TEST_VOICES' }, async () => {
+    fs.mkdirSync(path.join(home, 'faber'), { recursive: true });
+    fs.copyFileSync(path.join(voices, 'faber', 'model.onnx'), path.join(home, 'faber', 'model.onnx'));
+    const v = start({ assets: path.resolve(import.meta.dirname, '../../public/voice'), workerFile: undefined });
+    const wav = await v.say('pore|faber/faber', 'Clara fechou o livro devagar.');
+    const seconds = (wav.length - 44) / 2 / wav.readUInt32LE(24);
+    assert.ok(seconds > 1 && seconds < 6, `${seconds} s`);
+    v.remove('faber');
+    assert.equal(fs.existsSync(path.join(home, 'faber')), false);
   });
 });
