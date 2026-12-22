@@ -3,30 +3,9 @@
 // icon to one box, with the emoji of the app's own font whatever the system has.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build, createServer as createVite } from 'vite';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { createServer as createVite } from 'vite';
 import { createRequire } from 'node:module';
-import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
-
-const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-const skip = !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false;
-
-const TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
-};
-
-const launch = async () => {
-  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
-  const { chromium } = await import('playwright-core');
-  return chromium.launch({ executablePath: chrome, headless: true });
-};
+import { launch, openApp, skip } from './app.mjs';
 
 test('Every icon fills the same frame, in its middle', { skip, timeout: 180000 }, async (t) => {
   const browser = await launch();
@@ -66,29 +45,11 @@ test('Every icon fills the same frame, in its middle', { skip, timeout: 180000 }
 });
 
 test('A page icon has one size, whatever it is made of', { skip, timeout: 180000 }, async (t) => {
-  const browser = await launch();
-  const outDir = mkdtempSync(join(tmpdir(), 'pore-icons-'));
-  await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
-  const server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    if (path.startsWith('/__')) return res.writeHead(404).end();
-    let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(readFileSync(file));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(async () => {
-    await browser.close();
-    server.close();
-    server.closeAllConnections();
-    await rm(outDir, { recursive: true, force: true });
-  });
+  const { browser, url } = await openApp(t);
 
   for (const [form, viewport, size] of [['desktop', { width: 1280, height: 900 }, 14], ['phone', { width: 412, height: 900 }, 17]]) {
     const page = await browser.newPage({ viewport });
-    await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
+    await page.goto(url, { waitUntil: 'networkidle' });
     await page.locator('.sidebar-list .note-item-title').first().waitFor({ state: 'attached' });
 
     // The slot of the tree with each kind of icon in it, as NoteIcon writes them.

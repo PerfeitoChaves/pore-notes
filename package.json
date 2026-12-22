@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "pretest": "node desktop/tests/build-app.mjs",
     "test": "node --test \"desktop/tests/*.test.mjs\" \"tests/*.test.ts\"",
     "desktop:build": "npm run build && node desktop/build-desktop.mjs",
     "desktop:start": "node desktop/launch.mjs",

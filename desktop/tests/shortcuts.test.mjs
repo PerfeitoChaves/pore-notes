@@ -3,53 +3,14 @@
 // Ctrl+Tab / Ctrl+N-digit switch pages, Ctrl+F finds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'vite';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { openApp, skip } from './app.mjs';
 import { newPage } from './new-page.mjs';
 
-const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-
-const TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
-  '.woff2': 'font/woff2', '.webp': 'image/webp',
-};
-
-test('Keyboard shortcuts select, replace, open, close and switch pages', {
-  skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 180000,
-}, async (t) => {
-  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
-  const { chromium } = await import('playwright-core');
-
-  const outDir = mkdtempSync(join(tmpdir(), 'pore-keys-'));
-  await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
-  const server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    if (path.startsWith('/__')) return res.writeHead(404).end();
-    let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(readFileSync(file));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  t.after(async () => {
-    await browser.close();
-    server.close();
-    server.closeAllConnections();
-    await rm(outDir, { recursive: true, force: true });
-  });
+test('Keyboard shortcuts select, replace, open, close and switch pages', { skip, timeout: 180000 }, async (t) => {
+  const { browser, url } = await openApp(t);
 
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
+  await page.goto(url, { waitUntil: 'networkidle' });
 
   // While pages change, the old one stays on screen for a moment as an inert copy (.stage-ghost).
   const live = (selector) => page.locator(`${selector}:not(.stage-ghost *)`);

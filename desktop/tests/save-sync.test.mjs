@@ -8,50 +8,20 @@
 // whose encryption the lower-level Drive test in storage-browser.test.mjs covers).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'vite';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { openApp, skip } from './app.mjs';
 import { makeDriveFixture } from './drive-fixture.mjs';
 import { newPage } from './new-page.mjs';
-
-const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-
-const TYPES = {
-  '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml',
-};
 
 const TITLE = 'Prompt de teste da sync';
 const BODY = 'Texto que nao pode sumir 4821';
 const FROM_PC = 'Editado no PC 7310';
 const OFFLINE = 'Escrito sem internet 5594';
 
+test('Save and sync: a note survives reload and travels between two devices', { skip, timeout: 300000 }, async (t) => {
+  const { browser, url } = await openApp(t);
 
-test('Save and sync: a note survives reload and travels between two devices', {
-  skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 300000,
-}, async (t) => {
-  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
-  const { chromium } = await import('playwright-core');
-
-  const outDir = mkdtempSync(join(tmpdir(), 'pore-sync-'));
-  await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
-
-  // The app, served as the release build. Paths of the PC's local server answer 404,
-  // as they would anywhere but the desktop app.
-  const app = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    if (path.startsWith('/__')) return res.writeHead(404).end();
-    let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(readFileSync(file));
-  });
   // The shared Drive, reached in place of www.googleapis.com.
   const driveHandler = makeDriveFixture();
   const uploads = [];
@@ -69,11 +39,12 @@ test('Save and sync: a note survives reload and travels between two devices', {
     }
     return driveHandler(req, res);
   });
-  for (const s of [app, drive]) {
-    s.listen(0, '127.0.0.1');
-    await once(s, 'listening');
-  }
-  const appUrl = `http://127.0.0.1:${app.address().port}/`;
+  t.after(() => {
+    drive.close();
+    drive.closeAllConnections();
+  });
+  drive.listen(0, '127.0.0.1');
+  await once(drive, 'listening');
   const driveUrl = `http://127.0.0.1:${drive.address().port}`;
 
   // Connecting to Drive leaves pore-sync.json there: put it in place, as the first device would.
@@ -85,16 +56,6 @@ test('Save and sync: a note survives reload and travels between two devices', {
       `${boundary}\r\nContent-Type: application/json\r\n\r\n${meta}\r\n${boundary}--`,
   });
   const metaFileId = (await metaRes.json()).id;
-
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  t.after(async () => {
-    await browser.close();
-    for (const s of [app, drive]) {
-      s.close();
-      s.closeAllConnections();
-    }
-    await rm(outDir, { recursive: true, force: true });
-  });
 
   const errors = [];
   const openDevice = async (name) => {
@@ -122,7 +83,7 @@ test('Save and sync: a note survives reload and travels between two devices', {
     });
     const page = await context.newPage();
     page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`));
-    await page.goto(appUrl, { waitUntil: 'networkidle' });
+    await page.goto(url, { waitUntil: 'networkidle' });
     return { context, page };
   };
   /** Waits until `text` is on screen, counting what sits inside inputs and editors too. */

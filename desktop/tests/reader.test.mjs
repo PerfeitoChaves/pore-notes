@@ -2,20 +2,8 @@
 // the finger and across the book's files, and the place survives larger letters and leaving.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'vite';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
+import { openApp, skip } from './app.mjs';
 import { epub, litSentence } from './book.mjs';
-
-const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
 /** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
     unless it is not `installed`. */
@@ -81,30 +69,9 @@ function pretendServer() {
   return server;
 }
 
-test('Reading a book', {
-  skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 180000,
-}, async (t) => {
-  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
-  const { chromium, devices } = await import('playwright-core');
-  const outDir = mkdtempSync(join(tmpdir(), 'pore-reader-'));
-  await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
-  const server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(readFileSync(file));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  t.after(async () => {
-    await browser.close();
-    server.close();
-    server.closeAllConnections();
-    await rm(outDir, { recursive: true, force: true });
-  });
+test('Reading a book', { skip, timeout: 180000 }, async (t) => {
+  const { devices } = await import('playwright-core');
+  const { browser, url } = await openApp(t);
 
   /** Opens the app and puts the book in, through the shelf. */
   const start = async (options, ...scripts) => {
