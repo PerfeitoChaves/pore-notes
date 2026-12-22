@@ -62,6 +62,9 @@ const GOOGLE_ANDROID: Record<string, string> = {
   'pt-br-x-ptd': 'Masculina',
 };
 
+/** Engines with a single voice name it after its language: 'pt', 'por'. That says nothing to anybody. */
+export const isUnnamed = (name: string) => /^[a-z]{2,3}(?:[-_][a-zA-Z]{2,3})?(?:-language)?$/.test(name.trim());
+
 export function voiceLabel(name: string): string {
   const code = /^([a-z]{2,3}-[a-z]{2,3}-x-[a-z]+)/i.exec(name)?.[1].toLowerCase();
   if (code) return GOOGLE_ANDROID[code] ?? `Voz ${code.split('-x-')[1].toUpperCase()}`;
@@ -71,6 +74,8 @@ export function voiceLabel(name: string): string {
     .replace(/Multilingual/i, '')
     .replace(/\s+-\s+.*$/, '')
     .replace(/[-_](?:local|network|language)$/i, '')
+    // 'pt-supertonic-F3' is Supertonic F3.
+    .replace(/^[a-z]{2,3}(?:[-_][A-Z]{2})?[-_](?![A-Z]{2}$)(\p{L})(.*)$/u, (_, first: string, rest: string) => first.toUpperCase() + rest.replace(/[-_]+/g, ' '))
     .trim();
   return /^portugu[eê]s do brasil$/i.test(bare) ? 'Google' : bare || name;
 }

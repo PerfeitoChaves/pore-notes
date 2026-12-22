@@ -17,6 +17,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadata;
 import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Build;
@@ -200,6 +201,7 @@ public class PoreSpeechService extends Service {
         PoreVoices.connect(context, PoreVoices.engineOf(voice), (engine) -> {
             if (engine == null) return;
             dress(engine, cast, "narrator", null);
+            engine.setPitch(pitchOf(cast, "narrator"));
             engine.setOnUtteranceProgressListener(null);
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sample");
         });
@@ -568,10 +570,21 @@ public class PoreSpeechService extends Service {
                 if (failed == player) lineBroken();
                 return true;
             });
+            tune(p, pitchOf(cast, cues.get(at).part));
             p.start();
             tellLine();
         } catch (java.io.IOException | RuntimeException e) {
             lineBroken();
+        }
+    }
+
+    /** The pitch is ours to change: many engines, the neural ones above all, ignore the one they are asked for. */
+    private static void tune(MediaPlayer p, float pitch) {
+        if (pitch == 1f) return;
+        try {
+            p.setPlaybackParams(new PlaybackParams().setPitch(pitch).setSpeed(1f));
+        } catch (RuntimeException ignored) {
+            // This phone cannot: the voice's own pitch it is.
         }
     }
 
@@ -671,9 +684,8 @@ public class PoreSpeechService extends Service {
 
     /** Puts a part's voice on an engine; false when it does not speak the language at all. */
     private static boolean dress(TextToSpeech engine, JSONObject cast, String part, @Nullable FallbackVoice instead) {
-        JSONObject voicing = cast.optJSONObject(part);
         engine.setSpeechRate(rate(cast));
-        engine.setPitch(voicing != null ? (float) voicing.optDouble("pitch", 1) : 1f);
+        engine.setPitch(1f);
         String wanted = instead != null ? "" : PoreVoices.nameOf(voiceOf(cast, part));
         try {
             if (instead != null && instead.voice != null) return engine.setVoice(instead.voice) == TextToSpeech.SUCCESS;
@@ -795,6 +807,12 @@ public class PoreSpeechService extends Service {
     private static String voiceOf(JSONObject cast, String part) {
         JSONObject voicing = cast.optJSONObject(part);
         return voicing != null ? voicing.optString("voice", "") : "";
+    }
+
+    private static float pitchOf(JSONObject cast, String part) {
+        JSONObject voicing = cast.optJSONObject(part);
+        double pitch = voicing != null ? voicing.optDouble("pitch", 1) : 1;
+        return (float) Math.max(0.5, Math.min(2, pitch));
     }
 
     private static float rate(JSONObject cast) {

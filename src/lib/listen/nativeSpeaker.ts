@@ -1,7 +1,7 @@
 /** Android's voices, through PoreSpeechService: it goes on with the screen off. */
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { About, Cast, Cue, Quiet, Sleep, Speaker, SpeakerEvents, SpeechVoice } from './speaker.ts';
-import { langTag, voiceLabel } from './voices.ts';
+import { isUnnamed, langTag, voiceLabel } from './voices.ts';
 
 interface NativeVoice {
   id: string;
@@ -84,9 +84,9 @@ export class NativeSpeaker implements Speaker {
     const engines = new Set(voices.map((v) => v.engine));
     return voices.map((v) => ({
       id: v.id,
-      label: voiceLabel(v.name),
+      label: isUnnamed(v.name) ? v.engine : voiceLabel(v.name),
       lang: langTag(v.lang),
-      engine: engines.size > 1 ? v.engine : '',
+      engine: engines.size > 1 && !isUnnamed(v.name) ? v.engine : '',
       online: v.online,
       quality: v.quality,
     }));

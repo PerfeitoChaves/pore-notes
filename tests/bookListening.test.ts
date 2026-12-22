@@ -6,7 +6,7 @@ import { linesOf, type Block } from '../src/lib/listen/script.ts';
 import { ListenSession, type ListenHost, type ListenState } from '../src/lib/listen/session.ts';
 import { paragraphStep, type Cue, type Speaker, type SpeakerEvents, type SpeechVoice } from '../src/lib/listen/speaker.ts';
 import { romanToNumber, sentences, sourceRange, speak, speechLang } from '../src/lib/listen/spoken.ts';
-import { castFor, clampRate, DEFAULT_LISTEN_PREFS, langTag, voiceLabel, voicesFor } from '../src/lib/listen/voices.ts';
+import { castFor, clampRate, DEFAULT_LISTEN_PREFS, isUnnamed, langTag, voiceLabel, voicesFor } from '../src/lib/listen/voices.ts';
 
 const block = (from: number, to: number, more: Partial<Block> = {}): Block => ({
   from, to, heading: false, message: false, apartBefore: false, apartAfter: false, cuts: [], gaps: [], ...more,
@@ -132,6 +132,8 @@ describe('voices', () => {
 
   it('tidies names, languages and speeds', () => {
     assert.equal(voiceLabel('Microsoft Francisca Online (Natural) - Portuguese (Brazil)'), 'Francisca');
+    assert.deepEqual(['pt-supertonic-F3', 'pt-br-x-ptd-local', 'Luciana'].map(voiceLabel), ['Supertonic F3', 'Masculina', 'Luciana']);
+    assert.deepEqual(['pt', 'por', 'pt-BR', 'pt-BR-language', 'Ana', 'faber-medium'].map(isUnnamed), [true, true, true, true, false, false]);
     assert.equal(langTag('pt_BR'), 'pt-BR');
     assert.deepEqual([0.1, 1.04, 9].map(clampRate), [0.6, 1, 2.4]);
   });

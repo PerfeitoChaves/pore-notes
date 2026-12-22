@@ -137,7 +137,7 @@ function VoiceChips({
         </button>
       )}
       {shown.map((v) => {
-        const about = [v.lang !== usual ? (LAND[v.lang.split('-')[1]] ?? v.lang) : '', v.engine, v.online ? 'online' : '']
+        const about = [v.lang !== usual ? (LAND[v.lang.split('-')[1]] ?? (v.lang.includes('-') ? v.lang : '')) : '', v.engine, v.online ? 'online' : '']
           .filter(Boolean)
           .join(' · ');
         return (
