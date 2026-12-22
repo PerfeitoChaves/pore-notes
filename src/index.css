@@ -2892,7 +2892,7 @@ a:focus-visible {
   font-size: calc(var(--box) * 0.86);
   line-height: 1;
   vertical-align: middle;
-  animation: pore-emoji-float 1.8s ease-in-out infinite;
+  animation: pore-emoji-float 1.8s ease-in-out 3;
 }
 
 /* Tables */
@@ -11557,6 +11557,8 @@ html[data-theme='dark'] .day-row-dot[style] {
 /* Typing motion (lib/motion/typing.ts): the drawn caret and the letters on their way in and out */
 [data-caret-drawn] {
   caret-color: transparent !important;
+  /* Unseen as it is, each of its blinks would have the screen drawn again. */
+  caret-animation: manual;
 }
 
 /* The letter in the text waits, unseen, for its moving copy to land on it. */
@@ -11664,8 +11666,10 @@ html[data-theme='dark'] .day-row-dot[style] {
   will-change: transform, opacity;
 }
 
+/* For some five seconds after the last letter. Without end, the screen would be drawn again
+   sixty times a second for as long as a field has the caret. */
 .pore-typing-caret-bar.is-idle {
-  animation: pore-caret-breathe 1.08s ease-in-out infinite;
+  animation: pore-caret-breathe 1.08s ease-in-out 5;
 }
 
 @keyframes pore-caret-breathe {
@@ -11727,6 +11731,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 
   [data-caret-drawn] {
     caret-color: auto !important;
+    caret-animation: auto;
   }
 }
 
@@ -15674,6 +15679,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 
   [data-caret-drawn] {
     caret-color: auto !important;
+    caret-animation: auto;
   }
 
   *,
