@@ -830,7 +830,7 @@ a:focus-visible {
 
 .sidebar-header {
   height: var(--chrome-header-h);
-  padding: 0 12px 0 18px;
+  padding: 0 12px 0 16px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -15940,6 +15940,140 @@ html[data-theme='dark'] .day-row-dot[style] {
 
 .sidebar-section .note-item::before {
   display: none;
+}
+
+/*
+ * Every row of the tree stands on the same columns: chevron, icon, name. A row
+ * with no chevron keeps its place empty, so pages, folders and pages with
+ * subpages line up, and a child always starts further in than its parent.
+ */
+.sidebar-list {
+  --tree-pad: 6px;
+  --tree-toggle: 16px;
+  --tree-icon: 18px;
+  --tree-gap: 6px;
+  --tree-step: 14px;
+  --tree-row: 30px;
+}
+
+html[data-density='compact'] .sidebar-list {
+  --tree-row: 26px;
+}
+
+html[data-density='spacious'] .sidebar-list {
+  --tree-row: 36px;
+}
+
+.sidebar .sidebar-list :is(.ws-tree-row, .note-item--tree) {
+  --indent: calc(var(--depth, 0) * var(--tree-step));
+  min-height: var(--tree-row);
+  padding: 0 6px 0 calc(var(--tree-pad) + var(--indent));
+  gap: 0;
+  justify-content: center;
+}
+
+.sidebar-list .ws-tree-row {
+  justify-content: flex-start;
+}
+
+/* One line under the chevron of each folder or page it is in. */
+.sidebar-list :is(.ws-tree-row, .note-item--tree)::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: calc(var(--tree-pad) + var(--tree-toggle) / 2);
+  width: var(--indent);
+  background: repeating-linear-gradient(
+    to right,
+    var(--border-hairline) 0 1px,
+    transparent 1px var(--tree-step)
+  );
+  pointer-events: none;
+}
+
+.sidebar-list .note-item--tree .note-item-title-row,
+.sidebar-list .ws-tree-select {
+  gap: 0;
+}
+
+.sidebar-list .note-item--tree .note-tree-toggle,
+.sidebar-list .ws-tree-chevron {
+  width: var(--tree-toggle);
+}
+
+.sidebar-list .note-item--tree :is(.note-item-emoji, .note-item-type-icon, .note-item-book-cover),
+.sidebar-list .ws-tree-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tree-icon);
+  margin-right: var(--tree-gap);
+}
+
+/* On the right, so choosing pages does not move their names. */
+.sidebar-list .note-item--tree .note-batch-check {
+  order: 2;
+  width: 16px;
+  height: 16px;
+  margin: 0 4px 0 auto;
+}
+
+.sidebar-list .note-item--tree:has(.note-batch-check) .note-item-actions {
+  display: none;
+}
+
+/* After the name: in front of it, a locked page would leave the column. */
+.sidebar-list .note-item--tree .note-item-lock {
+  order: 1;
+  margin-left: 6px;
+}
+
+.sidebar-list .ws-inline-form {
+  padding-left: calc(var(--tree-pad) + var(--depth, 0) * var(--tree-step) + var(--tree-toggle));
+}
+
+.sidebar-list .ws-empty-hint {
+  padding-left: calc(
+    var(--tree-pad) + var(--depth, 0) * var(--tree-step) + var(--tree-toggle) + var(--tree-icon) + var(--tree-gap)
+  );
+}
+
+@media (max-width: 767px) {
+  .sidebar-list {
+    --tree-pad: 2px;
+    --tree-toggle: 30px;
+    --tree-icon: 22px;
+    --tree-gap: 8px;
+    --tree-step: 18px;
+  }
+
+  html .sidebar .sidebar-list {
+    --tree-row: 46px;
+  }
+
+  .sidebar-list .note-item--tree {
+    padding: 0 8px 0 calc(var(--tree-pad) + var(--indent)) !important;
+  }
+
+  .sidebar-list .note-item--tree .note-tree-toggle {
+    height: 40px;
+  }
+
+  .sidebar-list .note-item--tree .note-item-title,
+  .sidebar-list .ws-tree-select {
+    font-size: 15px;
+  }
+
+  .sidebar-list :is(.note-item-type-icon, .ws-tree-icon, .pore-note-icon-wrap) > svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .sidebar-list .note-item--tree .note-batch-check {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 /* Categories read as quiet groups, not as section headings */
