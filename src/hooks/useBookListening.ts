@@ -20,6 +20,8 @@ export interface ListeningOptions {
   about: () => Promise<About>;
   /** The voice went quiet for a reason worth telling. */
   onNotify: (message: string) => void;
+  /** Nothing on this device can speak yet. */
+  onNoVoice: () => void;
 }
 
 const SAMPLE: Record<string, string> = {
@@ -78,7 +80,7 @@ export function useBookListening(options: ListeningOptions) {
       about: () => optionsRef.current.about(),
       ready: async () => {
         const found = voicesRef.current.length > 0 ? voicesRef.current : await loadVoicesRef.current();
-        if (found.length === 0) optionsRef.current.onNotify('Nenhuma voz instalada neste aparelho');
+        if (found.length === 0) optionsRef.current.onNoVoice();
         return found.length > 0;
       },
       cast: () => castFor(prefsRef.current, voicesRef.current, book.language),

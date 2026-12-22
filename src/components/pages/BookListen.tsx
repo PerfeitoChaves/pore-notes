@@ -290,9 +290,12 @@ export function ListenPanel({ listening, onClose }: { listening: BookListening; 
           <p className="book-listen-hint">Procurando as vozes deste aparelho…</p>
         ) : voices.length === 0 ? (
           <p className="book-listen-hint">
-            {android
-              ? 'Nenhuma voz no idioma deste livro. Baixe uma nos ajustes de voz do Android.'
-              : 'Nenhuma voz no idioma deste livro. No Windows, adicione uma em Configurações > Hora e idioma > Fala.'}
+            Nenhuma voz no idioma deste livro.{' '}
+            {packs.length > 0
+              ? 'Veja as naturais, aqui embaixo.'
+              : android
+                ? 'Baixe uma nos ajustes de voz do Android.'
+                : 'No Windows, adicione uma em Configurações > Hora e idioma > Fala.'}
           </p>
         ) : (
           <VoiceChips

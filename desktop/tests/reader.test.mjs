@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
-import { strToU8, zipSync } from 'fflate';
+import { epub, litSentence } from './book.mjs';
 
 const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -17,37 +17,17 @@ const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/ch
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
-/** A made-up book: two chapters in the first file, one in the second, a short last one. */
-function epub() {
-  const words = 'o vento passa devagar pela janela aberta e leva o papel da mesa para o jardim onde ninguém o procura'.split(' ');
-  const paragraph = (chapter, n) => `<p>Trecho ${chapter}.${n} ${Array.from({ length: 60 }, (_, i) => words[(i * 7 + n) % words.length]).join(' ')}.</p>`;
-  const chapter = (n, title, count, extra = '') => `<h2 id="c${n}">${title}</h2>${Array.from({ length: count }, (_, i) => paragraph(n, i + 1)).join('')}${extra}`;
-  const page = (body) => strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="pt"><head><title>x</title></head><body>${body}</body></html>`);
-  const files = {
-    'a.xhtml': page(chapter(1, 'A partida', 16) + chapter(2, 'O rio', 9)),
-    'b.xhtml': page(chapter(3, 'A volta', 9, '<p>Então Capitú apareceu na ponte.</p>')),
-    'c.xhtml': page('<h2 id="c4">Fim</h2><p>Acabou.</p>'),
-  };
-  const ids = Object.keys(files);
-  return Buffer.from(zipSync({
-    mimetype: strToU8('application/epub+zip'),
-    'META-INF/container.xml': strToU8('<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
-    'book.opf': strToU8(`<?xml version="1.0"?><package version="3.0" unique-identifier="i" xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>O papel no jardim</dc:title><dc:creator>Alguém</dc:creator><dc:language>pt</dc:language><dc:identifier id="i">teste</dc:identifier></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>${ids.map((f, i) => `<item id="f${i}" href="${f}" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine>${ids.map((_, i) => `<itemref idref="f${i}"/>`).join('')}</spine></package>`),
-    'nav.xhtml': strToU8('<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol><li><a href="a.xhtml#c1">A partida</a></li><li><a href="a.xhtml#c2">O rio</a></li><li><a href="b.xhtml#c3">A volta</a></li><li><a href="c.xhtml">Fim</a></li></ol></nav></body></html>'),
-    ...files,
-  }));
-}
-
-/** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second. */
+/** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
+    unless it is not `installed`. */
 function pretendVoice() {
   const said = [];
-  const voice = { cps: 30 };
+  const voice = { cps: 30, installed: true };
   let timers = [];
   class Utterance {
     constructor(text) { this.text = text; this.rate = 1; this.pitch = 1; }
   }
   const synth = Object.assign(new EventTarget(), {
-    getVoices: () => [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }],
+    getVoices: () => (voice.installed ? [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }] : []),
     speak(u) {
       said.push(u.text);
       const at = (letters) => (letters / voice.cps) * 1000;
@@ -63,6 +43,40 @@ function pretendVoice() {
   Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
   window.SpeechSynthesisUtterance = Utterance;
   window.pretend = { said, voice };
+}
+
+/** What the app's own server would answer: one voice, that is there after a few looks. */
+function pretendServer() {
+  const voice = { id: 'pore|faber/faber', name: 'Faber', lang: 'pt-BR', engine: 'Faber', online: false, quality: 85 };
+  const pack = { id: 'faber', name: 'Faber', about: 'A mais leve', license: '', voice: voice.id, bytes: 63e6, done: 0, fits: true, speed: 0, error: '', state: 'absent' };
+  const server = { said: [], atOnce: 0, broken: false };
+  // A second of a low hum: 16-bit mono at 22050 Hz.
+  const sound = Buffer.alloc(44 + 44100);
+  sound.write('RIFF', 0);
+  sound.writeUInt32LE(sound.length - 8, 4);
+  sound.write('WAVEfmt ', 8);
+  [[16, 16, 4], [1, 20, 2], [1, 22, 2], [22050, 24, 4], [44100, 28, 4], [2, 32, 2], [16, 34, 2], [44100, 40, 4]].forEach(([value, at, size]) => sound.writeUIntLE(value, at, size));
+  sound.write('data', 36);
+  for (let i = 0; i < 22050; i++) sound.writeInt16LE(Math.round(Math.sin(i / 25) * 6000), 44 + i * 2);
+  let saying = 0;
+  server.answer = async (route) => {
+    const request = route.request();
+    const what = new URL(request.url()).pathname.split('/').pop();
+    if (what === 'say') {
+      server.said.push(request.postDataJSON().text);
+      server.atOnce = Math.max(server.atOnce, ++saying);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      saying--;
+      return route.fulfill(server.broken ? { status: 503, json: { ok: false } } : { contentType: 'audio/wav', body: sound });
+    }
+    if (what === 'install') pack.state = 'downloading';
+    else if (pack.state === 'downloading') {
+      pack.done += 25e6;
+      if (pack.done > pack.bytes) Object.assign(pack, { state: 'ready', done: 0, speed: 6 });
+    }
+    return route.fulfill({ json: { ok: true, packs: [pack], voices: pack.state === 'ready' ? [voice] : [] } });
+  };
+  return server;
 }
 
 test('Reading a book', {
@@ -91,9 +105,9 @@ test('Reading a book', {
   });
 
   /** Opens the app and puts the book in, through the shelf. */
-  const start = async (options, init) => {
+  const start = async (options, ...scripts) => {
     const page = await (await browser.newContext({ locale: 'pt-BR', ...options })).newPage();
-    if (init) await page.addInitScript(init);
+    for (const script of scripts) await page.addInitScript(script);
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -108,10 +122,12 @@ test('Reading a book', {
     return { page, errors };
   };
 
-  /** What is on the page: its chapter and number, the first words, and whether it sits square. */
+  /** What is on the page: its chapter and number, the first words, and whether it sits square.
+      Nothing yet while the next file of the book is still being loaded. */
   const look = (page) => page.evaluate(() => {
     const frame = document.querySelector('.book-sheet.is-current iframe');
-    const doc = frame.contentDocument;
+    const doc = frame?.contentDocument;
+    if (!doc?.scrollingElement) return null;
     const at = doc.scrollingElement.scrollLeft / frame.clientWidth;
     let first = '';
     for (const p of doc.querySelectorAll('h2, p')) {
@@ -128,14 +144,16 @@ test('Reading a book', {
   });
   /** Waits for the page to stop, then looks. */
   const rested = async (page) => {
-    for (let same = 0, last = ''; same < 3;) {
+    let same = 0;
+    let last = '';
+    for (;;) {
       await page.waitForTimeout(60);
       const seen = await look(page);
       const now = JSON.stringify(seen);
-      same = now === last && !seen.sliding ? same + 1 : 0;
+      same = seen && now === last && !seen.sliding ? same + 1 : 0;
+      if (same === 3) return seen;
       last = now;
     }
-    return look(page);
   };
 
   /** On a phone the bars a book opens with leave by themselves; then only the page is left. */
@@ -265,24 +283,20 @@ test('Reading a book', {
     }),
 
     t.test('aloud', async () => {
-      const { page, errors } = await start({ viewport: { width: 1280, height: 800 } }, pretendVoice);
+      const { page, errors } = await start({ viewport: { width: 1280, height: 800 } }, pretendVoice, litSentence);
       const speed = (cps) => page.evaluate((n) => { window.pretend.voice.cps = n; }, cps);
       const said = () => page.evaluate(() => window.pretend.said);
-      /** The sentence lit on the page: its words, and whether they are in view. */
-      const lit = () => page.evaluate(() => {
-        const frame = document.querySelector('.book-sheet.is-current iframe');
-        const range = [...(frame.contentWindow.CSS.highlights.get('pore-voice') ?? [])][0];
-        const box = range?.getClientRects()[0];
-        return { text: range?.toString() ?? '', seen: Boolean(box) && box.left >= 0 && box.left < frame.clientWidth };
-      });
       const capsule = page.locator('.book-listen');
       const until = (what, check) => page.waitForFunction(check).catch(() => assert.fail(what));
+      // The voice is given its sentence first; the page lights it when it next draws.
+      const onThePage = () => until('what is being said is on the page', () => window.lit().seen);
       await rested(page);
 
       await page.keyboard.press('l');
       await capsule.waitFor();
+      await onThePage();
       assert.equal((await said())[0], 'A partida');
-      assert.deepEqual(await lit(), { text: 'A partida', seen: true });
+      assert.equal(await page.evaluate(() => window.lit().text), 'A partida');
 
       // The page turns by itself, and what is being said is on it.
       await speed(4000);
@@ -293,7 +307,7 @@ test('Reading a book', {
       await speed(30);
       const there = await rested(page);
       assert.equal(there.square, true);
-      assert.equal((await lit()).seen, true);
+      await onThePage();
 
       // Whoever turns back is left alone there, until they ask for the voice.
       await page.keyboard.press('Home');
@@ -304,7 +318,7 @@ test('Reading a book', {
       await capsule.getByRole('button', { name: 'Voltar à voz' }).click();
       await capsule.getByRole('button', { name: 'Avançar um parágrafo' }).waitFor();
       await rested(page);
-      assert.equal((await lit()).seen, true);
+      await onThePage();
 
       // Space holds it, and picks the sentence up from its start.
       await page.keyboard.press(' ');
@@ -327,11 +341,68 @@ test('Reading a book', {
       for (let i = 0; i < 12 && (await said()).at(-1) !== 'Fim'; i++) await on.click();
       assert.equal((await said()).at(-1), 'Fim');
       assert.equal((await rested(page)).chapter, 'Fim');
-      assert.equal((await lit()).seen, true);
+      await onThePage();
       await speed(6000);
       await page.locator('.book-end-title', { hasText: 'O papel no jardim' }).waitFor();
       assert.equal((await said()).at(-1), 'Acabou.');
       assert.equal(await capsule.count(), 0);
+      assert.deepEqual(errors, []);
+    }),
+
+    t.test('aloud, with a voice of the app', async () => {
+      const { page, errors } = await start({ viewport: { width: 1280, height: 800 } }, pretendVoice, litSentence, () => {
+        window.pretend.voice.installed = false;
+        const play = HTMLMediaElement.prototype.play;
+        window.speeds = [];
+        HTMLMediaElement.prototype.play = function () {
+          window.speeds.push(this.playbackRate);
+          return play.call(this);
+        };
+      });
+      const server = pretendServer();
+      await page.route('**/__pore_voice/*', server.answer);
+      const until = (what, check, arg) => page.waitForFunction(check, arg).catch(() => assert.fail(what));
+      const panel = page.getByRole('dialog', { name: 'Leitura em voz alta' });
+      const capsule = page.locator('.book-listen');
+      await rested(page);
+
+      // Without any voice there is nothing to read with, but there is one to be had.
+      await page.keyboard.press('l');
+      await panel.getByText('Nenhuma voz no idioma deste livro').waitFor();
+      assert.equal(await capsule.count(), 0);
+      await panel.getByRole('button', { name: 'Baixar: Faber' }).click();
+      await panel.getByRole('progressbar', { name: 'Baixando Faber' }).waitFor();
+      // It arrives, is chosen, and lets itself be heard.
+      await panel.getByRole('radio', { name: 'Faber', checked: true }).waitFor();
+      await until('a sample is heard', () => window.speeds.length === 1);
+      assert.equal(server.said.length, 1);
+      await panel.getByRole('button', { name: 'Fechar' }).click();
+
+      // It reads line after line, with the next ones made one at a time.
+      await page.keyboard.press('l');
+      await until('the title is read', () => window.lit().text === 'A partida' && window.lit().seen);
+      await until('the next line comes by itself', () => window.lit().text.startsWith('Trecho 1.1') && window.lit().seen);
+      assert.equal(server.said[1], 'A partida');
+      assert.equal(server.atOnce, 1);
+
+      // Another speed is up to the player: no line is made twice for it.
+      await capsule.getByRole('button', { name: /Faltam?/ }).click();
+      for (let i = 0; i < 5; i++) await panel.getByRole('button', { name: 'Mais rápido' }).click();
+      await until('it plays faster', () => window.speeds.at(-1) > 1.4);
+      assert.equal(new Set(server.said).size, server.said.length, 'every line is made once');
+      await panel.getByRole('button', { name: 'Fechar' }).click();
+
+      // When it fails, the browser's goes on from the same place, and the reader is told.
+      await page.evaluate(() => { window.pretend.voice.installed = true; });
+      server.broken = true;
+      const told = page.getByText('A voz falhou: usando a do aparelho').waitFor({ timeout: 30000 });
+      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
+      for (let i = 0; i < 12 && !(await page.evaluate(() => window.pretend.said.length)); i++) await on.click();
+      await told;
+      await until('the browser says the line on the page', () => {
+        const { text, seen } = window.lit();
+        return seen && window.pretend.said.at(-1)?.startsWith(text.slice(0, 12));
+      });
       assert.deepEqual(errors, []);
     }),
   ]);
