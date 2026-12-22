@@ -116,7 +116,7 @@ export function PageTypeModal({
                 }}
               >
                 <span className="page-type-card-icon">
-                  <PageTypeIcon type={meta.type} size={18} />
+                  <PageTypeIcon type={meta.type} size={20} />
                 </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{meta.label}</span>
@@ -139,8 +139,8 @@ export function PageTypeModal({
                   onClose();
                 }}
               >
-                <span className="page-type-card-icon page-type-card-emoji">
-                  <NoteIcon value={tpl.icon} size={20} />
+                <span className="page-type-card-icon">
+                  <NoteIcon value={tpl.icon} size={16} />
                 </span>
                 <span className="page-type-card-info">
                   <span className="page-type-card-title">{tpl.label}</span>

@@ -632,7 +632,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
                     className="primary-mono-btn pore-recorder-start-btn"
                     onClick={startRecording}
                   >
-                    <MicIcon size={15} />
+                    <MicIcon size={16} />
                     <span>Iniciar gravação</span>
                   </button>
                 ) : (
@@ -643,7 +643,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
                       onClick={discardRecording}
                       title="Descartar gravação"
                     >
-                      <TrashIcon size={13} />
+                      <TrashIcon size={14} />
                       <span>Descartar</span>
                     </button>
                     <button
@@ -651,7 +651,7 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
                       className="spec-ghost-btn"
                       onClick={togglePauseRecording}
                     >
-                      {paused ? <MicIcon size={13} /> : <PauseIcon size={13} />}
+                      {paused ? <MicIcon size={14} /> : <PauseIcon size={14} />}
                       <span>{paused ? 'Retomar' : 'Pausar'}</span>
                     </button>
                     <button

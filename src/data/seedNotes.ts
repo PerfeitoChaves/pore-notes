@@ -52,7 +52,7 @@ export function createSeedWorkspace(): {
     {
       id: 'pore-welcome',
       title: 'Bem-vindo ao pore.',
-      icon: '✦',
+      icon: ':icon:sparkles:',
       pinned: true,
       parentId: null,
       folderId: null,

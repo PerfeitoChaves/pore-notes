@@ -283,7 +283,7 @@ export function PeriodView({
           </h3>
           {!readOnly && (
             <button type="button" className="cal-btn" onClick={() => onNewGoal(kind)}>
-              <PlusIcon size={13} /> Nova meta
+              <PlusIcon size={14} /> Nova meta
             </button>
           )}
         </div>

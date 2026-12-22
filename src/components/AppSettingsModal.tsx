@@ -47,11 +47,11 @@ import {
   ImageIcon,
   MonitorIcon,
   PdfIcon,
-  RailTodayIcon,
   ShieldIcon,
   SidebarIcon,
   SmartphoneIcon,
   SunIcon,
+  TodayIcon,
   TrashIcon,
   TypeIcon,
   UploadIcon,
@@ -485,7 +485,7 @@ export function AppSettingsModal({
       case 'privacy':
         return <ShieldIcon size={14} />;
       case 'myday':
-        return <RailTodayIcon size={14} />;
+        return <TodayIcon size={14} />;
       case 'media':
         return <ImageIcon size={14} />;
       case 'data':
@@ -522,7 +522,7 @@ export function AppSettingsModal({
             onClick={onClose}
             aria-label="Fechar configurações"
           >
-            <CloseIcon size={15} />
+            <CloseIcon size={16} />
           </button>
         </div>
 
@@ -1638,7 +1638,7 @@ export function AppSettingsModal({
                       onExportBackup();
                     }}
                   >
-                    <DownloadIcon size={13} />
+                    <DownloadIcon size={14} />
                     <span>Exportar backup completo (.zip / .pore / .json)</span>
                   </button>
 
@@ -1651,7 +1651,7 @@ export function AppSettingsModal({
                         onImportBackup();
                       }}
                     >
-                      <UploadIcon size={13} />
+                      <UploadIcon size={14} />
                       <span>Importar backup (.json / .zip / .pore)</span>
                     </button>
                   )}
@@ -1665,7 +1665,7 @@ export function AppSettingsModal({
                         onImportVault();
                       }}
                     >
-                      <UploadIcon size={13} />
+                      <UploadIcon size={14} />
                       <span>Importar cofre Obsidian / Notion (.zip, .md, .csv)</span>
                     </button>
                   )}
@@ -1678,7 +1678,7 @@ export function AppSettingsModal({
                       onOpenDesktopSync();
                     }}
                   >
-                    <MonitorIcon size={13} />
+                    <MonitorIcon size={14} />
                     <span>Sincronização (Google Drive e pasta local)</span>
                   </button>
 
@@ -1691,7 +1691,7 @@ export function AppSettingsModal({
                         onInstallPwa();
                       }}
                     >
-                      <SmartphoneIcon size={13} />
+                      <SmartphoneIcon size={14} />
                       <span>Instalar pore. como aplicativo (PWA)</span>
                     </button>
                   ) : (
@@ -1711,7 +1711,7 @@ export function AppSettingsModal({
                       className="cascade-item cascade-item--danger"
                       onClick={onEmptyTrash}
                     >
-                      <TrashIcon size={13} />
+                      <TrashIcon size={14} />
                       <span>Esvaziar lixeira ({stats.trashedCount})</span>
                     </button>
                   )}
@@ -1969,7 +1969,7 @@ export function AppSettingsModal({
                                     }}
                                     title="Abrir no Estúdio de Imagem"
                                   >
-                                    <CropIcon size={11} />
+                                    <CropIcon size={12} />
                                   </button>
                                 )}
                                 {(!item.encrypted || firstNote) && (
@@ -1979,7 +1979,7 @@ export function AppSettingsModal({
                                     onClick={() => void downloadMediaSrc(item.src, item.name)}
                                     aria-label={`Baixar ${item.name}`}
                                   >
-                                    <DownloadIcon size={11} />
+                                    <DownloadIcon size={12} />
                                   </button>
                                 )}
                               </div>

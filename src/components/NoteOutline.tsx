@@ -119,7 +119,7 @@ export function NoteOutline({
               >
                 {item.kind === 'prompt' && (
                   <span className="note-outline-prompt-ico" aria-hidden="true">
-                    <PromptIcon size={11} />
+                    <PromptIcon size={12} />
                   </span>
                 )}
                 <span className="note-outline-text">{item.text}</span>

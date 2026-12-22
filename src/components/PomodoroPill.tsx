@@ -23,7 +23,11 @@ import {
   timerElapsedSec,
   type StudyTimerResult,
 } from '../lib/studyTimer';
-import { CheckIcon, GraduationCapIcon, PomodoroTimerIcon } from './Icons';
+import {
+  CheckIcon,
+  GraduationCapIcon,
+  TimerIcon,
+} from './Icons';
 import { SegmentedControl } from './SegmentedControl';
 
 interface PomodoroPillProps {
@@ -207,7 +211,7 @@ export function PomodoroPill({
         aria-label="Timer de Estudo"
         aria-expanded={open}
       >
-        <PomodoroTimerIcon size={13} />
+        <TimerIcon size={16} />
         {hasProgress && <span className="pomodoro-time">{formatClock(activeSec)}</span>}
       </button>
 
@@ -219,7 +223,7 @@ export function PomodoroPill({
         >
           <div className="study-timer-head">
             <span className="fmt-popover-title">
-              <GraduationCapIcon size={13} />
+              <GraduationCapIcon size={14} />
               <span>Sessão de Estudo</span>
             </span>
             {metrics.streakDays > 0 && (

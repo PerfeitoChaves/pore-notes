@@ -1,16 +1,14 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { useMediaUrl } from '../hooks/useMediaUrl';
-import { saveMediaFile } from '../lib/mediaStore';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { resolveSrcToBlob, saveMediaFile } from '../lib/mediaStore';
 import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
   CloseIcon,
-  ExternalLinkIcon,
   FlashcardsIcon,
   PdfIcon,
   PlusIcon,
   UploadIcon,
 } from './Icons';
+
+const PdfReader = lazy(() => import('./readers/PdfReader').then((m) => ({ default: m.PdfReader })));
 
 export const OPEN_STUDY_PDF_EVENT = 'pore-open-study-pdf';
 
@@ -67,9 +65,10 @@ export function StudyPdfSplitPane({
   onAppendMarkdownToNote,
   onClose,
 }: StudyPdfSplitPaneProps) {
-  const { url, loading, error } = useMediaUrl(target.src, {
-    expectedMime: 'application/pdf',
-  });
+  const file = useMemo(
+    () => ({ key: target.src, name: target.name, mime: 'application/pdf', size: 0, load: () => resolveSrcToBlob(target.src) }),
+    [target.name, target.src],
+  );
   // The page belongs to the open PDF: opening another one (from a note, or "Trocar")
   // must not carry the old page number into the new file and its citations.
   const [page, setPage] = useState(() => readSavedPdfPage(target.src));
@@ -85,6 +84,18 @@ export function StudyPdfSplitPane({
   const [excerptText, setExcerptText] = useState('');
   const [answerText, setAnswerText] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // What is selected on the page is what there is to quote, but never over words typed by hand.
+  const filled = useRef({ excerpt: '', answer: '' });
+  const takeSelection = (text: string) => {
+    if (!excerptText || excerptText === filled.current.excerpt) {
+      filled.current.excerpt = text;
+      setExcerptText(text);
+    } else if (captureMode === 'card' && (!answerText || answerText === filled.current.answer)) {
+      filled.current.answer = text;
+      setAnswerText(text);
+    }
+  };
 
   const shortSource = target.name.replace(/\.pdf$/i, '').trim() || 'PDF';
 
@@ -119,8 +130,6 @@ export function StudyPdfSplitPane({
     setExcerptText('');
   };
 
-  const viewerSrc = url ? `${url}#page=${page}` : '';
-
   return (
     <aside className="secondary-note-pane study-pdf-pane" aria-label={`Leitor de estudo: ${target.name}`}>
       <div className="secondary-pane-head study-pdf-head">
@@ -135,38 +144,6 @@ export function StudyPdfSplitPane({
         </div>
 
         <div className="secondary-pane-actions">
-          <div className="study-pdf-pager" role="group" aria-label="Navegação de página do PDF">
-            <button
-              type="button"
-              className="icon-btn"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              title="Página anterior"
-            >
-              <ArrowLeftIcon size={11} />
-            </button>
-            <label className="study-pdf-page-input">
-              <span>p.</span>
-              <input
-                type="number"
-                min={1}
-                value={page}
-                onChange={(e) => {
-                  const v = Number.parseInt(e.target.value, 10);
-                  if (Number.isFinite(v) && v >= 1) setPage(v);
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setPage((p) => p + 1)}
-              title="Próxima página"
-            >
-              <ArrowRightIcon size={11} />
-            </button>
-          </div>
-
           <input
             ref={fileInputRef}
             type="file"
@@ -180,21 +157,9 @@ export function StudyPdfSplitPane({
             onClick={() => fileInputRef.current?.click()}
             title="Abrir outro arquivo PDF"
           >
-            <UploadIcon size={11} />
+            <UploadIcon size={12} />
             <span>Trocar</span>
           </button>
-
-          {url && (
-            <a
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="icon-btn"
-              title="Abrir PDF em nova janela"
-            >
-              <ExternalLinkIcon size={12} />
-            </a>
-          )}
 
           <button
             type="button"
@@ -203,7 +168,7 @@ export function StudyPdfSplitPane({
             title="Fechar leitor lateral de PDF"
             aria-label="Fechar leitor lateral de PDF"
           >
-            <CloseIcon size={13} />
+            <CloseIcon size={14} />
           </button>
         </div>
       </div>
@@ -223,7 +188,7 @@ export function StudyPdfSplitPane({
               className={`study-capture-tab${captureMode === 'card' ? ' is-active' : ''}`}
               onClick={() => setCaptureMode('card')}
             >
-              <FlashcardsIcon size={11} />
+              <FlashcardsIcon size={12} />
               <span>Flashcard &gt;&gt;</span>
             </button>
           </div>
@@ -233,7 +198,7 @@ export function StudyPdfSplitPane({
               type="text"
               placeholder={
                 captureMode === 'quote'
-                  ? `Cole ou resuma um trecho da p. ${page} para fichar na nota…`
+                  ? `Selecione um trecho no PDF, ou resuma a p. ${page}…`
                   : `Pergunta sobre a p. ${page}…`
               }
               value={excerptText}
@@ -262,20 +227,14 @@ export function StudyPdfSplitPane({
       )}
 
       <div className="study-pdf-body">
-        {loading ? (
-          <div className="pore-media-placeholder">Carregando PDF para estudo…</div>
-        ) : error || !url ? (
-          <div className="pore-media-placeholder">
-            Não foi possível carregar este PDF. Clique em "Trocar" para selecionar um arquivo.
-          </div>
-        ) : (
-          <iframe
-            key={viewerSrc}
-            className="study-pdf-iframe"
-            src={viewerSrc}
-            title={target.name}
+        <Suspense fallback={<div className="pore-media-placeholder">Carregando PDF para estudo…</div>}>
+          <PdfReader
+            file={file}
+            page={page}
+            onPage={setPage}
+            onSelectText={canAppendToNote ? takeSelection : undefined}
           />
-        )}
+        </Suspense>
       </div>
     </aside>
   );

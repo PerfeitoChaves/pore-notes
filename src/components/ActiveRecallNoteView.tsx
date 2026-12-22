@@ -229,7 +229,7 @@ export function ActiveRecallNoteView({
                             onClick={() => gradeCard(card, 'good')}
                             title={due ? undefined : 'Ainda não venceu: conta como prática, sem mudar a próxima revisão'}
                           >
-                            <CheckIcon size={11} />
+                            <CheckIcon size={12} />
                             <span>Lembrei{due ? ` (${intervals.good})` : ''}</span>
                           </button>
                           <button

@@ -1,3 +1,4 @@
+import { CheckIcon } from './Icons';
 import { STAGE_REST, stageMoves } from '../lib/motion/pages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
@@ -620,7 +621,7 @@ export function ProactiveWritingOverlay({
           }
           aria-label="Assistente de escrita proativo"
         >
-          {controlSummary.issues.length > 0 ? controlSummary.issues.length : '✓'}
+          {controlSummary.issues.length > 0 ? controlSummary.issues.length : <CheckIcon size={12} />}
         </button>
       )}
 

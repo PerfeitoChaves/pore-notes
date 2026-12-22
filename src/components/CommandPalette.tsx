@@ -49,8 +49,8 @@ import {
   ArchiveRestoreIcon,
   AudioIcon,
   BookOpenIcon,
-  CalendarIcon,
   CalendarGridIcon,
+  CalendarIcon,
   CanvasBoardIcon,
   CodeIcon,
   CopyIcon,
@@ -91,9 +91,9 @@ import {
   SparklesIcon,
   SpellCheckIcon,
   StickyNoteIcon,
-  RailTodayIcon,
   SunIcon,
   TableIcon,
+  TodayIcon,
   TrashIcon,
   TypeIcon,
   UndoIcon,
@@ -1555,7 +1555,7 @@ export function CommandPalette({
       case 'calendar':
         return <CalendarGridIcon size={14} />;
       case 'myday':
-        return <RailTodayIcon size={14} />;
+        return <TodayIcon size={14} />;
       case 'smartphone':
         return <SmartphoneIcon size={14} />;
       case 'history':
@@ -1603,7 +1603,7 @@ export function CommandPalette({
       >
         <div className="palette-input-row">
           <span className="sidebar-search-icon">
-            <SearchIcon size={15} />
+            <SearchIcon size={16} />
           </span>
           <input
             ref={inputRef}
@@ -1645,7 +1645,7 @@ export function CommandPalette({
                   >
                     <span className="palette-item-main">
                       {entry.customIcon ? (
-                        <NoteIcon value={entry.customIcon} size={18} />
+                        <NoteIcon value={entry.customIcon} size={14} />
                       ) : entry.bookCover ? (
                         <BookCover src={entry.bookCover.src} title={entry.bookCover.title} size="xs" />
                       ) : (

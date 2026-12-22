@@ -69,7 +69,7 @@ export function BookCover({
       <span className="book-cover-spine" aria-hidden="true" />
       {compact ? (
         <span className="book-cover-fallback-icon" aria-hidden="true">
-          <BookOpenIcon size={size === 'xs' ? 10 : 14} />
+          <BookOpenIcon size={size === 'xs' ? 12 : 14} />
         </span>
       ) : (
         <span className="book-cover-fallback-body" aria-hidden="true">

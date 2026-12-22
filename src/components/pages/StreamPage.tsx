@@ -732,7 +732,7 @@ export function StreamPage({
             title={railOpen ? 'Ocultar pastas e canais' : 'Mostrar pastas e canais'}
             aria-label={railOpen ? 'Ocultar pastas e canais' : 'Mostrar pastas e canais'}
           >
-            <SidebarIcon size={15} />
+            <SidebarIcon size={16} />
           </button>
 
           <input
@@ -758,7 +758,7 @@ export function StreamPage({
 
         <div className="stream-topbar-tools">
           <div className="kanban-search-box">
-            <SearchIcon size={13} />
+            <SearchIcon size={14} />
             <input
               type="text"
               placeholder={`Buscar em ${scopeTitle}…`}
@@ -773,7 +773,7 @@ export function StreamPage({
             onClick={() => setOnlyPinned((prev) => !prev)}
             title="Filtrar apenas mensagens fixadas"
           >
-            <PinIcon size={12} filled={onlyPinned} />
+            <PinIcon size={14} filled={onlyPinned} />
             <span>Fixadas</span>
           </button>
           <button
@@ -782,7 +782,7 @@ export function StreamPage({
             onClick={() => setOnlyCode((prev) => !prev)}
             title="Filtrar apenas trechos de código"
           >
-            <CodeIcon size={12} />
+            <CodeIcon size={14} />
             <span>Código</span>
           </button>
           <button
@@ -791,7 +791,7 @@ export function StreamPage({
             onClick={() => setOnlyMedia((prev) => !prev)}
             title="Filtrar apenas mensagens com imagens"
           >
-            <ImageIcon size={12} />
+            <ImageIcon size={14} />
             <span>Mídia</span>
           </button>
           <button
@@ -800,7 +800,7 @@ export function StreamPage({
             onClick={onCreateSubpage}
             title="Criar subpágina"
           >
-            <FilePlusIcon size={13} />
+            <FilePlusIcon size={14} />
           </button>
         </div>
       </header>
@@ -897,7 +897,7 @@ export function StreamPage({
                             >
                               {isHead && repliedTo && (
                                 <div className="stream-reply-preview">
-                                  <ReplyIcon size={11} />
+                                  <ReplyIcon size={12} />
                                   <span>
                                     {repliedTo.text.slice(0, 72)}
                                     {repliedTo.text.length > 72 ? '…' : ''}
@@ -1082,7 +1082,7 @@ export function StreamPage({
                 className="stream-jump-bottom"
                 onClick={() => scrollToBottom(true)}
               >
-                <ArrowDownIcon size={13} />
+                <ArrowDownIcon size={14} />
                 <span>Ir para o fim</span>
               </button>
             )}
@@ -1108,7 +1108,7 @@ export function StreamPage({
             {pendingMediaUrl && (
               <div className="stream-composer-banner">
                 <span className="stream-pending-media">
-                  <ImageIcon size={13} /> Imagem pronta para envio
+                  <ImageIcon size={14} /> Imagem pronta para envio
                 </span>
                 <button
                   type="button"
@@ -1172,7 +1172,7 @@ export function StreamPage({
                 title="Inserir bloco de código"
                 aria-label="Inserir bloco de código"
               >
-                <CodeIcon size={15} />
+                <CodeIcon size={16} />
               </button>
 
               <button
@@ -1182,7 +1182,7 @@ export function StreamPage({
                 disabled={!draft.trim() && !pendingMediaUrl}
                 aria-label="Enviar mensagem"
               >
-                <SendIcon size={13} />
+                <SendIcon size={14} />
                 <span>Enviar</span>
               </button>
             </div>

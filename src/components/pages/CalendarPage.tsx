@@ -279,7 +279,7 @@ function OccChip({
             onToggle();
           }}
         >
-          {occ.done && <CheckIcon size={9} />}
+          {occ.done && <CheckIcon size={12} />}
         </button>
       ) : (
         !solid && <span className="cal-chip-dot" aria-hidden="true" />
@@ -616,7 +616,7 @@ function TimeGrid({
                               onToggle(p.occ);
                             }}
                           >
-                            {p.occ.done && <CheckIcon size={9} />}
+                            {p.occ.done && <CheckIcon size={12} />}
                           </button>
                         )}
                         <span className="cal-block-title">{p.occ.title || 'Sem título'}</span>
@@ -847,7 +847,7 @@ function ListView({
             onToggle(occ);
           }}
         >
-          {occ.done && <CheckIcon size={9} />}
+          {occ.done && <CheckIcon size={12} />}
         </button>
       ) : (
         <span className="cal-list-dot" style={{ background: occ.color }} aria-hidden="true" />
@@ -859,7 +859,7 @@ function ListView({
           <span className="cal-list-sub">
             {occ.location && (
               <span className="cal-list-meta">
-                <MapPinIcon size={11} />
+                <MapPinIcon size={12} />
                 {occ.location}
               </span>
             )}
@@ -871,7 +871,7 @@ function ListView({
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
               >
-                <LinkIcon size={11} />
+                <LinkIcon size={12} />
                 {occ.link.replace(/^https?:\/\/(www\.)?/, '').split('/')[0]}
               </a>
             )}
@@ -949,10 +949,10 @@ function MiniMonth({
           {MONTH_LONG[m.getMonth()]} {m.getFullYear()}
         </span>
         <button type="button" className="icon-btn" onClick={() => setMonth(addMonths(month, -1))} aria-label="Mês anterior">
-          <ChevronLeftIcon size={13} />
+          <ChevronLeftIcon size={14} />
         </button>
         <button type="button" className="icon-btn" onClick={() => setMonth(addMonths(month, 1))} aria-label="Próximo mês">
-          <ChevronRightIcon size={13} />
+          <ChevronRightIcon size={14} />
         </button>
       </div>
       <div className="cal-mini-grid">
@@ -2049,7 +2049,7 @@ export function CalendarPage({
       >
         <input type="checkbox" checked={!s.hidden} onChange={() => toggleSource(s.id)} />
         <span className="cal-source-box" style={{ '--cal-color': s.color } as React.CSSProperties}>
-          {!s.hidden && <CheckIcon size={10} />}
+          {!s.hidden && <CheckIcon size={12} />}
         </span>
         <span className="cal-source-name">{s.name}</span>
         {s.readOnly && (
@@ -2057,7 +2057,7 @@ export function CalendarPage({
             className={`cal-source-sub${data.calendars.find((c) => c.id === s.calendarId)?.subscription?.error ? ' is-error' : ''}`}
             aria-hidden="true"
           >
-            <LinkIcon size={11} />
+            <LinkIcon size={12} />
           </span>
         )}
       </label>
@@ -2067,7 +2067,7 @@ export function CalendarPage({
     <div className={`cal-page${railOpen ? '' : ' is-rail-closed'}`}>
       <header className="cal-toolbar">
         <button type="button" className="icon-btn" onClick={toggleRail} aria-label={railOpen ? 'Esconder painel do calendário' : 'Mostrar painel do calendário'} title="Painel do calendário">
-          <SidebarIcon size={15} />
+          <SidebarIcon size={16} />
         </button>
         <input
           type="text"
@@ -2083,10 +2083,10 @@ export function CalendarPage({
         </button>
         <div className="cal-nav">
           <button type="button" className="icon-btn" onClick={() => setCursor((c) => stepView(view, c, -1))} aria-label="Anterior" title="Anterior (←)">
-            <ChevronLeftIcon size={15} />
+            <ChevronLeftIcon size={16} />
           </button>
           <button type="button" className="icon-btn" onClick={() => setCursor((c) => stepView(view, c, 1))} aria-label="Próximo" title="Próximo (→)">
-            <ChevronRightIcon size={15} />
+            <ChevronRightIcon size={16} />
           </button>
         </div>
         <h2 className="cal-period">{capitalize(periodTitle(view, from, to, cursor))}</h2>
@@ -2114,7 +2114,7 @@ export function CalendarPage({
             {!readOnly && (
               <div className="cal-create">
                 <button type="button" className="cal-create-btn" onClick={() => openCreate(cursor, isDayless(view) ? null : 9 * 60)} title="Criar (C)">
-                  <PlusIcon size={15} />
+                  <PlusIcon size={16} />
                   Criar
                 </button>
                 <button
@@ -2160,7 +2160,7 @@ export function CalendarPage({
                 <span>Minhas agendas</span>
                 {!readOnly && (
                   <button type="button" className="icon-btn" onClick={addCalendarMenu} aria-label="Adicionar agenda" title="Nova agenda, assinar por link ou importar">
-                    <PlusIcon size={13} />
+                    <PlusIcon size={14} />
                   </button>
                 )}
               </div>
@@ -2200,7 +2200,7 @@ export function CalendarPage({
                 <span>Metas</span>
                 {!readOnly && (
                   <button type="button" className="icon-btn" onClick={() => openNewGoal(defaultGoalPeriod)} aria-label="Nova meta" title="Nova meta (G)">
-                    <PlusIcon size={13} />
+                    <PlusIcon size={14} />
                   </button>
                 )}
               </div>
@@ -2226,7 +2226,7 @@ export function CalendarPage({
                 <span>Pessoas</span>
                 {!readOnly && (
                   <button type="button" className="icon-btn" onClick={newContact} aria-label="Novo contato" title="Novo contato">
-                    <PlusIcon size={13} />
+                    <PlusIcon size={14} />
                   </button>
                 )}
               </div>

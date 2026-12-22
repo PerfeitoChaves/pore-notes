@@ -1,5 +1,6 @@
 import { VALID_CALLOUT_KINDS } from '../data/appearanceCatalog';
 import { parsePoreIconToken } from '../data/poreIconCatalog';
+import { readerOf } from './fileKinds';
 import type {
   AttachmentKind,
   CalloutKind,
@@ -121,7 +122,7 @@ const VALID_POSTIT_COLORS = new Set<PostitColor>([
 ]);
 const VALID_INLINE_SIZES = new Set<InlineSize>(['sm', 'md', 'lg', 'xl', '2xl']);
 const VALID_INLINE_FONTS = new Set<InlineFont>(['sans', 'mono', 'serif', 'hand']);
-const VALID_ATTACHMENT_KINDS = new Set<AttachmentKind>(['pdf', 'docx', 'excel', 'md']);
+const VALID_ATTACHMENT_KINDS = new Set<AttachmentKind>(['pdf', 'docx', 'excel', 'md', 'file']);
 
 const HEADING_REGEX = /^(#{1,4})\s+(.*)$/;
 const HR_REGEX = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
@@ -384,6 +385,11 @@ export function parseAttachmentLine(line: string): {
     } else if (trimmed.toLowerCase().startsWith('size=')) {
       sizeLabel = trimmed.slice(5).trim();
     }
+  }
+  // Versions before `file` existed write it back as a PDF when they save the page.
+  if (kind === 'pdf') {
+    const reader = readerOf({ name, mime: '' });
+    if (reader && reader !== 'pdf') kind = 'file';
   }
   return { kind, src, name, sizeLabel };
 }

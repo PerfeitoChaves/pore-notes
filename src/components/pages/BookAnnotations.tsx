@@ -280,15 +280,15 @@ export function MarkToolbar({
         )}
         {onSearchSelection && (
           <ToolButton label="Buscar no livro" onClick={onSearchSelection}>
-            <SearchIcon size={15} />
+            <SearchIcon size={16} />
           </ToolButton>
         )}
         <ToolButton label="Copiar trecho" onClick={onCopy}>
-          <CopyIcon size={15} />
+          <CopyIcon size={16} />
         </ToolButton>
         {mark && canEdit && (
           <ToolButton label="Remover marcação" onClick={onDelete} danger>
-            <TrashIcon size={15} />
+            <TrashIcon size={16} />
           </ToolButton>
         )}
       </div>
@@ -297,30 +297,30 @@ export function MarkToolbar({
           {canEdit && (
             <>
               <ToolButton label={mark?.favorite ? 'Tirar dos favoritos' : 'Favoritar'} active={Boolean(mark?.favorite)} onClick={onFavorite}>
-                <StarIcon size={15} filled={Boolean(mark?.favorite)} />
+                <StarIcon size={16} filled={Boolean(mark?.favorite)} />
               </ToolButton>
               <ToolButton label="Colar post-it" onClick={onSticky}>
-                <StickyNoteIcon size={15} />
+                <StickyNoteIcon size={16} />
               </ToolButton>
               <ToolButton label="Colar figurinha" onClick={onSticker}>
-                <SmileIcon size={15} />
+                <SmileIcon size={16} />
               </ToolButton>
             </>
           )}
           {(onSendToNotes || onFlashcard || onLookupWord) && canEdit && <span className="book-tool-sep" />}
           {onSendToNotes && (
             <ToolButton label="Enviar ao fichamento" onClick={onSendToNotes}>
-              <FileDocIcon size={15} />
+              <FileDocIcon size={16} />
             </ToolButton>
           )}
           {onFlashcard && (
             <ToolButton label="Criar flashcard (lacuna)" onClick={onFlashcard}>
-              <FlashcardsIcon size={15} />
+              <FlashcardsIcon size={16} />
             </ToolButton>
           )}
           {onLookupWord && (
             <ToolButton label="Consultar no dicionário" onClick={onLookupWord}>
-              <GlobeBrowserIcon size={15} />
+              <GlobeBrowserIcon size={16} />
             </ToolButton>
           )}
         </div>
@@ -588,7 +588,7 @@ export function PinsLayer({
             {pin.kind === 'sticky' ? (
               <span className="book-pin-sticky">{pin.text.trim() ? <span className="book-pin-lines" /> : null}</span>
             ) : (
-              <NoteIcon value={pin.sticker} size={44} />
+              <NoteIcon value={pin.sticker} size={36} />
             )}
           </button>
         );
@@ -664,7 +664,7 @@ export function AnnotationsPanel({
     <div className="book-ann">
       {counts.all > 4 && (
         <div className="book-ann-search">
-          <SearchIcon size={13} />
+          <SearchIcon size={14} />
           <input
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
@@ -735,7 +735,7 @@ export function AnnotationsPanel({
                 <button type="button" className="book-ann-main" onClick={() => onGo(m)}>
                   <span className="book-list-kicker">
                     {kicker}
-                    {m.favorite && <StarIcon size={11} filled className="book-ann-star" />}
+                    {m.favorite && <StarIcon size={12} filled className="book-ann-star" />}
                   </span>
                   <span
                     className={`book-ann-quote book-ann-quote--${m.style}`}
@@ -769,7 +769,7 @@ export function AnnotationsPanel({
                       title={m.favorite ? 'Tirar dos favoritos' : 'Favoritar'}
                       onClick={() => onUpdateMark(m.id, { favorite: !m.favorite })}
                     >
-                      <StarIcon size={13} filled={m.favorite} />
+                      <StarIcon size={14} filled={m.favorite} />
                     </button>
                     <button
                       type="button"
@@ -778,10 +778,10 @@ export function AnnotationsPanel({
                       title="Editar nota"
                       onClick={() => setEditing(isEditing ? null : m.id)}
                     >
-                      <EditIcon size={13} />
+                      <EditIcon size={14} />
                     </button>
                     <button type="button" className="book-icon-btn" aria-label="Remover" title="Remover" onClick={() => onDelete(m)}>
-                      <TrashIcon size={13} />
+                      <TrashIcon size={14} />
                     </button>
                   </div>
                 )}
@@ -828,11 +828,11 @@ export function AnnotationsPanel({
                       title="Editar post-it"
                       onClick={() => setEditing(isEditing ? null : p.id)}
                     >
-                      <EditIcon size={13} />
+                      <EditIcon size={14} />
                     </button>
                   )}
                   <button type="button" className="book-icon-btn" aria-label="Remover" title="Remover" onClick={() => onDelete(p)}>
-                    <TrashIcon size={13} />
+                    <TrashIcon size={14} />
                   </button>
                 </div>
               )}
@@ -843,12 +843,12 @@ export function AnnotationsPanel({
       {counts.marks + counts.sticky > 0 && (
         <div className="book-ann-foot">
           <button type="button" className="book-text-btn" onClick={onCopyAll}>
-            <CopyIcon size={13} />
+            <CopyIcon size={14} />
             <span>Copiar marcações e notas</span>
           </button>
           {onSendAllToNotes && (
             <button type="button" className="book-text-btn" onClick={onSendAllToNotes}>
-              <FileDocIcon size={13} />
+              <FileDocIcon size={14} />
               <span>Enviar ao fichamento</span>
             </button>
           )}

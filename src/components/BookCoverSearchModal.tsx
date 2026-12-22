@@ -363,7 +363,7 @@ export function BookCoverSearchModal({
                       disabled={uploadingCover}
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      <UploadIcon size={13} />
+                      <UploadIcon size={14} />
                       <span>{uploadingCover ? 'Salvando…' : 'Enviar imagem'}</span>
                     </button>
                     <button
@@ -371,7 +371,7 @@ export function BookCoverSearchModal({
                       className="library-ghost-btn"
                       onClick={() => setTab('online')}
                     >
-                      <SearchIcon size={13} />
+                      <SearchIcon size={14} />
                       <span>Buscar online</span>
                     </button>
                     {canExtractFromEpub && onExtractFromEpub && (
@@ -381,7 +381,7 @@ export function BookCoverSearchModal({
                         disabled={uploadingCover}
                         onClick={() => void handleExtractEpub()}
                       >
-                        <RefreshCwIcon size={13} />
+                        <RefreshCwIcon size={14} />
                         <span>Extrair do EPUB</span>
                       </button>
                     )}
@@ -391,7 +391,7 @@ export function BookCoverSearchModal({
                         className="library-ghost-btn book-modal-btn-danger"
                         onClick={() => setDraft((prev) => ({ ...prev, coverSrc: '' }))}
                       >
-                        <TrashIcon size={13} />
+                        <TrashIcon size={14} />
                         <span>Remover capa</span>
                       </button>
                     )}
@@ -491,7 +491,7 @@ export function BookCoverSearchModal({
           {tab === 'online' && !readOnly && (
             <div className="book-modal-online">
               <form className="book-online-searchbar" onSubmit={(e) => void runOnlineSearch(e)}>
-                <SearchIcon size={15} />
+                <SearchIcon size={16} />
                 <input
                   type="search"
                   autoFocus
@@ -507,7 +507,7 @@ export function BookCoverSearchModal({
                     aria-label="Limpar"
                     onClick={() => setQuery('')}
                   >
-                    <CloseIcon size={13} />
+                    <CloseIcon size={14} />
                   </button>
                 )}
                 <button
@@ -527,7 +527,7 @@ export function BookCoverSearchModal({
                     className="library-ghost-btn"
                     onClick={() => fileInputRef.current?.click()}
                   >
-                    <UploadIcon size={13} />
+                    <UploadIcon size={14} />
                     <span>Enviar imagem</span>
                   </button>
                 </div>
@@ -541,7 +541,7 @@ export function BookCoverSearchModal({
 
               {results === null && !searching && !searchError && (
                 <div className="book-online-placeholder">
-                  <GlobeBrowserIcon size={24} />
+                  <GlobeBrowserIcon size={28} />
                   <strong>Busque capas e metadados em catálogos públicos</strong>
                   <span>
                     Consulta Google Books e Open Library sob demanda. Se preferir, envie uma capa do
@@ -553,7 +553,7 @@ export function BookCoverSearchModal({
                       className="library-ghost-btn"
                       onClick={() => fileInputRef.current?.click()}
                     >
-                      <UploadIcon size={13} />
+                      <UploadIcon size={14} />
                       <span>Enviar imagem do dispositivo</span>
                     </button>
                     <button

@@ -4,7 +4,7 @@ import {
   PlusIcon,
   SearchIcon,
   SidebarIcon,
-  RailTodayIcon,
+  TodayIcon,
 } from './Icons';
 
 interface MobileBottomNavProps {
@@ -79,7 +79,7 @@ export function MobileBottomNav({
         aria-label="Abrir Meu Dia"
       >
         <span className="mobile-nav-icon-wrap">
-          <RailTodayIcon size={20} />
+          <TodayIcon size={20} />
           {myDayPendingCount > 0 && (
             <span className="mobile-nav-badge">
               {myDayPendingCount > 99 ? '99+' : myDayPendingCount}

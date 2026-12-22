@@ -29,9 +29,13 @@ import {
 import type { Note } from '../../types/note';
 import { EmptyStateArt } from '../EmptyStateArt';
 import {
+  ArrowDownIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
+  ArrowUpIcon,
+  CalendarIcon,
   CheckIcon,
+  CheckSquareIcon,
   ChevronDownIcon,
   CloseIcon,
   CopyIcon,
@@ -39,9 +43,16 @@ import {
   ExternalLinkIcon,
   FileDocIcon,
   FilePlusIcon,
+  HashFeedIcon,
+  LinkIcon,
   PlusIcon,
   SearchIcon,
+  SortIcon,
+  SquareIcon,
+  TagMarkIcon,
+  TargetIcon,
   TrashIcon,
+  TypeIcon,
   UploadIcon,
 } from '../Icons';
 import { SegmentedControl } from '../SegmentedControl';
@@ -61,15 +72,26 @@ interface DatabasePageProps {
   onNotify?: (msg: string) => void;
 }
 
-const COLUMN_TYPE_LABELS: { type: DatabaseColumnType; label: string; glyph: string }[] = [
-  { type: 'text', label: 'Texto', glyph: 'Aa' },
-  { type: 'status', label: 'Status', glyph: '◉' },
-  { type: 'select', label: 'Tag / Seleção', glyph: '🏷' },
-  { type: 'number', label: 'Número', glyph: '#' },
-  { type: 'date', label: 'Data', glyph: '📅' },
-  { type: 'checkbox', label: 'Caixa de seleção', glyph: '✓' },
-  { type: 'url', label: 'Link URL', glyph: '🔗' },
+const COLUMN_TYPE_LABELS: { type: DatabaseColumnType; label: string }[] = [
+  { type: 'text', label: 'Texto' },
+  { type: 'status', label: 'Status' },
+  { type: 'select', label: 'Tag / Seleção' },
+  { type: 'number', label: 'Número' },
+  { type: 'date', label: 'Data' },
+  { type: 'checkbox', label: 'Caixa de seleção' },
+  { type: 'url', label: 'Link URL' },
 ];
+
+const COLUMN_TYPE_ICONS: Record<DatabaseColumnType, typeof TypeIcon> = {
+  title: FileDocIcon,
+  text: TypeIcon,
+  status: TargetIcon,
+  select: TagMarkIcon,
+  number: HashFeedIcon,
+  date: CalendarIcon,
+  checkbox: CheckSquareIcon,
+  url: LinkIcon,
+};
 
 const OPTION_COLORS: { id: DatabaseOptionColor; label: string }[] = [
   { id: 'blue', label: 'Azul' },
@@ -88,11 +110,6 @@ const SUMMARY_LABELS: { id: DatabaseSummaryKind; label: string }[] = [
   { id: 'sum', label: 'Soma' },
   { id: 'avg', label: 'Média' },
 ];
-
-function getColumnGlyph(type: DatabaseColumnType): string {
-  if (type === 'title') return 'T';
-  return COLUMN_TYPE_LABELS.find((c) => c.type === type)?.glyph ?? 'Aa';
-}
 
 function computeSummaryText(col: DatabaseColumn, rows: DatabaseRow[]): string {
   const mode = col.summary ?? 'none';
@@ -573,7 +590,7 @@ export function DatabasePage({
             />
             <div className="spec-header-actions">
               <div className="kanban-search-box">
-                <SearchIcon size={13} />
+                <SearchIcon size={14} />
                 <input
                   type="text"
                   placeholder="Filtrar registros…"
@@ -597,7 +614,7 @@ export function DatabasePage({
               {!readOnly && (
                 <>
                   <button type="button" className="spec-primary-btn" onClick={() => addRow()}>
-                    <PlusIcon size={13} />
+                    <PlusIcon size={14} />
                     <span>Registro</span>
                   </button>
 
@@ -607,7 +624,7 @@ export function DatabasePage({
                     onClick={() => addColumn('text')}
                     title="Adicionar nova coluna"
                   >
-                    <PlusIcon size={12} />
+                    <PlusIcon size={14} />
                     <span>Coluna</span>
                   </button>
 
@@ -624,7 +641,7 @@ export function DatabasePage({
                     onClick={() => csvInputRef.current?.click()}
                     title="Importar planilha CSV"
                   >
-                    <UploadIcon size={12} />
+                    <UploadIcon size={14} />
                     <span>Importar</span>
                   </button>
                 </>
@@ -636,7 +653,7 @@ export function DatabasePage({
                 onClick={handleExportCsv}
                 title="Exportar CSV"
               >
-                <DownloadIcon size={12} />
+                <DownloadIcon size={14} />
                 <span>CSV</span>
               </button>
 
@@ -647,7 +664,7 @@ export function DatabasePage({
                   onClick={onCreateSubpage}
                   title="Criar subpágina"
                 >
-                  <FilePlusIcon size={12} />
+                  <FilePlusIcon size={14} />
                   <span>Subpágina</span>
                 </button>
               )}
@@ -754,6 +771,7 @@ export function DatabasePage({
                   {data.columns.map((col, colIdx) => {
                     const isSorted = data.sortColId === col.id;
                     const isMenuOpen = openColMenuId === col.id;
+                    const ColumnIcon = COLUMN_TYPE_ICONS[col.type] ?? TypeIcon;
                     return (
                       <th
                         key={col.id}
@@ -769,10 +787,10 @@ export function DatabasePage({
                             title="Configurar coluna"
                           >
                             <span className="db-th-glyph" aria-hidden="true">
-                              {getColumnGlyph(col.type)}
+                              <ColumnIcon size={12} />
                             </span>
                             <span className="db-th-name">{col.name}</span>
-                            <ChevronDownIcon size={10} />
+                            <ChevronDownIcon size={12} />
                           </button>
                           <button
                             type="button"
@@ -781,7 +799,11 @@ export function DatabasePage({
                             title={`Ordenar por ${col.name}`}
                             aria-label={`Ordenar por ${col.name}`}
                           >
-                            {isSorted ? (data.sortDir === 'desc' ? '↓' : '↑') : '⇅'}
+                            {isSorted ? (
+                              data.sortDir === 'desc' ? <ArrowDownIcon size={12} /> : <ArrowUpIcon size={12} />
+                            ) : (
+                              <SortIcon size={12} />
+                            )}
                           </button>
                         </div>
 
@@ -807,7 +829,7 @@ export function DatabasePage({
                                 >
                                   {COLUMN_TYPE_LABELS.map((item) => (
                                     <option key={item.type} value={item.type}>
-                                      {item.glyph} {item.label}
+                                      {item.label}
                                     </option>
                                   ))}
                                 </select>
@@ -848,7 +870,7 @@ export function DatabasePage({
                                         onClick={() => removeOptionFromColumn(col.id, opt.id)}
                                         aria-label={`Remover opção ${opt.label}`}
                                       >
-                                        <CloseIcon size={10} />
+                                        <CloseIcon size={12} />
                                       </button>
                                     </div>
                                   ))}
@@ -900,7 +922,7 @@ export function DatabasePage({
                                     onClick={() => moveColumn(col.id, -1)}
                                     title="Mover coluna para a esquerda"
                                   >
-                                    <ArrowLeftIcon size={11} />
+                                    <ArrowLeftIcon size={12} />
                                   </button>
                                   <button
                                     type="button"
@@ -909,7 +931,7 @@ export function DatabasePage({
                                     onClick={() => moveColumn(col.id, 1)}
                                     title="Mover coluna para a direita"
                                   >
-                                    <ArrowRightIcon size={11} />
+                                    <ArrowRightIcon size={12} />
                                   </button>
                                 </div>
                                 <button
@@ -917,7 +939,7 @@ export function DatabasePage({
                                   className="db-danger-btn"
                                   onClick={() => deleteColumn(col.id)}
                                 >
-                                  <TrashIcon size={11} />
+                                  <TrashIcon size={12} />
                                   <span>Excluir</span>
                                 </button>
                               </div>
@@ -982,7 +1004,7 @@ export function DatabasePage({
                                     onClick={() => handleOpenRowNote(row)}
                                     title="Abrir página vinculada"
                                   >
-                                    <FileDocIcon size={11} />
+                                    <FileDocIcon size={12} />
                                     <span>Abrir</span>
                                   </button>
                                 )}
@@ -1003,7 +1025,7 @@ export function DatabasePage({
                                 aria-label={col.name}
                                 aria-pressed={checked}
                               >
-                                {checked && <CheckIcon size={11} />}
+                                {checked && <CheckIcon size={12} />}
                               </button>
                             </td>
                           );
@@ -1101,7 +1123,7 @@ export function DatabasePage({
                                     className="db-url-open"
                                     title="Abrir link"
                                   >
-                                    <ExternalLinkIcon size={11} />
+                                    <ExternalLinkIcon size={12} />
                                   </a>
                                 )}
                               </div>
@@ -1133,7 +1155,7 @@ export function DatabasePage({
                               title="Duplicar registro"
                               aria-label="Duplicar registro"
                             >
-                              <CopyIcon size={11} />
+                              <CopyIcon size={12} />
                             </button>
                             <button
                               type="button"
@@ -1142,7 +1164,7 @@ export function DatabasePage({
                               title="Excluir registro"
                               aria-label="Excluir registro"
                             >
-                              <TrashIcon size={11} />
+                              <TrashIcon size={12} />
                             </button>
                           </div>
                         </td>
@@ -1260,7 +1282,7 @@ export function DatabasePage({
                                 onClick={() => deleteRow(row.id)}
                                 title={`Remover ${rowTitle}`}
                               >
-                                <CloseIcon size={11} />
+                                <CloseIcon size={12} />
                               </button>
                             )}
                           </div>
@@ -1278,7 +1300,7 @@ export function DatabasePage({
                                     className={`db-board-prop-chip${v ? ' is-checked' : ''}`}
                                     onClick={() => updateCell(row.id, col.id, !v)}
                                   >
-                                    <span>{v ? '✓' : '☐'}</span>
+                                    {v ? <CheckSquareIcon size={12} /> : <SquareIcon size={12} />}
                                     <span>{col.name}</span>
                                   </button>
                                 );

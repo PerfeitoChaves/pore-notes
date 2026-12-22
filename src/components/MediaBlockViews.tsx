@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useEffect,
   useRef,
   useState,
@@ -8,15 +10,12 @@ import {
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { bundledCopyOf } from '../lib/localMedia';
 import { isSafeLinkUrl } from './ContextMenu';
-import {
-  extractVimeoId,
-  extractYouTubeId,
-  parseMarkdown,
-} from '../lib/markdown';
+import { extractVimeoId, extractYouTubeId } from '../lib/markdown';
 import { getUrlHost, useLinkPreview } from '../lib/linkPreview';
 import { downloadMediaSrc, resolveSrcToBlob } from '../lib/mediaStore';
-import type { DocxParsed, ExcelParsed } from '../lib/officeParsers';
+import { fileBadgeOf } from '../lib/sidePanel';
 import type { AttachmentKind, GifSize, MediaAlignment, TableAlignment } from '../types/note';
+import { FileGlyph } from './FileGlyph';
 import {
   AudioIcon,
   CheckIcon,
@@ -24,15 +23,10 @@ import {
   CopyIcon,
   CropIcon,
   DownloadIcon,
-  ExternalLinkIcon,
-  FileDocIcon,
   LinkIcon,
-  PdfIcon,
-  SheetIcon,
   SplitPaneIcon,
   VideoIcon,
 } from './Icons';
-import { MarkdownInline } from './MarkdownInline';
 import { dispatchOpenStudyPdf } from './StudyPdfSplitPane';
 
 const SIZE_LABELS: { id: GifSize; label: string }[] = [
@@ -117,6 +111,7 @@ export function ImageBlockView({
     <div className={`pore-media-align pore-media-align--${align}`}>
       <figure
         ref={figureRef}
+        data-media-src={url}
         className={`pore-gif-card${!liveWidth ? ` pore-gif-card--${size}` : ''}`}
         style={figureStyle}
         draggable={editable && Boolean(onBlockDragStart)}
@@ -207,7 +202,7 @@ export function ImageBlockView({
                   onClick={onEditImage}
                   title="Editar imagem: cortar, girar, distorcer e ajustar"
                 >
-                  <CropIcon size={11} />
+                  <CropIcon size={12} />
                   <span>Editar</span>
                 </button>
               )}
@@ -272,7 +267,7 @@ export function AudioBlockView({
   const { url, loading, error } = useMediaUrl(src);
 
   return (
-    <div className="pore-media-card">
+    <div className="pore-media-card" data-media-src={src}>
       <div className="pore-media-card-head">
         <div className="pore-media-card-meta">
           <span className="pore-file-badge">
@@ -350,7 +345,7 @@ export function VideoBlockView({
   const { url, loading, error } = useMediaUrl(isEmbed ? '' : src);
 
   return (
-    <figure className={`pore-video-card pore-gif-card--${size}`}>
+    <figure className={`pore-video-card pore-gif-card--${size}`} data-media-src={src}>
       {ytId ? (
         <div className="pore-video-embed">
           <iframe
@@ -380,7 +375,7 @@ export function VideoBlockView({
       {editable ? (
         <figcaption className="pore-gif-bar">
           <span className="pore-file-badge">
-            <VideoIcon size={11} />
+            <VideoIcon size={12} />
             <span>Vídeo</span>
           </span>
           <input
@@ -434,103 +429,18 @@ export function VideoBlockView({
   );
 }
 
-interface PdfBlockViewProps {
-  src: string;
-  name: string;
-  sizeLabel: string;
-  editable?: boolean;
-  onRemove?: () => void;
-}
+const FileContent = lazy(() => import('./FilePreview').then((m) => ({ default: m.FileContent })));
 
-export function PdfBlockView({
-  src,
-  name,
-  sizeLabel,
-  editable = false,
-  onRemove,
-}: PdfBlockViewProps) {
-  const [expanded, setExpanded] = useState(false);
-  const { url, loading, error } = useMediaUrl(src, { expectedMime: 'application/pdf' });
+const KIND_MIMES: Record<AttachmentKind, string> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  excel: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  md: 'text/markdown',
+  file: '',
+};
 
-  return (
-    <div className="pore-file-card">
-      <div className="pore-file-card-head">
-        <div className="pore-file-card-info">
-          <span className="pore-file-badge">
-            <PdfIcon size={12} />
-            <span>PDF</span>
-          </span>
-          <span className="pore-file-name">{name}</span>
-          {sizeLabel && <span className="pore-media-size">{sizeLabel}</span>}
-        </div>
-        <div className="pore-file-card-actions">
-          <button
-            type="button"
-            className="pore-file-btn"
-            onClick={() => dispatchOpenStudyPdf({ src, name })}
-            title="Abrir PDF lado a lado com a nota para fichamento e flashcards"
-          >
-            <SplitPaneIcon size={12} />
-            <span>Estudar lado a lado</span>
-          </button>
-          <button
-            type="button"
-            className="pore-file-btn"
-            onClick={() => setExpanded((prev) => !prev)}
-          >
-            {expanded ? 'Recolher' : 'Visualizar'}
-          </button>
-          {url && (
-            <a
-              className="pore-file-btn"
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Abrir em nova aba"
-            >
-              <ExternalLinkIcon size={12} />
-            </a>
-          )}
-          <button
-            type="button"
-            className="pore-file-btn"
-            onClick={() => downloadMediaSrc(src, name)}
-            title="Baixar PDF"
-            aria-label="Baixar PDF"
-          >
-            <DownloadIcon size={12} />
-          </button>
-          {editable && onRemove && (
-            <button
-              type="button"
-              className="pore-block-remove"
-              onClick={onRemove}
-              title="Remover PDF"
-              aria-label="Remover PDF"
-            >
-              <CloseIcon size={12} />
-            </button>
-          )}
-        </div>
-      </div>
-
-      {expanded && (
-        <div className="pore-file-preview">
-          {loading ? (
-            <div className="pore-media-placeholder">Carregando PDF…</div>
-          ) : error || !url ? (
-            <div className="pore-media-placeholder">Não foi possível abrir o PDF.</div>
-          ) : (
-            <iframe className="pore-pdf-frame" src={url} title={name} />
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface OfficeFileBlockViewProps {
-  kind: Exclude<AttachmentKind, 'pdf'>;
+interface FileBlockViewProps {
+  kind: AttachmentKind;
   src: string;
   name: string;
   sizeLabel: string;
@@ -545,95 +455,49 @@ interface OfficeFileBlockViewProps {
   onOpenAsNewNote?: (title: string, content: string) => void;
 }
 
-const FILE_KIND_LABELS: Record<Exclude<AttachmentKind, 'pdf'>, string> = {
-  docx: 'DOCX',
-  excel: 'Excel',
-  md: 'MD',
-};
-
-export function OfficeFileBlockView({
+/** A file on a page: one line that opens into the file itself. */
+export function FileBlockView({
   kind,
   src,
   name,
   sizeLabel,
   editable = false,
   onRemove,
-  onInsertMarkdown,
-  onConvertExcelToTable,
-  onOpenAsNewNote,
-}: OfficeFileBlockViewProps) {
+  ...actions
+}: FileBlockViewProps) {
   const [expanded, setExpanded] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [docxData, setDocxData] = useState<DocxParsed | null>(null);
-  const [excelData, setExcelData] = useState<ExcelParsed | null>(null);
-  const [activeSheetIdx, setActiveSheetIdx] = useState(0);
-  const [mdText, setMdText] = useState<string | null>(null);
-
-  const loadContent = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const blob = await resolveSrcToBlob(src);
-      if (!blob) {
-        setErrorMsg('Arquivo não encontrado no armazenamento local.');
-        return;
-      }
-      if (kind === 'docx') {
-        const { parseDocxBlob } = await import('../lib/officeParsers');
-        const parsed = await parseDocxBlob(blob);
-        setDocxData(parsed);
-      } else if (kind === 'excel') {
-        const { parseExcelBlob } = await import('../lib/officeParsers');
-        const parsed = await parseExcelBlob(blob, name);
-        setExcelData(parsed);
-        setActiveSheetIdx(0);
-      } else {
-        const text = await blob.text();
-        setMdText(text);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao ler o documento.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleToggle = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (next && !docxData && !excelData && mdText === null && !loading) {
-      void loadContent();
-    }
-  };
-
-  const activeSheet = excelData?.sheets[activeSheetIdx];
-
-  const handleConvertSheet = () => {
-    if (!activeSheet || activeSheet.rows.length === 0 || !onConvertExcelToTable) return;
-    const rawHeaders = activeSheet.rows[0].map((h, idx) => h || `Coluna ${idx + 1}`);
-    const body = activeSheet.rows.slice(1, 51);
-    const rows = body.length > 0 ? body : [rawHeaders.map(() => '')];
-    onConvertExcelToTable({
-      headers: rawHeaders,
-      alignments: rawHeaders.map(() => 'left'),
-      rows,
-    });
-  };
+  const like = { name, mime: KIND_MIMES[kind] };
 
   return (
-    <div className="pore-file-card">
+    <div className="pore-file-card" data-media-src={src}>
       <div className="pore-file-card-head">
         <div className="pore-file-card-info">
           <span className="pore-file-badge">
-            {kind === 'excel' ? <SheetIcon size={12} /> : <FileDocIcon size={12} />}
-            <span>{FILE_KIND_LABELS[kind]}</span>
+            <FileGlyph item={like} size={12} />
+            <span>{fileBadgeOf(like)}</span>
           </span>
           <span className="pore-file-name">{name}</span>
           {sizeLabel && <span className="pore-media-size">{sizeLabel}</span>}
         </div>
         <div className="pore-file-card-actions">
-          <button type="button" className="pore-file-btn" onClick={handleToggle}>
+          {kind === 'pdf' && (
+            <button
+              type="button"
+              className="pore-file-btn pore-file-btn--study"
+              aria-label="Estudar lado a lado"
+              onClick={() => dispatchOpenStudyPdf({ src, name })}
+              title="Abrir PDF lado a lado com a nota para fichamento e flashcards"
+            >
+              <SplitPaneIcon size={12} />
+              <span>Estudar lado a lado</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="pore-file-btn"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
             {expanded ? 'Recolher' : 'Visualizar'}
           </button>
           <button
@@ -661,198 +525,12 @@ export function OfficeFileBlockView({
 
       {expanded && (
         <div className="pore-file-preview">
-          {loading ? (
-            <div className="pore-media-placeholder">Lendo documento…</div>
-          ) : errorMsg ? (
-            <div className="pore-media-placeholder">{errorMsg}</div>
-          ) : kind === 'docx' && docxData ? (
-            <div className="pore-doc-preview">
-              <div className="pore-doc-actions">
-                {onInsertMarkdown && docxData.markdown && (
-                  <button
-                    type="button"
-                    className="pore-file-btn pore-file-btn--primary"
-                    onClick={() => onInsertMarkdown(docxData.markdown)}
-                  >
-                    Inserir texto na nota
-                  </button>
-                )}
-              </div>
-              {docxData.paragraphs.length === 0 && docxData.tables.length === 0 ? (
-                <div className="pore-media-placeholder">Documento sem conteúdo textual.</div>
-              ) : (
-                <div className="pore-doc-body">
-                  {docxData.paragraphs.map((p, idx) => {
-                    const Tag = p.style === 'h1' ? 'h2' : p.style === 'h2' ? 'h3' : p.style === 'h3' ? 'h4' : 'p';
-                    return (
-                      <Tag
-                        key={idx}
-                        className={p.style === 'list' ? 'pore-doc-list-p' : undefined}
-                      >
-                        {p.style === 'list' && '• '}
-                        {p.runs.map((run, rIdx) => {
-                          let el = <span key={rIdx}>{run.text}</span>;
-                          if (run.underline) el = <u key={rIdx}>{el}</u>;
-                          if (run.italic) el = <em key={rIdx}>{el}</em>;
-                          if (run.bold) el = <strong key={rIdx}>{el}</strong>;
-                          return el;
-                        })}
-                      </Tag>
-                    );
-                  })}
-                  {docxData.tables.map((tbl, tIdx) => (
-                    <div key={`tbl-${tIdx}`} className="pore-table-scroll">
-                      <table className="pore-table">
-                        <tbody>
-                          {tbl.map((row, rIdx) => (
-                            <tr key={rIdx}>
-                              {row.map((cell, cIdx) => (
-                                <td key={cIdx}>{cell}</td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : kind === 'excel' && excelData ? (
-            <div className="pore-doc-preview">
-              {excelData.legacyUnsupported ? (
-                <div className="pore-media-placeholder">
-                  Formato .xls legado (binário). Converta para .xlsx ou .csv para visualizar aqui ou clique em baixar.
-                </div>
-              ) : excelData.sheets.length === 0 ? (
-                <div className="pore-media-placeholder">Planilha vazia.</div>
-              ) : (
-                <>
-                  <div className="pore-sheet-bar">
-                    <div className="pore-sheet-tabs" role="tablist">
-                      {excelData.sheets.map((sh, sIdx) => (
-                        <button
-                          key={`${sh.name}-${sIdx}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={sIdx === activeSheetIdx}
-                          className={`pore-sheet-tab${
-                            sIdx === activeSheetIdx ? ' pore-sheet-tab--active' : ''
-                          }`}
-                          onClick={() => setActiveSheetIdx(sIdx)}
-                        >
-                          {sh.name}
-                        </button>
-                      ))}
-                    </div>
-                    {onConvertExcelToTable && activeSheet && activeSheet.rows.length > 0 && (
-                      <button
-                        type="button"
-                        className="pore-file-btn pore-file-btn--primary"
-                        onClick={handleConvertSheet}
-                      >
-                        Converter em tabela
-                      </button>
-                    )}
-                  </div>
-
-                  {activeSheet && activeSheet.rows.length > 0 ? (
-                    <>
-                      <div className="pore-table-scroll pore-excel-scroll">
-                        <table className="pore-table">
-                          <thead>
-                            <tr>
-                              {activeSheet.rows[0].map((cell, cIdx) => (
-                                <th key={cIdx}>{cell || `Col ${cIdx + 1}`}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {activeSheet.rows.slice(1, 101).map((row, rIdx) => (
-                              <tr key={rIdx}>
-                                {row.map((cell, cIdx) => (
-                                  <td key={cIdx}>{cell}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      {activeSheet.rows.length > 101 && (
-                        <div className="pore-excel-note">
-                          Exibindo 100 de {activeSheet.rows.length - 1} linhas.
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="pore-media-placeholder">Aba sem células preenchidas.</div>
-                  )}
-                </>
-              )}
-            </div>
-          ) : kind === 'md' && mdText !== null ? (
-            <div className="pore-doc-preview">
-              <div className="pore-doc-actions">
-                {onInsertMarkdown && (
-                  <button
-                    type="button"
-                    className="pore-file-btn pore-file-btn--primary"
-                    onClick={() => onInsertMarkdown(mdText)}
-                  >
-                    Inserir na nota
-                  </button>
-                )}
-                {onOpenAsNewNote && (
-                  <button
-                    type="button"
-                    className="pore-file-btn"
-                    onClick={() =>
-                      onOpenAsNewNote(name.replace(/\.(md|markdown|txt)$/i, ''), mdText)
-                    }
-                  >
-                    Abrir como nova nota
-                  </button>
-                )}
-              </div>
-              <div className="pore-md-mini-preview">
-                {parseMarkdown(mdText).map((blk, bIdx) => {
-                  if (blk.type === 'heading') {
-                    return (
-                      <p key={bIdx} className="pore-md-mini-h">
-                        <MarkdownInline nodes={blk.inlines} />
-                      </p>
-                    );
-                  }
-                  if (blk.type === 'paragraph') {
-                    return (
-                      <p key={bIdx}>
-                        <MarkdownInline nodes={blk.inlines} />
-                      </p>
-                    );
-                  }
-                  if (blk.type === 'ul') {
-                    return (
-                      <ul key={bIdx}>
-                        {blk.items.map((it, iIdx) => (
-                          <li key={iIdx}>
-                            <MarkdownInline nodes={it} />
-                          </li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  if (blk.type === 'codeBlock') {
-                    return (
-                      <pre key={bIdx}>
-                        <code>{blk.code}</code>
-                      </pre>
-                    );
-                  }
-                  return null;
-                })}
-              </div>
-            </div>
-          ) : null}
+          <Suspense fallback={<div className="pore-media-placeholder">Abrindo…</div>}>
+            <FileContent
+              file={{ key: src, name, mime: like.mime, size: 0, load: () => resolveSrcToBlob(src) }}
+              {...actions}
+            />
+          </Suspense>
         </div>
       )}
     </div>
@@ -975,7 +653,7 @@ export function LinkBookmarkView({
               onError={() => setFaviconFailed(true)}
             />
           ) : (
-            <LinkIcon size={11} />
+            <LinkIcon size={12} />
           )}
           <span>{siteLabel}</span>
         </div>

@@ -161,7 +161,7 @@ export function BooksScreen({
                 className="library-ghost-btn"
                 onClick={() => setCreateModalOpen(true)}
               >
-                <SearchIcon size={13} />
+                <SearchIcon size={14} />
                 <span>Buscar online</span>
               </button>
               <button
@@ -169,7 +169,7 @@ export function BooksScreen({
                 className="library-ghost-btn"
                 onClick={onCreateBlankBook}
               >
-                <PlusIcon size={13} />
+                <PlusIcon size={14} />
                 <span>Novo livro</span>
               </button>
               <button
@@ -326,7 +326,7 @@ export function BooksScreen({
                   className="library-ghost-btn"
                   onClick={() => setCreateModalOpen(true)}
                 >
-                  <SearchIcon size={13} />
+                  <SearchIcon size={14} />
                   <span>Buscar livro online</span>
                 </button>
               </div>

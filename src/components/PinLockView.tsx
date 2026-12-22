@@ -311,12 +311,12 @@ export function PinLockView({
     <section className="pin-lock-screen" aria-label="Página protegida">
       <div className="pin-lock-card">
         <div className="pin-lock-icon">
-          <LockIcon size={26} />
+          <LockIcon size={28} />
         </div>
         <h1 className="pin-lock-title">
           {!hideTitle && noteIcon && (
-            <span className="pin-lock-emoji">
-              <NoteIcon value={noteIcon} size={30} />
+            <span aria-hidden="true">
+              <NoteIcon value={noteIcon} size={28} />
             </span>
           )}
           <span>{displayTitle}</span>
@@ -406,7 +406,7 @@ export function PinLockView({
             disabled={checking}
             onClick={() => void triggerBiometricUnlock()}
           >
-            <FingerprintIcon size={17} />
+            <FingerprintIcon size={16} />
             <span>Desbloquear com biometria</span>
           </button>
         )}

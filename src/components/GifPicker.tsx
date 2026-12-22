@@ -169,7 +169,7 @@ export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerPro
         {tab === 'gallery' && (
           <>
             <div className="picker-search">
-              <SearchIcon size={13} />
+              <SearchIcon size={14} />
               <input
                 ref={searchRef}
                 type="text"
@@ -252,7 +252,7 @@ export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerPro
               className="picker-upload-drop"
               onClick={() => fileRef.current?.click()}
             >
-              <UploadIcon size={18} />
+              <UploadIcon size={20} />
               <span>Escolher arquivo .gif, .webp ou imagem</span>
               <small>Salvo no cofre local da nota (até 15 MB)</small>
             </button>

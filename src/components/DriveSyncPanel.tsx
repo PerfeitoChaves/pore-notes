@@ -741,7 +741,7 @@ export function DriveSyncPanel({
                     'Sincronizando…'
                   ) : (
                     <>
-                      <RefreshCwIcon size={13} /> Sincronizar agora
+                      <RefreshCwIcon size={14} /> Sincronizar agora
                     </>
                   )}
                 </button>

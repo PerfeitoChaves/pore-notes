@@ -2320,7 +2320,7 @@ export function BookPage({
                   disabled={readOnly || importing}
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <UploadIcon size={15} />
+                  <UploadIcon size={16} />
                   <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB'}</span>
                 </button>
                 <button
@@ -2337,7 +2337,7 @@ export function BookPage({
         ) : (
           <div className="book-empty">
             <span className="book-empty-icon">
-              <BookOpenIcon size={30} />
+              <BookOpenIcon size={28} />
             </span>
             <h2 className="book-empty-title">Envie um livro para ler aqui</h2>
             <p className="book-empty-sub">
@@ -2351,7 +2351,7 @@ export function BookPage({
                 disabled={readOnly || importing}
                 onClick={() => fileInputRef.current?.click()}
               >
-                <UploadIcon size={15} />
+                <UploadIcon size={16} />
                 <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB'}</span>
               </button>
               {!readOnly && (
@@ -2384,13 +2384,13 @@ export function BookPage({
       <div className="book-page book-page--empty">
         <div className="book-empty">
           <span className="book-empty-icon">
-            <BookOpenIcon size={30} />
+            <BookOpenIcon size={28} />
           </span>
           <h2 className="book-empty-title">Não foi possível abrir {data.title || 'o livro'}</h2>
           <p className="book-empty-sub">{loadError}</p>
           {!readOnly && (
             <button type="button" className="primary-mono-btn" onClick={() => fileInputRef.current?.click()}>
-              <UploadIcon size={15} />
+              <UploadIcon size={16} />
               <span>Enviar o arquivo de novo</span>
             </button>
           )}
@@ -2455,10 +2455,10 @@ export function BookPage({
             badge={savedCount > 0 ? savedCount : undefined}
             onClick={() => togglePanel('contents')}
           >
-            <ListTreeIcon size={17} />
+            <ListTreeIcon size={16} />
           </BarButton>
           <BarButton label="Buscar no livro" active={panel === 'search'} onClick={() => togglePanel('search')}>
-            <SearchIcon size={17} />
+            <SearchIcon size={16} />
           </BarButton>
         </div>
 
@@ -2474,7 +2474,7 @@ export function BookPage({
               active={readingNoteShown}
               onClick={toggleReadingNote}
             >
-              <FileDocIcon size={17} />
+              <FileDocIcon size={16} />
             </BarButton>
           )}
           <button
@@ -2500,7 +2500,7 @@ export function BookPage({
             </button>
           )}
           <BarButton label="Estatísticas de leitura" active={panel === 'stats'} onClick={() => togglePanel('stats')}>
-            <ActivityLogIcon size={17} />
+            <ActivityLogIcon size={16} />
           </BarButton>
           {onToggleFocusMode ? (
             <BarButton
@@ -2530,7 +2530,7 @@ export function BookPage({
             title={pageBookmark ? 'Remover marcador desta página (B)' : 'Marcar esta página (B)'}
             onClick={toggleBookmark}
           >
-            <BookmarkIcon size={17} filled={Boolean(pageBookmark)} />
+            <BookmarkIcon size={16} filled={Boolean(pageBookmark)} />
           </button>
         </div>
       </header>
@@ -2983,7 +2983,7 @@ export function BookPage({
                   <div className="book-contents-pane">
                     {tocEntries.length > 25 && (
                       <div className="book-toc-filter">
-                        <SearchIcon size={13} />
+                        <SearchIcon size={14} />
                         <input
                           value={tocQuery}
                           onChange={(e) => setTocQuery(e.target.value)}
@@ -3100,7 +3100,7 @@ export function BookPage({
                                   commit((d) => ({ ...d, bookmarks: d.bookmarks.filter((x) => x.id !== b.id) }))
                                 }
                               >
-                                <TrashIcon size={13} />
+                                <TrashIcon size={14} />
                               </button>
                             )}
                           </div>
@@ -3483,7 +3483,7 @@ function BookContentsHero({
           {secondsLeft !== null ? ` · ${formatDuration(secondsLeft)}` : ''}
         </span>
         <button type="button" className="book-contents-edit-link" onClick={onEditCover}>
-          <EditIcon size={11} />
+          <EditIcon size={12} />
           <span>{readOnly ? 'Ver detalhes' : 'Capa e detalhes'}</span>
         </button>
       </div>
@@ -3787,7 +3787,7 @@ function ReaderSettings({
 
       {/* Brightness dimmer slider */}
       <div className="book-brightness">
-        <SunIcon size={13} className="book-brightness-icon is-dim" />
+        <SunIcon size={14} className="book-brightness-icon is-dim" />
         <input
           type="range"
           min={50}

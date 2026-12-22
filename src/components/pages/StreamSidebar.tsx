@@ -386,7 +386,7 @@ export function StreamSidebar({
                 title="Renomear canal"
                 aria-label={`Renomear canal ${ch.name}`}
               >
-                <EditIcon size={11} />
+                <EditIcon size={12} />
               </button>
               {data.channels.length > 1 && (
                 <button
@@ -399,7 +399,7 @@ export function StreamSidebar({
                   title="Excluir canal"
                   aria-label={`Excluir canal ${ch.name}`}
                 >
-                  <CloseIcon size={11} />
+                  <CloseIcon size={12} />
                 </button>
               )}
             </div>
@@ -443,7 +443,7 @@ export function StreamSidebar({
             onClick={() => onToggleCategoryCollapse(cat.id)}
             aria-label={cat.collapsed ? `Expandir ${cat.name}` : `Recolher ${cat.name}`}
           >
-            {cat.collapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+            {cat.collapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
           </button>
 
           {isRenaming ? (
@@ -497,7 +497,7 @@ export function StreamSidebar({
                   title="Novo canal nesta categoria"
                   aria-label={`Novo canal em ${cat.name}`}
                 >
-                  <PlusIcon size={11} />
+                  <PlusIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -509,7 +509,7 @@ export function StreamSidebar({
                   title="Renomear categoria"
                   aria-label={`Renomear categoria ${cat.name}`}
                 >
-                  <EditIcon size={11} />
+                  <EditIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -521,7 +521,7 @@ export function StreamSidebar({
                   title="Remover categoria (canais permanecem)"
                   aria-label={`Remover categoria ${cat.name}`}
                 >
-                  <CloseIcon size={11} />
+                  <CloseIcon size={12} />
                 </button>
               </div>
             </>
@@ -579,7 +579,7 @@ export function StreamSidebar({
               folder.collapsed ? `Expandir pasta ${folder.name}` : `Recolher pasta ${folder.name}`
             }
           >
-            {folder.collapsed ? <ChevronRightIcon size={11} /> : <ChevronDownIcon size={11} />}
+            {folder.collapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
           </button>
 
           {isRenaming ? (
@@ -619,7 +619,7 @@ export function StreamSidebar({
                 title={`Ver todas as mensagens na pasta ${folder.name}`}
               >
                 <span className="stream-tree-icon">
-                  {folder.collapsed ? <FolderIcon size={13} /> : <FolderOpenIcon size={13} />}
+                  {folder.collapsed ? <FolderIcon size={14} /> : <FolderOpenIcon size={14} />}
                 </span>
                 <span className="stream-tree-label">{folder.name}</span>
                 {totalMsgs > 0 && <span className="stream-tree-badge">{totalMsgs}</span>}
@@ -636,7 +636,7 @@ export function StreamSidebar({
                   title="Nova subpasta"
                   aria-label={`Nova subpasta em ${folder.name}`}
                 >
-                  <FolderPlusIcon size={11} />
+                  <FolderPlusIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -649,7 +649,7 @@ export function StreamSidebar({
                   title="Nova categoria nesta pasta"
                   aria-label={`Nova categoria em ${folder.name}`}
                 >
-                  <LayersIcon size={11} />
+                  <LayersIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -662,7 +662,7 @@ export function StreamSidebar({
                   title="Novo canal nesta pasta"
                   aria-label={`Novo canal em ${folder.name}`}
                 >
-                  <PlusIcon size={11} />
+                  <PlusIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -674,7 +674,7 @@ export function StreamSidebar({
                   title="Renomear pasta"
                   aria-label={`Renomear pasta ${folder.name}`}
                 >
-                  <EditIcon size={11} />
+                  <EditIcon size={12} />
                 </button>
                 <button
                   type="button"
@@ -686,7 +686,7 @@ export function StreamSidebar({
                   title="Remover pasta (itens sobem um nível)"
                   aria-label={`Remover pasta ${folder.name}`}
                 >
-                  <CloseIcon size={11} />
+                  <CloseIcon size={12} />
                 </button>
               </div>
             </>
@@ -731,7 +731,7 @@ export function StreamSidebar({
                 <PlusIcon size={12} />
                 <span>Adicionar</span>
               </span>
-              <ChevronDownIcon size={11} />
+              <ChevronDownIcon size={12} />
             </button>
 
             {addMenuOpen && (
@@ -749,7 +749,7 @@ export function StreamSidebar({
                     openCreator('folder', null, null);
                   }}
                 >
-                  <FolderPlusIcon size={13} />
+                  <FolderPlusIcon size={14} />
                   <span>Nova pasta</span>
                 </button>
                 <button
@@ -761,7 +761,7 @@ export function StreamSidebar({
                     openCreator('category', null, null);
                   }}
                 >
-                  <LayersIcon size={13} />
+                  <LayersIcon size={14} />
                   <span>Nova categoria</span>
                 </button>
                 <button
@@ -773,7 +773,7 @@ export function StreamSidebar({
                     openCreator('channel', null, null);
                   }}
                 >
-                  <HashFeedIcon size={13} />
+                  <HashFeedIcon size={14} />
                   <span>Novo canal</span>
                 </button>
               </div>

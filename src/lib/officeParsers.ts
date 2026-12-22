@@ -1,4 +1,5 @@
 import { strFromU8, unzipSync } from 'fflate';
+import { decodeText } from './fileKinds.ts';
 
 export interface DocxRun {
   text: string;
@@ -12,9 +13,14 @@ export interface DocxParagraph {
   runs: DocxRun[];
 }
 
+export type DocxBlock =
+  | { type: 'paragraph'; paragraph: DocxParagraph }
+  | { type: 'table'; rows: string[][] }
+  | { type: 'image'; image: Blob };
+
 export interface DocxParsed {
-  paragraphs: DocxParagraph[];
-  tables: string[][][];
+  /** What the document says, in the order it says it. */
+  blocks: DocxBlock[];
   markdown: string;
 }
 
@@ -29,15 +35,18 @@ export interface ExcelParsed {
 }
 
 const MAX_COMPRESSED_BYTES = 25 * 1024 * 1024;
+/** Presentations are mostly pictures, which come already compressed. */
+export const MAX_SLIDES_BYTES = 80 * 1024 * 1024;
 const MAX_UNCOMPRESSED_BYTES = 50 * 1024 * 1024;
-const MAX_ZIP_ENTRIES = 2_000;
+const MAX_ZIP_ENTRIES = 5_000;
 
-function safeUnzipXml(
+export function safeUnzipXml(
   buffer: Uint8Array,
   allowPath: (normalizedPath: string) => boolean,
+  maxBytes = MAX_COMPRESSED_BYTES,
 ): Record<string, Uint8Array> {
-  if (buffer.byteLength > MAX_COMPRESSED_BYTES) {
-    throw new Error('Arquivo excede o limite de tamanho para leitura local (25 MB).');
+  if (buffer.byteLength > maxBytes) {
+    throw new Error(`Este arquivo é grande demais para ver aqui (o limite é ${maxBytes / 1024 / 1024} MB).`);
   }
   let entryCount = 0;
   let totalUncompressed = 0;
@@ -64,7 +73,7 @@ function safeUnzipXml(
   return result;
 }
 
-function findZipEntry(
+export function findZipEntry(
   entries: Record<string, Uint8Array>,
   targetPath: string,
 ): Uint8Array | null {
@@ -77,7 +86,7 @@ function findZipEntry(
   return null;
 }
 
-function getDirectChildrenByLocalName(parent: Element, name: string): Element[] {
+export function getDirectChildrenByLocalName(parent: Element, name: string): Element[] {
   const result: Element[] = [];
   for (let i = 0; i < parent.children.length; i += 1) {
     const child = parent.children[i];
@@ -86,7 +95,7 @@ function getDirectChildrenByLocalName(parent: Element, name: string): Element[] 
   return result;
 }
 
-function getFirstDescendantByLocalName(parent: Element, name: string): Element | null {
+export function getFirstDescendantByLocalName(parent: Element, name: string): Element | null {
   for (let i = 0; i < parent.children.length; i += 1) {
     const child = parent.children[i];
     if (child.localName === name) return child;
@@ -96,7 +105,7 @@ function getFirstDescendantByLocalName(parent: Element, name: string): Element |
   return null;
 }
 
-function getAllDescendantsByLocalName(parent: Element, name: string): Element[] {
+export function getAllDescendantsByLocalName(parent: Element, name: string): Element[] {
   const result: Element[] = [];
   const walk = (el: Element) => {
     for (let i = 0; i < el.children.length; i += 1) {
@@ -121,7 +130,7 @@ function parseDocxParagraphElement(pEl: Element): DocxParagraph | null {
       style = 'h2';
     } else if (val.includes('heading3') || val.includes('titulo3')) {
       style = 'h3';
-    } else if (getDirectChildrenByLocalName(pPr, 'numPr').length > 0) {
+    } else if (/^list(bullet|number)/.test(val) || getDirectChildrenByLocalName(pPr, 'numPr').length > 0) {
       style = 'list';
     }
   }
@@ -206,23 +215,57 @@ function tableToMarkdown(rows: string[][]): string {
   ].join('\n');
 }
 
+/** Where each id of a part leads: `rId4` → `word/media/image1.png`. */
+export function parseRelationships(bytes: Uint8Array | null, folder: string): Map<string, string> {
+  const targets = new Map<string, string>();
+  if (!bytes) return targets;
+  const doc = new DOMParser().parseFromString(strFromU8(bytes), 'application/xml');
+  for (const rel of getAllDescendantsByLocalName(doc.documentElement, 'Relationship')) {
+    const id = rel.getAttribute('Id');
+    const target = rel.getAttribute('Target');
+    if (!id || !target || rel.getAttribute('TargetMode') === 'External') continue;
+    const parts = target.startsWith('/') ? [] : folder.split('/');
+    for (const part of target.split('/')) {
+      if (part === '..') parts.pop();
+      else if (part && part !== '.') parts.push(part);
+    }
+    targets.set(id, parts.join('/'));
+  }
+  return targets;
+}
+
+const PICTURE_TYPES: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp',
+};
+
+/** A picture kept inside an Office file; null for the kinds a browser cannot draw (EMF, WMF). */
+export function officePicture(entries: Record<string, Uint8Array>, path: string | undefined): Blob | null {
+  const type = PICTURE_TYPES[path?.split('.').pop()?.toLowerCase() ?? ''];
+  const bytes = path && type ? findZipEntry(entries, path) : null;
+  return bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>], { type }) : null;
+}
+
 /**
- * Extracts paragraphs, formatted runs, and tables from a DOCX file natively in the browser.
+ * Reads the text, tables and pictures of a DOCX natively in the browser.
  */
 export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
   const buffer = new Uint8Array(await blob.arrayBuffer());
-  const unzipped = safeUnzipXml(buffer, (norm) => norm === 'word/document.xml');
+  const unzipped = safeUnzipXml(
+    buffer,
+    (norm) =>
+      norm === 'word/document.xml' || norm === 'word/_rels/document.xml.rels' || norm.startsWith('word/media/'),
+  );
   const docBytes = findZipEntry(unzipped, 'word/document.xml');
   if (!docBytes) {
     throw new Error('Arquivo DOCX inválido (word/document.xml ausente).');
   }
+  const targets = parseRelationships(findZipEntry(unzipped, 'word/_rels/document.xml.rels'), 'word');
 
   const xmlText = strFromU8(docBytes);
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
   const body = getFirstDescendantByLocalName(doc.documentElement, 'body') ?? doc.documentElement;
 
-  const paragraphs: DocxParagraph[] = [];
-  const tables: string[][][] = [];
+  const blocks: DocxBlock[] = [];
   const mdBlocks: string[] = [];
 
   for (let i = 0; i < body.children.length; i += 1) {
@@ -230,8 +273,12 @@ export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
     if (child.localName === 'p') {
       const parsed = parseDocxParagraphElement(child);
       if (parsed) {
-        paragraphs.push(parsed);
+        blocks.push({ type: 'paragraph', paragraph: parsed });
         mdBlocks.push(paragraphToMarkdown(parsed));
+      }
+      for (const blip of getAllDescendantsByLocalName(child, 'blip')) {
+        const image = officePicture(unzipped, targets.get(blip.getAttribute('r:embed') ?? ''));
+        if (image) blocks.push({ type: 'image', image });
       }
     } else if (child.localName === 'tbl') {
       const rowEls = getDirectChildrenByLocalName(child, 'tr');
@@ -247,17 +294,13 @@ export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
         if (cells.length > 0) tableRows.push(cells);
       }
       if (tableRows.length > 0) {
-        tables.push(tableRows);
+        blocks.push({ type: 'table', rows: tableRows });
         mdBlocks.push(tableToMarkdown(tableRows));
       }
     }
   }
 
-  return {
-    paragraphs,
-    tables,
-    markdown: mdBlocks.join('\n\n'),
-  };
+  return { blocks, markdown: mdBlocks.join('\n\n') };
 }
 
 function parseCsvText(raw: string, forceTab = false): string[][] {
@@ -349,7 +392,51 @@ function parseSharedStrings(xmlBytes: Uint8Array | null): string[] {
   );
 }
 
-function parseWorksheetRows(xmlBytes: Uint8Array, sharedStrings: string[]): string[][] {
+type NumberLook = 'plain' | 'percent' | 'date' | 'time' | 'moment';
+
+/** How each cell style writes a number. A spreadsheet keeps dates as a count of days. */
+function parseNumberLooks(xmlBytes: Uint8Array | null): NumberLook[] {
+  if (!xmlBytes) return [];
+  const doc = new DOMParser().parseFromString(strFromU8(xmlBytes), 'application/xml');
+  const custom = new Map<string, string>();
+  for (const el of getAllDescendantsByLocalName(doc.documentElement, 'numFmt')) {
+    custom.set(el.getAttribute('numFmtId') ?? '', el.getAttribute('formatCode') ?? '');
+  }
+  const cellXfs = getFirstDescendantByLocalName(doc.documentElement, 'cellXfs');
+  if (!cellXfs) return [];
+  return getDirectChildrenByLocalName(cellXfs, 'xf').map((xf) => {
+    const id = xf.getAttribute('numFmtId') ?? '0';
+    const n = Number(id);
+    if (n === 9 || n === 10) return 'percent';
+    if (n >= 14 && n <= 17) return 'date';
+    if ((n >= 18 && n <= 21) || (n >= 45 && n <= 47)) return 'time';
+    if (n === 22) return 'moment';
+    // Words in quotes, escaped letters, colours and conditions are not part of the pattern.
+    const code = (custom.get(id) ?? '').replace(/"[^"]*"|\\.|\[(?!h|m|s)[^\]]*\]/gi, '').toLowerCase();
+    if (code.includes('%')) return 'percent';
+    const day = /[dy]/.test(code);
+    const hour = /[hs]/.test(code);
+    return day && hour ? 'moment' : day ? 'date' : hour ? 'time' : 'plain';
+  });
+}
+
+/** A number as its cell would show it; what is not a number stays as it is. */
+export function writeCellNumber(raw: string, look: NumberLook = 'plain'): string {
+  const value = Number(raw);
+  if (raw.trim() === '' || !Number.isFinite(value)) return raw;
+  // 0.1 + 0.2 is stored as 0.30000000000000004.
+  const tidy = (n: number) => String(Number(n.toPrecision(12)));
+  if (look === 'percent') return `${tidy(value * 100).replace('.', ',')}%`;
+  if (look === 'plain' || value < 0) return tidy(value);
+  // Day 25569 is 1 January 1970; read in UTC, so no time zone moves the day.
+  const at = new Date(Math.round((value - 25569) * 86_400) * 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const date = `${two(at.getUTCDate())}/${two(at.getUTCMonth() + 1)}/${at.getUTCFullYear()}`;
+  const time = `${two(at.getUTCHours())}:${two(at.getUTCMinutes())}`;
+  return look === 'date' ? date : look === 'time' ? time : `${date} ${time}`;
+}
+
+function parseWorksheetRows(xmlBytes: Uint8Array, sharedStrings: string[], looks: NumberLook[]): string[][] {
   const xml = strFromU8(xmlBytes);
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const rowEls = getAllDescendantsByLocalName(doc.documentElement, 'row');
@@ -384,8 +471,10 @@ function parseWorksheetRows(xmlBytes: Uint8Array, sharedStrings: string[]): stri
           value = Number.isFinite(ssIdx) ? (sharedStrings[ssIdx] ?? '') : '';
         } else if (cellType === 'b') {
           value = rawV === '1' ? 'Sim' : 'Não';
-        } else {
+        } else if (cellType === 'str' || cellType === 'e') {
           value = rawV;
+        } else {
+          value = writeCellNumber(rawV, looks[Number(cEl.getAttribute('s') ?? 0)]);
         }
       }
 
@@ -416,7 +505,8 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
   }
 
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
-    const rawText = await blob.text();
+    // Excel in Portuguese saves CSV in the old Windows alphabet.
+    const rawText = decodeText(new Uint8Array(await blob.arrayBuffer()));
     const rows = parseCsvText(rawText, lower.endsWith('.tsv'));
     return {
       sheets: [{ name: filename.replace(/\.(csv|tsv)$/i, '') || 'Planilha', rows }],
@@ -428,11 +518,14 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
     buffer,
     (norm) =>
       norm === 'xl/sharedstrings.xml' ||
+      norm === 'xl/styles.xml' ||
       norm === 'xl/workbook.xml' ||
       norm === 'xl/_rels/workbook.xml.rels' ||
       /^xl\/worksheets\/[^/]+\.xml$/.test(norm),
   );
   const sharedStrings = parseSharedStrings(findZipEntry(unzipped, 'xl/sharedStrings.xml'));
+
+  const looks = parseNumberLooks(findZipEntry(unzipped, 'xl/styles.xml'));
 
   const workbookBytes = findZipEntry(unzipped, 'xl/workbook.xml');
   const relsBytes = findZipEntry(unzipped, 'xl/_rels/workbook.xml.rels');
@@ -469,7 +562,7 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
       const targetPath = relMap.get(rId);
       const sheetBytes = targetPath ? findZipEntry(unzipped, targetPath) : null;
       if (sheetBytes) {
-        sheets.push({ name, rows: parseWorksheetRows(sheetBytes, sharedStrings) });
+        sheets.push({ name, rows: parseWorksheetRows(sheetBytes, sharedStrings, looks) });
       }
     }
   }
@@ -482,7 +575,7 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
     sheetPaths.forEach((path, idx) => {
       sheets.push({
         name: `Planilha ${idx + 1}`,
-        rows: parseWorksheetRows(unzipped[path], sharedStrings),
+        rows: parseWorksheetRows(unzipped[path], sharedStrings, looks),
       });
     });
   }

@@ -389,7 +389,7 @@ export function VersionHistoryModal({
                           disabled={busy}
                           onClick={() => void handleRestore()}
                         >
-                          <UndoIcon size={13} />
+                          <UndoIcon size={14} />
                           <span>{busy ? 'Restaurando…' : 'Restaurar esta versão'}</span>
                         </button>
                       )}
@@ -433,7 +433,7 @@ export function VersionHistoryModal({
           <div className="activity-log-pane">
             <div className="activity-log-toolbar">
               <div className="activity-log-search">
-                <SearchIcon size={13} />
+                <SearchIcon size={14} />
                 <input
                   type="text"
                   value={logQuery}

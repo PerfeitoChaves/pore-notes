@@ -168,11 +168,11 @@ export function NoteFindBar({
             title="Alternar substituir (Ctrl+H)"
             aria-label="Alternar substituir"
           >
-            <ReplaceIcon size={13} />
+            <ReplaceIcon size={14} />
           </button>
         )}
         <div className="note-find-input-wrap">
-          <SearchIcon size={13} />
+          <SearchIcon size={14} />
           <input
             ref={inputRef}
             type="text"
@@ -207,7 +207,7 @@ export function NoteFindBar({
           title="Anterior (Shift+Enter)"
           aria-label="Ocorrência anterior"
         >
-          <ArrowUpIcon size={13} />
+          <ArrowUpIcon size={14} />
         </button>
         <button
           type="button"
@@ -217,7 +217,7 @@ export function NoteFindBar({
           title="Próxima (Enter)"
           aria-label="Próxima ocorrência"
         >
-          <ArrowDownIcon size={13} />
+          <ArrowDownIcon size={14} />
         </button>
         <button
           type="button"
@@ -226,7 +226,7 @@ export function NoteFindBar({
           title="Fechar busca (Esc)"
           aria-label="Fechar busca na nota"
         >
-          <CloseIcon size={13} />
+          <CloseIcon size={14} />
         </button>
       </div>
 

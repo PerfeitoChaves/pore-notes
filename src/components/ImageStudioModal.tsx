@@ -834,7 +834,7 @@ export function ImageStudioModal({
             {tab === 'crop' && (
               <div className="image-studio-panel">
                 <div className="image-studio-section-title">
-                  <CropIcon size={13} />
+                  <CropIcon size={14} />
                   <span>Proporção de corte</span>
                 </div>
                 <div className="image-studio-presets">
@@ -877,7 +877,7 @@ export function ImageStudioModal({
             {tab === 'rotate' && (
               <div className="image-studio-panel">
                 <div className="image-studio-section-title">
-                  <RotateCwIcon size={13} />
+                  <RotateCwIcon size={14} />
                   <span>Giro & Espelhamento</span>
                 </div>
                 <div className="image-studio-presets">
@@ -952,7 +952,7 @@ export function ImageStudioModal({
             {tab === 'distort' && (
               <div className="image-studio-panel">
                 <div className="image-studio-section-title">
-                  <WarpPerspectiveIcon size={13} />
+                  <WarpPerspectiveIcon size={14} />
                   <span>Distorção Geométrica</span>
                 </div>
                 <SliderControl
@@ -1027,7 +1027,7 @@ export function ImageStudioModal({
             {tab === 'adjust' && (
               <div className="image-studio-panel">
                 <div className="image-studio-section-title">
-                  <SlidersAdjustIcon size={13} />
+                  <SlidersAdjustIcon size={14} />
                   <span>Predefinições & Luz</span>
                 </div>
                 <div className="image-studio-presets">
@@ -1109,7 +1109,7 @@ export function ImageStudioModal({
             {tab === 'annotate' && (
               <div className="image-studio-panel">
                 <div className="image-studio-section-title">
-                  <PenIcon size={13} />
+                  <PenIcon size={14} />
                   <span>Desenho, Setas & Privacidade</span>
                 </div>
                 <div className="image-annot-tools">
@@ -1237,7 +1237,7 @@ export function ImageStudioModal({
                   disabled={!sourceImg || applying || !modified}
                   onClick={() => void handleCommitAction(false)}
                 >
-                  <CheckIcon size={13} />
+                  <CheckIcon size={14} />
                   <span>{applying ? 'Aplicando…' : 'Aplicar na nota'}</span>
                 </button>
               </>

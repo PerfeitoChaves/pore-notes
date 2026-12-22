@@ -32,6 +32,8 @@ const LISTS = [
   '.folder-sub-grid',
   '.books-grid',
   '.books-reading-cards',
+  '.gallery-grid',
+  '.files-list',
 ].join(', ');
 
 /** Menus that React unmounts at once, without a leaving stage of their own. */

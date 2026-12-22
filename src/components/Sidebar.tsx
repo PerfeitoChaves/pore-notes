@@ -30,22 +30,23 @@ import type {
 import { Collapsible } from './Collapsible';
 import { EmptyStateArt } from './EmptyStateArt';
 import {
-  CalendarGridIcon,
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BookOpenIcon,
+  CalendarGridIcon,
   CheckIcon,
   CheckSquareIcon,
   ChevronRightIcon,
   CloseIcon,
+  CloudIcon,
   DownloadIcon,
   EditIcon,
+  FilePlusIcon,
   FolderIcon,
   FolderOpenIcon,
-  FilePlusIcon,
   FolderPlusIcon,
   HashFeedIcon,
   LayersIcon,
-  BookOpenIcon,
   LockIcon,
   MoreHorizontalIcon,
   PinIcon,
@@ -53,10 +54,9 @@ import {
   SearchIcon,
   SettingsIcon,
   SparklesIcon,
-  RailTodayIcon,
+  TodayIcon,
   TrashIcon,
   UnlockIcon,
-  CloudIcon,
 } from './Icons';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
 import { BookCover } from './BookCover';
@@ -873,12 +873,12 @@ export function Sidebar({
 
   const buildBatchMenu = (ids: string[]): MenuEntry[] => [
     { kind: 'label', label: `${ids.length} páginas selecionadas` },
-    { label: 'Fixar / desafixar', icon: <PinIcon size={13} />, onSelect: () => onBatchPin(ids) },
-    { label: 'Exportar .md', icon: <DownloadIcon size={13} />, onSelect: () => onBatchExport(ids) },
-    { label: 'Arquivar', icon: <ArchiveIcon size={13} />, onSelect: () => onBatchArchive(ids) },
+    { label: 'Fixar / desafixar', icon: <PinIcon size={14} />, onSelect: () => onBatchPin(ids) },
+    { label: 'Exportar .md', icon: <DownloadIcon size={14} />, onSelect: () => onBatchExport(ids) },
+    { label: 'Arquivar', icon: <ArchiveIcon size={14} />, onSelect: () => onBatchArchive(ids) },
     {
       label: 'Mover para a lixeira',
-      icon: <TrashIcon size={13} />,
+      icon: <TrashIcon size={14} />,
       danger: true,
       onSelect: () => onBatchDelete(ids),
     },
@@ -893,33 +893,33 @@ export function Sidebar({
       fn();
     };
     return [
-      { label: 'Abrir projeto', icon: <FolderOpenIcon size={13} />, onSelect: () => onSelectFolder(folder.id) },
+      { label: 'Abrir projeto', icon: <FolderOpenIcon size={14} />, onSelect: () => onSelectFolder(folder.id) },
       { kind: 'separator' },
       !readOnly && {
         label: 'Nova página…',
-        icon: <PlusIcon size={13} />,
+        icon: <PlusIcon size={14} />,
         onSelect: () => onOpenCreatePageInFolder(folder.id),
       },
       !readOnly && {
         label: 'Nova subpasta',
-        icon: <FolderPlusIcon size={13} />,
+        icon: <FolderPlusIcon size={14} />,
         onSelect: expandThen(() => startCreate('folder', folder.id)),
       },
       !readOnly && {
         label: 'Nova categoria',
-        icon: <LayersIcon size={13} />,
+        icon: <LayersIcon size={14} />,
         onSelect: expandThen(() => startCreate('category', folder.id)),
       },
       { kind: 'separator' },
       !readOnly && {
         label: 'Renomear',
-        icon: <EditIcon size={13} />,
+        icon: <EditIcon size={14} />,
         onSelect: () => setRenameDraft({ kind: 'folder', id: folder.id, value: folder.name }),
       },
       !readOnly &&
         onOpenFolderIconPicker && {
           label: 'Escolher ícone…',
-          icon: <SparklesIcon size={13} />,
+          icon: <SparklesIcon size={14} />,
           onSelect: () => onOpenFolderIconPicker(folder.id),
         },
       {
@@ -929,12 +929,12 @@ export function Sidebar({
       { kind: 'separator' },
       !readOnly && {
         label: 'Arquivar pasta',
-        icon: <ArchiveIcon size={13} />,
+        icon: <ArchiveIcon size={14} />,
         onSelect: () => onArchiveFolder(folder.id),
       },
       !readOnly && {
         label: 'Remover pasta',
-        icon: <TrashIcon size={13} />,
+        icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => onDeleteFolder(folder.id),
       },
@@ -945,13 +945,13 @@ export function Sidebar({
     [
       !readOnly && {
         label: 'Nova página…',
-        icon: <PlusIcon size={13} />,
+        icon: <PlusIcon size={14} />,
         onSelect: () => onOpenCreatePageInCategory(cat.id, cat.folderId),
       },
       { kind: 'separator' },
       !readOnly && {
         label: 'Renomear',
-        icon: <EditIcon size={13} />,
+        icon: <EditIcon size={14} />,
         onSelect: () => setRenameDraft({ kind: 'category', id: cat.id, value: cat.name }),
       },
       {
@@ -961,7 +961,7 @@ export function Sidebar({
       { kind: 'separator' },
       !readOnly && {
         label: 'Remover categoria',
-        icon: <TrashIcon size={13} />,
+        icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => onDeleteCategory(cat.id),
       },
@@ -1042,7 +1042,7 @@ export function Sidebar({
                   className={`note-batch-check${isChecked ? ' note-batch-check--on' : ''}`}
                   aria-hidden="true"
                 >
-                  {isChecked && <CheckIcon size={10} />}
+                  {isChecked && <CheckIcon size={12} />}
                 </span>
               )}
 
@@ -1056,7 +1056,7 @@ export function Sidebar({
                   tabIndex={open ? 0 : -1}
                 >
                   <span className={`pore-chevron${!isCollapsed ? ' pore-chevron--open' : ''}`}>
-                    <ChevronRightIcon size={11} />
+                    <ChevronRightIcon size={12} />
                   </span>
                 </button>
               ) : (
@@ -1065,7 +1065,7 @@ export function Sidebar({
 
               {note.pinned && (
                 <span className="note-item-pin" title="Fixada">
-                  <PinIcon size={11} filled />
+                  <PinIcon size={12} filled />
                 </span>
               )}
 
@@ -1074,13 +1074,13 @@ export function Sidebar({
                   className="note-item-lock"
                   title={isLocked ? 'Protegida por PIN' : 'Desbloqueada'}
                 >
-                  {isLocked ? <LockIcon size={11} /> : <UnlockIcon size={11} />}
+                  {isLocked ? <LockIcon size={12} /> : <UnlockIcon size={12} />}
                 </span>
               )}
 
               {!hideTitle && note.icon ? (
                 <span className="note-item-emoji" aria-hidden="true">
-                  <NoteIcon value={note.icon} size={18} />
+                  <NoteIcon value={note.icon} size={14} />
                 </span>
               ) : !hideTitle && pageType === 'book' && bookCoverById.get(note.id)?.coverSrc ? (
                 <span className="note-item-book-cover" aria-hidden="true">
@@ -1137,7 +1137,7 @@ export function Sidebar({
                       onOpenPageSettings(note.id, e.currentTarget.getBoundingClientRect());
                     }}
                   >
-                    <MoreHorizontalIcon size={13} />
+                    <MoreHorizontalIcon size={14} />
                   </button>
                 </div>
               )}
@@ -1217,7 +1217,7 @@ export function Sidebar({
             tabIndex={open ? 0 : -1}
           >
             <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
-              <ChevronRightIcon size={11} />
+              <ChevronRightIcon size={12} />
             </span>
           </button>
 
@@ -1272,7 +1272,7 @@ export function Sidebar({
                   onOpenCreatePageInCategory(cat.id, cat.folderId);
                 }}
               >
-                <PlusIcon size={11} />
+                <PlusIcon size={12} />
               </button>
               <button
                 type="button"
@@ -1291,7 +1291,7 @@ export function Sidebar({
                   })
                 }
               >
-                <MoreHorizontalIcon size={11} />
+                <MoreHorizontalIcon size={12} />
               </button>
             </div>
           )}
@@ -1386,7 +1386,7 @@ export function Sidebar({
             tabIndex={open ? 0 : -1}
           >
             <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
-              <ChevronRightIcon size={11} />
+              <ChevronRightIcon size={12} />
             </span>
           </button>
 
@@ -1423,7 +1423,7 @@ export function Sidebar({
             >
               <span className="ws-tree-icon" aria-hidden="true">
                 {folder.icon ? (
-                  <NoteIcon value={folder.icon} size={18} />
+                  <NoteIcon value={folder.icon} size={14} />
                 ) : collapsed ? (
                   <FolderIcon size={14} />
                 ) : (
@@ -1454,7 +1454,7 @@ export function Sidebar({
                   })
                 }
               >
-                <PlusIcon size={11} />
+                <PlusIcon size={12} />
               </button>
               <button
                 type="button"
@@ -1473,7 +1473,7 @@ export function Sidebar({
                   })
                 }
               >
-                <MoreHorizontalIcon size={11} />
+                <MoreHorizontalIcon size={12} />
               </button>
             </div>
           )}
@@ -1525,7 +1525,7 @@ export function Sidebar({
           aria-expanded={isOpen}
           tabIndex={open ? 0 : -1}
         >
-          <PlusIcon size={13} />
+          <PlusIcon size={14} />
         </button>
         {isOpen && (
           <div className="sidebar-new-popover" role="menu" aria-label={label}>
@@ -1540,7 +1540,7 @@ export function Sidebar({
                     startCreate('folder', null);
                   }}
                 >
-                  <FolderPlusIcon size={13} />
+                  <FolderPlusIcon size={14} />
                   <span>Nova pasta / projeto</span>
                 </button>
                 <button
@@ -1552,7 +1552,7 @@ export function Sidebar({
                     startCreate('category', null);
                   }}
                 >
-                  <LayersIcon size={13} />
+                  <LayersIcon size={14} />
                   <span>Nova categoria</span>
                 </button>
               </>
@@ -1570,7 +1570,7 @@ export function Sidebar({
                       onCreateNote(meta.type);
                     }}
                   >
-                    <PageTypeIcon type={meta.type} size={13} />
+                    <PageTypeIcon type={meta.type} size={14} />
                     <span>{meta.label}</span>
                     {meta.type === 'note' && <span className="kbd-hint">Alt+N</span>}
                   </button>
@@ -1587,7 +1587,7 @@ export function Sidebar({
                         onOpenTemplates();
                       }}
                     >
-                      <SparklesIcon size={13} />
+                      <SparklesIcon size={14} />
                       <span>A partir de template…</span>
                     </button>
                   </>
@@ -1638,7 +1638,7 @@ export function Sidebar({
                   aria-label="Nova página"
                   tabIndex={open ? 0 : -1}
                 >
-                  <PlusIcon size={15} />
+                  <PlusIcon size={16} />
                 </button>
               )}
               {pagesView && !readOnly && (
@@ -1653,7 +1653,7 @@ export function Sidebar({
                   aria-label="Selecionar notas em grupo"
                   tabIndex={open ? 0 : -1}
                 >
-                  <CheckSquareIcon size={15} />
+                  <CheckSquareIcon size={16} />
                 </button>
               )}
               <button
@@ -1663,7 +1663,7 @@ export function Sidebar({
                 aria-label="Fechar menu lateral"
                 tabIndex={open ? 0 : -1}
               >
-                <CloseIcon size={17} />
+                <CloseIcon size={16} />
               </button>
             </div>
           </div>
@@ -1706,7 +1706,7 @@ export function Sidebar({
                   aria-expanded={tagsDrawerOpen}
                   tabIndex={open ? 0 : -1}
                 >
-                  <HashFeedIcon size={12} />
+                  <HashFeedIcon size={14} />
                 </button>
               )}
             </div>
@@ -1756,7 +1756,7 @@ export function Sidebar({
               title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
             >
-              <RailTodayIcon size={14} />
+              <TodayIcon size={14} />
               <span className="sidebar-nav-label">Meu Dia</span>
               {myDayPendingCount > 0 && (
                 <span className="sidebar-nav-badge">{myDayPendingCount}</span>
@@ -1798,7 +1798,7 @@ export function Sidebar({
                 aria-label="Limpar filtro de tag"
                 tabIndex={open ? 0 : -1}
               >
-                <CloseIcon size={11} />
+                <CloseIcon size={12} />
               </button>
             </div>
           )}
@@ -1889,8 +1889,8 @@ export function Sidebar({
                         exitSelectionMode();
                       }}
                     >
-                      {target.kind === 'folder' && <FolderIcon size={11} />}
-                      {target.kind === 'category' && <LayersIcon size={11} />}
+                      {target.kind === 'folder' && <FolderIcon size={12} />}
+                      {target.kind === 'category' && <LayersIcon size={12} />}
                       <span>{target.label}</span>
                     </button>
                   ))}
@@ -1964,12 +1964,12 @@ export function Sidebar({
                         : [
                             {
                               label: 'Nova pasta / projeto',
-                              icon: <FolderPlusIcon size={13} />,
+                              icon: <FolderPlusIcon size={14} />,
                               onSelect: () => startCreate('folder', null),
                             },
                             {
                               label: 'Nova categoria',
-                              icon: <LayersIcon size={13} />,
+                              icon: <LayersIcon size={14} />,
                               onSelect: () => startCreate('category', null),
                             },
                           ],
@@ -2015,7 +2015,7 @@ export function Sidebar({
                         : PAGE_TYPE_LIST.map(
                             (meta): MenuEntry => ({
                               label: meta.label,
-                              icon: <PageTypeIcon type={meta.type} size={13} />,
+                              icon: <PageTypeIcon type={meta.type} size={14} />,
                               onSelect: () => onCreateNote(meta.type),
                             }),
                           )),
@@ -2036,7 +2036,7 @@ export function Sidebar({
                     >
                       <span>Páginas</span>
                       <span className={`pore-chevron${!looseCollapsed ? ' pore-chevron--open' : ''}`}>
-                        <ChevronRightIcon size={10} />
+                        <ChevronRightIcon size={12} />
                       </span>
                     </button>
                     {renderSectionAdd('pages')}
@@ -2078,12 +2078,12 @@ export function Sidebar({
                         : [
                             {
                               label: 'Restaurar pasta',
-                              icon: <ArchiveRestoreIcon size={13} />,
+                              icon: <ArchiveRestoreIcon size={14} />,
                               onSelect: () => onUnarchiveFolder(folder.id),
                             },
                             {
                               label: 'Remover pasta',
-                              icon: <TrashIcon size={13} />,
+                              icon: <TrashIcon size={14} />,
                               danger: true,
                               onSelect: () => onDeleteFolder(folder.id),
                             },
@@ -2092,7 +2092,7 @@ export function Sidebar({
                   >
                     <span className="sidebar-archive-item-main">
                       {folder.icon ? (
-                        <NoteIcon value={folder.icon} size={17} />
+                        <NoteIcon value={folder.icon} size={14} />
                       ) : (
                         <FolderIcon size={12} />
                       )}
@@ -2108,7 +2108,7 @@ export function Sidebar({
                           tabIndex={open ? 0 : -1}
                           onClick={() => onUnarchiveFolder(folder.id)}
                         >
-                          <ArchiveRestoreIcon size={11} />
+                          <ArchiveRestoreIcon size={12} />
                         </button>
                         <button
                           type="button"
@@ -2118,7 +2118,7 @@ export function Sidebar({
                           tabIndex={open ? 0 : -1}
                           onClick={() => onDeleteFolder(folder.id)}
                         >
-                          <TrashIcon size={11} />
+                          <TrashIcon size={12} />
                         </button>
                       </span>
                     )}
@@ -2144,12 +2144,12 @@ export function Sidebar({
                         !readOnly && { kind: 'separator' },
                         !readOnly && {
                           label: 'Desarquivar',
-                          icon: <ArchiveRestoreIcon size={13} />,
+                          icon: <ArchiveRestoreIcon size={14} />,
                           onSelect: () => onUnarchiveNote(note.id),
                         },
                         !readOnly && {
                           label: 'Mover para a lixeira',
-                          icon: <TrashIcon size={13} />,
+                          icon: <TrashIcon size={14} />,
                           danger: true,
                           onSelect: () => onDeleteNote(note.id),
                         },
@@ -2164,7 +2164,7 @@ export function Sidebar({
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (
                           <span className="note-item-emoji" aria-hidden="true">
-                            <NoteIcon value={note.icon} size={17} />
+                            <NoteIcon value={note.icon} size={14} />
                           </span>
                         ) : (
                           <PageTypeIcon type={pType} size={12} />
@@ -2184,7 +2184,7 @@ export function Sidebar({
                               onUnarchiveNote(note.id);
                             }}
                           >
-                            <ArchiveRestoreIcon size={11} />
+                            <ArchiveRestoreIcon size={12} />
                           </button>
                           <button
                             type="button"
@@ -2197,7 +2197,7 @@ export function Sidebar({
                               onDeleteNote(note.id);
                             }}
                           >
-                            <TrashIcon size={11} />
+                            <TrashIcon size={12} />
                           </button>
                         </span>
                       )}
@@ -2256,12 +2256,12 @@ export function Sidebar({
                         !readOnly && { kind: 'separator' },
                         !readOnly && {
                           label: 'Restaurar',
-                          icon: <ArchiveRestoreIcon size={13} />,
+                          icon: <ArchiveRestoreIcon size={14} />,
                           onSelect: () => onRestoreFromTrash(note.id),
                         },
                         !readOnly && {
                           label: 'Excluir permanentemente…',
-                          icon: <TrashIcon size={13} />,
+                          icon: <TrashIcon size={14} />,
                           danger: true,
                           onSelect: () => {
                             if (window.confirm(`Excluir "${titleText}" permanentemente?`)) {
@@ -2280,7 +2280,7 @@ export function Sidebar({
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (
                           <span className="note-item-emoji" aria-hidden="true">
-                            <NoteIcon value={note.icon} size={17} />
+                            <NoteIcon value={note.icon} size={14} />
                           </span>
                         ) : (
                           <PageTypeIcon type={pType} size={12} />
@@ -2300,7 +2300,7 @@ export function Sidebar({
                               onRestoreFromTrash(note.id);
                             }}
                           >
-                            <ArchiveRestoreIcon size={11} />
+                            <ArchiveRestoreIcon size={12} />
                           </button>
                           <button
                             type="button"
@@ -2315,7 +2315,7 @@ export function Sidebar({
                               }
                             }}
                           >
-                            <TrashIcon size={11} />
+                            <TrashIcon size={12} />
                           </button>
                         </span>
                       )}
@@ -2336,7 +2336,7 @@ export function Sidebar({
                 title="Páginas e pastas arquivadas"
                 tabIndex={open ? 0 : -1}
               >
-                <ArchiveIcon size={13} />
+                <ArchiveIcon size={14} />
                 <span>Arquivo</span>
                 {archivedFolders.length + archivedNotes.length > 0 && (
                   <span className="sidebar-footer-count">{archivedFolders.length + archivedNotes.length}</span>
@@ -2353,7 +2353,7 @@ export function Sidebar({
                 title="Lixeira (guarda por 30 dias)"
                 tabIndex={open ? 0 : -1}
               >
-                <TrashIcon size={13} />
+                <TrashIcon size={14} />
                 <span>Lixeira</span>
                 {trashedNotes.length > 0 && (
                   <span className="sidebar-footer-count">{trashedNotes.length}</span>
@@ -2373,7 +2373,7 @@ export function Sidebar({
                   }
                   tabIndex={open ? 0 : -1}
                 >
-                  <LockIcon size={13} />
+                  <LockIcon size={14} />
                 </button>
               )}
               {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
@@ -2436,7 +2436,7 @@ export function Sidebar({
                   onOpenCreatePageInFolder(id);
                 }}
               >
-                <PlusIcon size={13} />
+                <PlusIcon size={14} />
                 <span>Nova página…</span>
               </button>
               <button
@@ -2451,7 +2451,7 @@ export function Sidebar({
                   startCreate('folder', id);
                 }}
               >
-                <FolderPlusIcon size={13} />
+                <FolderPlusIcon size={14} />
                 <span>Nova subpasta</span>
               </button>
               <button
@@ -2466,7 +2466,7 @@ export function Sidebar({
                   startCreate('category', id);
                 }}
               >
-                <LayersIcon size={13} />
+                <LayersIcon size={14} />
                 <span>Nova categoria</span>
               </button>
             </>
@@ -2484,7 +2484,7 @@ export function Sidebar({
                   setRenameDraft({ kind: 'folder', id, value: name });
                 }}
               >
-                <EditIcon size={12} />
+                <EditIcon size={14} />
                 <span>Renomear</span>
               </button>
               {!readOnly && onOpenFolderIconPicker && (
@@ -2498,7 +2498,7 @@ export function Sidebar({
                     onOpenFolderIconPicker(id);
                   }}
                 >
-                  <SparklesIcon size={12} />
+                  <SparklesIcon size={14} />
                   <span>Escolher ícone…</span>
                 </button>
               )}
@@ -2512,7 +2512,7 @@ export function Sidebar({
                   onArchiveFolder(id);
                 }}
               >
-                <ArchiveIcon size={12} />
+                <ArchiveIcon size={14} />
                 <span>Arquivar pasta</span>
               </button>
               <button
@@ -2525,7 +2525,7 @@ export function Sidebar({
                   onDeleteFolder(id);
                 }}
               >
-                <TrashIcon size={12} />
+                <TrashIcon size={14} />
                 <span>Remover pasta</span>
               </button>
             </>
@@ -2543,7 +2543,7 @@ export function Sidebar({
                   setRenameDraft({ kind: 'category', id, value: name });
                 }}
               >
-                <EditIcon size={12} />
+                <EditIcon size={14} />
                 <span>Renomear</span>
               </button>
               <button
@@ -2556,7 +2556,7 @@ export function Sidebar({
                   onDeleteCategory(id);
                 }}
               >
-                <TrashIcon size={12} />
+                <TrashIcon size={14} />
                 <span>Remover categoria</span>
               </button>
             </>

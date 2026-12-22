@@ -227,7 +227,8 @@ export type GifSize = 'sm' | 'md' | 'lg';
 
 export type MediaAlignment = 'left' | 'center' | 'right';
 
-export type AttachmentKind = 'pdf' | 'docx' | 'excel' | 'md';
+/** `file` is any other format; its name tells how it opens. */
+export type AttachmentKind = 'pdf' | 'docx' | 'excel' | 'md' | 'file';
 
 export type TableAlignment = 'left' | 'center' | 'right';
 

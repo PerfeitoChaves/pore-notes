@@ -1,8 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 export interface SegmentedOption<T extends string> {
   value: T;
   label: string;
+  /** Shown instead of the label, which stays as the name of the button. */
+  icon?: ReactNode;
   hideBelowLg?: boolean;
 }
 
@@ -100,9 +102,11 @@ export function SegmentedControl<T extends string>({
             className={`segmented-btn${isActive ? ' segmented-btn--active' : ''}${
               opt.hideBelowLg ? ' hide-below-lg' : ''
             }`}
+            aria-label={opt.icon ? opt.label : undefined}
+            title={opt.icon ? opt.label : undefined}
             onClick={() => onChange(opt.value)}
           >
-            {opt.label}
+            {opt.icon ?? opt.label}
           </button>
         );
       })}

@@ -186,7 +186,7 @@ export function EmojiPicker({
         </div>
 
         <div className="picker-search">
-          <SearchIcon size={13} />
+          <SearchIcon size={14} />
           <input
             ref={inputRef}
             type="text"
@@ -284,7 +284,7 @@ export function EmojiPicker({
                             onClose();
                           }}
                         >
-                          <NoteIcon value={token} size={30} />
+                          <NoteIcon value={token} size={28} />
                         </button>
                       );
                     })}
@@ -337,7 +337,7 @@ export function EmojiPicker({
                       onClose();
                     }}
                   >
-                    <AnimatedEmoji code={item.code} fallback={item.fallback} size={28} />
+                    <AnimatedEmoji code={item.code} fallback={item.fallback} />
                     <span className="animated-emoji-label">{item.name}</span>
                   </button>
                 ))}

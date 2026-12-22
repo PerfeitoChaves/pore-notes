@@ -1,19 +1,19 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import type { RailItem, SideView, ThemeMode } from '../types/note';
 import {
-  RailBooksIcon,
-  RailCalendarIcon,
-  RailCloudIcon,
-  RailFilesIcon,
-  RailGalleryIcon,
-  RailGraphIcon,
-  RailLockIcon,
-  RailMoonIcon,
-  RailPagesIcon,
-  RailSearchIcon,
-  RailSettingsIcon,
-  RailSunIcon,
-  RailTodayIcon,
+  BookOpenIcon,
+  CalendarIcon,
+  CloudIcon,
+  FileDocIcon,
+  FolderIcon,
+  GraphNetworkIcon,
+  ImageIcon,
+  LockIcon,
+  MoonIcon,
+  SearchIcon,
+  SettingsIcon,
+  SunIcon,
+  TodayIcon,
 } from './Icons';
 
 /**
@@ -61,9 +61,9 @@ const SIDE_VIEWS: {
   icon: ReactNode;
   always?: boolean;
 }[] = [
-  { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <RailPagesIcon />, always: true },
-  { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <RailSearchIcon />, always: true },
-  { id: 'books', name: 'Livros', label: 'Estante de livros', icon: <RailBooksIcon /> },
+  { id: 'pages', name: 'Páginas', label: 'Páginas', shortcut: 'Ctrl+\\', icon: <FileDocIcon size={20} />, always: true },
+  { id: 'search', name: 'Buscar', label: 'Buscar nas notas', shortcut: 'Ctrl+Shift+B', icon: <SearchIcon size={20} />, always: true },
+  { id: 'books', name: 'Livros', label: 'Estante de livros', icon: <BookOpenIcon size={20} /> },
 ];
 
 /**
@@ -265,7 +265,7 @@ export function AppRail({
             opens="screen:myday"
             onClick={onOpenMyDay}
           >
-            <RailTodayIcon />
+            <TodayIcon size={20} />
           </RailButton>
         )}
         {shows('calendar') && (
@@ -277,7 +277,7 @@ export function AppRail({
             opens="*calendar"
             onClick={onOpenCalendar}
           >
-            <RailCalendarIcon />
+            <CalendarIcon size={20} />
           </RailButton>
         )}
         {shows('gallery') && (
@@ -288,7 +288,7 @@ export function AppRail({
             opens="screen:gallery"
             onClick={onOpenGallery}
           >
-            <RailGalleryIcon />
+            <ImageIcon size={20} />
           </RailButton>
         )}
         {shows('files') && (
@@ -299,7 +299,7 @@ export function AppRail({
             opens="screen:files"
             onClick={onOpenFiles}
           >
-            <RailFilesIcon />
+            <FolderIcon size={20} />
           </RailButton>
         )}
         {shows('graph') && (
@@ -310,7 +310,7 @@ export function AppRail({
             active={galaxyOpen}
             onClick={onOpenGraph}
           >
-            <RailGraphIcon />
+            <GraphNetworkIcon size={20} />
           </RailButton>
         )}
       </div>
@@ -329,7 +329,7 @@ export function AppRail({
             }
             onClick={onLockAll}
           >
-            <RailLockIcon />
+            <LockIcon size={20} />
           </RailButton>
         )}
         {onOpenSync && cloudPhase && cloudPhase !== 'off' && (
@@ -339,7 +339,7 @@ export function AppRail({
             className={`app-rail-cloud app-rail-cloud--${cloudPhase}`}
             onClick={onOpenSync}
           >
-            <RailCloudIcon />
+            <CloudIcon size={20} />
           </RailButton>
         )}
         {shows('theme') && (
@@ -355,11 +355,11 @@ export function AppRail({
               });
             }}
           >
-            {theme === 'light' ? <RailMoonIcon /> : <RailSunIcon />}
+            {theme === 'light' ? <MoonIcon size={20} /> : <SunIcon size={20} />}
           </RailButton>
         )}
         <RailButton name={nameOf('Ajustes')} label="Configurações" shortcut="Ctrl+," onClick={onOpenSettings}>
-          <RailSettingsIcon />
+          <SettingsIcon size={20} />
         </RailButton>
       </div>
     </nav>

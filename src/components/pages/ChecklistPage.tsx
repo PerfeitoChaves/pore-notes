@@ -241,7 +241,7 @@ export function ChecklistPage({
               onClick={onCreateSubpage}
               title="Criar subpágina"
             >
-              <FilePlusIcon size={13} />
+              <FilePlusIcon size={14} />
               <span>Subpágina</span>
             </button>
           </div>
@@ -275,7 +275,7 @@ export function ChecklistPage({
 
             <div className="checklist-toolbar-actions">
               <button type="button" className="spec-primary-btn" onClick={addSection}>
-                <PlusIcon size={13} />
+                <PlusIcon size={14} />
                 <span>Seção</span>
               </button>
             </div>
@@ -364,7 +364,7 @@ export function ChecklistPage({
                           }
                           aria-label={item.done ? 'Desmarcar item' : 'Marcar item'}
                         >
-                          {item.done && <CheckIcon size={11} />}
+                          {item.done && <CheckIcon size={12} />}
                         </button>
 
                         <input

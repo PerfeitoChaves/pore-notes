@@ -321,10 +321,10 @@ export function FolderOverview({
           <span className="folder-page-card-type">
             {!hideTitle && note.icon ? (
               <span className="folder-page-card-emoji" aria-hidden="true">
-                <NoteIcon value={note.icon} size={19} />
+                <NoteIcon value={note.icon} size={12} />
               </span>
             ) : (
-              <PageTypeIcon type={pageType} size={13} />
+              <PageTypeIcon type={pageType} size={12} />
             )}
             <span>{typeMeta.shortLabel}</span>
             {isProtected && (
@@ -332,7 +332,7 @@ export function FolderOverview({
                 className="folder-page-card-lock"
                 title={isLocked ? 'Protegida por PIN' : 'Desbloqueada'}
               >
-                {isLocked ? <LockIcon size={11} /> : <UnlockIcon size={11} />}
+                {isLocked ? <LockIcon size={12} /> : <UnlockIcon size={12} />}
               </span>
             )}
           </span>
@@ -465,7 +465,7 @@ export function FolderOverview({
                 onClick={() => onOpenFolderIconPicker(folder.id)}
               >
                 {folder.icon ? (
-                  <NoteIcon value={folder.icon} size={36} />
+                  <NoteIcon value={folder.icon} size={28} />
                 ) : (
                   <FolderOpenIcon size={28} />
                 )}
@@ -473,7 +473,7 @@ export function FolderOverview({
             ) : (
               <span className="folder-overview-icon" aria-hidden="true">
                 {folder.icon ? (
-                  <NoteIcon value={folder.icon} size={36} />
+                  <NoteIcon value={folder.icon} size={28} />
                 ) : (
                   <FolderOpenIcon size={28} />
                 )}
@@ -502,7 +502,7 @@ export function FolderOverview({
                     setOpenMenu((prev) => (prev === 'add' ? null : 'add'))
                   }
                 >
-                  <PlusIcon size={13} />
+                  <PlusIcon size={14} />
                   <span>Adicionar</span>
                   <ChevronDownIcon size={12} />
                 </button>
@@ -526,7 +526,7 @@ export function FolderOverview({
                           onCreatePageInFolder(meta.type, folder.id, null);
                         }}
                       >
-                        <PageTypeIcon type={meta.type} size={13} />
+                        <PageTypeIcon type={meta.type} size={14} />
                         <span>{meta.label}</span>
                       </button>
                     ))}
@@ -542,7 +542,7 @@ export function FolderOverview({
                         setDraftName('');
                       }}
                     >
-                      <LayersIcon size={13} />
+                      <LayersIcon size={14} />
                       <span>Nova categoria</span>
                     </button>
                     <button
@@ -555,7 +555,7 @@ export function FolderOverview({
                         setDraftName('');
                       }}
                     >
-                      <FolderPlusIcon size={13} />
+                      <FolderPlusIcon size={14} />
                       <span>Nova subpasta</span>
                     </button>
                   </div>
@@ -595,7 +595,7 @@ export function FolderOverview({
                         });
                       }}
                     >
-                      <EditIcon size={12} />
+                      <EditIcon size={14} />
                       <span>Renomear projeto</span>
                     </button>
                     {onOpenFolderIconPicker && (
@@ -608,7 +608,7 @@ export function FolderOverview({
                           onOpenFolderIconPicker(folder.id);
                         }}
                       >
-                        <SparklesIcon size={12} />
+                        <SparklesIcon size={14} />
                         <span>Escolher ícone…</span>
                       </button>
                     )}
@@ -621,7 +621,7 @@ export function FolderOverview({
                         onArchiveFolder(folder.id);
                       }}
                     >
-                      <ArchiveIcon size={12} />
+                      <ArchiveIcon size={14} />
                       <span>Arquivar pasta</span>
                     </button>
                     <button
@@ -633,7 +633,7 @@ export function FolderOverview({
                         onDeleteFolder(folder.id);
                       }}
                     >
-                      <TrashIcon size={12} />
+                      <TrashIcon size={14} />
                       <span>Remover pasta</span>
                       <span className="cascade-item-hint">mantém páginas</span>
                     </button>
@@ -699,7 +699,7 @@ export function FolderOverview({
         {recursiveNotes.length > 0 && (
           <div className="folder-filter-bar">
             <div className="folder-search-box">
-              <SearchIcon size={13} />
+              <SearchIcon size={14} />
               <input
                 type="text"
                 placeholder={`Filtrar em ${folder.name}…`}
@@ -730,7 +730,7 @@ export function FolderOverview({
                   ) : (
                     <span>Tipo: Todas</span>
                   )}
-                  <ChevronDownIcon size={11} />
+                  <ChevronDownIcon size={12} />
                 </button>
 
                 {openMenu === 'type' && (
@@ -749,7 +749,7 @@ export function FolderOverview({
                       }}
                     >
                       <span className="cascade-item-check">
-                        {typeFilter === 'all' && <CheckIcon size={11} />}
+                        {typeFilter === 'all' && <CheckIcon size={14} />}
                       </span>
                       <span>Todas ({recursiveNotes.length})</span>
                     </button>
@@ -764,13 +764,13 @@ export function FolderOverview({
                           setOpenMenu(null);
                         }}
                       >
-                        <PageTypeIcon type={meta.type} size={12} />
+                        <PageTypeIcon type={meta.type} size={14} />
                         <span>
                           {meta.shortLabel} ({count})
                         </span>
                         {typeFilter === meta.type && (
                           <span className="cascade-item-hint">
-                            <CheckIcon size={11} />
+                            <CheckIcon size={14} />
                           </span>
                         )}
                       </button>
@@ -846,9 +846,9 @@ export function FolderOverview({
                       >
                         <span className="folder-sub-card-main">
                           {sub.icon ? (
-                            <NoteIcon value={sub.icon} size={19} />
+                            <NoteIcon value={sub.icon} size={16} />
                           ) : (
-                            <FolderIcon size={15} />
+                            <FolderIcon size={16} />
                           )}
                           <span className="folder-sub-card-name">{sub.name}</span>
                         </span>
@@ -875,9 +875,9 @@ export function FolderOverview({
                       aria-expanded={!collapsed}
                     >
                       {collapsed ? (
-                        <ChevronRightIcon size={13} />
+                        <ChevronRightIcon size={14} />
                       ) : (
-                        <ChevronDownIcon size={13} />
+                        <ChevronDownIcon size={14} />
                       )}
                       <span>{cat.name}</span>
                       <span className="folder-section-count">{catNotes.length}</span>

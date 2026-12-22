@@ -94,7 +94,7 @@ function renderShareIconHtml(
   const parsed = parsePoreIconToken(rawIcon);
   if (parsed) {
     const colors = resolveIconAccentColors(parsed.tint ?? fallbackAccent, surface, theme, customAccent);
-    return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, size);
+    return renderPoreIconSvgMarkup(parsed.id, colors.accent, size);
   }
   const animMatch = /^:anim:[0-9a-f_]+:([^:\n]+):$/i.exec(rawIcon.trim());
   if (animMatch) {
@@ -121,7 +121,7 @@ function renderInlineHtml(
     const parsed = parsePoreIconToken(full.toLowerCase());
     if (!parsed) return full;
     const colors = resolveIconAccentColors(parsed.tint ?? fallbackAccent, surface, theme, customAccent);
-    return renderPoreIconSvgMarkup(parsed.id, colors.accent, colors.soft, 26);
+    return renderPoreIconSvgMarkup(parsed.id, colors.accent, 20);
   });
   out = out.replace(/:anim:[0-9a-f_]+:([^:\n]+):/gi, '$1');
   out = out.replace(

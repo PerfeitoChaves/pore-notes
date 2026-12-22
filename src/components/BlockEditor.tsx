@@ -123,10 +123,9 @@ import { PageCoverBanner } from './PageCoverBanner';
 import { PageTypeIcon } from './PageTypeIcon';
 import {
   AudioBlockView,
+  FileBlockView,
   ImageBlockView,
   LinkBookmarkView,
-  OfficeFileBlockView,
-  PdfBlockView,
   VideoBlockView,
 } from './MediaBlockViews';
 import type { MediaModalKind } from './MediaInsertModal';
@@ -1947,8 +1946,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     ];
 
     const blockCommonItems = (block: EditorBlock, index: number, noun: string): MenuEntry[] => [
-      { label: 'Inserir abaixo', icon: <PlusIcon size={13} />, submenu: insertBelowSubmenu(block.id) },
-      { label: `Duplicar ${noun}`, icon: <CopyIcon size={13} />, onSelect: () => duplicateBlock(block.id) },
+      { label: 'Inserir abaixo', icon: <PlusIcon size={14} />, submenu: insertBelowSubmenu(block.id) },
+      { label: `Duplicar ${noun}`, icon: <CopyIcon size={14} />, onSelect: () => duplicateBlock(block.id) },
       { label: 'Mover para cima', disabled: index === 0, onSelect: () => moveBlock(block.id, -1) },
       {
         label: 'Mover para baixo',
@@ -1959,7 +1958,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       // On phones the selection boxes are hidden until a block is selected from here.
       {
         label: 'Selecionar',
-        icon: <CheckIcon size={13} />,
+        icon: <CheckIcon size={14} />,
         onSelect: () => {
           lastGutterAnchorRef.current = block.id;
           setSelectedBlockIds((prev) => (prev.includes(block.id) ? prev : [...prev, block.id]));
@@ -1968,7 +1967,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       { kind: 'separator' },
       {
         label: `Excluir ${noun}`,
-        icon: <TrashIcon size={13} />,
+        icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => deleteBlock(block.id),
       },
@@ -2000,12 +1999,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         return [
           { kind: 'label', label: `${selectedBlockIds.length} blocos selecionados` },
           { label: 'Copiar como Markdown', onSelect: () => copyBlocksMarkdown(selectedBlockIds) },
-          { label: 'Duplicar', icon: <CopyIcon size={13} />, onSelect: duplicateSelectedGroup },
+          { label: 'Duplicar', icon: <CopyIcon size={14} />, onSelect: duplicateSelectedGroup },
           { label: 'Mover para cima', onSelect: () => moveSelectedGroup(-1) },
           { label: 'Mover para baixo', onSelect: () => moveSelectedGroup(1) },
           { label: 'Negrito em todas', onSelect: () => formatSelectedGroup('**') },
           { kind: 'separator' },
-          { label: 'Excluir blocos', icon: <TrashIcon size={13} />, danger: true, onSelect: deleteSelectedGroup },
+          { label: 'Excluir blocos', icon: <TrashIcon size={14} />, danger: true, onSelect: deleteSelectedGroup },
         ];
       }
 
@@ -2525,7 +2524,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       >
         {fileDropActive && (
           <div className="file-drop-overlay" aria-hidden="true">
-            <UploadIcon size={22} />
+            <UploadIcon size={20} />
             <span>Solte para inserir imagem, áudio, vídeo, PDF, DOCX, Excel ou MD</span>
           </div>
         )}
@@ -2543,11 +2542,11 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           >
             {note.icon ? (
               <span className="note-icon-char">
-                <NoteIcon value={note.icon} size={44} />
+                <NoteIcon value={note.icon} size={36} />
               </span>
             ) : (
               <>
-                <SparklesIcon size={13} />
+                <SparklesIcon size={14} />
                 <span>Ícone</span>
               </>
             )}
@@ -2565,7 +2564,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               }}
               title={note.pageCover ? 'Abrir galeria de capas' : 'Adicionar capa à página'}
             >
-              <CoverBannerIcon size={13} />
+              <CoverBannerIcon size={14} />
               <span>{note.pageCover ? 'Galeria de capas' : 'Capa'}</span>
             </button>
           )}
@@ -2576,8 +2575,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             onClick={onCreateSubpage}
             title="Criar subpágina dentro desta nota"
           >
-            <FilePlusIcon size={13} />
-            <span>+ Subpágina</span>
+            <FilePlusIcon size={14} />
+            <span>Subpágina</span>
           </button>
         </div>
 
@@ -2650,7 +2649,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     aria-label="Selecionar bloco"
                     aria-pressed={isSelected}
                   >
-                    {isSelected && <CheckIcon size={10} />}
+                    {isSelected && <CheckIcon size={12} />}
                   </button>
                   <button
                     type="button"
@@ -2661,7 +2660,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     title="Arrastar para reordenar"
                     aria-label="Arrastar linha"
                   >
-                    <GripIcon size={13} />
+                    <GripIcon size={14} />
                   </button>
                 </div>
 
@@ -2882,7 +2881,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                             applyInlineActionToFocused({ kind: 'wrap', prefix: '::' })
                                           }
                                         >
-                                          <TagMarkIcon size={11} />
+                                          <TagMarkIcon size={14} />
                                           <span>Pílula</span>
                                         </button>
                                         <button
@@ -2892,7 +2891,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                             applyInlineActionToFocused({ kind: 'wrap', prefix: '!!' })
                                           }
                                         >
-                                          <ZapIcon size={11} />
+                                          <ZapIcon size={14} />
                                           <span>Destaque sólido</span>
                                         </button>
                                         <button
@@ -2964,7 +2963,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                             applyInlineActionToFocused({ kind: 'wrap', prefix: '`' })
                                           }
                                         >
-                                          <CodeIcon size={11} />
+                                          <CodeIcon size={14} />
                                           <span>Código</span>
                                         </button>
                                         <button
@@ -3150,9 +3149,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       onClick={() => applyWikiSuggestion(block.id, label)}
                                     >
                                       {candidate.icon ? (
-                                        <NoteIcon value={candidate.icon} size={18} />
+                                        <NoteIcon value={candidate.icon} size={14} />
                                       ) : (
-                                        <PageTypeIcon type={getNotePageType(candidate)} size={13} />
+                                        <PageTypeIcon type={getNotePageType(candidate)} size={14} />
                                       )}
                                       <span className="wiki-ac-title">{label}</span>
                                     </button>
@@ -3372,7 +3371,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       <span className="pore-callout-mark" aria-hidden="true">
                         <NoteIcon
                           value={(CALLOUT_KIND_OPTIONS.find((k) => k.id === block.kind) ?? CALLOUT_KIND_OPTIONS[0]).icon}
-                          size={17}
+                          size={14}
                         />
                       </span>
                       <div className="pore-callout-head">
@@ -3394,7 +3393,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 )
                               }
                             >
-                              <NoteIcon value={k.icon} size={16} />
+                              <NoteIcon value={k.icon} size={14} />
                               <span>{k.label}</span>
                             </button>
                           ))}
@@ -3497,7 +3496,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                           title={block.open ? 'Recolher seção' : 'Expandir seção'}
                         >
                           <ChevronRightIcon
-                            size={13}
+                            size={14}
                             className={`pore-toggle-chevron${block.open ? ' is-open' : ''}`}
                           />
                         </button>
@@ -3677,18 +3676,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     />
                   )}
 
-                  {block.type === 'attachment' && block.kind === 'pdf' && (
-                    <PdfBlockView
-                      src={block.src}
-                      name={block.name}
-                      sizeLabel={block.sizeLabel}
-                      editable
-                      onRemove={() => commitBlocks(blocks.filter((b) => b.id !== block.id))}
-                    />
-                  )}
-
-                  {block.type === 'attachment' && block.kind !== 'pdf' && (
-                    <OfficeFileBlockView
+                  {block.type === 'attachment' && (
+                    <FileBlockView
                       kind={block.kind}
                       src={block.src}
                       name={block.name}
@@ -3761,9 +3750,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         >
                           <span className="subpage-card-icon">
                             {isSubLocked ? (
-                              <LockIcon size={13} />
+                              <LockIcon size={14} />
                             ) : (
-                              <NoteIcon value={targetSub?.icon} size={20} fallbackDoc />
+                              <NoteIcon value={targetSub?.icon} size={16} fallbackDoc />
                             )}
                           </span>
                           <span className="subpage-card-title">{subLabel}</span>
@@ -3802,7 +3791,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             }
           }}
         >
-          <PlusIcon size={13} />
+          <PlusIcon size={14} />
           <span>Adicionar linha ou digite /</span>
         </button>
 
@@ -3831,9 +3820,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   >
                     <span className="subpage-card-icon">
                       {isChildLocked ? (
-                        <LockIcon size={13} />
+                        <LockIcon size={14} />
                       ) : (
-                        <NoteIcon value={child.icon} size={20} fallbackDoc />
+                        <NoteIcon value={child.icon} size={16} fallbackDoc />
                       )}
                     </span>
                     <span className="subpage-card-title">{childTitle}</span>
@@ -3860,7 +3849,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   onClick={() => onSelectNote(refNote.id)}
                 >
                   {refNote.icon ? (
-                    <NoteIcon value={refNote.icon} size={16} />
+                    <NoteIcon value={refNote.icon} size={14} />
                   ) : (
                     <PageTypeIcon type={getNotePageType(refNote)} size={12} />
                   )}
@@ -3886,7 +3875,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Mover grupo para cima"
               aria-label="Mover para cima"
             >
-              <ArrowUpIcon size={13} />
+              <ArrowUpIcon size={14} />
             </button>
             <button
               type="button"
@@ -3894,14 +3883,14 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Mover grupo para baixo"
               aria-label="Mover para baixo"
             >
-              <ArrowDownIcon size={13} />
+              <ArrowDownIcon size={14} />
             </button>
             <button
               type="button"
               onClick={() => formatSelectedGroup('==')}
               title="Grifar grupo"
             >
-              <HighlightIcon size={13} />
+              <HighlightIcon size={14} />
               <span>Grifar</span>
             </button>
             <button
@@ -3909,7 +3898,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               onClick={() => formatSelectedGroup('::')}
               title="Marcar grupo"
             >
-              <TagMarkIcon size={13} />
+              <TagMarkIcon size={14} />
               <span>Marcar</span>
             </button>
             <button
@@ -3917,14 +3906,14 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               onClick={() => formatSelectedGroup('++')}
               title="Sublinhar grupo"
             >
-              <UnderlineIcon size={13} />
+              <UnderlineIcon size={14} />
             </button>
             <button
               type="button"
               onClick={() => formatSelectedGroup('!!')}
               title="Destacar grupo"
             >
-              <ZapIcon size={13} />
+              <ZapIcon size={14} />
             </button>
             <button
               type="button"
@@ -3932,7 +3921,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Copiar grupo (Ctrl+C)"
               aria-label="Copiar selecionados"
             >
-              <CopyIcon size={13} />
+              <CopyIcon size={14} />
               <span>Copiar</span>
             </button>
             <button
@@ -3941,7 +3930,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Recortar grupo (Ctrl+X)"
               aria-label="Recortar selecionados"
             >
-              <ScissorsCutIcon size={13} />
+              <ScissorsCutIcon size={14} />
               <span>Recortar</span>
             </button>
             <button
@@ -3950,7 +3939,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Duplicar grupo"
               aria-label="Duplicar selecionados"
             >
-              <CopyIcon size={13} />
+              <CopyIcon size={14} />
             </button>
             <button
               type="button"
@@ -3958,7 +3947,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Excluir selecionados"
               aria-label="Excluir selecionados"
             >
-              <TrashIcon size={13} />
+              <TrashIcon size={14} />
             </button>
             <button
               type="button"
@@ -3966,7 +3955,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               title="Limpar seleção"
               aria-label="Limpar seleção"
             >
-              <CloseIcon size={13} />
+              <CloseIcon size={14} />
             </button>
           </div>
         )}

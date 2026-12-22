@@ -116,7 +116,7 @@ export function GoalEditor({
       >
         <div className="cal-sheet-top">
           <span className="cal-editor-source">
-            <FlagIcon size={13} /> {isNew ? 'Nova meta' : 'Meta'}
+            <FlagIcon size={14} /> {isNew ? 'Nova meta' : 'Meta'}
           </span>
           <span className="cal-editor-spacer" />
           {onDelete && !isNew && (
@@ -144,7 +144,7 @@ export function GoalEditor({
           </div>
 
           <div className="cal-props">
-            <Prop icon={<CalendarGridIcon size={15} />} label="Período">
+            <Prop icon={<CalendarGridIcon size={16} />} label="Período">
               <div className="cal-goal-period">
                 <div className="cal-seg" role="radiogroup" aria-label="Tipo de período">
                   {GOAL_PERIODS.map((p) => (
@@ -172,7 +172,7 @@ export function GoalEditor({
               </div>
             </Prop>
 
-            <Prop icon={<CheckIcon size={15} />} label="Meta">
+            <Prop icon={<CheckIcon size={16} />} label="Meta">
               <div className="cal-goal-target">
                 <input
                   type="number"
@@ -194,7 +194,7 @@ export function GoalEditor({
               </div>
             </Prop>
 
-            <Prop icon={<RepeatIcon size={15} />} label="Contar">
+            <Prop icon={<RepeatIcon size={16} />} label="Contar">
               <select
                 className="cal-input"
                 value={known ? currentKey : 'manual'}
@@ -224,7 +224,7 @@ export function GoalEditor({
               </Prop>
             )}
 
-            <Prop icon={<PaletteIcon size={15} />} label="Cor">
+            <Prop icon={<PaletteIcon size={16} />} label="Cor">
               <div className="cal-color-pick" role="radiogroup" aria-label="Cor da meta">
                 {CALENDAR_COLORS.map((c) => (
                   <button

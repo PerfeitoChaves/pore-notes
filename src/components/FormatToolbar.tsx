@@ -173,7 +173,7 @@ export function FormatToolbar({
               title="Desfazer (Ctrl+Z)"
               aria-label="Desfazer"
             >
-              <UndoIcon size={13} />
+              <UndoIcon size={14} />
             </button>
           )}
           {onRedo && (
@@ -185,7 +185,7 @@ export function FormatToolbar({
               title="Refazer (Ctrl+Y ou Ctrl+Shift+C)"
               aria-label="Refazer"
             >
-              <RedoIcon size={13} />
+              <RedoIcon size={14} />
             </button>
           )}
           <span className="format-sep" aria-hidden="true" />
@@ -200,7 +200,7 @@ export function FormatToolbar({
           title="Negrito (Ctrl+B)"
           aria-label="Negrito"
         >
-          <BoldIcon size={13} />
+          <BoldIcon size={14} />
         </button>
         <button
           type="button"
@@ -210,7 +210,7 @@ export function FormatToolbar({
           title="Itálico (Ctrl+I)"
           aria-label="Itálico"
         >
-          <ItalicIcon size={13} />
+          <ItalicIcon size={14} />
         </button>
         <div className="fmt-dropdown-wrap">
           <button
@@ -221,8 +221,8 @@ export function FormatToolbar({
             title="Estilos de sublinhado (Ctrl+U)"
             aria-label="Estilos de sublinhado"
           >
-            <UnderlineIcon size={13} />
-            <ChevronDownIcon size={10} />
+            <UnderlineIcon size={14} />
+            <ChevronDownIcon size={12} />
           </button>
 
           {openMenu === 'underline' && (
@@ -268,7 +268,7 @@ export function FormatToolbar({
           title="Tachado (Ctrl+Shift+X)"
           aria-label="Tachado"
         >
-          <StrikethroughIcon size={13} />
+          <StrikethroughIcon size={14} />
         </button>
 
         <div className="fmt-dropdown-wrap">
@@ -280,9 +280,9 @@ export function FormatToolbar({
             title="Cor do texto"
             aria-label="Cor do texto"
           >
-            <TextColorIcon size={13} />
+            <TextColorIcon size={14} />
             <span>Cor</span>
-            <ChevronDownIcon size={11} />
+            <ChevronDownIcon size={12} />
           </button>
 
           {openMenu === 'textColor' && (
@@ -329,9 +329,9 @@ export function FormatToolbar({
             title="Grifar texto (Ctrl+Shift+M)"
             aria-label="Grifar texto"
           >
-            <HighlightIcon size={13} />
+            <HighlightIcon size={14} />
             <span>Grifar</span>
-            <ChevronDownIcon size={11} />
+            <ChevronDownIcon size={12} />
           </button>
 
           {openMenu === 'highlight' && (
@@ -381,7 +381,7 @@ export function FormatToolbar({
           title="Inserir link (Ctrl+Shift+K)"
           aria-label="Inserir link"
         >
-          <LinkIcon size={13} />
+          <LinkIcon size={14} />
           <span>Link</span>
         </button>
         <button
@@ -392,7 +392,7 @@ export function FormatToolbar({
           title="Inserir imagem"
           aria-label="Inserir imagem"
         >
-          <ImageIcon size={13} />
+          <ImageIcon size={14} />
           <span>Imagem</span>
         </button>
         <button
@@ -403,7 +403,7 @@ export function FormatToolbar({
           title="Inserir tabela"
           aria-label="Inserir tabela"
         >
-          <TableIcon size={13} />
+          <TableIcon size={14} />
           <span>Tabela</span>
         </button>
         <button
@@ -414,7 +414,7 @@ export function FormatToolbar({
           title="Inserir bloco de destaque"
           aria-label="Inserir bloco de destaque"
         >
-          <ZapIcon size={13} />
+          <ZapIcon size={14} />
           <span>Caixa</span>
         </button>
 
@@ -427,9 +427,9 @@ export function FormatToolbar({
             title="Anexar PDF, DOCX, Excel ou MD"
             aria-label="Anexar arquivo"
           >
-            <PaperclipIcon size={13} />
+            <PaperclipIcon size={14} />
             <span>Anexar</span>
-            <ChevronDownIcon size={11} />
+            <ChevronDownIcon size={12} />
           </button>
 
           {openMenu === 'attach' && (
@@ -444,7 +444,7 @@ export function FormatToolbar({
                     setOpenMenu(null);
                   }}
                 >
-                  <PdfIcon size={13} />
+                  <PdfIcon size={14} />
                   <span>PDF (.pdf)</span>
                 </button>
                 <button
@@ -455,7 +455,7 @@ export function FormatToolbar({
                     setOpenMenu(null);
                   }}
                 >
-                  <FileDocIcon size={13} />
+                  <FileDocIcon size={14} />
                   <span>Word (.docx)</span>
                 </button>
                 <button
@@ -466,7 +466,7 @@ export function FormatToolbar({
                     setOpenMenu(null);
                   }}
                 >
-                  <SheetIcon size={13} />
+                  <SheetIcon size={14} />
                   <span>Excel (.xlsx / .csv)</span>
                 </button>
                 <button
@@ -477,7 +477,7 @@ export function FormatToolbar({
                     setOpenMenu(null);
                   }}
                 >
-                  <FilePlusIcon size={13} />
+                  <FilePlusIcon size={14} />
                   <span>Markdown (.md)</span>
                 </button>
               </div>
@@ -494,7 +494,7 @@ export function FormatToolbar({
             title="Revisor de ortografia e gramática (Ctrl+Shift+L)"
             aria-label="Revisar ortografia e gramática"
           >
-            <SpellCheckIcon size={13} />
+            <SpellCheckIcon size={14} />
             <span>Revisar</span>
           </button>
         )}
@@ -509,7 +509,7 @@ export function FormatToolbar({
           aria-label="Mais estilos e blocos"
         >
           <span>Mais</span>
-          <ChevronDownIcon size={11} />
+          <ChevronDownIcon size={12} />
         </button>
       </div>
 
@@ -525,9 +525,9 @@ export function FormatToolbar({
                 title="Pílula, destaque, spoiler, sobrescrito, tecla e versalete"
                 aria-label="Mais estilos de texto"
               >
-                <TagMarkIcon size={13} />
+                <TagMarkIcon size={14} />
                 <span>Estilos</span>
-                <ChevronDownIcon size={11} />
+                <ChevronDownIcon size={12} />
               </button>
 
               {openMenu === 'styles' && (
@@ -624,7 +624,7 @@ export function FormatToolbar({
               title="Código inline"
               aria-label="Código inline"
             >
-              <CodeIcon size={13} />
+              <CodeIcon size={14} />
             </button>
 
             <button
@@ -635,7 +635,7 @@ export function FormatToolbar({
               title="Limpar formatação do trecho selecionado"
               aria-label="Limpar formatação"
             >
-              <EraserIcon size={13} />
+              <EraserIcon size={14} />
             </button>
           </div>
 
@@ -651,9 +651,9 @@ export function FormatToolbar({
                 title="Trocar fonte do editor ou da seleção"
                 aria-label="Fonte"
               >
-                <TypeIcon size={13} />
+                <TypeIcon size={14} />
                 <span>{currentFontLabel}</span>
-                <ChevronDownIcon size={11} />
+                <ChevronDownIcon size={12} />
               </button>
 
               {openMenu === 'font' && (
@@ -762,7 +762,7 @@ export function FormatToolbar({
               title="Inserir bloco de código"
               aria-label="Inserir bloco de código"
             >
-              <CodeIcon size={13} />
+              <CodeIcon size={14} />
               <span>Código</span>
             </button>
             <button
@@ -773,7 +773,7 @@ export function FormatToolbar({
               title="Inserir diagrama / fluxograma (Mermaid)"
               aria-label="Inserir diagrama"
             >
-              <ColumnsLayoutIcon size={13} />
+              <ColumnsLayoutIcon size={14} />
               <span>Diagrama</span>
             </button>
             <button
@@ -784,7 +784,7 @@ export function FormatToolbar({
               title="Inserir fórmula matemática (LaTeX)"
               aria-label="Inserir fórmula matemática"
             >
-              <SparklesIcon size={13} />
+              <SparklesIcon size={14} />
               <span>Fórmula</span>
             </button>
             <button
@@ -795,7 +795,7 @@ export function FormatToolbar({
               title="Inserir post-it"
               aria-label="Inserir post-it"
             >
-              <StickyNoteIcon size={13} />
+              <StickyNoteIcon size={14} />
               <span>Post-it</span>
             </button>
             <button
@@ -806,7 +806,7 @@ export function FormatToolbar({
               title="Inserir bloco de prompt expansível"
               aria-label="Inserir prompt"
             >
-              <PromptIcon size={13} />
+              <PromptIcon size={14} />
               <span>Prompt</span>
             </button>
             <button
@@ -817,7 +817,7 @@ export function FormatToolbar({
               title="Inserir seção recolhível (toggle)"
               aria-label="Inserir seção recolhível"
             >
-              <ChevronRightIcon size={13} />
+              <ChevronRightIcon size={14} />
               <span>Recolhível</span>
             </button>
             <button
@@ -828,7 +828,7 @@ export function FormatToolbar({
               title="Inserir bloco com colunas lado a lado"
               aria-label="Inserir colunas"
             >
-              <ColumnsLayoutIcon size={13} />
+              <ColumnsLayoutIcon size={14} />
               <span>Colunas</span>
             </button>
             <button
@@ -839,7 +839,7 @@ export function FormatToolbar({
               title="Inserir emoji"
               aria-label="Inserir emoji"
             >
-              <SmileIcon size={13} />
+              <SmileIcon size={14} />
             </button>
             <button
               type="button"
@@ -849,7 +849,7 @@ export function FormatToolbar({
               title="Inserir emoji animado"
               aria-label="Inserir emoji animado"
             >
-              <SparklesIcon size={13} />
+              <SparklesIcon size={14} />
             </button>
             <button
               type="button"
@@ -859,7 +859,7 @@ export function FormatToolbar({
               title="Inserir GIF"
               aria-label="Inserir GIF"
             >
-              <GifIcon size={13} />
+              <GifIcon size={14} />
               <span>GIF</span>
             </button>
             <button
@@ -870,7 +870,7 @@ export function FormatToolbar({
               title="Gravar nota de voz"
               aria-label="Gravar nota de voz"
             >
-              <MicIcon size={13} />
+              <MicIcon size={14} />
               <span>Voz</span>
             </button>
             <button
@@ -881,7 +881,7 @@ export function FormatToolbar({
               title="Inserir áudio"
               aria-label="Inserir áudio"
             >
-              <AudioIcon size={13} />
+              <AudioIcon size={14} />
             </button>
             <button
               type="button"
@@ -891,7 +891,7 @@ export function FormatToolbar({
               title="Inserir vídeo"
               aria-label="Inserir vídeo"
             >
-              <VideoIcon size={13} />
+              <VideoIcon size={14} />
             </button>
             <button
               type="button"
@@ -901,7 +901,7 @@ export function FormatToolbar({
               title="Criar subpágina"
               aria-label="Criar subpágina"
             >
-              <FilePlusIcon size={13} />
+              <FilePlusIcon size={14} />
               <span>Subpágina</span>
             </button>
           </div>
