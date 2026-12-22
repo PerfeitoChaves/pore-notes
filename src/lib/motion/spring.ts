@@ -51,6 +51,7 @@ export type SpringName =
   | 'release'
   | 'exit'
   | 'edge'
+  | 'letter'
   | 'reveal';
 
 /**
@@ -87,6 +88,8 @@ export const SPRINGS: Readonly<Record<SpringName, SpringSpec>> = {
   exit: { damping: 0.95, response: 0.2 },
   /** Content pulled past its end, coming back. */
   edge: { damping: 1, response: 0.4 },
+  /** A typed letter growing in: over before the next key, or typing would feel late. */
+  letter: { damping: 0.72, response: 0.17 },
   /**
    * The theme's circular reveal: an even sweep with no bounce. Its slow tail
    * runs past the screen's corners (the circle aims 12% beyond them).
@@ -109,6 +112,7 @@ export const CSS_SPRINGS: readonly SpringName[] = [
   'press',
   'release',
   'exit',
+  'letter',
 ];
 
 export function scaleSpring(spec: SpringSpec, factor: number): SpringSpec {

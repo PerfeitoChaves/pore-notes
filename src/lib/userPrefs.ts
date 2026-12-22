@@ -3,6 +3,7 @@ import {
   VALID_SHEET_STYLES,
   VALID_SURFACE_TONES,
 } from '../data/appearanceCatalog.ts';
+import { KEY_SOUND_PACKS } from './keySound/voices.ts';
 import { normalizeReaderPrefs, type ReaderPrefs } from './readerPrefs.ts';
 import type {
   EditorFont,
@@ -64,6 +65,9 @@ const DEFAULT_PREFS: Readonly<UserPrefs> = {
   motionLevel: 'fluid',
   typingAnimation: true,
   typingAnimationStyle: 'comet',
+  keySound: false,
+  keySoundPack: 'thock',
+  keySoundVolume: 50,
   startupView: 'last',
   autoLockMinutes: 15,
   lockOnHide: false,
@@ -301,6 +305,13 @@ export function normalizeUserPrefs(
       VALID_TYPING_STYLES.has(raw.typingAnimationStyle as TypingAnimationStyle)
         ? (raw.typingAnimationStyle as TypingAnimationStyle)
         : DEFAULT_PREFS.typingAnimationStyle,
+    keySound: raw.keySound === true,
+    keySoundPack:
+      KEY_SOUND_PACKS.find((pack) => pack.id === raw.keySoundPack)?.id ?? DEFAULT_PREFS.keySoundPack,
+    keySoundVolume:
+      typeof raw.keySoundVolume === 'number' && Number.isFinite(raw.keySoundVolume)
+        ? Math.max(0, Math.min(100, Math.round(raw.keySoundVolume)))
+        : DEFAULT_PREFS.keySoundVolume,
     startupView:
       typeof raw.startupView === 'string' && VALID_STARTUP_VIEWS.has(raw.startupView as StartupView)
         ? (raw.startupView as StartupView)

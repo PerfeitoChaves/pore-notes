@@ -140,6 +140,15 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
     assert.equal('extraUnknownKey' in normalized, false);
   });
 
+  it('keeps the key sounds off until asked for, and repairs a bad pack or volume', () => {
+    const fresh = normalizeUserPrefs({});
+    assert.equal(fresh.keySound, false);
+    const odd = normalizeUserPrefs({ keySound: true, keySoundPack: 'trovão', keySoundVolume: 900 });
+    assert.deepEqual([odd.keySound, odd.keySoundPack, odd.keySoundVolume], [true, 'thock', 100]);
+    const chosen = normalizeUserPrefs({ keySound: true, keySoundPack: 'kalimba', keySoundVolume: 35 });
+    assert.deepEqual([chosen.keySoundPack, chosen.keySoundVolume], ['kalimba', 35]);
+  });
+
   it('getVisualResetPrefs resets only Appearance settings and preserves privacy and behavior', () => {
     const custom = {
       ...getDefaultPrefs(),

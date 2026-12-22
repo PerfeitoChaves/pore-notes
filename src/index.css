@@ -2176,6 +2176,19 @@ a:focus-visible {
   pointer-events: none;
 }
 
+/* Sized from the text of the page, as the heading is once it loses the focus. */
+.rich-line.block-rendered-h1 {
+  font-size: calc(var(--editor-font-size, 16px) * 1.48);
+}
+
+.rich-line.block-rendered-h2 {
+  font-size: calc(var(--editor-font-size, 16px) * 1.24);
+}
+
+.rich-line.block-rendered-h3 {
+  font-size: calc(var(--editor-font-size, 16px) * 1.08);
+}
+
 .rich-line .md-tok {
   display: none;
 }
@@ -2208,25 +2221,39 @@ a:focus-visible {
   cursor: pointer;
 }
 
+/* The same round mark as .task-checkbox, drawn inside the text. */
 .rich-line .md-live-check::before {
   content: '';
-  width: 14px;
-  min-width: 14px;
-  height: 14px;
-  margin-right: 8px;
-  vertical-align: -2px;
-  border: 1.5px solid var(--border-strong);
-  border-radius: 4px;
+  box-sizing: border-box;
+  width: var(--task-mark, 17px);
+  min-width: var(--task-mark, 17px);
+  height: var(--task-mark, 17px);
+  margin-right: 9px;
+  /* The middle of the text is about 0.35em above its baseline. */
+  vertical-align: calc(0.35em - var(--task-mark, 17px) / 2);
+  border: 1.5px solid var(--mark-rim);
+  border-radius: 50%;
 }
 
 .rich-line .md-live-check[data-checked='1']::before {
-  content: '✓';
-  font-size: 11px;
-  line-height: 11px;
-  text-align: center;
-  color: var(--bg-canvas);
   background: var(--accent-solid);
   border-color: var(--accent-solid);
+}
+
+.rich-line .md-live-check[data-checked='1'] {
+  position: relative;
+}
+
+.rich-line .md-live-check[data-checked='1']::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--task-mark, 17px) / 2);
+  top: 48%;
+  width: calc(var(--task-mark, 17px) * 0.24);
+  height: calc(var(--task-mark, 17px) * 0.46);
+  border-right: 1.5px solid var(--accent-contrast);
+  border-bottom: 1.5px solid var(--accent-contrast);
+  transform: translate(-50%, -50%) rotate(40deg);
 }
 
 .rich-line.rich-line--task-done {
@@ -2242,9 +2269,25 @@ a:focus-visible {
   white-space: nowrap;
 }
 
+/* A long item wraps under its own text, not under the bullet. */
+.rich-line.rich-line--list {
+  padding-left: 22px;
+  text-indent: -22px;
+}
+
+.rich-line.rich-line--task {
+  padding-left: calc(var(--task-mark, 17px) + 9px);
+  text-indent: calc(-9px - var(--task-mark, 17px));
+}
+
+.rich-line.rich-line--list ::before,
+.rich-line.rich-line--task ::before {
+  text-indent: 0;
+}
+
 .rich-line.rich-line--quote {
-  border-left: 3px solid var(--border-hairline);
-  padding-left: 12px;
+  border-left: 2px solid var(--border-strong);
+  padding-left: 14px;
   color: var(--ink-secondary, var(--ink-primary));
 }
 
@@ -2323,22 +2366,33 @@ a:focus-visible {
 .block-rendered-list {
   display: flex;
   align-items: flex-start;
+}
+
+.block-rendered-task {
   gap: 9px;
 }
 
-.block-bullet {
-  color: var(--ink-secondary);
-  line-height: 1.72;
+.block-rendered-task .task-checkbox {
+  margin-right: 0;
+  margin-bottom: 0;
+  margin-left: 0;
 }
 
+/* The same columns as the line being edited (.md-live-*), so nothing shifts when it loses the focus. */
+.block-bullet,
 .block-ol-num {
-  color: var(--ink-secondary);
-  font-variant-numeric: tabular-nums;
+  flex: none;
   min-width: 18px;
+  margin-right: 4px;
+  color: var(--ink-muted);
+}
+
+.block-bullet {
+  text-align: center;
 }
 
 .block-rendered-quote {
-  padding: 1px 0 1px 14px;
+  padding: 0 0 0 14px;
   border-left: 2px solid var(--border-strong);
   color: var(--ink-secondary);
 }
@@ -11550,9 +11604,14 @@ html[data-theme='dark'] .day-row-dot[style] {
   color: var(--ink-primary);
 }
 
-/* Fast HyperOS-style GPU Typing Motion Overlay */
-.pore-smooth-caret-active {
+/* Typing motion (lib/motion/typing.ts): the drawn caret and the letters on their way in and out */
+[data-caret-drawn] {
   caret-color: transparent !important;
+}
+
+/* The letter in the text waits, unseen, for its moving copy to land on it. */
+::highlight(pore-typing) {
+  color: transparent;
 }
 
 .pore-typing-overlay {
@@ -11563,8 +11622,79 @@ html[data-theme='dark'] .day-row-dot[style] {
   overflow: hidden;
 }
 
+.pore-typing-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 100px;
+  height: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pore-letter {
+  position: absolute;
+  white-space: pre;
+  transform-origin: 50% 85%;
+}
+
+/* Grows out of the caret in the accent colour, and cools to the ink. */
+.pore-letter--new {
+  animation:
+    pore-letter-grow var(--motion-letter-dur) var(--motion-letter) both,
+    pore-letter-show 50ms linear both,
+    pore-letter-cool 320ms ease-out both;
+}
+
+/* Plain fields: the letter is already there, and the copy only lights it up. */
+.pore-letter--lit {
+  animation: pore-letter-light 320ms ease-out both;
+}
+
+.pore-letter--gone {
+  animation: pore-letter-shrink 130ms ease-in both;
+}
+
+@keyframes pore-letter-grow {
+  from {
+    scale: 0.5;
+    translate: 0 0.26em;
+  }
+}
+
+@keyframes pore-letter-show {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pore-letter-cool {
+  from {
+    color: var(--letter-light);
+  }
+}
+
+@keyframes pore-letter-light {
+  from {
+    color: var(--letter-light);
+  }
+  to {
+    color: var(--letter-light);
+    opacity: 0;
+  }
+}
+
+@keyframes pore-letter-shrink {
+  to {
+    opacity: 0;
+    scale: 0.55;
+    translate: 0 0.24em;
+  }
+}
+
 .pore-typing-caret {
-  position: fixed;
+  position: absolute;
   top: 0;
   left: 0;
   width: 2px;
@@ -11599,7 +11729,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 }
 
 .pore-typing-wake {
-  position: fixed;
+  position: absolute;
   border-radius: 999px;
   opacity: 0;
   pointer-events: none;
@@ -11614,7 +11744,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 }
 
 .pore-typing-spark {
-  position: fixed;
+  position: absolute;
   width: 4px;
   height: 4px;
   margin-left: -2px;
@@ -11640,11 +11770,12 @@ html[data-theme='dark'] .day-row-dot[style] {
 }
 
 @media print {
-  .pore-typing-overlay {
+  .pore-typing-overlay,
+  .pore-typing-layer {
     display: none !important;
   }
 
-  .pore-smooth-caret-active {
+  [data-caret-drawn] {
     caret-color: auto !important;
   }
 }
@@ -15582,11 +15713,12 @@ html[data-theme='dark'] .day-row-dot[style] {
 
 /* Accessibility: honor prefers-reduced-motion */
 @media (prefers-reduced-motion: reduce) {
-  .pore-typing-overlay {
+  .pore-typing-overlay,
+  .pore-typing-layer {
     display: none !important;
   }
 
-  .pore-smooth-caret-active {
+  [data-caret-drawn] {
     caret-color: auto !important;
   }
 
@@ -20147,6 +20279,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     margin-top: calc((1lh - 22px) / 2);
   }
 
+  .writing-column {
+    --task-mark: 22px;
+  }
+
   .slash-menu {
     left: 0 !important;
     right: 0 !important;
@@ -23276,6 +23412,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   caret-color: var(--icon-accent);
 }
 
+.writing-column .pore-typing-caret-bar {
+  background-color: var(--accent-solid, var(--ink-primary));
+}
+
 :root[data-caret='accent'] .pore-typing-caret-bar {
   background-color: var(--icon-accent);
 }
@@ -25772,6 +25912,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   --motion-press-dur: var(--dur-instant);
   --motion-release: cubic-bezier(0.2, 0, 0, 1);
   --motion-release-dur: var(--dur-fast);
+  --motion-letter: cubic-bezier(0.2, 0, 0, 1);
+  --motion-letter-dur: var(--dur-fast);
   --motion-exit: cubic-bezier(0.4, 0, 1, 1);
   --motion-exit-dur: var(--dur-fast);
   --motion-fade-in: var(--dur-fluid);
@@ -25800,6 +25942,8 @@ html[data-motion='fluid'] {
   --motion-release-dur: 367ms;
   --motion-exit: linear(0, 0.0072 1.56%, 0.0266 3.13%, 0.0553 4.69%, 0.0911 6.25%, 0.176 9.38%, 0.3637 15.63%, 0.4537 18.75%, 0.575 23.44%, 0.6451 26.56%, 0.7061 29.69%, 0.7587 32.81%, 0.8032 35.94%, 0.857 40.63%, 0.8976 45.31%, 0.9277 50%, 0.9496 54.69%, 0.9695 60.94%, 0.9821 67.19%, 0.9911 75%, 1);
   --motion-exit-dur: 254ms;
+  --motion-letter: linear(0, 0.01 1.45%, 0.0373 2.9%, 0.0781 4.35%, 0.129 5.8%, 0.2498 8.7%, 0.4468 13.04%, 0.5718 15.94%, 0.6835 18.84%, 0.7788 21.74%, 0.8567 24.64%, 0.9177 27.54%, 0.9634 30.43%, 0.9959 33.33%, 1.0175 36.23%, 1.0305 39.13%, 1.0384 44.93%, 1.003 72.46%, 0.9988 84.06%, 1);
+  --motion-letter-dur: 274ms;
 }
 
 html[data-motion='snappy'] {
@@ -25824,6 +25968,8 @@ html[data-motion='snappy'] {
   --motion-release-dur: 265ms;
   --motion-exit: linear(0, 0.0125 2.08%, 0.0449 4.17%, 0.0912 6.25%, 0.1464 8.33%, 0.2069 10.42%, 0.4541 18.75%, 0.5629 22.92%, 0.6562 27.08%, 0.6969 29.17%, 0.7669 33.33%, 0.7966 35.42%, 0.8466 39.58%, 0.8856 43.75%, 0.9278 50%, 0.9476 54.17%, 0.9683 60.42%, 0.9813 66.67%, 0.9912 75%, 1);
   --motion-exit-dur: 183ms;
+  --motion-letter: linear(0, 0.0185 2%, 0.0671 4%, 0.1364 6%, 0.2187 8%, 0.4883 14%, 0.5732 16%, 0.6517 18%, 0.7227 20%, 0.7856 22%, 0.8401 24%, 0.8866 26%, 0.9253 28%, 0.9569 30%, 0.982 32%, 1.0014 34%, 1.0261 38%, 1.0328 40%, 1.0383 44%, 1.0343 50%, 1.0117 64%, 1.0034 72%, 0.9988 84%, 1);
+  --motion-letter-dur: 197ms;
 }
 
 html[data-springs='on'] {

@@ -196,6 +196,10 @@ export function usePrefs(options?: { readOnly?: boolean }) {
     setPrefs((prev) => ({ ...prev, typingAnimation: !prev.typingAnimation }));
   }, []);
 
+  const toggleKeySound = useCallback(() => {
+    setPrefs((prev) => ({ ...prev, keySound: !prev.keySound }));
+  }, []);
+
   const applyPrefs = useCallback((next: UserPrefs) => {
     setPrefs(normalizeUserPrefs(next as unknown as Record<string, unknown>));
   }, []);
@@ -226,6 +230,7 @@ export function usePrefs(options?: { readOnly?: boolean }) {
     toggleLockOnHide,
     setTypingAnimation,
     toggleTypingAnimation,
+    toggleKeySound,
     applyPrefs,
   };
 }

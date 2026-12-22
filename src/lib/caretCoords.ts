@@ -86,6 +86,25 @@ export function isSupportedTextEntry(
 }
 
 /**
+ * The box inside a field's border, from the corner of the field. `clientLeft`
+ * and its siblings will not do for an `<input>`: there Chrome counts the
+ * padding as border, and everything would be drawn that far from the text.
+ */
+function insideBorder(el: HTMLInputElement | HTMLTextAreaElement, style: CSSStyleDeclaration) {
+  if (el instanceof HTMLTextAreaElement) {
+    return { left: el.clientLeft, top: el.clientTop, width: el.clientWidth, height: el.clientHeight };
+  }
+  const left = parseFloat(style.borderLeftWidth) || 0;
+  const top = parseFloat(style.borderTopWidth) || 0;
+  return {
+    left,
+    top,
+    width: el.offsetWidth - left - (parseFloat(style.borderRightWidth) || 0),
+    height: el.offsetHeight - top - (parseFloat(style.borderBottomWidth) || 0),
+  };
+}
+
+/**
  * Computes viewport coordinates `(x, y, height)` for the active collapsed caret
  * inside a focused `<input>` or `<textarea>` using a reusable offscreen mirror.
  */
@@ -111,6 +130,7 @@ export function getCaretViewportMetrics(
     mirrorEl.style[prop] = computed[prop];
   }
 
+  const inside = insideBorder(el, computed);
   const value = el.value;
   const pos = Math.max(0, Math.min(selStart, value.length));
   const fontSizePx = parseFloat(computed.fontSize) || 16;
@@ -125,7 +145,7 @@ export function getCaretViewportMetrics(
     mirrorEl.style.overflowWrap = 'normal';
     mirrorEl.style.wordBreak = 'normal';
     mirrorEl.style.width = 'auto';
-    mirrorEl.style.minWidth = `${el.clientWidth}px`;
+    mirrorEl.style.minWidth = `${inside.width}px`;
 
     beforeNode.nodeValue = value.slice(0, pos);
     markerSpan.textContent = '\u200b';
@@ -133,14 +153,14 @@ export function getCaretViewportMetrics(
     const mirrorRect = mirrorEl.getBoundingClientRect();
     const markerRect = markerSpan.getBoundingClientRect();
 
-    x = rect.left + el.clientLeft + (markerRect.left - mirrorRect.left) - el.scrollLeft;
+    x = rect.left + inside.left + (markerRect.left - mirrorRect.left) - el.scrollLeft;
 
     const padTop = parseFloat(computed.paddingTop) || 0;
     const padBottom = parseFloat(computed.paddingBottom) || 0;
-    const contentTop = rect.top + el.clientTop + padTop;
-    const contentHeight = Math.max(0, el.clientHeight - padTop - padBottom);
+    const contentTop = rect.top + inside.top + padTop;
+    const contentHeight = Math.max(0, inside.height - padTop - padBottom);
     height = Math.round(
-      Math.min(Math.max(fontSizePx * 1.24, 14), Math.max(14, el.clientHeight - 2)),
+      Math.min(Math.max(fontSizePx * 1.24, 14), Math.max(14, inside.height - 2)),
     );
     y = contentTop + (contentHeight - height) / 2;
   } else {
@@ -149,7 +169,7 @@ export function getCaretViewportMetrics(
     mirrorEl.style.overflowWrap = computed.overflowWrap || 'break-word';
     mirrorEl.style.wordBreak = computed.wordBreak || 'normal';
     mirrorEl.style.minWidth = '0';
-    mirrorEl.style.width = `${el.clientWidth}px`;
+    mirrorEl.style.width = `${inside.width}px`;
 
     beforeNode.nodeValue = value.slice(0, pos);
     if (pos >= value.length || value[pos] === '\n') {
@@ -163,8 +183,8 @@ export function getCaretViewportMetrics(
     const rawHeight = markerRect.height || fontSizePx * 1.24;
     height = Math.round(Math.max(14, Math.min(rawHeight, fontSizePx * 1.36)));
 
-    x = rect.left + el.clientLeft + (markerRect.left - mirrorRect.left) - el.scrollLeft;
-    const rawY = rect.top + el.clientTop + (markerRect.top - mirrorRect.top) - el.scrollTop;
+    x = rect.left + inside.left + (markerRect.left - mirrorRect.left) - el.scrollLeft;
+    const rawY = rect.top + inside.top + (markerRect.top - mirrorRect.top) - el.scrollTop;
     y = rawY + (rawHeight - height) / 2;
   }
 
@@ -253,6 +273,7 @@ export function getTextControlSpanRects(
     mirrorEl.style[prop] = computed[prop];
   }
 
+  const inside = insideBorder(el, computed);
   const value = el.value;
   const safeStart = Math.max(0, Math.min(start, value.length));
   const safeEnd = Math.max(safeStart, Math.min(safeStart + length, value.length));
@@ -264,14 +285,14 @@ export function getTextControlSpanRects(
     mirrorEl.style.overflowWrap = 'normal';
     mirrorEl.style.wordBreak = 'normal';
     mirrorEl.style.width = 'auto';
-    mirrorEl.style.minWidth = `${el.clientWidth}px`;
+    mirrorEl.style.minWidth = `${inside.width}px`;
   } else {
     mirrorEl.style.whiteSpace = 'pre-wrap';
     mirrorEl.style.wordWrap = 'break-word';
     mirrorEl.style.overflowWrap = computed.overflowWrap || 'break-word';
     mirrorEl.style.wordBreak = computed.wordBreak || 'normal';
     mirrorEl.style.minWidth = '0';
-    mirrorEl.style.width = `${el.clientWidth}px`;
+    mirrorEl.style.width = `${inside.width}px`;
   }
 
   beforeNode.nodeValue = value.slice(0, safeStart);
@@ -282,10 +303,10 @@ export function getTextControlSpanRects(
   const rawRects = Array.from(spanEl.getClientRects());
   if (rawRects.length === 0) return [];
 
-  const viewLeft = rect.left + el.clientLeft;
-  const viewTop = rect.top + el.clientTop;
-  const viewRight = viewLeft + el.clientWidth;
-  const viewBottom = viewTop + el.clientHeight;
+  const viewLeft = rect.left + inside.left;
+  const viewTop = rect.top + inside.top;
+  const viewRight = viewLeft + inside.width;
+  const viewBottom = viewTop + inside.height;
 
   const out: TextSpanViewportRect[] = [];
   for (const r of rawRects) {

@@ -77,6 +77,7 @@ import { useDriveSync } from './hooks/useDriveSync';
 import type { SyncAdapter } from './lib/driveSync';
 import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
+import { useKeySound } from './hooks/useKeySound';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import type { RestorableBackup } from './lib/backupArchive';
@@ -408,8 +409,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleSidebar,
     toggleLockOnHide,
     toggleTypingAnimation,
+    toggleKeySound,
     applyPrefs,
   } = usePrefs({ readOnly });
+  useKeySound(prefs);
 
   const {
     canInstall: pwaCanInstall,
@@ -977,10 +980,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleTypingAnimation();
     showFeedback(
       nextEnabled
-        ? 'Animação rápida de digitação ativada'
+        ? 'Animação de digitação ativada'
         : 'Animação de digitação desativada',
     );
   }, [prefs.typingAnimation, showFeedback, toggleTypingAnimation]);
+
+  const handleToggleKeySound = useCallback(() => {
+    showFeedback(prefs.keySound ? 'Som das teclas desligado' : 'Som das teclas ligado');
+    toggleKeySound();
+  }, [prefs.keySound, showFeedback, toggleKeySound]);
 
   const handleMouseMoveWorkspace = useCallback(() => {
     if (!isTyping) return;
@@ -4668,6 +4676,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         }}
         onToggleLockOnHide={toggleLockOnHide}
         onToggleTypingAnimation={handleToggleTypingAnimation}
+        onToggleKeySound={handleToggleKeySound}
         onOpenPageSettings={() =>
           activeNote && handleOpenPageSettings(activeNote.id, 'general')
         }
