@@ -107,3 +107,59 @@ describe('Android reading-screen bridge', () => {
     assert.match(body, /bars\.show\(/);
   });
 });
+
+describe('Android reading-aloud bridge', () => {
+  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
+  const plugin = read('../android/app/src/main/java/app/pore/notes/PoreSpeechPlugin.java');
+  const service = read('../android/app/src/main/java/app/pore/notes/PoreSpeechService.java');
+  const speaker = read('../src/lib/listen/nativeSpeaker.ts');
+  const shapes = read('../src/lib/listen/speaker.ts');
+  const manifest = read('../android/app/src/main/AndroidManifest.xml');
+  const contract = speaker.slice(speaker.indexOf('interface PoreSpeechContract'), speaker.indexOf('const PoreSpeech ='));
+  const shape = (name: string) => {
+    const from = shapes.indexOf(`export interface ${name} {`);
+    assert.ok(from >= 0, `${name} not found`);
+    return shapes.slice(from, shapes.indexOf('\n}', from));
+  };
+
+  it('has every method on both sides, reading the fields that are sent', () => {
+    assert.match(plugin, /@CapacitorPlugin\(name = "PoreSpeech"\)/);
+    assert.match(activity, /registerPlugin\(PoreSpeechPlugin\.class\)/);
+    const methods = [...contract.matchAll(/^  (\w+)\((?:options: \{([^}]*)\})?\): Promise/gm)];
+    assert.equal(methods.length, 11);
+    for (const [, name, options = ''] of methods) {
+      const at = plugin.indexOf(`public void ${name}(PluginCall call)`);
+      assert.ok(at >= 0, `PoreSpeechPlugin.${name} not found`);
+      const end = plugin.indexOf('@PluginMethod', at);
+      const reads = [...plugin.slice(at, end < 0 ? undefined : end).matchAll(/call\.get\w+\("(\w+)"/g)].map((m) => m[1]);
+      const sends = [...options.matchAll(/(\w+):/g)].map((m) => m[1]);
+      assert.deepEqual(reads.sort(), sends.sort(), name);
+    }
+  });
+
+  it('agrees on what a line, a cast and an event are made of', () => {
+    const queue = service.slice(service.indexOf('static final class Cue') >= 0 ? service.indexOf('static final class Cue') : service.indexOf('class Cue'));
+    const cueReads = [...queue.slice(0, queue.indexOf('\n    }\n')).matchAll(/\.(?:get|opt)\w+\("(\w+)"/g)].map((m) => m[1]);
+    const cueSends = [...shape('Cue').matchAll(/^  (\w+): /gm)].map((m) => m[1]);
+    assert.deepEqual(cueReads.sort(), cueSends.sort());
+    for (const field of [...shape('CueVoice').matchAll(/^  (\w+): /gm), ...shape('About').matchAll(/^  (\w+): /gm)]) {
+      assert.match(service, new RegExp(`opt\\w+\\("${field[1]}"`), field[1]);
+    }
+    for (const type of ['line', 'playing', 'waiting', 'released', 'fallback', 'quiet']) {
+      assert.match(service, new RegExp(`"${type}"`), type);
+      assert.match(speaker, new RegExp(`case '${type}'`), type);
+    }
+    for (const field of ['id', 'duration', 'words', 'why', 'message', 'reading']) assert.match(service, new RegExp(`put\\("${field}"`), field);
+    for (const [, why] of service.matchAll(/(?:quiet|shutDown)\("(\w+)"/g)) {
+      if (why !== 'released') assert.match(shapes, new RegExp(`\\| '${why}'`), why);
+    }
+  });
+
+  it('may go on with the screen off, and may see the phone’s voices', () => {
+    assert.match(manifest, /<service[\s\S]*?android:name="\.PoreSpeechService"[\s\S]*?android:foregroundServiceType="mediaPlayback"/);
+    for (const permission of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'WAKE_LOCK']) {
+      assert.match(manifest, new RegExp(`android\\.permission\\.${permission}"`), permission);
+    }
+    assert.match(manifest, /<queries>[\s\S]*android\.intent\.action\.TTS_SERVICE/);
+  });
+});

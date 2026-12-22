@@ -26,6 +26,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(PoreGoogleAuthPlugin.class);
         registerPlugin(PoreNativePlugin.class);
+        registerPlugin(PoreSpeechPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (getBridge() != null && getBridge().getWebView() != null) {

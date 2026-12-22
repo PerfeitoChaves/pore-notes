@@ -350,6 +350,8 @@ table { max-width: 100%; }
 pre { white-space: pre-wrap; }
 ::selection { background: color-mix(in srgb, ${palette.link} 28%, transparent); }
 ::highlight(pore-search) { background: #ffd54a; color: #111; }
+::highlight(pore-voice) { background: color-mix(in srgb, ${palette.link} 13%, transparent); }
+::highlight(pore-voice-word) { background: color-mix(in srgb, ${palette.link} 34%, transparent); }
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-thumb { background: color-mix(in srgb, ${palette.fg} 18%, transparent); border-radius: 4px; }
 .pore-chapter-nav { margin: 1.5em 0 2.5em; display: flex; justify-content: center; text-align: center; font: 500 13.5px/1.4 system-ui, -apple-system, sans-serif; text-indent: 0; }
