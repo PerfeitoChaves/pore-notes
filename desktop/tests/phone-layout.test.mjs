@@ -140,6 +140,19 @@ test('Phone layout: no screen runs off the right edge', {
 
   await openDrawer();
   await check('Gaveta de páginas');
+
+  // A flick closes it, even when a busy phone tells of the whole flick in one late move.
+  const touch = await context.newCDPSession(page);
+  const finger = (type, x) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 500 }] });
+  const drawer = await page.locator('.sidebar').boundingBox();
+  await finger('touchStart', drawer.x + drawer.width * 0.8);
+  await page.waitForTimeout(250);
+  await finger('touchMove', drawer.x + drawer.width * 0.4);
+  await finger('touchEnd');
+  await settle();
+  const left = await page.locator('.sidebar').boundingBox();
+  assert.ok(left.x + left.width < 5, `the drawer stayed open: ${JSON.stringify(left)}`);
+
   const titles = await page.$$eval('.sidebar .note-item-title', (els) =>
     [...new Set(els.map((e) => e.textContent.trim()).filter(Boolean))]);
   assert.ok(titles.length >= 3, `expected the sample pages in the drawer, got ${titles.length}`);

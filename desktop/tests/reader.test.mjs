@@ -169,8 +169,8 @@ test('Reading a book', {
       const { page, errors } = await start(devices['Pixel 7']);
       const { width, height } = page.viewportSize();
       const touch = await page.context().newCDPSession(page);
-      const finger = (type, x) => touch.send('Input.dispatchTouchEvent', {
-        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: height / 2 }],
+      const finger = (type, x, y = height / 2) => touch.send('Input.dispatchTouchEvent', {
+        type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }],
       });
       const pull = async (from, to, lift = true) => {
         await finger('touchStart', from);
@@ -201,6 +201,16 @@ test('Reading a book', {
       await pull(width * 0.9, width * 0.3);
       now = await rested(page);
       assert.deepEqual([now.page, now.square], [1, true]);
+      // A busy phone tells of a whole flick in one move: it counts as much as one told step by step.
+      const flick = async (from, to) => {
+        await finger('touchStart', from);
+        await finger('touchMove', to);
+        await finger('touchEnd');
+      };
+      await flick(width * 0.9, width * 0.3);
+      assert.equal((await rested(page)).page, 2, 'turned by a flick told all at once');
+      await flick(width * 0.3, width * 0.9);
+      assert.equal((await rested(page)).page, 1, 'and turned back');
 
       // Taps faster than the turn all count, right after a flick too.
       for (let i = 0; i < 3; i++) await tapNext();
@@ -231,6 +241,17 @@ test('Reading a book', {
       await page.locator('.book-panel mark, .book-panel .book-search-hit').first().waitFor();
       assert.equal(await back(), true);
       await page.locator('.book-panel').waitFor({ state: 'detached' });
+      // So does a pull on its top. Told in one late move, both how far and how fast it went still count.
+      await page.locator('.book-page').getByRole('button', { name: /Buscar/ }).first().click();
+      const sheet = await page.locator('.book-panel').evaluate(async (el) => {
+        await Promise.all(el.getAnimations().map((a) => a.finished));
+        return el.getBoundingClientRect().toJSON();
+      });
+      await finger('touchStart', width / 2, sheet.top + 14);
+      await page.waitForTimeout(250);
+      await finger('touchMove', width / 2, sheet.top + 14 + sheet.height * 0.38);
+      await finger('touchEnd');
+      await page.locator('.book-panel').waitFor({ state: 'detached', timeout: 3000 });
       assert.equal(await page.locator('.book-page').count(), 1);
 
       // Leaving and coming back lands on the same words.

@@ -178,6 +178,8 @@ interface BookPageProps {
 
 /** How a person moves the page. */
 const HAND_EVENTS = ['pointerdown', 'keydown', 'wheel'] as const;
+/** Travel, in px, before the page comes loose and goes with the finger. */
+const PAGE_LOCK = 8;
 
 type Panel = 'contents' | 'search' | 'settings' | 'stats' | 'listen' | null;
 type ContentsTab = 'toc' | 'bookmarks' | 'notes';
@@ -2044,26 +2046,27 @@ export function BookPage({
       (e) => {
         const t = e.touches[0];
         if (!touch || !t || touch.state === 'ignored') return;
-        const dx = t.screenX - touch.x;
-        const dy = t.screenY - touch.y;
         if (touch.state === 'waiting') {
+          const dx = t.screenX - touch.x;
+          const dy = t.screenY - touch.y;
           // A long press that grew into a selection is moving its handle, not the page.
           if (selecting() || (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx))) {
             touch.state = 'ignored';
             return;
           }
-          if (Math.abs(dx) <= 8 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+          if (Math.abs(dx) <= PAGE_LOCK || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
           touch.state = 'dragging';
-          touch.x = t.screenX;
           setPopover((prev) => (prev ? null : prev));
           turner.grab();
           touch.grip = turner.grip;
-          meter.reset(e.timeStamp, t.screenX);
-          return;
+          // A busy phone may tell of a whole flick in this one move: all of it counts.
+          meter.reset(touch.at, touch.x);
+          touch.x += Math.sign(dx) * PAGE_LOCK;
         }
         meter.add(e.timeStamp, t.screenX);
         // With turns set to "none" the page only answers when the finger lifts.
-        if (prefsRef.current.turnAnimation !== 'none') turner.drag(touch.grip - dx * flowDirRef.current());
+        if (prefsRef.current.turnAnimation === 'none') return;
+        turner.drag(touch.grip - (t.screenX - touch.x) * flowDirRef.current());
       },
       { passive: true },
     );
