@@ -164,6 +164,27 @@ export interface ReaderPalette {
   dark: boolean;
 }
 
+/** The app's own colours, as `#rrggbb`, for the theme that follows it. */
+export interface AppColors {
+  bg: string;
+  fg: string;
+  muted: string;
+  accent: string;
+}
+
+const hexParts = (hex: string): number[] | null => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex.trim());
+  return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : null;
+};
+
+/** `share` of the way from one colour to another. */
+export function mixHex(from: string, to: string, share: number): string {
+  const a = hexParts(from);
+  const b = hexParts(to);
+  if (!a || !b) return from;
+  return `#${a.map((v, i) => Math.round(v + (b[i] - v) * share).toString(16).padStart(2, '0')).join('')}`;
+}
+
 export const READER_PALETTES: Record<Exclude<ReaderTheme, 'auto'>, ReaderPalette> = {
   light: { bg: '#ffffff', fg: '#1a1a1c', muted: '#7c7c82', link: '#007aff', forceColors: false, dark: false },
   paper: { bg: '#f8f5ef', fg: '#24211e', muted: '#7d756b', link: '#9a5216', forceColors: true, dark: false },
@@ -179,23 +200,31 @@ export const READER_THEMES: Array<{
   previewBg: string;
   previewFg: string;
 }> = [
+  { id: 'auto', label: 'Do app', previewBg: 'var(--bg-canvas)', previewFg: 'var(--ink-primary)' },
   { id: 'light', label: 'Original', previewBg: '#ffffff', previewFg: '#1a1a1c' },
   { id: 'paper', label: 'Papel', previewBg: '#f8f5ef', previewFg: '#24211e' },
   { id: 'sepia', label: 'Calmo', previewBg: '#f2e7d3', previewFg: '#3f3122' },
   { id: 'slate', label: 'Cinza', previewBg: '#2c2c2f', previewFg: '#d8d8dc' },
   { id: 'dark', label: 'Noite', previewBg: '#18181a', previewFg: '#d8d8dc' },
   { id: 'black', label: 'OLED', previewBg: '#000000', previewFg: '#c4c4c9' },
-  {
-    id: 'auto',
-    label: 'Auto',
-    previewBg: 'linear-gradient(90deg, #ffffff 50%, #18181a 50%)',
-    previewFg: '#7c7c82',
-  },
 ];
 
-export function resolveReaderPalette(theme: ReaderTheme, appIsDark: boolean): ReaderPalette {
-  if (theme === 'auto') return READER_PALETTES[appIsDark ? 'dark' : 'light'];
-  return READER_PALETTES[theme];
+/**
+ * `auto` wears the app's own colours, light or dark, so opening a book does
+ * not feel like leaving the app. White text on a dark page is toned down: it
+ * glares over a whole chapter.
+ */
+export function resolveReaderPalette(theme: ReaderTheme, appIsDark: boolean, app?: AppColors): ReaderPalette {
+  if (theme !== 'auto') return READER_PALETTES[theme];
+  const base = READER_PALETTES[appIsDark ? 'dark' : 'light'];
+  if (!app || ![app.bg, app.fg, app.muted, app.accent].every(hexParts)) return base;
+  return {
+    ...base,
+    bg: app.bg,
+    fg: appIsDark ? mixHex(app.fg, app.bg, 0.14) : app.fg,
+    muted: app.muted,
+    link: app.accent,
+  };
 }
 
 /** `file`: the font's stylesheet in public/fonts, shipped with the app (scripts/vendor-fonts.mjs). */
@@ -241,6 +270,11 @@ export const READER_FONTS: Record<ReaderFont, { label: string; stack: string; fi
   },
 };
 
+/** The families the reader brings, as opposed to the ones a book embeds. */
+export const READER_FACES: string[] = Object.values(READER_FONTS).flatMap((f) =>
+  f.stack ? [f.stack.split(',')[0].trim().replace(/^'|'$/g, '')] : [],
+);
+
 export const READER_WIDTHS: Record<ReaderWidth, number> = {
   narrow: 600,
   medium: 720,
@@ -256,6 +290,8 @@ export interface FrameGeometry {
   sidePad: number;
   /** Top and bottom padding, px. */
   topPad: number;
+  /** Bottom padding when it differs from the top (a phone's gesture bar). */
+  bottomPad?: number;
 }
 
 /**
@@ -272,6 +308,7 @@ export function buildReaderCss(
   const custom = !prefs.publisherStyles;
   const paged = geo.columns > 0;
   const lh = prefs.lineHeight.toFixed(2);
+  const bottomPad = geo.bottomPad ?? geo.topPad;
   const out: string[] = [];
 
   out.push(`
@@ -290,16 +327,20 @@ html {
 html, body { margin: 0 !important; }
 body {
   box-sizing: border-box !important;
-  padding: ${geo.topPad}px ${geo.sidePad}px !important;
+  padding: ${geo.topPad}px ${geo.sidePad}px ${bottomPad}px !important;
   color: ${palette.fg};
   background: transparent !important;
   overflow-wrap: break-word;
-  ${prefs.hyphenate ? 'hyphens: auto; -webkit-hyphens: auto;' : 'hyphens: manual;'}
+  ${prefs.hyphenate ? 'hyphens: auto; -webkit-hyphens: auto; hyphenate-limit-chars: 6 3 3;' : 'hyphens: manual;'}
   ${custom ? `font-size: 1rem !important; line-height: ${lh} !important;` : ''}
   ${prefs.letterSpacing > 0 ? `letter-spacing: ${prefs.letterSpacing.toFixed(2)}em !important;` : ''}
   ${prefs.boldText ? 'font-weight: 500;' : ''}
 }
-a { color: ${palette.link} !important; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+a { color: inherit !important; text-decoration: none; }
+a[href] { color: ${palette.link} !important; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+/* Titles that link back to the contents are still titles. */
+h1 a[href], h2 a[href], h3 a[href], h4 a[href], h5 a[href], h6 a[href] { color: inherit !important; text-decoration: none; }
+${prefs.align === 'justify' ? '' : 'p, li, blockquote { text-wrap: pretty; }\n'}h1, h2, h3, h4, h5, h6 { hyphens: manual !important; -webkit-hyphens: manual !important; text-wrap: balance; }
 sup, sub { font-size: 0.72em !important; line-height: 0 !important; position: relative; vertical-align: baseline; }
 sup { top: -0.4em; }
 sub { bottom: -0.2em; }
@@ -320,7 +361,7 @@ pre { white-space: pre-wrap; }
 
   if (font.stack) {
     out.push(`
-body, p, div, span, li, blockquote, a, em, strong, i, b, td, th, dd, dt, cite, small, h1, h2, h3, h4, h5, h6, section, article {
+:is(body, p, div, span, li, blockquote, a, em, strong, i, b, td, th, dd, dt, cite, small, h1, h2, h3, h4, h5, h6, section, article):not([data-pore-face]) {
   font-family: ${font.stack} !important;
 }`);
   }
@@ -334,12 +375,14 @@ p, li, blockquote, dd, dt {
 }
 ${prefs.boldText ? 'strong, b { font-weight: 700 !important; }' : ''}
 p { margin-top: 0 !important; margin-bottom: ${prefs.paragraphSpacing.toFixed(2)}em !important; }
+p[data-pore-space~="before"] { margin-top: ${(prefs.paragraphSpacing + 1.2).toFixed(2)}em !important; }
+p[data-pore-space~="after"] { margin-bottom: ${(prefs.paragraphSpacing + 1.2).toFixed(2)}em !important; }
 div, section, article, span { line-height: inherit; }
 h1 { font-size: 1.55em !important; line-height: 1.25 !important; }
 h2 { font-size: 1.30em !important; line-height: 1.3 !important; }
 h3 { font-size: 1.14em !important; line-height: 1.35 !important; }`);
     if (prefs.align !== 'book') {
-      out.push(`p, li, blockquote { text-align: ${prefs.align} !important; }`);
+      out.push(`:is(p, li, blockquote):not([data-pore-align]) { text-align: ${prefs.align} !important; }`);
     }
   } else if (prefs.boldText) {
     out.push(`
@@ -356,9 +399,10 @@ body *:not(a):not(svg *):not(img) { color: inherit !important; background-color:
   }
 
   if (paged) {
-    const innerHeight = Math.max(100, geo.height - geo.topPad * 2);
+    const innerHeight = Math.max(100, geo.height - geo.topPad - bottomPad);
     out.push(`
-html { height: ${geo.height}px !important; overflow: hidden !important; }
+/* Sideways drags turn the page (bookTurn.ts); the browser must not claim them. */
+html { height: ${geo.height}px !important; overflow: hidden !important; touch-action: pan-y; }
 body {
   height: ${geo.height}px !important;
   width: ${geo.width}px !important;
@@ -368,8 +412,16 @@ body {
   column-fill: auto !important;
 }
 figure, img, svg, video, pre { max-height: ${innerHeight}px !important; break-inside: avoid; page-break-inside: avoid; }
-h1, h2, h3, h4 { break-after: avoid; page-break-after: avoid; }
-p { orphans: 2; widows: 2; }`);
+h1, h2, h3, h4, h5, h6 { break-after: avoid; page-break-after: avoid; }
+p { orphans: 2; widows: 2; }
+[data-pore-joined] { break-before: auto !important; }
+[data-pore-start] { break-before: column !important; margin-top: 0 !important; }
+[data-pore-gap] { display: none !important; }
+body.pore-picture { padding: 0 !important; column-count: auto !important; display: flex !important; align-items: center; justify-content: center; }
+body.pore-picture * { background: transparent !important; margin: 0 !important; padding: 0 !important; border: 0 !important; }
+body.pore-picture > * { width: 100%; text-align: center; }
+body.pore-picture img, body.pore-picture svg { display: block; width: auto !important; height: auto !important; max-width: 100% !important; max-height: ${geo.height}px !important; margin: 0 auto !important; }
+body.pore-picture svg { width: 100% !important; }`);
   } else {
     out.push(`
 html { overflow-x: hidden; overflow-y: auto; }

@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,7 @@ import {
   type DragEvent,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { Note } from '../../types/note';
 import {
   addReadingTime,
@@ -17,9 +19,7 @@ import {
   bookProgress,
   createDefaultBookData,
   dayKey,
-  estimateCurrentBookPage,
   estimateSecondsLeft,
-  formatChapterPageStatus,
   formatDuration,
   locationToWeight,
   parseBookData,
@@ -35,12 +35,36 @@ import {
   EpubResources,
   buildChapter,
   chapterText,
-  collectText,
   getEpubFileBytes,
   openEpub,
+  bookFractions,
   type EpubBook,
 } from '../../lib/epub';
 import { splitFragment } from '../../lib/epubPaths';
+import { noteBookStyling } from '../../lib/bookLook';
+import {
+  bookChapters,
+  chapterAt,
+  chapterPageLabel,
+  chapterPages,
+  pageCounter,
+  type BookChapter,
+} from '../../lib/bookSections';
+import { findInText, foldText } from '../../lib/bookText';
+import { PageTurner, SpeedMeter, type Sheet } from '../../lib/bookTurn';
+import {
+  boxOfElement,
+  chapterTextOf,
+  firstOffsetWhere,
+  forgetText,
+  pageDirection,
+  rectAt,
+  squarePages,
+  stepOfRect,
+  wordsFrom,
+} from '../../lib/bookView';
+import { motionMode } from '../../lib/motion/runtime';
+import { holdReadingScreen, readsFullScreen } from '../../lib/readingScreen';
 import { extractFootnote, isFootnoteLink } from '../../lib/bookFootnotes';
 import {
   MARK_COLOR_HEX,
@@ -74,6 +98,7 @@ import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheClean
 import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   DEFAULT_READER_PREFS,
+  READER_FACES,
   READER_FONTS,
   READER_LIMITS,
   READER_PREFS_EVENT,
@@ -88,8 +113,8 @@ import {
   pageForFraction,
   resolveReaderPalette,
   saveReaderPrefs,
+  type AppColors,
   type FrameGeometry,
-  type PageTurnAnimation,
   type ReaderFooterMode,
   type ReaderPrefs,
 } from '../../lib/readerPrefs';
@@ -108,6 +133,7 @@ import {
   FocusIcon,
   ImageIcon,
   ListTreeIcon,
+  MoreHorizontalIcon,
   MaximizeIcon,
   PlusIcon,
   RulerLineIcon,
@@ -135,6 +161,13 @@ interface BookPageProps {
   onCloseReadingNote?: () => void;
   focusMode?: boolean;
   onToggleFocusMode?: () => void;
+  /**
+   * On a phone the book has the whole screen, without the app's bars, so it
+   * offers the way out and the page's menu itself.
+   */
+  phone?: boolean;
+  onExit?: () => void;
+  onOpenPageMenu?: (rect: DOMRect) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -142,6 +175,11 @@ type Panel = 'contents' | 'search' | 'settings' | 'stats' | null;
 type ContentsTab = 'toc' | 'bookmarks' | 'notes';
 
 interface PendingTarget {
+  /** An exact place in the text; wins over `fraction`. */
+  at?: number;
+  /** A share of the chapter's text (0 … 1), as the progress bar counts. */
+  share?: number;
+  /** A share of the chapter's pages: 0 its first, 1 its last. */
   fraction?: number;
   fragment?: string;
   search?: { query: string; occurrence: number };
@@ -176,9 +214,36 @@ type Popover =
 type StickerTarget = Extract<Popover, { kind: 'stickers' }>['target'];
 
 interface JumpStop {
-  spineIndex: number;
-  fraction: number;
-  label: string;
+  place: BookLocation;
+  page: number;
+}
+
+/** What the page on screen holds, as offsets in the chapter's text. */
+interface PageView {
+  spine: number;
+  page: number;
+  start: number;
+  /** Where the next page starts. */
+  end: number;
+  length: number;
+  /** False when the page shows no text of its own (a picture): `start` is on a later page. */
+  exact: boolean;
+}
+
+/** Where the table of contents points inside the chapter file on screen. */
+interface FileMap {
+  spine: number;
+  /** By entry: a column, counted from the file's start, or a share of the scroll. */
+  pos: Record<number, number>;
+  /** Columns the file fills. */
+  columns: number;
+}
+
+/** A chapter file in its iframe: the one being read, or a neighbour waiting to be. */
+interface Frame {
+  el: HTMLIFrameElement;
+  sheet: HTMLElement;
+  cleanup: () => void;
 }
 
 const MARK_PREFS_KEY = 'pore.reader.markStyle.v1';
@@ -199,6 +264,7 @@ function loadMarkPrefs(): { color: MarkColor; style: MarkStyle } {
 interface SearchHit {
   spineIndex: number;
   occurrence: number;
+  chapter: string;
   before: string;
   match: string;
   after: string;
@@ -263,9 +329,23 @@ function fontHref(prefs: ReaderPrefs): string {
   return file ? `/fonts/${file}.css` : '';
 }
 
-function isAppDark(): boolean {
-  return document.documentElement.getAttribute('data-theme') === 'dark';
+/** The app's theme, read from the page, for the reading theme that follows it. */
+function readAppLook(): { dark: boolean; colors: AppColors } {
+  const root = document.documentElement;
+  const css = getComputedStyle(root);
+  const token = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    dark: root.getAttribute('data-theme') === 'dark',
+    colors: {
+      bg: token('--bg-canvas'),
+      fg: token('--ink-primary'),
+      muted: token('--ink-muted'),
+      accent: token('--icon-accent'),
+    },
+  };
 }
+
+let bookSerial = 0;
 
 function lookupCandidate(raw: string): string | null {
   const clean = raw.replace(/\s+/g, ' ').trim();
@@ -286,6 +366,9 @@ export function BookPage({
   onCloseReadingNote,
   focusMode = false,
   onToggleFocusMode,
+  phone = false,
+  onExit,
+  onOpenPageMenu,
   onNotify,
 }: BookPageProps) {
   /* ───────────── Stored data ───────────── */
@@ -370,7 +453,7 @@ export function BookPage({
   }, []);
   const setPrefs = useCallback((patch: Partial<ReaderPrefs>) => {
     if (patch.layout && (patch.layout === 'scroll') !== (prefsRef.current.layout === 'scroll')) {
-      pendingRef.current = { fraction: currentFractionRef.current() };
+      pendingRef.current = currentPlaceRef.current();
     }
     setPrefsState((prev) => {
       const next = { ...prev, ...patch };
@@ -382,20 +465,29 @@ export function BookPage({
     const keepLayout = prefsRef.current.layout;
     const next = { ...DEFAULT_READER_PREFS };
     if (next.layout !== keepLayout && (next.layout === 'scroll' || keepLayout === 'scroll')) {
-      pendingRef.current = { fraction: currentFractionRef.current() };
+      pendingRef.current = currentPlaceRef.current();
     }
     saveReaderPrefs(next);
     setPrefsState(next);
     onNotify?.('Ajustes de leitura restaurados');
   }, [onNotify]);
 
-  const [appDark, setAppDark] = useState(isAppDark);
+  const [appLook, setAppLook] = useState(readAppLook);
   useEffect(() => {
-    const obs = new MutationObserver(() => setAppDark(isAppDark()));
-    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const obs = new MutationObserver(() =>
+      setAppLook((prev) => {
+        const next = readAppLook();
+        return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+      }),
+    );
+    // The theme is a data attribute; an accent the reader picked is an inline style.
+    obs.observe(document.documentElement, { attributes: true });
     return () => obs.disconnect();
   }, []);
-  const palette = resolveReaderPalette(prefs.theme, appDark);
+  const palette = useMemo(
+    () => resolveReaderPalette(prefs.theme, appLook.dark, appLook.colors),
+    [prefs.theme, appLook],
+  );
 
   /* ───────────── The book file ───────────── */
   const [book, setBook] = useState<EpubBook | null>(null);
@@ -406,6 +498,21 @@ export function BookPage({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const resRef = useRef<EpubResources | null>(null);
+  /** Tells the frames of one opened file from those of the next. */
+  const bookKey = useMemo(() => (book ? ++bookSerial : 0), [book]);
+  /** The chapters as the reader knows them; a book without contents counts its files. */
+  const chapters = useMemo<BookChapter[]>(() => {
+    if (!book) return [];
+    const found = bookChapters(book.toc, bookFractions(book).toc);
+    if (found.length > 0) return found;
+    return book.spine.map((_, i) => ({
+      label: `Parte ${i + 1}`,
+      spineIndex: i,
+      fragment: '',
+      fraction: 0,
+      tocIndex: -1,
+    }));
+  }, [book]);
 
   useEffect(() => {
     if (!data.src) {
@@ -435,8 +542,6 @@ export function BookPage({
 
   useEffect(
     () => () => {
-      frameCleanupRef.current?.();
-      frameCleanupRef.current = null;
       resRef.current?.dispose();
       resRef.current = null;
     },
@@ -540,7 +645,7 @@ export function BookPage({
             (d) => ({ ...d, src, fileName: file.name, fileSize: file.size, coverSrc: d.coverSrc || coverSrc }),
             true,
           );
-          pendingRef.current = { fraction: prev.location.fraction };
+          pendingRef.current = prev.location;
           onNotify?.('Arquivo do livro atualizado: progresso e marcações mantidos');
           return;
         }
@@ -601,21 +706,30 @@ export function BookPage({
   /* ───────────── Layout (zero-reflow safe margins) ───────────── */
   const stageRef = useRef<HTMLDivElement>(null);
   const frameWrapRef = useRef<HTMLDivElement>(null);
-  const [stage, setStage] = useState({ w: 0, h: 0 });
+  /** Sized by the phone's cutout and gesture bar, which the text keeps clear of. */
+  const insetsRef = useRef<HTMLSpanElement>(null);
+  const [stage, setStage] = useState({ w: 0, h: 0, top: 0, bottom: 0 });
   useLayoutEffect(() => {
     const el = stageRef.current;
     if (!el) return;
     const measure = () => {
-      const r = el.getBoundingClientRect();
+      // Hidden (another screen is up): there is no page to lay out.
+      if (el.clientWidth === 0) return;
+      // Layout size: while the page opens, the app's own animation scales what is on screen.
+      const next = {
+        w: el.clientWidth,
+        h: el.clientHeight,
+        top: insetsRef.current?.offsetWidth ?? 0,
+        bottom: insetsRef.current?.offsetHeight ?? 0,
+      };
       setStage((prev) =>
-        Math.abs(prev.w - r.width) < 1 && Math.abs(prev.h - r.height) < 1
-          ? prev
-          : { w: Math.floor(r.width), h: Math.floor(r.height) },
+        prev.w === next.w && prev.h === next.h && prev.top === next.top && prev.bottom === next.bottom ? prev : next,
       );
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    if (insetsRef.current) ro.observe(insetsRef.current);
     return () => ro.disconnect();
   }, [book]);
 
@@ -628,17 +742,19 @@ export function BookPage({
     // Keep stable clearance at top & bottom for floating bars and running headers
     // so hiding/showing chrome never triggers a page reflow.
     const minTopPad = w >= 768 ? 48 : 38;
-    const topPad = Math.round(Math.min(64, Math.max(minTopPad, h * 0.075)));
+    const evenPad = Math.round(Math.min(64, Math.max(minTopPad, h * 0.075)));
+    const topPad = phone ? stage.top + 46 : evenPad;
+    const bottomPad = phone ? stage.bottom + 46 : evenPad;
     if (isScroll) {
       const width = Math.min(w, READER_WIDTHS[prefs.width] + sidePadFor(w) * 2);
-      return { columns: 0, width, height: h, sidePad: sidePadFor(w), topPad };
+      return { columns: 0, width, height: h, sidePad: sidePadFor(w), topPad, bottomPad };
     }
     const columns = prefs.layout === 'spread' && w >= 960 ? 2 : 1;
     const page = READER_WIDTHS[prefs.width];
     const sidePad = sidePadFor(Math.min(w / columns, page));
     const width = Math.min(w, columns * (page + sidePad * 2));
-    return { columns, width: Math.floor(width), height: h, sidePad, topPad };
-  }, [stage.w, stage.h, prefs.margin, prefs.width, prefs.layout, isScroll]);
+    return { columns, width: Math.floor(width), height: h, sidePad, topPad, bottomPad };
+  }, [stage, phone, prefs.margin, prefs.width, prefs.layout, isScroll]);
 
   const readerCss = useMemo(
     () => `${buildReaderCss(prefs, palette, geo)}\n${marksCss(MARK_COLOR_HEX, palette.dark)}`,
@@ -653,25 +769,37 @@ export function BookPage({
   const [pageCount, setPageCount] = useState(1);
   const [scrollFrac, setScrollFrac] = useState(0);
   const [readyKey, setReadyKey] = useState('');
-  const frameKey = `${data.src}|${spineIndex}|${isScroll ? 's' : 'p'}`;
-  const frameKeyRef = useRef(frameKey);
-  frameKeyRef.current = frameKey;
+  const frameKeyOf = (index: number) => `${bookKey}|${index}|${isScroll ? 's' : 'p'}`;
+  const frameKey = frameKeyOf(spineIndex);
   const frameReady = readyKey === frameKey;
-  const pendingRef = useRef<PendingTarget | null>({ fraction: data.location.fraction });
+  const pendingRef = useRef<PendingTarget | null>(data.location);
   const stickyRef = useRef<PendingTarget | null>(null);
-  const frameRef = useRef<HTMLIFrameElement>(null);
   const pageRef = useRef(0);
   const pageCountRef = useRef(1);
   const spineRef = useRef(spineIndex);
   spineRef.current = spineIndex;
   const geoRef = useRef(geo);
   geoRef.current = geo;
+
+  /** Every chapter file loaded right now, by its place in the book. */
+  const framesRef = useRef(new Map<number, Frame>());
+  /** Neighbours of the file on screen, ready for a turn into them. */
+  const [kept, setKept] = useState<number[]>([]);
+  const frameRef = useMemo(
+    () => ({
+      get current(): HTMLIFrameElement | null {
+        return framesRef.current.get(spineRef.current)?.el ?? null;
+      },
+    }),
+    [],
+  );
+  const frameDoc = () => frameRef.current?.contentDocument ?? null;
+
   const [jumpHistory, setJumpHistory] = useState<JumpStop[]>([]);
   const sequentialTurnsRef = useRef(0);
-  const [anchorPos, setAnchorPos] = useState<{ spine: number; pos: Record<number, number> }>({
-    spine: -1,
-    pos: {},
-  });
+  const [fileMap, setFileMap] = useState<FileMap>({ spine: -1, pos: {}, columns: 1 });
+  const [view, setView] = useState<PageView | null>(null);
+  const viewRef = useRef<PageView | null>(null);
   /** Bumped whenever what is on screen moves, so pins are placed again. */
   const [layoutTick, setLayoutTick] = useState(0);
   const bumpLayout = useCallback(() => setLayoutTick((t) => t + 1), []);
@@ -680,51 +808,90 @@ export function BookPage({
   const [popover, setPopover] = useState<Popover | null>(null);
   const popoverRef = useRef(popover);
   popoverRef.current = popover;
+  /** The last page was passed: the closing card is up. */
+  const [ended, setEnded] = useState(false);
+  const endedRef = useRef(ended);
+  endedRef.current = ended;
 
   // Turn animation refs & state
-  const isAnimatingTurnRef = useRef(false);
-  const turnAnimRafRef = useRef(0);
   const chapterEnterRef = useRef<'next' | 'prev' | null>(null);
   const [chapterEnter, setChapterEnter] = useState<'next' | 'prev' | null>(null);
   const [curlFx, setCurlFx] = useState<{ dir: 'next' | 'prev'; key: number } | null>(null);
+  /** When the finger last let a page go; shared, for the next tap may land on another file. */
+  const flickedAtRef = useRef(-Infinity);
   const curlTimerRef = useRef(0);
   const enterTimerRef = useRef(0);
-
-  useEffect(
-    () => () => {
-      window.cancelAnimationFrame(turnAnimRafRef.current);
-      window.clearTimeout(curlTimerRef.current);
-      window.clearTimeout(enterTimerRef.current);
-    },
-    [],
-  );
 
   // Keep the spine index in range once the book is known.
   useEffect(() => {
     if (book && spineIndex >= book.spine.length) setSpineIndex(Math.max(0, book.spine.length - 1));
   }, [book, spineIndex]);
 
-  const frameDoc = () => frameRef.current?.contentDocument ?? null;
+  /** Share of the chapter scrolled past, when it scrolls. */
+  const scrolledShare = (): number => {
+    const se = frameDoc()?.scrollingElement;
+    if (!se) return 0;
+    const max = se.scrollHeight - se.clientHeight;
+    return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
+  };
 
-  const currentFraction = useCallback((): number => {
+  /** Which way the text runs on: 1 to the right, -1 to the left. */
+  const flowDir = useCallback((): 1 | -1 => {
+    const doc = frameDoc();
+    if (doc?.body && pageCountRef.current > 1) return pageDirection(doc);
+    return bookRtlRef.current ? -1 : 1;
+  }, []);
+  const flowDirRef = useRef(flowDir);
+  flowDirRef.current = flowDir;
+
+  /** Reads which stretch of the text is on screen. */
+  const measureView = useCallback((): PageView | null => {
+    const doc = frameDoc();
+    const se = doc?.scrollingElement;
+    if (!doc?.body || !se) return null;
+    const text = chapterTextOf(doc);
+    const { width, topPad } = geoRef.current;
+    const p = pageRef.current;
+    let start: number;
+    let end: number;
+    let exact = true;
     if (isScroll) {
-      const doc = frameDoc();
-      const se = doc?.scrollingElement;
-      if (!se) return 0;
-      const max = se.scrollHeight - se.clientHeight;
-      return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
+      start = firstOffsetWhere(doc, text, (r) => r.bottom > topPad);
+      end = firstOffsetWhere(doc, text, (r) => r.top > se.clientHeight - topPad);
+    } else {
+      const dir = pageDirection(doc);
+      const pageOf = (r: DOMRect) => stepOfRect(r, se.scrollLeft, width, width, dir);
+      start = firstOffsetWhere(doc, text, (r) => pageOf(r) >= p);
+      end = firstOffsetWhere(doc, text, (r) => pageOf(r) >= p + 1);
+      const first = rectAt(doc, text, start);
+      exact = first !== null && pageOf(first) === p;
     }
-    // The saved place, while it is on the page shown. Rounding it to the start of the page at
-    // every resize or reopening would walk the reader back a page at a time.
-    const saved = dataRef.current.location;
-    if (
-      saved.spineIndex === spineRef.current &&
-      pageForFraction(saved.fraction, pageCountRef.current) === pageRef.current
-    ) {
-      return saved.fraction;
-    }
-    return fractionForPage(pageRef.current, pageCountRef.current);
+    const next: PageView = { spine: spineRef.current, page: p, start, end, length: text.text.length, exact };
+    viewRef.current = next;
+    setView(next);
+    return next;
   }, [isScroll]);
+
+  /** The place being read, exact to the word where the page has any. */
+  const currentPlace = useCallback((): BookLocation => {
+    const spine = spineRef.current;
+    const seen = viewRef.current;
+    const saved = dataRef.current.location;
+    if (seen && seen.spine === spine && seen.exact && seen.length > 0 && (isScroll || seen.page === pageRef.current)) {
+      // The saved place, while it is still on screen. Moving it to the top of the page at every
+      // resize or reopening would walk the reader back a page at a time.
+      if (saved.spineIndex === spine && saved.at !== undefined && saved.at >= seen.start && saved.at < seen.end) {
+        return saved;
+      }
+      return { spineIndex: spine, at: seen.start, fraction: seen.start / seen.length };
+    }
+    return {
+      spineIndex: spine,
+      fraction: isScroll ? scrolledShare() : fractionForPage(pageRef.current, pageCountRef.current),
+    };
+  }, [isScroll]);
+  const currentPlaceRef = useRef(currentPlace);
+  currentPlaceRef.current = currentPlace;
 
   const weightsFor = useCallback(
     (b: EpubBook | null) =>
@@ -738,9 +905,11 @@ export function BookPage({
   const lastMoveAtRef = useRef(Date.now());
   const recordLocation = useCallback(() => {
     if (!book) return;
-    const loc: BookLocation = { spineIndex: spineRef.current, fraction: currentFraction() };
+    const loc = currentPlace();
     const prev = dataRef.current.location;
-    if (prev.spineIndex === loc.spineIndex && Math.abs(prev.fraction - loc.fraction) < 1e-4) return;
+    if (prev.spineIndex === loc.spineIndex && prev.at === loc.at && Math.abs(prev.fraction - loc.fraction) < 1e-4) {
+      return;
+    }
     const weights = weightsFor(book);
     const n = book.spine.length;
     const from = locationToWeight(weights, n, prev);
@@ -754,7 +923,7 @@ export function BookPage({
       const atEnd =
         steppedForward &&
         loc.spineIndex === n - 1 &&
-        (isScroll ? loc.fraction > 0.98 : pageRef.current >= pageCountRef.current - 1);
+        (isScroll ? scrolledShare() > 0.98 : pageRef.current >= pageCountRef.current - 1);
       return {
         ...d,
         spineWeights: weights,
@@ -766,161 +935,232 @@ export function BookPage({
       };
     });
     lastActivityRef.current = Date.now();
-  }, [book, commit, currentFraction, isScroll, weightsFor]);
+  }, [book, commit, currentPlace, isScroll, weightsFor]);
+  const recordLocationRef = useRef(recordLocation);
+  recordLocationRef.current = recordLocation;
 
-  const showPage = useCallback(
-    (p: number, animate = false) => {
-      const doc = frameDoc();
-      const se = doc?.scrollingElement;
-      const clamped = Math.max(0, Math.min(pageCountRef.current - 1, p));
-      const prevPage = pageRef.current;
-      if (clamped !== prevPage) setPopover(null);
-      pageRef.current = clamped;
-      setPage(clamped);
+  /** A neighbour laid out and turned to the page a reader coming from here would meet. */
+  const neighbourSheet = useCallback((way: 1 | -1): Sheet | null => {
+    const frame = framesRef.current.get(spineRef.current + way);
+    const doc = frame?.el.contentDocument;
+    const scroller = doc?.scrollingElement;
+    if (!frame || !doc?.body || !scroller) return null;
+    const { width } = geoRef.current;
+    const dir = pageDirection(doc);
+    const left = way === 1 ? 0 : dir * (countPages(scroller.scrollWidth, width) - 1) * width;
+    if (Math.abs(scroller.scrollLeft - left) > 1) scroller.scrollLeft = left;
+    return { el: frame.sheet, scroller, dir };
+  }, []);
 
-      if (!se) {
-        bumpLayout();
+  /** Where the contents point to inside the file on screen. */
+  const mapFile = useCallback(() => {
+    const doc = frameDoc();
+    const se = doc?.scrollingElement;
+    if (!book || !doc?.body || !se) return;
+    const { width, columns } = geoRef.current;
+    const cols = Math.max(1, columns);
+    const dir = pageDirection(doc);
+    const span = Math.max(1, se.scrollHeight - se.clientHeight);
+    const pos: Record<number, number> = {};
+    book.toc.forEach((entry, i) => {
+      if (entry.spineIndex !== spineRef.current || !entry.fragment) return;
+      const box = boxOfElement(doc.getElementById(entry.fragment) ?? doc.getElementsByName(entry.fragment)[0]);
+      if (!box) return;
+      pos[i] = isScroll ? (box.top + se.scrollTop) / span : stepOfRect(box, se.scrollLeft, width / cols, width, dir);
+    });
+    const text = chapterTextOf(doc);
+    const last = rectAt(doc, text, text.text.trimEnd().length - 1);
+    const filled = last && !isScroll ? stepOfRect(last, se.scrollLeft, width / cols, width, dir) + 1 : 1;
+    // Pictures after the last word still count, by the page they are on.
+    setFileMap({ spine: spineRef.current, pos, columns: Math.max(filled, (pageCountRef.current - 1) * cols + 1) });
+  }, [book, isScroll]);
+
+  const remeasureAfterTurnRef = useRef(false);
+  const relayoutAfterTurnRef = useRef<() => void>(() => {});
+  const afterTurnRef = useRef({ land: (_way: 1 | -1, _crossed: boolean) => {}, settle: () => {} });
+  afterTurnRef.current = {
+    land: (way, crossed) => {
+      stickyRef.current = null;
+      // Pins belong to the page that just left; the next ones come once this one rests.
+      if (frameWrapRef.current) frameWrapRef.current.dataset.turned = '1';
+      if (!crossed) {
+        pageRef.current += way;
         return;
       }
-
-      const targetLeft = clamped * geoRef.current.width;
-      const anim: PageTurnAnimation = animate ? prefsRef.current.turnAnimation : 'none';
-      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-
-      window.cancelAnimationFrame(turnAnimRafRef.current);
-      isAnimatingTurnRef.current = false;
-
-      if (anim === 'slide' && !reducedMotion && clamped !== prevPage) {
-        const startLeft = se.scrollLeft;
-        const delta = targetLeft - startLeft;
-        if (Math.abs(delta) > 1) {
-          const startAt = performance.now();
-          const duration = 240;
-          isAnimatingTurnRef.current = true;
-          const step = (now: number) => {
-            const t = Math.min(1, (now - startAt) / duration);
-            const ease = 1 - Math.pow(1 - t, 3);
-            se.scrollLeft = startLeft + delta * ease;
-            if (t < 1 && frameRef.current?.contentDocument === doc) {
-              turnAnimRafRef.current = window.requestAnimationFrame(step);
-            } else {
-              se.scrollLeft = targetLeft;
-              isAnimatingTurnRef.current = false;
-              bumpLayout();
-            }
-          };
-          turnAnimRafRef.current = window.requestAnimationFrame(step);
-          return;
-        }
-      }
-
-      se.scrollLeft = targetLeft;
-
-      if (anim === 'curl' && !reducedMotion && clamped !== prevPage) {
-        const dir = clamped > prevPage ? 'next' : 'prev';
-        window.clearTimeout(curlTimerRef.current);
-        setCurlFx({ dir, key: Date.now() });
-        curlTimerRef.current = window.setTimeout(() => setCurlFx(null), 300);
-      }
-
-      bumpLayout();
+      const from = spineRef.current;
+      const scroller = framesRef.current.get(from + way)?.el.contentDocument?.scrollingElement;
+      const count = countPages(scroller?.scrollWidth ?? 0, geoRef.current.width);
+      pageCountRef.current = count;
+      pageRef.current = way === 1 ? 0 : count - 1;
+      // At once: the frames trade places and what was sliding must not jump in between.
+      flushSync(() => {
+        setKept((k) => [...k.filter((i) => i !== from), from]);
+        setSpineIndex(from + way);
+        setReadyKey(frameKeyOf(from + way));
+        setPageCount(count);
+        setPage(pageRef.current);
+      });
     },
-    [bumpLayout],
+    settle: () => {
+      if (frameWrapRef.current) delete frameWrapRef.current.dataset.turned;
+      if (remeasureAfterTurnRef.current) {
+        remeasureAfterTurnRef.current = false;
+        relayoutAfterTurnRef.current();
+        return;
+      }
+      // At once as well: the pins come back to rest and are placed again in the same frame.
+      flushSync(() => {
+        setPage(pageRef.current);
+        if (fileMap.spine !== spineRef.current) mapFile();
+        measureView();
+        bumpLayout();
+        recordLocationRef.current();
+      });
+    },
+  };
+  const turner = useMemo(
+    () =>
+      new PageTurner({
+        sheet: () => {
+          const frame = framesRef.current.get(spineRef.current);
+          const doc = frame?.el.contentDocument;
+          const scroller = doc?.scrollingElement;
+          return frame && doc?.body && scroller ? { el: frame.sheet, scroller, dir: pageDirection(doc) } : null;
+        },
+        neighbour: neighbourSheet,
+        page: () => pageRef.current,
+        pageCount: () => pageCountRef.current,
+        width: () => geoRef.current.width,
+        bookDir: () => flowDirRef.current(),
+        shift: (px) => frameWrapRef.current?.style.setProperty('--book-shift', `${px}px`),
+        landed: (way, crossed) => afterTurnRef.current.land(way, crossed),
+        settled: () => afterTurnRef.current.settle(),
+      }),
+    [neighbourSheet],
   );
 
-  /** Measures the chapter and moves to the pending target (or keeps the fraction). */
-  const relayout = useCallback(
-    (keepFraction?: number) => {
+  useEffect(
+    () => () => {
+      turner.cancel();
+      window.clearTimeout(curlTimerRef.current);
+      window.clearTimeout(enterTimerRef.current);
+    },
+    [turner],
+  );
+
+  /** Puts a page of this file on screen, without a turn. */
+  const showPage = useCallback(
+    (p: number) => {
+      turner.cancel();
+      const clamped = Math.max(0, Math.min(pageCountRef.current - 1, p));
+      if (clamped !== pageRef.current) setPopover(null);
+      pageRef.current = clamped;
+      setPage(clamped);
       const doc = frameDoc();
       const se = doc?.scrollingElement;
-      if (!doc || !se) return;
-      const target = pendingRef.current;
+      if (doc && se) se.scrollLeft = pageDirection(doc) * clamped * geoRef.current.width;
+      bumpLayout();
+    },
+    [bumpLayout, turner],
+  );
+
+  /** Measures the chapter and moves to `keep`, to the pending target or to where it was. */
+  const relayout = useCallback(
+    (keep?: PendingTarget) => {
+      const doc = frameDoc();
+      const se = doc?.scrollingElement;
+      if (!doc?.body || !se) return;
+      const target = keep ?? pendingRef.current;
       pendingRef.current = null;
+      const { width, topPad } = geoRef.current;
 
       if (!isScroll) {
-        const count = countPages(se.scrollWidth, geoRef.current.width);
+        const count = squarePages(doc, width);
         pageCountRef.current = count;
         setPageCount(count);
       }
 
-      const fraction = keepFraction ?? target?.fraction;
-      let el: Element | null = null;
-      let range: Range | null = null;
+      const text = chapterTextOf(doc);
+      let rect: DOMRect | null = null;
       if (target?.fragment) {
-        el = doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0] ?? null;
-      }
-      if (target?.search) {
-        range = findOccurrence(doc, target.search.query, target.search.occurrence);
-        if (range) highlightRange(frameRef.current?.contentWindow ?? null, range);
-      }
-      if (target?.anchor && doc.body) {
-        const collected = collectText(doc.body);
+        rect = boxOfElement(doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0]);
+      } else if (target?.search) {
+        const hit = findInText(text.text, target.search.query, target.search.occurrence + 1)[target.search.occurrence];
+        const range = hit ? rangeForOffsets(doc, text, hit.at, hit.at + hit.length) : null;
+        if (range) {
+          highlightRange(frameRef.current?.contentWindow ?? null, range);
+          rect = range.getClientRects()[0] ?? null;
+        }
+      } else if (target?.anchor) {
         const { start, end, quote } = target.anchor;
-        const at = resolveAnchor(collected.text, start, end, quote);
-        if (at) range = rangeForOffsets(doc, collected, at.start, Math.max(at.start + 1, at.end));
+        const at = resolveAnchor(text.text, start, end, quote);
+        if (at) rect = rectAt(doc, text, at.start);
+      } else if (text.text.length > 0) {
+        const last = text.text.trimEnd().length - 1;
+        if (target?.at !== undefined) rect = rectAt(doc, text, Math.min(target.at, last));
+        else if (target?.share !== undefined) rect = rectAt(doc, text, Math.floor(target.share * last));
       }
-      const rect = range ? (range.getClientRects()[0] ?? range.getBoundingClientRect()) : el?.getBoundingClientRect();
+      const fraction = target?.fraction ?? target?.share;
 
       if (isScroll) {
         if (rect) {
-          se.scrollTop = Math.max(0, rect.top + se.scrollTop - geoRef.current.topPad);
+          // Kept places sit on the first line already; the rest get some air above them.
+          se.scrollTop = target?.at === 0 ? 0 : Math.max(0, rect.top + se.scrollTop - topPad);
         } else if (fraction !== undefined) {
           se.scrollTop = fraction * Math.max(0, se.scrollHeight - se.clientHeight);
         }
-        setScrollFrac(currentFraction());
+        setScrollFrac(scrolledShare());
       } else if (rect) {
-        showPage(Math.floor((rect.left + se.scrollLeft + 1) / geoRef.current.width), false);
-      } else if (fraction !== undefined) {
-        showPage(pageForFraction(fraction, pageCountRef.current), false);
+        showPage(stepOfRect(rect, se.scrollLeft, width, width, pageDirection(doc)));
       } else {
-        showPage(pageRef.current, false);
+        showPage(fraction !== undefined ? pageForFraction(fraction, pageCountRef.current) : pageRef.current);
       }
 
-      if (book) {
-        const positions: Record<number, number> = {};
-        const span = Math.max(1, se.scrollHeight - se.clientHeight);
-        book.toc.forEach((entry, i) => {
-          if (entry.spineIndex !== spineRef.current || !entry.fragment) return;
-          const anchor = doc.getElementById(entry.fragment);
-          if (!anchor) return;
-          const r = anchor.getBoundingClientRect();
-          positions[i] = isScroll
-            ? (r.top + se.scrollTop) / span
-            : Math.floor((r.left + se.scrollLeft + 1) / geoRef.current.width);
-        });
-        setAnchorPos({ spine: spineRef.current, pos: positions });
-      }
+      mapFile();
       if (target?.flash) flashMark(doc, target.flash);
+      measureView();
       bumpLayout();
       recordLocation();
     },
-    [book, bumpLayout, currentFraction, isScroll, recordLocation, showPage],
+    [bumpLayout, frameRef, isScroll, mapFile, measureView, recordLocation, showPage],
   );
+  const relayoutRef = useRef(relayout);
+  relayoutRef.current = relayout;
+
+  /** Something in the chapter changed size (a font or a picture arrived). */
+  const remeasure = useCallback(() => {
+    if (turner.busy) {
+      remeasureAfterTurnRef.current = true;
+      return;
+    }
+    // A jump still settling goes to its target again; otherwise the place is kept.
+    relayoutRef.current(stickyRef.current ?? currentPlaceRef.current());
+  }, [turner]);
+  relayoutAfterTurnRef.current = remeasure;
 
   const pushJumpBack = useCallback(() => {
-    const stop: JumpStop = {
-      spineIndex: spineRef.current,
-      fraction: currentFractionRef.current(),
-      label: chapterLabelRef.current || `Parte ${spineRef.current + 1}`,
-    };
+    const place = currentPlaceRef.current();
+    const stop: JumpStop = { place, page: counterRef.current.at(place).page };
     sequentialTurnsRef.current = 0;
     setJumpHistory((prev) => {
-      const top = prev[prev.length - 1];
-      if (top && top.spineIndex === stop.spineIndex && Math.abs(top.fraction - stop.fraction) < 0.02) {
+      const top = prev[prev.length - 1]?.place;
+      if (top && top.spineIndex === place.spineIndex && top.at === place.at && top.fraction === place.fraction) {
         return prev;
       }
       return [...prev.slice(-9), stop];
     });
   }, []);
 
-  /** Goes to a place in the book; loads another chapter when needed. */
+  /** Goes to a place in the book; loads another chapter file when needed. */
   const goTo = useCallback(
     (index: number, target: PendingTarget, recordJump = false) => {
       if (!book) return;
       if (recordJump) pushJumpBack();
       const i = Math.max(0, Math.min(book.spine.length - 1, index));
+      turner.cancel();
+      setEnded(false);
       pendingRef.current = target;
-      stickyRef.current = target.fragment || target.search || target.anchor ? target : null;
+      stickyRef.current = target;
       window.setTimeout(() => {
         if (stickyRef.current === target) stickyRef.current = null;
       }, 2500);
@@ -930,7 +1170,7 @@ export function BookPage({
         setSpineIndex(i);
       }
     },
-    [book, frameReady, pushJumpBack, relayout],
+    [book, frameReady, pushJumpBack, relayout, turner],
   );
   const goToRef = useRef(goTo);
   goToRef.current = goTo;
@@ -950,21 +1190,37 @@ export function BookPage({
       setJumpHistory((prev) => (prev.length > 0 ? [] : prev));
     }
   }, []);
+  const autoHideOnTurnRef = useRef(autoHideOnTurn);
+  autoHideOnTurnRef.current = autoHideOnTurn;
+
+  /** Turns a page the way the reader chose; false when the next one is not laid out here. */
+  const turnPage = useCallback(
+    (way: 1 | -1): boolean => {
+      const { turnAnimation } = prefsRef.current;
+      setPopover((prev) => (prev ? null : prev));
+      if (!turner.turn(way, turnAnimation === 'slide')) return false;
+      if (turnAnimation === 'curl' && motionMode() !== 'off') {
+        window.clearTimeout(curlTimerRef.current);
+        // The sheet lifts from the side the text runs to.
+        setCurlFx({ dir: way * flowDirRef.current() === 1 ? 'next' : 'prev', key: Date.now() });
+        curlTimerRef.current = window.setTimeout(() => setCurlFx(null), 300);
+      }
+      return true;
+    },
+    [turner],
+  );
 
   const next = useCallback(() => {
-    if (!book) return;
+    if (!book || endedRef.current) return;
+    lastActivityRef.current = Date.now();
     autoHideOnTurn();
-    const doc = frameDoc();
-    const se = doc?.scrollingElement;
+    const se = frameDoc()?.scrollingElement;
     if (isScroll && se) {
       if (se.scrollTop + se.clientHeight < se.scrollHeight - 4) {
         se.scrollBy({ top: se.clientHeight * 0.9, behavior: 'smooth' });
         return;
       }
-    } else if (pageRef.current < pageCountRef.current - 1) {
-      stickyRef.current = null;
-      showPage(pageRef.current + 1, true);
-      recordLocation();
+    } else if (turnPage(1)) {
       return;
     }
     if (spineRef.current < book.spine.length - 1) {
@@ -972,71 +1228,179 @@ export function BookPage({
       goTo(spineRef.current + 1, { fraction: 0 }, false);
     } else {
       recordLocation();
+      commit((d) => (d.stats.finishedAt ? d : { ...d, stats: { ...d.stats, finishedAt: Date.now() } }));
+      setEnded(true);
     }
-  }, [autoHideOnTurn, book, goTo, isScroll, recordLocation, showPage]);
+  }, [autoHideOnTurn, book, commit, goTo, isScroll, recordLocation, turnPage]);
 
   const prev = useCallback(() => {
     if (!book) return;
+    lastActivityRef.current = Date.now();
+    if (endedRef.current) {
+      setEnded(false);
+      return;
+    }
     autoHideOnTurn();
-    const doc = frameDoc();
-    const se = doc?.scrollingElement;
+    const se = frameDoc()?.scrollingElement;
     if (isScroll && se) {
       if (se.scrollTop > 4) {
         se.scrollBy({ top: -se.clientHeight * 0.9, behavior: 'smooth' });
         return;
       }
-    } else if (pageRef.current > 0) {
-      stickyRef.current = null;
-      showPage(pageRef.current - 1, true);
-      recordLocation();
+    } else if (turnPage(-1)) {
       return;
     }
     if (spineRef.current > 0) {
       chapterEnterRef.current = 'prev';
       goTo(spineRef.current - 1, { fraction: 1 }, false);
     }
-  }, [autoHideOnTurn, book, goTo, isScroll, recordLocation, showPage]);
+  }, [autoHideOnTurn, book, goTo, isScroll, turnPage]);
 
-  /* ───────────── The chapter document ───────────── */
-  const srcDoc = useMemo(() => {
+  /* ───────────── The chapter documents ───────────── */
+  /** One chapter file, as its frame loads it. */
+  const buildDoc = (index: number): string => {
     if (!book || !resRef.current) return '';
-    const ch = buildChapter(book, resRef.current, spineIndex);
-    const prevName = spineIndex > 0 ? tocLabelFor(book, spineIndex - 1) : '';
-    const nextName = spineIndex < book.spine.length - 1 ? tocLabelFor(book, spineIndex + 1) : '';
+    const starts = chapters.filter((c) => c.spineIndex === index && c.fragment).map((c) => c.fragment);
+    const ch = buildChapter(book, resRef.current, index, starts);
+    const prevName = index > 0 ? tocLabelFor(book, index - 1) : '';
+    const nextName = index < book.spine.length - 1 ? tocLabelFor(book, index + 1) : '';
     const topNav =
-      isScroll && spineIndex > 0
-        ? `<div class="pore-chapter-nav pore-chapter-nav--top"><a href="#" data-pore-prev="1">← Capítulo anterior${prevName ? `: ${escHtml(prevName)}` : ''}</a></div>`
+      isScroll && index > 0
+        ? `<div class="pore-chapter-nav pore-chapter-nav--top"><a href="#" data-pore-prev="1">← ${escHtml(prevName || 'Parte anterior')}</a></div>`
         : '';
     const bottomNav = isScroll
       ? `<div class="pore-chapter-nav">${
-          spineIndex < book.spine.length - 1
-            ? `<a href="#" data-pore-next="1">Próximo capítulo${nextName ? `: ${escHtml(nextName)}` : ''} →</a>`
+          index < book.spine.length - 1
+            ? `<a href="#" data-pore-next="1">${escHtml(nextName || 'Próxima parte')} →</a>`
             : '<span class="pore-chapter-nav-end">Fim do livro</span>'
         }</div>`
       : '';
     const font = fontHref(prefs);
-    return `<!DOCTYPE html><html${attrsToString(ch.htmlAttrs)}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>${ch.bookStyles.replace(/<\/style/gi, '<\\/style')}</style><link id="pore-font" rel="stylesheet" href="${escAttr(font)}"${font ? '' : ' disabled'}><style id="pore-reader-css">${readerCssRef.current}</style></head><body${attrsToString(ch.bodyAttrs)}>${topNav}${ch.body}${bottomNav}</body></html>`;
-    // Prefs reach a loaded chapter through the live style element, not a reload.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book, spineIndex, isScroll]);
+    // The reader's stylesheet waits, switched off, until the book's own has been read (noteBookStyling).
+    return `<!DOCTYPE html><html${attrsToString(ch.htmlAttrs)}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><style>${ch.bookStyles.replace(/<\/style/gi, '<\\/style')}</style><link id="pore-font" rel="stylesheet" href="${escAttr(font)}"${font ? '' : ' disabled'}><style id="pore-reader-css" media="not all"></style></head><body${attrsToString(ch.bodyAttrs)}>${topNav}${ch.body}${bottomNav}</body></html>`;
+  };
 
-  // Live style updates: new prefs or a new frame size restyle in place and keep the place.
-  useEffect(() => {
-    const doc = frameDoc();
-    if (!frameReady || !doc) return;
-    const keep = currentFraction();
-    const style = doc.getElementById('pore-reader-css');
-    if (style) style.textContent = readerCss;
+  /** Puts the reader's type, colours and spacing on a chapter. */
+  const dressChapter = (doc: Document) => {
+    const style = doc.getElementById('pore-reader-css') as HTMLStyleElement | null;
+    if (style) {
+      if (style.media === 'not all') noteBookStyling(doc, READER_FACES);
+      style.textContent = readerCssRef.current;
+      style.media = 'all';
+    }
     const link = doc.getElementById('pore-font') as HTMLLinkElement | null;
-    const href = fontHref(prefs);
+    const href = fontHref(prefsRef.current);
     if (link) {
       link.disabled = !href;
       if (href && link.getAttribute('href') !== href) link.setAttribute('href', href);
     }
+  };
+
+  // Live style updates: new prefs or a new page size restyle in place and keep the place.
+  useEffect(() => {
+    const doc = frameDoc();
+    if (!frameReady || !doc) return;
+    turner.cancel();
+    const keep = currentPlace();
+    // The neighbours would have to be laid out again too: they come back once this settles.
+    setKept((k) => (k.length > 0 ? [] : k));
+    dressChapter(doc);
     relayout(keep);
     // relayout reads the latest refs; running on css changes is the point.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readerCss]);
+
+  // Near the edge of a chapter file, the one past it is laid out ahead of time, so the turn
+  // into it is a page like any other. Short files (a dedication, a picture) look one further.
+  const reach = pageCount <= 2 ? 2 : 1;
+  const wanted = useMemo(() => {
+    if (!book || isScroll || !frameReady) return [];
+    const list: number[] = [];
+    if (page >= pageCount - 4) for (let i = 1; i <= reach; i++) list.push(spineIndex + i);
+    if (page <= 2) list.push(spineIndex - 1);
+    return list.filter((i) => i >= 0 && i < book.spine.length);
+  }, [book, frameReady, isScroll, page, pageCount, reach, spineIndex]);
+  useEffect(() => {
+    if (wanted.every((i) => kept.includes(i))) return;
+    let timer = 0;
+    const add = () => {
+      if (turner.busy) timer = window.setTimeout(add, 120);
+      else setKept((k) => [...new Set([...k.filter((i) => Math.abs(i - spineRef.current) <= 1), ...wanted])]);
+    };
+    timer = window.setTimeout(add, 220);
+    return () => window.clearTimeout(timer);
+  }, [kept, turner, wanted]);
+  // In the order of the book: React then never moves a frame, which would reload it.
+  const mounted = useMemo(
+    () =>
+      [...new Set([spineIndex, ...(isScroll ? [] : kept)])]
+        .filter((i) => Math.abs(i - spineIndex) <= 2)
+        .sort((a, b) => a - b),
+    [isScroll, kept, spineIndex],
+  );
+
+  /* ───────────── Which chapter this is ───────────── */
+  const spineCount = book?.spine.length ?? data.spineWeights.length;
+  const weights = useMemo(
+    () => (book ? weightsFor(book) : data.spineWeights),
+    [book, data.spineWeights, weightsFor],
+  );
+  const counter = useMemo(() => {
+    const at = book ? bookFractions(book).pages : [];
+    return pageCounter(
+      weights,
+      spineCount,
+      (book?.pages ?? []).map((p, i) => ({ number: p.number, spineIndex: p.spineIndex, fraction: at[i] ?? 0 })),
+    );
+  }, [book, spineCount, weights]);
+  const counterRef = useRef(counter);
+  counterRef.current = counter;
+
+  const columnsShown = isScroll ? 1 : Math.max(1, geo.columns);
+  const fileColumns = fileMap.spine === spineIndex ? fileMap.columns : pageCount * columnsShown;
+  /** The last column on screen (or how far the chapter scrolled): what starts in it is being read. */
+  const here = isScroll
+    ? scrollFrac + 0.02
+    : Math.max(page * columnsShown, Math.min(page * columnsShown + columnsShown - 1, fileColumns - 1));
+  const tocFractionsHere = useMemo(() => (book ? bookFractions(book).toc : []), [book]);
+  /** Where an entry of the contents starts in this file: a column, or a share of the scroll. */
+  const startOf = useCallback(
+    (tocIndex: number, fragment: string): number => {
+      if (!fragment) return 0;
+      const measured = fileMap.spine === spineIndex ? fileMap.pos[tocIndex] : undefined;
+      if (measured !== undefined) return measured;
+      const share = tocFractionsHere[tocIndex] ?? 0;
+      return isScroll ? share : Math.floor(share * fileColumns);
+    },
+    [fileColumns, fileMap, isScroll, spineIndex, tocFractionsHere],
+  );
+  const chapterSpan = useMemo(() => {
+    const inFile: number[] = [];
+    let before = -1;
+    chapters.forEach((c, i) => {
+      if (c.spineIndex === spineIndex) inFile.push(i);
+      else if (c.spineIndex < spineIndex) before = i;
+    });
+    const starts = inFile.map((i) => startOf(chapters[i].tocIndex, chapters[i].fragment));
+    const span = chapterPages(starts, here, isScroll ? 1 : fileColumns);
+    return { chapter: span.index >= 0 ? inFile[span.index] : before, start: span.start, end: span.end };
+  }, [chapters, fileColumns, here, isScroll, spineIndex, startOf]);
+  const currentChapter = chapterSpan.chapter;
+  const chapterLabel = chapters[currentChapter]?.label ?? '';
+  const chapterLabelRef = useRef(chapterLabel);
+  chapterLabelRef.current = chapterLabel;
+
+  /** To the start of the chapter before or after this one, by the contents and not by files. */
+  const stepChapter = (way: 1 | -1) => {
+    if (!book) return;
+    // Back from the middle of a chapter goes to its own start first, like a music player.
+    const inside = isScroll ? scrollFrac > chapterSpan.start + 0.03 : page * columnsShown > chapterSpan.start;
+    const target = chapters[way === -1 && inside ? currentChapter : currentChapter + way];
+    if (target) goTo(target.spineIndex, target.fragment ? { fragment: target.fragment } : { fraction: 0 }, true);
+    else if (way === -1) goTo(0, { fraction: 0 }, true);
+  };
+  const stepChapterRef = useRef(stepChapter);
+  stepChapterRef.current = stepChapter;
 
   /* ───────────── Panels & Chrome state ───────────── */
   const [panel, setPanel] = useState<Panel>(null);
@@ -1048,6 +1412,10 @@ export function BookPage({
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [rulerY, setRulerY] = useState<number | null>(null);
   const lastActivityRef = useRef(Date.now());
+  const isScrollRef = useRef(isScroll);
+  isScrollRef.current = isScroll;
+  const measureViewRef = useRef(measureView);
+  measureViewRef.current = measureView;
   const handlersRef = useRef({ next, prev });
   handlersRef.current = { next, prev };
 
@@ -1059,6 +1427,7 @@ export function BookPage({
 
   const openPanel = useCallback((p: Panel) => {
     setPanel(p);
+    setHitStepper(false);
     if (p !== null) {
       setChromeHidden(false);
       setChromePeek(false);
@@ -1088,26 +1457,8 @@ export function BookPage({
     return () => window.removeEventListener('pore:book-find', onBookFind);
   }, [openPanel]);
 
-  const chapterLabel = useMemo(() => {
-    if (!book) return '';
-    let label = '';
-    let matchedThisSpine = false;
-    const posMap = anchorPos.spine === spineIndex ? anchorPos.pos : {};
-    const here = isScroll ? scrollFrac + 0.02 : page;
-    book.toc.forEach((entry, i) => {
-      if (entry.spineIndex < spineIndex) label = entry.label;
-      else if (entry.spineIndex === spineIndex) {
-        const at = entry.fragment ? posMap[i] : 0;
-        if (!matchedThisSpine || (at !== undefined && at <= here)) {
-          label = entry.label;
-          matchedThisSpine = true;
-        }
-      }
-    });
-    return label;
-  }, [book, spineIndex, isScroll, scrollFrac, page, anchorPos]);
-  const chapterLabelRef = useRef(chapterLabel);
-  chapterLabelRef.current = chapterLabel;
+  /** The stretch of text on screen, once measured. */
+  const viewNow = view && view.spine === spineIndex && (isScroll || view.page === page) ? view : null;
 
   // Bookmarks on the page being shown.
   const pageBookmark = useMemo(() => {
@@ -1115,11 +1466,12 @@ export function BookPage({
     return (
       data.bookmarks.find((b) => {
         if (b.spineIndex !== spineIndex) return false;
+        if (b.at !== undefined && viewNow) return b.at >= viewNow.start && b.at < viewNow.end;
         if (isScroll) return Math.abs(b.fraction - scrollFrac) < 0.04;
         return pageForFraction(b.fraction, pageCount) === page;
       }) ?? null
     );
-  }, [book, data.bookmarks, spineIndex, isScroll, scrollFrac, pageCount, page]);
+  }, [book, data.bookmarks, spineIndex, isScroll, scrollFrac, pageCount, page, viewNow]);
 
   const toggleBookmark = useCallback(() => {
     if (!book || !canSaveProgress) return;
@@ -1128,12 +1480,12 @@ export function BookPage({
       return;
     }
     const doc = frameDoc();
-    const label = doc ? visibleTextStart(doc, geoRef.current) : '';
+    const seen = measureView();
+    const place = currentPlace();
     const bm: BookBookmark = {
       id: `bm_${Date.now().toString(36)}`,
-      spineIndex,
-      fraction: currentFraction(),
-      label,
+      ...place,
+      label: doc && seen?.exact ? wordsFrom(chapterTextOf(doc), seen.start) : '',
       chapter: chapterLabelRef.current,
       createdAt: Date.now(),
     };
@@ -1143,8 +1495,7 @@ export function BookPage({
         (a, b) => a.spineIndex - b.spineIndex || a.fraction - b.fraction,
       ),
     }));
-    onNotify?.('Marcador adicionado');
-  }, [book, canSaveProgress, commit, currentFraction, onNotify, pageBookmark, spineIndex]);
+  }, [book, canSaveProgress, commit, currentPlace, measureView, pageBookmark]);
   const toggleBookmarkRef = useRef(toggleBookmark);
   toggleBookmarkRef.current = toggleBookmark;
 
@@ -1180,17 +1531,11 @@ export function BookPage({
 
       lastActivityRef.current = Date.now();
       const key = e.key;
-      const rtl = bookRtlRef.current;
+      const rtl = flowDirRef.current() === -1;
 
       if (e.shiftKey && (key === 'ArrowRight' || key === 'ArrowLeft')) {
         e.preventDefault();
-        const dir = key === 'ArrowRight' ? (rtl ? -1 : 1) : rtl ? 1 : -1;
-        if (bookRef.current) {
-          const targetIdx = spineRef.current + dir;
-          if (targetIdx >= 0 && targetIdx < bookRef.current.spine.length) {
-            goToRef.current(targetIdx, { fraction: 0 }, true);
-          }
-        }
+        stepChapterRef.current((key === 'ArrowRight') === rtl ? -1 : 1);
         return;
       }
 
@@ -1210,14 +1555,10 @@ export function BookPage({
         handlersRef.current.prev();
       } else if (key === ']') {
         e.preventDefault();
-        if (bookRef.current && spineRef.current + 1 < bookRef.current.spine.length) {
-          goToRef.current(spineRef.current + 1, { fraction: 0 }, true);
-        }
+        stepChapterRef.current(1);
       } else if (key === '[') {
         e.preventDefault();
-        if (spineRef.current > 0) {
-          goToRef.current(spineRef.current - 1, { fraction: 0 }, true);
-        }
+        stepChapterRef.current(-1);
       } else if (key === 't' || key === 'T') {
         e.preventDefault();
         setContentsTab('toc');
@@ -1251,10 +1592,14 @@ export function BookPage({
         openPanel(null);
         setLightbox(null);
         setPopover(null);
+        setEnded(false);
       }
     },
     [openPanel, setPrefs, togglePanel],
   );
+
+  const handleKeyRef = useRef(handleKey);
+  handleKeyRef.current = handleKey;
 
   useEffect(() => {
     if (!book) return;
@@ -1268,19 +1613,46 @@ export function BookPage({
     return () => window.removeEventListener('keydown', onKey);
   }, [book, handleKey]);
 
-  const frameCleanupRef = useRef<(() => void) | null>(null);
-  const onFrameLoad = useCallback(() => {
-    frameCleanupRef.current?.();
-    frameCleanupRef.current = null;
-    const frame = frameRef.current;
-    const doc = frame?.contentDocument;
-    const win = frame?.contentWindow;
-    if (!doc || !win) return;
-    const style = doc.getElementById('pore-reader-css');
-    if (style && style.textContent !== readerCssRef.current) style.textContent = readerCssRef.current;
+  const paintedRef = useRef(new WeakMap<Document, string>());
+  /** Draws the marks of a chapter file, unless it already wears them. */
+  const paintChapter = useCallback((doc: Document, index: number) => {
+    const marks = dataRef.current.marks.filter((m) => m.spineIndex === index);
+    const key = marksKey(marks);
+    if ((paintedRef.current.get(doc) ?? '') === key) return;
+    paintMarks(doc, marks);
+    paintedRef.current.set(doc, key);
+    // Marks split the text nodes the offsets were counted on.
+    forgetText(doc);
+  }, []);
+
+  /** The file on screen is loaded: find the place in it and show it. */
+  const openChapter = () => {
+    relayoutRef.current();
+    setReadyKey(frameKeyOf(spineRef.current));
+    const dir = chapterEnterRef.current;
+    chapterEnterRef.current = null;
+    if (dir && motionMode() !== 'off' && prefsRef.current.turnAnimation !== 'none') {
+      window.clearTimeout(enterTimerRef.current);
+      setChapterEnter(dir);
+      enterTimerRef.current = window.setTimeout(() => setChapterEnter(null), 260);
+    }
+  };
+
+  // Jumping to a file that was waiting next door: no load is coming, so open it here.
+  useLayoutEffect(() => {
+    if (!frameReady && framesRef.current.has(spineIndex)) openChapter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frameKey]);
+
+  const onFrameLoad = (index: number, frame: HTMLIFrameElement, sheet: HTMLElement) => {
+    const doc = frame.contentDocument;
+    const win = frame.contentWindow;
+    if (!doc?.body || !win) return;
+    const isCurrent = () => spineRef.current === index;
+    dressChapter(doc);
 
     // Marks first, so the page opens with them drawn and measures them.
-    paintMarks(doc, dataRef.current.marks.filter((m) => m.spineIndex === spineRef.current));
+    paintChapter(doc, index);
 
     let pointerDown = false;
     let hadPopover = false;
@@ -1376,29 +1748,23 @@ export function BookPage({
           img.getAttribute('src') ??
           img.getAttribute('href') ??
           img.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
-        if (src && box.width > 48 && box.height > 48) {
+        // A full-page picture is a page: its edges turn it and its middle calls the bars.
+        const isPage = doc.body.classList.contains('pore-picture');
+        const width = geoRef.current.width;
+        const onEdge = !isScrollRef.current && (e.clientX < width * 0.25 || e.clientX > width * 0.75);
+        if (src && box.width > 48 && box.height > 48 && !isPage && !(onEdge && box.width > width * 0.6)) {
           setLightbox(src);
           return;
         }
       }
       if (String(win.getSelection() ?? '').trim()) return;
-      const x = e.clientX / Math.max(1, geoRef.current.width);
-      if (!isScrollRef.current && x < 0.25) {
-        if (bookRtlRef.current) handlersRef.current.next();
-        else handlersRef.current.prev();
-      } else if (!isScrollRef.current && x > 0.75) {
-        if (bookRtlRef.current) handlersRef.current.prev();
-        else handlersRef.current.next();
-      } else {
-        setChromeHidden((h) => !h);
-        setChromePeek(false);
-      }
+      tapPage(e.clientX);
     });
 
     doc.addEventListener('keydown', (e) => {
       const k = e.key;
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === '+' || k === '=' || k === '-')) {
-        handleKey(e);
+        handleKeyRef.current(e);
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) {
@@ -1416,8 +1782,20 @@ export function BookPage({
         );
         return;
       }
-      handleKey(e);
+      handleKeyRef.current(e);
     });
+
+    /** A tap on the page: its sides turn it, its middle calls the bars or sends them away. */
+    function tapPage(clientX: number): void {
+      // Where on the page, not in the frame: a quick tap may land while the page is still sliding in.
+      const slid = frame.getBoundingClientRect().left - (frameWrapRef.current?.getBoundingClientRect().left ?? 0);
+      const x = (clientX + slid) / Math.max(1, geoRef.current.width);
+      if (isScrollRef.current || (x >= 0.25 && x <= 0.75)) {
+        setChromeHidden((h) => !h);
+        setChromePeek(false);
+      } else if (x > 0.75 === (flowDirRef.current() === 1)) handlersRef.current.next();
+      else handlersRef.current.prev();
+    }
 
     let wheelLockedUntil = 0;
     let wheelAccum = 0;
@@ -1429,7 +1807,8 @@ export function BookPage({
         if (isScrollRef.current) return;
         e.preventDefault();
         const now = Date.now();
-        const dominant = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        // Down is always onwards; sideways follows the way the book reads.
+        const dominant = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX * flowDirRef.current() : e.deltaY;
         const absD = Math.abs(dominant);
         if (now < wheelLockedUntil) {
           if (absD <= lastAbsDelta + 4) {
@@ -1440,7 +1819,7 @@ export function BookPage({
         wheelAccum += dominant;
         lastAbsDelta = absD;
         if (Math.abs(wheelAccum) < 18) return;
-        const forward = bookRtlRef.current ? wheelAccum < 0 : wheelAccum > 0;
+        const forward = wheelAccum > 0;
         wheelAccum = 0;
         wheelLockedUntil = now + 360;
         if (forward) handlersRef.current.next();
@@ -1449,82 +1828,87 @@ export function BookPage({
       { passive: false },
     );
 
-    let touchX = 0;
-    let touchY = 0;
-    let touchT = 0;
-    let touchDragging = false;
-    let touchIgnored = false;
-    const clearDragTransform = () => {
-      const wrap = frameWrapRef.current;
-      if (wrap && touchDragging) {
-        wrap.style.transition = 'transform 180ms cubic-bezier(0.2, 0, 0, 1)';
-        wrap.style.transform = '';
-      }
-    };
+    // The page goes with the finger. Positions are taken from the screen: the frame itself
+    // slides when a turn crosses into another chapter file.
+    const meter = new SpeedMeter();
+    let touch: { x: number; y: number; grip: number; state: 'waiting' | 'dragging' | 'ignored'; at: number } | null = null;
+    const selecting = () => Boolean(String(win.getSelection() ?? '').trim());
     doc.addEventListener(
       'touchstart',
       (e) => {
-        if (isScrollRef.current || e.touches.length !== 1 || String(win.getSelection() ?? '').trim()) {
-          touchIgnored = true;
-          return;
-        }
-        touchIgnored = false;
-        touchDragging = false;
-        touchX = e.touches[0]?.clientX ?? 0;
-        touchY = e.touches[0]?.clientY ?? 0;
-        touchT = performance.now();
+        lastActivityRef.current = Date.now();
+        const t = e.touches[0];
+        if (touch?.state === 'dragging') turner.release(0, 0);
+        const off = isScrollRef.current || e.touches.length !== 1 || !t || selecting();
+        touch = off ? null : { x: t.screenX, y: t.screenY, grip: 0, state: 'waiting', at: e.timeStamp };
       },
       { passive: true },
     );
     doc.addEventListener(
       'touchmove',
       (e) => {
-        if (touchIgnored || isScrollRef.current || e.touches.length !== 1) return;
-        const dx = (e.touches[0]?.clientX ?? touchX) - touchX;
-        const dy = (e.touches[0]?.clientY ?? touchY) - touchY;
-        if (!touchDragging) {
-          if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) {
-            touchIgnored = true;
+        const t = e.touches[0];
+        if (!touch || !t || touch.state === 'ignored') return;
+        const dx = t.screenX - touch.x;
+        const dy = t.screenY - touch.y;
+        if (touch.state === 'waiting') {
+          // A long press that grew into a selection is moving its handle, not the page.
+          if (selecting() || (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx))) {
+            touch.state = 'ignored';
             return;
           }
-          if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-            touchDragging = true;
-          }
+          if (Math.abs(dx) <= 8 || Math.abs(dx) <= Math.abs(dy) * 1.2) return;
+          touch.state = 'dragging';
+          touch.x = t.screenX;
+          setPopover((prev) => (prev ? null : prev));
+          turner.grab();
+          touch.grip = turner.grip;
+          meter.reset(e.timeStamp, t.screenX);
+          return;
         }
-        if (touchDragging && frameWrapRef.current) {
-          const damped = Math.max(-96, Math.min(96, dx * 0.42));
-          frameWrapRef.current.style.transition = 'none';
-          frameWrapRef.current.style.transform = `translate3d(${damped}px, 0, 0)`;
-        }
+        meter.add(e.timeStamp, t.screenX);
+        // With turns set to "none" the page only answers when the finger lifts.
+        if (prefsRef.current.turnAnimation !== 'none') turner.drag(touch.grip - dx * flowDirRef.current());
       },
       { passive: true },
     );
     doc.addEventListener('touchend', (e) => {
-      lastActivityRef.current = Date.now();
-      clearDragTransform();
-      if (touchIgnored || isScrollRef.current) {
-        touchDragging = false;
+      const held = touch;
+      touch = null;
+      // For a moment after a flick the browser takes a tap for "stop the scroll" and sends no
+      // click: a reader leafing quickly would lose that page.
+      const end = e.changedTouches[0];
+      if (
+        held?.state === 'waiting' &&
+        end &&
+        performance.now() - flickedAtRef.current < 800 &&
+        e.timeStamp - held.at < 300 &&
+        !(e.target as Element | null)?.closest?.(`a, img, image, [${MARK_ATTR}]`)
+      ) {
+        e.preventDefault();
+        tapPage(end.clientX);
         return;
       }
-      const dx = (e.changedTouches[0]?.clientX ?? touchX) - touchX;
-      const dy = (e.changedTouches[0]?.clientY ?? touchY) - touchY;
-      const dt = Math.max(1, performance.now() - touchT);
-      const vx = Math.abs(dx) / dt;
-      const wasDragging = touchDragging;
-      touchDragging = false;
-      if (
-        (wasDragging && (Math.abs(dx) > 48 || vx > 0.35)) ||
-        (!wasDragging && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5)
-      ) {
-        const goForward = bookRtlRef.current ? dx > 0 : dx < 0;
-        if (goForward) handlersRef.current.next();
-        else handlersRef.current.prev();
+      if (held?.state !== 'dragging') return;
+      flickedAtRef.current = performance.now();
+      const dir = flowDirRef.current();
+      const moved = -((e.changedTouches[0]?.screenX ?? held.x) - held.x) * dir;
+      const speed = -meter.speed(e.timeStamp) * dir;
+      if (prefsRef.current.turnAnimation === 'none') {
+        turner.release(0, 0);
+        if (moved > 40) handlersRef.current.next();
+        else if (moved < -40) handlersRef.current.prev();
+        return;
       }
+      const { turned, wanted: past } = turner.release(moved, speed);
+      if (turned !== 0) autoHideOnTurnRef.current();
+      // Nothing laid out that way: the book ends there, or its next file is still loading.
+      else if (past > 0) handlersRef.current.next();
+      else if (past < 0) handlersRef.current.prev();
     });
     doc.addEventListener('touchcancel', () => {
-      clearDragTransform();
-      touchDragging = false;
-      touchIgnored = true;
+      if (touch?.state === 'dragging') turner.release(0, 0);
+      touch = null;
     });
 
     let raf = 0;
@@ -1546,10 +1930,12 @@ export function BookPage({
     let scrollTimer = 0;
     let tickRaf = 0;
     win.addEventListener('scroll', () => {
+      if (!isCurrent()) return;
       if (!isScrollRef.current) {
-        if (isAnimatingTurnRef.current) return;
+        // Selecting past the edge or finding text makes the browser scroll the pages by itself.
+        if (turner.busy) return;
         const se = doc.scrollingElement;
-        const want = pageRef.current * geoRef.current.width;
+        const want = pageDirection(doc) * pageRef.current * geoRef.current.width;
         if (se && Math.abs(se.scrollLeft - want) > 1) se.scrollLeft = want;
         return;
       }
@@ -1560,58 +1946,52 @@ export function BookPage({
         setPopover(null);
       }
       lastActivityRef.current = Date.now();
-      setScrollFrac(currentFractionRef.current());
+      setScrollFrac(scrolledShare());
       window.clearTimeout(scrollTimer);
-      scrollTimer = window.setTimeout(() => recordLocationRef.current(), 400);
+      scrollTimer = window.setTimeout(() => {
+        stickyRef.current = null;
+        measureViewRef.current();
+        recordLocationRef.current();
+      }, 400);
     });
 
-    const remeasure = () => {
-      if (stickyRef.current) {
-        pendingRef.current = stickyRef.current;
-        relayoutRef.current();
-      } else {
-        relayoutRef.current(currentFractionRef.current());
-      }
+    const grown = () => {
+      if (framesRef.current.get(index)?.el !== frame) return;
+      if (isCurrent()) relayoutAfterTurnRef.current();
+      else if (!isScrollRef.current) squarePages(doc, geoRef.current.width);
     };
     for (const img of Array.from(doc.images)) {
-      if (!img.complete) img.addEventListener('load', remeasure, { once: true });
+      if (!img.complete) img.addEventListener('load', grown, { once: true });
     }
-    void doc.fonts?.ready.then(() => {
-      if (frameRef.current?.contentDocument === doc) remeasure();
-    });
+    // Faces are only fetched once the text using them is laid out, which is after this.
+    doc.fonts?.addEventListener('loadingdone', grown);
 
-    const cleanupFrame = () => {
+    const cleanup = () => {
       window.clearTimeout(selTimer);
       window.clearTimeout(scrollTimer);
       cancelAnimationFrame(raf);
       cancelAnimationFrame(tickRaf);
     };
-    win.addEventListener('pagehide', cleanupFrame, { once: true });
-    frameCleanupRef.current = cleanupFrame;
-
-    relayoutRef.current();
-    setReadyKey(frameKeyRef.current);
-
-    if (chapterEnterRef.current) {
-      const dir = chapterEnterRef.current;
-      chapterEnterRef.current = null;
-      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-      if (!reducedMotion && prefsRef.current.turnAnimation !== 'none') {
-        window.clearTimeout(enterTimerRef.current);
-        setChapterEnter(dir);
-        enterTimerRef.current = window.setTimeout(() => setChapterEnter(null), 260);
-      }
-    }
-  }, [handleKey, openPanel]);
-
-  const isScrollRef = useRef(isScroll);
-  isScrollRef.current = isScroll;
-  const relayoutRef = useRef(relayout);
-  relayoutRef.current = relayout;
-  const currentFractionRef = useRef(currentFraction);
-  currentFractionRef.current = currentFraction;
-  const recordLocationRef = useRef(recordLocation);
-  recordLocationRef.current = recordLocation;
+    framesRef.current.get(index)?.cleanup();
+    framesRef.current.set(index, { el: frame, sheet, cleanup });
+    if (isCurrent()) openChapter();
+    else if (!isScrollRef.current) squarePages(doc, geoRef.current.width);
+  };
+  const frameJobsRef = useRef({ buildDoc, onFrameLoad });
+  frameJobsRef.current = { buildDoc, onFrameLoad };
+  const frameHost = useMemo<FrameHost>(
+    () => ({
+      build: (index) => frameJobsRef.current.buildDoc(index),
+      load: (index, frame, sheet) => frameJobsRef.current.onFrameLoad(index, frame, sheet),
+      gone: (index, frame) => {
+        const known = framesRef.current.get(index);
+        if (!known || known.el !== frame) return;
+        known.cleanup();
+        framesRef.current.delete(index);
+      },
+    }),
+    [],
+  );
 
   /* ───────────── Reading time ───────────── */
   const pendingSecondsRef = useRef(0);
@@ -1662,6 +2042,28 @@ export function BookPage({
   useBackLayer(panel !== null, () => openPanel(null));
   useBackLayer(popover !== null, () => setPopover(null));
   useBackLayer(lightbox !== null, () => setLightbox(null));
+  useBackLayer(ended, () => setEnded(false));
+
+  // The phone stays awake while pages are being turned, and its status bar steps aside.
+  const fullScreen = phone && readsFullScreen();
+  useEffect(() => {
+    if (!book) return;
+    return holdReadingScreen({ fullScreen, lastActivity: () => lastActivityRef.current });
+  }, [book, fullScreen]);
+
+  // On a phone the bars show where things are when the book opens, then leave by themselves.
+  const introRef = useRef(phone);
+  const keepBars = () => {
+    introRef.current = false;
+  };
+  useEffect(() => {
+    if (!frameReady || !introRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (introRef.current && !panelRef.current && !popoverRef.current) setChromeHidden(true);
+      introRef.current = false;
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [frameReady]);
 
   /* ───────────── Marks, notes, post-its and stickers ───────────── */
   const canAnnotate = canSaveProgress;
@@ -1709,7 +2111,7 @@ export function BookPage({
     if (!doc?.body || !s || s.isCollapsed || s.rangeCount === 0) return null;
     const range = s.getRangeAt(0);
     if (!doc.body.contains(range.commonAncestorContainer)) return null;
-    const collected = collectText(doc.body);
+    const collected = chapterTextOf(doc);
     const raw = {
       start: offsetOfPoint(collected, range.startContainer, range.startOffset),
       end: offsetOfPoint(collected, range.endContainer, range.endOffset),
@@ -1791,7 +2193,7 @@ export function BookPage({
   const addPin = (kind: BookPin['kind'], at: number, extra: Partial<BookPin> = {}): BookPin | null => {
     const doc = frameDoc();
     if (!canAnnotate || !doc?.body) return null;
-    const text = collectText(doc.body).text;
+    const text = chapterTextOf(doc).text;
     const spot = Math.max(0, Math.min(at, Math.max(0, text.length - 1)));
     const now = Date.now();
     const pin: BookPin = {
@@ -1874,14 +2276,14 @@ export function BookPage({
 
   const sendPassage = (passage: Pick<BookMark, 'quote' | 'note' | 'chapter' | 'favorite'>) => {
     const md = passageToMarkdown(passage, note.title);
-    if (md && writeReadingNote(md, true)) onNotify?.('Trecho enviado ao fichamento');
+    if (md && writeReadingNote(md, !phone)) onNotify?.('Trecho enviado ao fichamento');
     setPopover(null);
   };
 
   const sendAllAnnotationsToNotes = () => {
     const lines = annotationsToMarkdown(data.marks, data.pins);
     if (lines.length === 0) return;
-    if (writeReadingNote(lines.join('\n').trimEnd(), true)) {
+    if (writeReadingNote(lines.join('\n').trimEnd(), !phone)) {
       onNotify?.('Marcações enviadas ao fichamento');
     }
   };
@@ -1889,7 +2291,7 @@ export function BookPage({
   const makeFlashcard = (start: number, end: number, chapter: string, quote = '') => {
     const doc = frameDoc();
     if (!doc?.body) return;
-    const text = collectText(doc.body).text;
+    const text = chapterTextOf(doc).text;
     const at = quote ? resolveAnchor(text, start, end, quote) : { start, end };
     const line = at ? buildClozeLine(text, at.start, at.end) : null;
     if (!line) {
@@ -1928,16 +2330,12 @@ export function BookPage({
     () => data.marks.filter((m) => m.spineIndex === spineIndex),
     [data.marks, spineIndex],
   );
-  const paintKey = marksHere
-    .map((m) => `${m.id}:${m.start}:${m.end}:${m.color}:${m.style}:${m.favorite ? 1 : 0}:${m.note.trim() ? 1 : 0}`)
-    .join('|');
-  const marksHereRef = useRef(marksHere);
-  marksHereRef.current = marksHere;
+  const paintKey = marksKey(marksHere);
   useEffect(() => {
     const doc = frameDoc();
-    if (!frameReady || !doc) return;
-    paintMarks(doc, marksHereRef.current);
-  }, [paintKey, frameReady]);
+    if (frameReady && doc) paintChapter(doc, spineIndex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paintKey, frameReady, frameKey]);
 
   const pinsHere = useMemo(() => data.pins.filter((p) => p.spineIndex === spineIndex), [data.pins, spineIndex]);
   const [pinBoxes, setPinBoxes] = useState<PinBox[]>([]);
@@ -1947,7 +2345,7 @@ export function BookPage({
       setPinBoxes((prev) => (prev.length ? [] : prev));
       return;
     }
-    const collected = collectText(doc.body);
+    const collected = chapterTextOf(doc);
     const g = geoRef.current;
     const frameW = frameRef.current?.clientWidth ?? g.width;
     const frameH = frameRef.current?.clientHeight ?? g.height;
@@ -2008,6 +2406,7 @@ export function BookPage({
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<SearchHit[] | null>(null);
   const [activeHitIndex, setActiveHitIndex] = useState(0);
+  const [hitStepper, setHitStepper] = useState(false);
   const [searching, setSearching] = useState(false);
   const searchRunRef = useRef(0);
   const textCacheRef = useRef(new Map<number, string>());
@@ -2029,7 +2428,6 @@ export function BookPage({
         return;
       }
       setSearching(true);
-      const needle = q.toLocaleLowerCase();
       const found: SearchHit[] = [];
       for (let i = 0; i < book.spine.length && found.length < 300; i++) {
         let text = textCacheRef.current.get(i);
@@ -2037,21 +2435,17 @@ export function BookPage({
           text = chapterText(book, i);
           textCacheRef.current.set(i, text);
         }
-        const hay = text.toLocaleLowerCase();
-        let from = 0;
-        let occurrence = 0;
-        for (;;) {
-          const at = hay.indexOf(needle, from);
-          if (at < 0 || found.length >= 300) break;
+        const matches = findInText(text, q, 300 - found.length);
+        for (const [occurrence, { at, length }] of matches.entries()) {
+          const chapter = chapterAt(chapters, { spineIndex: i, fraction: at / text.length });
           found.push({
             spineIndex: i,
             occurrence,
+            chapter: chapters[chapter]?.label ?? `Parte ${i + 1}`,
             before: text.slice(Math.max(0, at - 50), at).replace(/\s+/g, ' ').trimStart(),
-            match: text.slice(at, at + q.length),
-            after: text.slice(at + q.length, at + q.length + 70).replace(/\s+/g, ' '),
+            match: text.slice(at, at + length),
+            after: text.slice(at + length, at + length + 70).replace(/\s+/g, ' '),
           });
-          occurrence += 1;
-          from = at + needle.length;
         }
         if (i % 8 === 7) {
           await new Promise((r) => setTimeout(r, 0));
@@ -2063,7 +2457,7 @@ export function BookPage({
       setActiveHitIndex(0);
       setSearching(false);
     },
-    [book, query],
+    [book, chapters, query],
   );
 
   // Live debounced search when the Search panel is open
@@ -2087,9 +2481,19 @@ export function BookPage({
       setActiveHitIndex(wrapped);
       const h = hits[wrapped];
       goTo(h.spineIndex, { search: { query: query.trim(), occurrence: h.occurrence } }, true);
+      // On a phone the list would cover what was just found: it leaves a small stepper in its place.
+      if (phone) {
+        setPanel(null);
+        setHitStepper(true);
+        setChromeHidden(true);
+      }
     },
-    [goTo, hits, query],
+    [goTo, hits, phone, query],
   );
+  const closeHitStepper = () => {
+    setHitStepper(false);
+    clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+  };
 
   const searchFromSelection = useCallback(
     (rawText: string) => {
@@ -2115,83 +2519,87 @@ export function BookPage({
   }, []);
 
   /* ───────────── Derived numbers & TOC progress ───────────── */
-  const spineCount = book?.spine.length ?? data.spineWeights.length;
-  const weights = book ? weightsFor(book) : data.spineWeights;
+  const measured = viewNow && viewNow.exact && viewNow.length > 0 ? viewNow : null;
+  // Pages are named by where they start, like in a printed book; progress counts to where they end.
+  const viewStart: BookLocation = !frameReady
+    ? data.location
+    : {
+        spineIndex,
+        fraction: measured ? measured.start / measured.length : isScroll ? scrollFrac : page / Math.max(1, pageCount),
+      };
   const viewEnd: BookLocation = !frameReady
     ? data.location
     : {
         spineIndex,
-        fraction: isScroll ? scrollFrac : pageCount > 0 ? (page + 1) / pageCount : 0,
+        fraction:
+          !isScroll && page >= pageCount - 1
+            ? 1
+            : measured
+              ? measured.end / measured.length
+              : isScroll
+                ? scrollFrac
+                : (page + 1) / Math.max(1, pageCount),
       };
   const progress = spineCount > 0 ? bookProgress(weights, spineCount, viewEnd) : 0;
   const pct = Math.round(progress * 100);
   const totalWeight = locationToWeight(weights, spineCount, { spineIndex: spineCount - 1, fraction: 1 }).total;
   const secondsLeftBook = estimateSecondsLeft(data.stats, totalWeight * (1 - progress));
-  const chapterWeight = weights[spineIndex] ?? 0;
-  const secondsLeftChapter = estimateSecondsLeft(
-    data.stats,
-    chapterWeight * (1 - Math.min(1, viewEnd.fraction)),
-  );
-  const bookPageInfo = useMemo(
-    () => estimateCurrentBookPage(weights, spineCount, viewEnd),
-    [weights, spineCount, viewEnd],
-  );
-  const chapterStatus = useMemo(
-    () => formatChapterPageStatus(page, pageCount, isScroll ? 1 : geo.columns),
-    [page, pageCount, isScroll, geo.columns],
-  );
+  const nextChapter = chapters[currentChapter + 1];
+  const chapterEnd = nextChapter ? bookProgress(weights, spineCount, nextChapter) : 1;
+  const secondsLeftChapter = estimateSecondsLeft(data.stats, totalWeight * Math.max(0, chapterEnd - progress));
+  const bookPageInfo = counter.at(progress > 0.9995 ? { spineIndex: spineCount - 1, fraction: 1 } : viewStart);
+  const chapterStatus = isScroll
+    ? `${Math.round(scrollFrac * 100)}% do capítulo`
+    : chapterPageLabel(
+        page * columnsShown - chapterSpan.start + 1,
+        here - chapterSpan.start + 1,
+        chapterSpan.end - chapterSpan.start,
+      );
 
   const tocEntries = useMemo(
-    () => (book ? tocProgressEntries(book.toc, weights, spineCount) : []),
-    [book, weights, spineCount],
+    () =>
+      book
+        ? tocProgressEntries(book.toc, weights, spineCount, bookFractions(book).toc, (at) => counter.at(at).page)
+        : [],
+    [book, counter, weights, spineCount],
   );
   const [tocQuery, setTocQuery] = useState('');
   const currentTocIndex = useMemo(() => {
     if (!book) return -1;
     let active = -1;
-    let matchedThisSpine = false;
-    const posMap = anchorPos.spine === spineIndex ? anchorPos.pos : {};
-    const here = isScroll ? scrollFrac + 0.02 : page;
     book.toc.forEach((entry, i) => {
       if (entry.spineIndex < spineIndex) active = i;
-      else if (entry.spineIndex === spineIndex) {
-        const at = entry.fragment ? posMap[i] : 0;
-        if (!matchedThisSpine || (at !== undefined && at <= here)) {
-          active = i;
-          matchedThisSpine = true;
-        }
-      }
+      else if (entry.spineIndex === spineIndex && startOf(i, entry.fragment) <= here) active = i;
     });
     return active;
-  }, [book, spineIndex, isScroll, scrollFrac, page, anchorPos]);
+  }, [book, here, spineIndex, startOf]);
 
   const scrubTicks = useMemo(() => {
-    if (tocEntries.length <= 1) return [];
-    const topLevel = tocEntries.filter((e) => e.depth === 0);
-    const source = topLevel.length > 1 ? topLevel : tocEntries;
+    if (chapters.length <= 1) return [];
     const out: number[] = [];
-    for (const e of source) {
-      const pctAt = Math.round(e.progress * 1000) / 10;
+    for (const c of chapters) {
+      const pctAt = Math.round(bookProgress(weights, spineCount, c) * 1000) / 10;
       if (pctAt <= 0.5 || pctAt >= 99.5) continue;
-      if (out.length === 0 || pctAt - out[out.length - 1] >= 1.5) out.push(pctAt);
-      if (out.length >= 50) break;
+      if (out.length === 0 || pctAt - out[out.length - 1] >= (phone ? 4 : 1.5)) out.push(pctAt);
     }
     return out;
-  }, [tocEntries]);
+  }, [chapters, phone, spineCount, weights]);
 
   const scrubPreview = useMemo(() => {
     if (scrub === null) return null;
-    const share = scrub / 1000;
-    const loc = progressToLocation(weights, spineCount, share);
-    const chapter = tocLabelFor(book, loc.spineIndex) || `Parte ${loc.spineIndex + 1}`;
-    const est = estimateCurrentBookPage(weights, spineCount, loc);
+    const loc = progressToLocation(weights, spineCount, scrub / 1000);
     return {
       pct: Math.round(scrub / 10),
-      chapter,
-      page: est.page,
-      total: est.total,
+      chapter: chapters[chapterAt(chapters, loc)]?.label ?? '',
+      ...counter.at(loc),
     };
-  }, [book, scrub, spineCount, weights]);
+  }, [chapters, counter, scrub, spineCount, weights]);
+  const landScrub = () => {
+    if (scrub === null) return;
+    const loc = progressToLocation(weights, spineCount, scrub / 1000);
+    setScrub(null);
+    goTo(loc.spineIndex, { share: loc.fraction }, true);
+  };
 
   // Auto-scroll active TOC chapter into view when Contents opens
   const tocListRef = useRef<HTMLOListElement>(null);
@@ -2211,40 +2619,24 @@ export function BookPage({
     onNotify?.(`Rodapé: ${FOOTER_MODE_LABELS[nextMode]}`);
   };
 
-  const quietFooterText = useMemo(() => {
-    if (!frameReady) return 'Abrindo…';
+  const quietFooterText = (() => {
+    if (!frameReady) return '';
     switch (prefs.footerMode) {
       case 'chapter-pages':
-        return isScroll
-          ? `${Math.round(scrollFrac * 100)}% do capítulo`
-          : `${chapterStatus.rangeLabel} · ${chapterStatus.leftLabel}`;
+        return chapterStatus;
       case 'book-pages':
-        return `Página ${bookPageInfo.page} de ${bookPageInfo.total} do livro`;
+        return `Página ${bookPageInfo.page} de ${bookPageInfo.total}`;
       case 'time':
-        if (secondsLeftChapter !== null) {
-          return secondsLeftBook !== null
-            ? `${formatDuration(secondsLeftChapter)} no capítulo · ${formatDuration(secondsLeftBook)} no livro`
-            : `${formatDuration(secondsLeftChapter)} no capítulo`;
-        }
-        return `${pct}% lido`;
+        if (secondsLeftChapter === null) return `${pct}% lido`;
+        return secondsLeftBook !== null
+          ? `${formatDuration(secondsLeftChapter)} no capítulo, ${formatDuration(secondsLeftBook)} no livro`
+          : `${formatDuration(secondsLeftChapter)} no capítulo`;
       case 'percent':
         return `${pct}% do livro`;
       case 'none':
         return '';
     }
-  }, [
-    bookPageInfo.page,
-    bookPageInfo.total,
-    chapterStatus.leftLabel,
-    chapterStatus.rangeLabel,
-    frameReady,
-    isScroll,
-    pct,
-    prefs.footerMode,
-    scrollFrac,
-    secondsLeftBook,
-    secondsLeftChapter,
-  ]);
+  })();
 
   /* ───────────── Empty & error states ───────────── */
   const coverModalEl = (
@@ -2382,6 +2774,11 @@ export function BookPage({
   if (loadError) {
     return (
       <div className="book-page book-page--empty">
+        {phone && onExit && (
+          <button type="button" className="book-icon-btn book-error-back" aria-label="Voltar" onClick={onExit}>
+            <ArrowLeftIcon size={20} />
+          </button>
+        )}
         <div className="book-empty">
           <span className="book-empty-icon">
             <BookOpenIcon size={28} />
@@ -2408,15 +2805,17 @@ export function BookPage({
   const isSpread = !isScroll && geo.columns === 2;
   const rtl = Boolean(book?.rtl);
   const topJump = jumpHistory[jumpHistory.length - 1] ?? null;
+  const daysRead = Object.values(data.stats.days).filter((secs) => secs > 0).length;
 
   return (
     <div
-      className={`book-page${!chromeVisible ? ' is-immersive' : ''}${palette.dark ? ' is-dark' : ''}`}
+      className={`book-page${!chromeVisible ? ' is-immersive' : ''}${palette.dark ? ' is-dark' : ''}${phone ? ' is-phone' : ''}${isScroll ? ' is-scroll' : ''}`}
       style={
         {
           '--book-bg': palette.bg,
           '--book-fg': palette.fg,
           '--book-muted': palette.muted,
+          '--book-accent': palette.link,
         } as CSSProperties
       }
       onDragOver={(e) => e.preventDefault()}
@@ -2426,6 +2825,8 @@ export function BookPage({
         } else e.preventDefault();
       }}
     >
+      <span ref={insetsRef} className="book-insets" aria-hidden="true" />
+
       {/* Desktop fine-pointer edge hover strips to peek floating bars */}
       {chromeHidden && !chromePeek && panel === null && (
         <>
@@ -2442,98 +2843,129 @@ export function BookPage({
         </>
       )}
 
-      <header
-        className="book-bar"
-        onMouseLeave={() => {
-          if (chromeHidden) setChromePeek(false);
-        }}
-      >
-        <div className="book-bar-group">
-          <BarButton
-            label="Sumário, marcadores e notas"
-            active={panel === 'contents'}
-            badge={savedCount > 0 ? savedCount : undefined}
-            onClick={() => togglePanel('contents')}
-          >
-            <ListTreeIcon size={16} />
-          </BarButton>
-          <BarButton label="Buscar no livro" active={panel === 'search'} onClick={() => togglePanel('search')}>
-            <SearchIcon size={16} />
-          </BarButton>
-        </div>
-
-        <div className="book-bar-title" title={bookTitle}>
-          <span className="book-bar-book">{bookTitle}</span>
-          {chapterLabel && <span className="book-bar-chapter">{chapterLabel}</span>}
-        </div>
-
-        <div className="book-bar-group">
-          {canUseReadingNote && (
-            <BarButton
-              label={readingNoteShown ? 'Fechar fichamento' : 'Fichamento ao lado'}
-              active={readingNoteShown}
-              onClick={toggleReadingNote}
-            >
-              <FileDocIcon size={16} />
-            </BarButton>
-          )}
-          <button
-            type="button"
-            className={`book-icon-btn book-aa-btn${panel === 'settings' ? ' is-active' : ''}`}
-            aria-label="Temas e ajustes"
-            aria-pressed={panel === 'settings'}
-            title="Temas e ajustes (A)"
-            onClick={() => togglePanel('settings')}
-          >
-            <span className="book-aa-glyph">Aa</span>
+      {phone ? (
+        <header className="book-bar" onPointerDown={keepBars}>
+          <button type="button" className="book-icon-btn" aria-label="Voltar" onClick={onExit}>
+            <ArrowLeftIcon size={20} />
           </button>
-          {prefs.ruler !== 'off' && (
-            <button
-              type="button"
-              className="book-ruler-pill"
-              title="Desligar régua de leitura (R)"
-              aria-label="Desligar régua de leitura"
-              onClick={() => setPrefs({ ruler: 'off' })}
-            >
-              <RulerLineIcon size={14} />
-              <span>Régua</span>
-            </button>
-          )}
-          <BarButton label="Estatísticas de leitura" active={panel === 'stats'} onClick={() => togglePanel('stats')}>
-            <ActivityLogIcon size={16} />
-          </BarButton>
-          {onToggleFocusMode ? (
-            <BarButton
-              label={focusMode ? 'Sair do modo foco' : 'Modo foco'}
-              active={focusMode}
-              onClick={onToggleFocusMode}
-            >
-              {focusMode ? <ExitFocusIcon size={16} /> : <FocusIcon size={16} />}
-            </BarButton>
-          ) : (
-            <BarButton
-              label="Tela cheia"
-              onClick={() => {
-                const root = stageRef.current?.closest('.book-page');
-                if (document.fullscreenElement) void document.exitFullscreen();
-                else void root?.requestFullscreen?.();
-              }}
-            >
-              <MaximizeIcon size={16} />
-            </BarButton>
-          )}
+          <div className="book-bar-title">
+            <span className="book-bar-book">{bookTitle}</span>
+            {chapterLabel && <span className="book-bar-chapter">{chapterLabel}</span>}
+          </div>
           <button
             type="button"
             className={`book-icon-btn${pageBookmark ? ' is-bookmarked' : ''}`}
             aria-label={pageBookmark ? 'Remover marcador desta página' : 'Marcar esta página'}
             aria-pressed={Boolean(pageBookmark)}
-            title={pageBookmark ? 'Remover marcador desta página (B)' : 'Marcar esta página (B)'}
             onClick={toggleBookmark}
           >
-            <BookmarkIcon size={16} filled={Boolean(pageBookmark)} />
+            <BookmarkIcon size={20} filled={Boolean(pageBookmark)} />
           </button>
-        </div>
-      </header>
+          {onOpenPageMenu && (
+            <button
+              type="button"
+              className="book-icon-btn"
+              aria-label="Mais opções"
+              onClick={(e) => onOpenPageMenu(e.currentTarget.getBoundingClientRect())}
+            >
+              <MoreHorizontalIcon size={20} />
+            </button>
+          )}
+        </header>
+      ) : (
+        <header
+          className="book-bar"
+          onMouseLeave={() => {
+            if (chromeHidden) setChromePeek(false);
+          }}
+        >
+          <div className="book-bar-group">
+            <BarButton
+              label="Sumário, marcadores e notas"
+              active={panel === 'contents'}
+              badge={savedCount > 0 ? savedCount : undefined}
+              onClick={() => togglePanel('contents')}
+            >
+              <ListTreeIcon size={16} />
+            </BarButton>
+            <BarButton label="Buscar no livro" active={panel === 'search'} onClick={() => togglePanel('search')}>
+              <SearchIcon size={16} />
+            </BarButton>
+          </div>
+
+          <div className="book-bar-title" title={bookTitle}>
+            <span className="book-bar-book">{bookTitle}</span>
+            {chapterLabel && <span className="book-bar-chapter">{chapterLabel}</span>}
+          </div>
+
+          <div className="book-bar-group">
+            {canUseReadingNote && (
+              <BarButton
+                label={readingNoteShown ? 'Fechar fichamento' : 'Fichamento ao lado'}
+                active={readingNoteShown}
+                onClick={toggleReadingNote}
+              >
+                <FileDocIcon size={16} />
+              </BarButton>
+            )}
+            <button
+              type="button"
+              className={`book-icon-btn book-aa-btn${panel === 'settings' ? ' is-active' : ''}`}
+              aria-label="Temas e ajustes"
+              aria-pressed={panel === 'settings'}
+              title="Temas e ajustes (A)"
+              onClick={() => togglePanel('settings')}
+            >
+              <span className="book-aa-glyph">Aa</span>
+            </button>
+            {prefs.ruler !== 'off' && (
+              <button
+                type="button"
+                className="book-ruler-pill"
+                title="Desligar régua de leitura (R)"
+                aria-label="Desligar régua de leitura"
+                onClick={() => setPrefs({ ruler: 'off' })}
+              >
+                <RulerLineIcon size={14} />
+                <span>Régua</span>
+              </button>
+            )}
+            <BarButton label="Estatísticas de leitura" active={panel === 'stats'} onClick={() => togglePanel('stats')}>
+              <ActivityLogIcon size={16} />
+            </BarButton>
+            {onToggleFocusMode ? (
+              <BarButton
+                label={focusMode ? 'Sair do modo foco' : 'Modo foco'}
+                active={focusMode}
+                onClick={onToggleFocusMode}
+              >
+                {focusMode ? <ExitFocusIcon size={16} /> : <FocusIcon size={16} />}
+              </BarButton>
+            ) : (
+              <BarButton
+                label="Tela cheia"
+                onClick={() => {
+                  const root = stageRef.current?.closest('.book-page');
+                  if (document.fullscreenElement) void document.exitFullscreen();
+                  else void root?.requestFullscreen?.();
+                }}
+              >
+                <MaximizeIcon size={16} />
+              </BarButton>
+            )}
+            <button
+              type="button"
+              className={`book-icon-btn${pageBookmark ? ' is-bookmarked' : ''}`}
+              aria-label={pageBookmark ? 'Remover marcador desta página' : 'Marcar esta página'}
+              aria-pressed={Boolean(pageBookmark)}
+              title={pageBookmark ? 'Remover marcador desta página (B)' : 'Marcar esta página (B)'}
+              onClick={toggleBookmark}
+            >
+              <BookmarkIcon size={16} filled={Boolean(pageBookmark)} />
+            </button>
+          </div>
+        </header>
+      )}
 
       <div ref={bodyRef} className="book-body">
         <button
@@ -2552,7 +2984,8 @@ export function BookPage({
           ref={stageRef}
           className="book-stage"
           onClick={(e) => {
-            if (e.target !== stageRef.current) return;
+            const area = stageRef.current;
+            if (!area || (e.target !== area && e.target !== frameWrapRef.current)) return;
             if (panelRef.current) {
               openPanel(null);
               return;
@@ -2561,7 +2994,7 @@ export function BookPage({
               setPopover(null);
               return;
             }
-            const rect = stageRef.current.getBoundingClientRect();
+            const rect = area.getBoundingClientRect();
             const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
             if (!isScroll && relX < 0.22) {
               if (rtl) next();
@@ -2575,7 +3008,7 @@ export function BookPage({
             }
           }}
         >
-          {book && srcDoc && (
+          {book && (
             <div
               ref={frameWrapRef}
               className={`book-frame-wrap${frameReady ? ' is-ready' : ''}${isSpread ? ' is-spread' : ''}${
@@ -2583,16 +3016,16 @@ export function BookPage({
               }`}
               style={{ width: isScroll ? '100%' : geo.width, height: geo.height }}
             >
-              <iframe
-                key={`${spineIndex}-${isScroll ? 's' : 'p'}`}
-                ref={frameRef}
-                className="book-frame"
-                title={`${bookTitle}: ${chapterLabel || `parte ${spineIndex + 1}`}`}
-                sandbox="allow-same-origin"
-                srcDoc={srcDoc}
-                onLoad={onFrameLoad}
-                style={{ width: isScroll ? '100%' : geo.width, height: geo.height }}
-              />
+              {stage.w > 0 &&
+                mounted.map((i) => (
+                  <ChapterFrame
+                    key={frameKeyOf(i)}
+                    index={i}
+                    current={i === spineIndex}
+                    title={i === spineIndex ? `${bookTitle}: ${chapterLabel || `parte ${i + 1}`}` : ''}
+                    host={frameHost}
+                  />
+                ))}
 
               {isSpread && frameReady && <div className="book-spread-spine" aria-hidden="true" />}
 
@@ -2610,21 +3043,16 @@ export function BookPage({
                   style={{ paddingLeft: geo.sidePad, paddingRight: geo.sidePad }}
                   aria-hidden="true"
                 >
-                  {isSpread ? (
-                    <>
-                      <span>{bookTitle}</span>
-                      <span>{chapterLabel || bookTitle}</span>
-                    </>
-                  ) : (
-                    <span>{chapterLabel || bookTitle}</span>
-                  )}
+                  {isSpread && <span>{bookTitle}</span>}
+                  <span>{chapterLabel || bookTitle}</span>
+                  {fullScreen && <Clock />}
                 </div>
               )}
 
-              {frameReady && !chromeVisible && (
+              {frameReady && !chromeVisible && !topJump && !hitStepper && (
                 <button
                   type="button"
-                  className={`book-running-foot${prefs.footerMode === 'none' ? ' is-hidden-label' : ''}`}
+                  className={`book-running-foot${quietFooterText ? '' : ' is-hidden-label'}`}
                   onClick={(e) => {
                     e.stopPropagation();
                     cycleFooterMode();
@@ -2696,18 +3124,52 @@ export function BookPage({
           <ChevronRightIcon size={20} />
         </button>
 
-        {topJump && (
+        {hitStepper && hits && hits.length > 0 && (
+          <div className="book-link-back-wrap book-hit-stepper" role="group" aria-label="Resultados da busca">
+            <button
+              type="button"
+              className="book-link-back-dismiss"
+              aria-label="Resultado anterior"
+              onClick={() => jumpToSearchHit(activeHitIndex - 1)}
+            >
+              <ChevronLeftIcon size={16} />
+            </button>
+            <button type="button" className="book-link-back" onClick={() => openPanel('search')}>
+              <span>
+                {activeHitIndex + 1} de {hits.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              className="book-link-back-dismiss"
+              aria-label="Próximo resultado"
+              onClick={() => jumpToSearchHit(activeHitIndex + 1)}
+            >
+              <ChevronRightIcon size={16} />
+            </button>
+            <button
+              type="button"
+              className="book-link-back-dismiss"
+              aria-label="Encerrar a busca"
+              onClick={closeHitStepper}
+            >
+              <CloseIcon size={14} />
+            </button>
+          </div>
+        )}
+
+        {topJump && !hitStepper && (
           <div className="book-link-back-wrap">
             <button
               type="button"
               className="book-link-back"
               onClick={() => {
                 setJumpHistory((prev) => prev.slice(0, -1));
-                goTo(topJump.spineIndex, { fraction: topJump.fraction }, false);
+                goTo(topJump.place.spineIndex, topJump.place, false);
               }}
             >
               <ArrowLeftIcon size={14} />
-              <span>Voltar para {topJump.label}</span>
+              <span>Voltar à página {topJump.page}</span>
             </button>
             <button
               type="button"
@@ -2718,6 +3180,50 @@ export function BookPage({
             >
               <CloseIcon size={12} />
             </button>
+          </div>
+        )}
+
+        {ended && (
+          <div className="book-end" role="dialog" aria-label="Fim do livro">
+            <div className="book-end-card">
+              <BookCover src={data.coverSrc} title={bookTitle} author={data.author} size="md" />
+              <h2 className="book-end-title">Você terminou “{bookTitle}”</h2>
+              {data.stats.totalSeconds >= 60 && (
+                <p className="book-end-sub">
+                  {formatDuration(data.stats.totalSeconds)} de leitura
+                  {daysRead > 1 ? `, em ${daysRead} dias` : ''}
+                </p>
+              )}
+              <div className="book-end-actions">
+                {onExit ? (
+                  <button type="button" className="primary-mono-btn" onClick={onExit}>
+                    Sair do livro
+                  </button>
+                ) : (
+                  <button type="button" className="primary-mono-btn" onClick={() => setEnded(false)}>
+                    Fechar
+                  </button>
+                )}
+                {data.marks.length + data.pins.length > 0 && (
+                  <button
+                    type="button"
+                    className="book-text-btn"
+                    onClick={() => {
+                      setEnded(false);
+                      setContentsTab('notes');
+                      openPanel('contents');
+                    }}
+                  >
+                    Rever marcações e notas
+                  </button>
+                )}
+                {onExit && (
+                  <button type="button" className="book-text-btn" onClick={() => setEnded(false)}>
+                    Voltar à última página
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
         )}
 
@@ -3022,7 +3528,7 @@ export function BookPage({
                       {tocEntries
                         .filter((e) =>
                           tocQuery.trim()
-                            ? e.label.toLocaleLowerCase().includes(tocQuery.trim().toLocaleLowerCase())
+                            ? foldText(e.label).includes(foldText(tocQuery.trim()))
                             : true,
                         )
                         .map((entry) => {
@@ -3074,20 +3580,18 @@ export function BookPage({
                         </p>
                       )}
                       {data.bookmarks.map((b) => {
-                        const est = estimateCurrentBookPage(weights, spineCount, b);
                         return (
                           <div key={b.id} className="book-list-row">
                             <button
                               type="button"
                               className="book-list-main"
                               onClick={() => {
-                                goTo(b.spineIndex, { fraction: b.fraction }, true);
+                                goTo(b.spineIndex, { at: b.at, fraction: b.fraction }, true);
                                 openPanel(null);
                               }}
                             >
                               <span className="book-list-kicker">
-                                {b.chapter || `Parte ${b.spineIndex + 1}`} · Pág. {est.page} ·{' '}
-                                {Math.round(bookProgress(weights, spineCount, b) * 100)}%
+                                {b.chapter || `Parte ${b.spineIndex + 1}`} · Pág. {counter.at(b).page}
                               </span>
                               <span className="book-list-text">{b.label || 'Sem trecho'}</span>
                             </button>
@@ -3239,7 +3743,7 @@ export function BookPage({
                         onClick={() => jumpToSearchHit(i)}
                       >
                         <span className="book-list-kicker">
-                          {tocLabelFor(book, h.spineIndex) || `Parte ${h.spineIndex + 1}`}
+                          {h.chapter}
                         </span>
                         <span className="book-list-text">
                           …{h.before}
@@ -3257,8 +3761,8 @@ export function BookPage({
                 data={data}
                 progress={progress}
                 secondsLeft={secondsLeftBook}
-                chapterNumber={spineIndex + 1}
-                chapterCount={spineCount}
+                page={bookPageInfo.page}
+                pageTotal={bookPageInfo.total}
                 readOnly={readOnly}
                 canSaveProgress={canSaveProgress}
                 onRestart={() => {
@@ -3282,6 +3786,7 @@ export function BookPage({
         {panel === 'settings' && (
           <ReaderSettings
             prefs={prefs}
+            phone={phone}
             onChange={setPrefs}
             onReset={resetPrefs}
             onFullscreen={() => {
@@ -3296,17 +3801,14 @@ export function BookPage({
 
       <footer
         className="book-foot"
+        onPointerDown={keepBars}
         onMouseLeave={() => {
           if (chromeHidden) setChromePeek(false);
         }}
       >
         <span className="book-foot-chapter">
-          {!frameReady
-            ? 'Abrindo…'
-            : isScroll
-              ? `${Math.round(scrollFrac * 100)}% do cap.`
-              : chapterStatus.rangeLabel}
-          {frameReady && secondsLeftChapter !== null && ` · ${formatDuration(secondsLeftChapter)}`}
+          {frameReady ? chapterStatus : 'Abrindo…'}
+          {!phone && frameReady && secondsLeftChapter !== null && ` · ${formatDuration(secondsLeftChapter)}`}
         </span>
 
         <div className="book-scrub-group">
@@ -3315,22 +3817,22 @@ export function BookPage({
             className="book-icon-btn book-scrub-step"
             aria-label="Capítulo anterior"
             title="Capítulo anterior ([)"
-            disabled={spineIndex <= 0}
-            onClick={() => spineIndex > 0 && goTo(spineIndex - 1, { fraction: 0 }, true)}
+            disabled={currentChapter <= 0 && page === 0}
+            onClick={() => stepChapter(-1)}
           >
-            <ChevronLeftIcon size={14} />
+            <ChevronLeftIcon size={phone ? 20 : 14} />
           </button>
 
           <div className="book-scrub-wrap">
             {scrubPreview && scrub !== null && (
               <div
                 className="book-scrub-tip"
-                style={{ left: `${Math.max(8, Math.min(92, scrub / 10))}%` }}
+                style={{ left: `${Math.max(phone ? 30 : 8, Math.min(phone ? 70 : 92, scrub / 10))}%` }}
                 role="status"
               >
-                <strong>{scrubPreview.chapter}</strong>
+                {scrubPreview.chapter && <strong>{scrubPreview.chapter}</strong>}
                 <span>
-                  Pág. {scrubPreview.page} de {scrubPreview.total} · {scrubPreview.pct}%
+                  Página {scrubPreview.page} de {scrubPreview.total} · {scrubPreview.pct}%
                 </span>
               </div>
             )}
@@ -3346,20 +3848,13 @@ export function BookPage({
               max={1000}
               step={1}
               aria-label="Posição no livro"
+              aria-valuetext={`Página ${scrubPreview?.page ?? bookPageInfo.page} de ${bookPageInfo.total}`}
               value={scrub ?? Math.round(progress * 1000)}
               onChange={(e) => setScrub(Number(e.target.value))}
-              onPointerUp={() => {
-                if (scrub === null) return;
-                const loc = progressToLocation(weights, spineCount, scrub / 1000);
-                setScrub(null);
-                goTo(loc.spineIndex, { fraction: loc.fraction }, true);
-              }}
-              onKeyUp={() => {
-                if (scrub === null) return;
-                const loc = progressToLocation(weights, spineCount, scrub / 1000);
-                setScrub(null);
-                goTo(loc.spineIndex, { fraction: loc.fraction }, true);
-              }}
+              onPointerUp={landScrub}
+              onPointerCancel={landScrub}
+              onKeyUp={landScrub}
+              onBlur={landScrub}
               style={{ '--scrub': `${(scrub ?? progress * 1000) / 10}%` } as CSSProperties}
             />
           </div>
@@ -3369,21 +3864,43 @@ export function BookPage({
             className="book-icon-btn book-scrub-step"
             aria-label="Próximo capítulo"
             title="Próximo capítulo (])"
-            disabled={spineIndex >= Math.max(0, spineCount - 1)}
-            onClick={() =>
-              spineIndex < spineCount - 1 && goTo(spineIndex + 1, { fraction: 0 }, true)
-            }
+            disabled={currentChapter >= chapters.length - 1}
+            onClick={() => stepChapter(1)}
           >
-            <ChevronRightIcon size={14} />
+            <ChevronRightIcon size={phone ? 20 : 14} />
           </button>
         </div>
 
         <span className="book-foot-pct">
           {scrub !== null
             ? `${Math.round(scrub / 10)}%`
-            : `Pág. ${bookPageInfo.page}/${bookPageInfo.total} · ${pct}%`}
-          {secondsLeftBook !== null && scrub === null && ` · ${formatDuration(secondsLeftBook)}`}
+            : phone
+              ? `Página ${bookPageInfo.page} de ${bookPageInfo.total}`
+              : `Pág. ${bookPageInfo.page}/${bookPageInfo.total} · ${pct}%`}
+          {!phone && secondsLeftBook !== null && scrub === null && ` · ${formatDuration(secondsLeftBook)}`}
         </span>
+
+        {phone && (
+          <nav className="book-tools" aria-label="Ferramentas de leitura">
+            <ToolButton label="Sumário" active={panel === 'contents'} onClick={() => togglePanel('contents')}>
+              <ListTreeIcon size={20} />
+            </ToolButton>
+            <ToolButton label="Buscar" active={panel === 'search'} onClick={() => togglePanel('search')}>
+              <SearchIcon size={20} />
+            </ToolButton>
+            {canUseReadingNote && (
+              <ToolButton label="Fichamento" active={readingNoteShown} onClick={toggleReadingNote}>
+                <FileDocIcon size={20} />
+              </ToolButton>
+            )}
+            <ToolButton label="Ajustes" active={panel === 'settings'} onClick={() => togglePanel('settings')}>
+              <span className="book-aa-glyph">Aa</span>
+            </ToolButton>
+            <ToolButton label="Leitura" active={panel === 'stats'} onClick={() => togglePanel('stats')}>
+              <ActivityLogIcon size={20} />
+            </ToolButton>
+          </nav>
+        )}
       </footer>
 
       <EmojiPicker
@@ -3507,37 +4024,24 @@ function tocLabelFor(book: EpubBook | null, spineIndex: number): string {
   return label;
 }
 
-/** The nth case-insensitive match of `query` in the document's text, as a Range. */
-function findOccurrence(doc: Document, query: string, occurrence: number): Range | null {
-  const body = doc.body;
-  if (!body || !query) return null;
-  const { text, nodes, starts } = collectText(body);
-  if (!nodes.length) return null;
-  const hay = text.toLocaleLowerCase();
-  const needle = query.toLocaleLowerCase();
-  let at = -1;
-  let from = 0;
-  for (let i = 0; i <= occurrence; i++) {
-    at = hay.indexOf(needle, from);
-    if (at < 0) return null;
-    from = at + needle.length;
-  }
-  const locate = (offset: number) => {
-    let lo = 0;
-    let hi = starts.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
-    }
-    return { node: nodes[lo], offset: offset - starts[lo] };
-  };
-  const a = locate(at);
-  const b = locate(at + needle.length);
-  const range = doc.createRange();
-  range.setStart(a.node, Math.min(a.offset, a.node.length));
-  range.setEnd(b.node, Math.min(b.offset, b.node.length));
-  return range;
+/** A tool of the phone's bottom bar, with its name under the icon. */
+function ToolButton({
+  label,
+  active,
+  onClick,
+  children,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className={`book-tool${active ? ' is-active' : ''}`} aria-pressed={active} onClick={onClick}>
+      <span className="book-tool-icon" aria-hidden="true">{children}</span>
+      <span className="book-tool-label">{label}</span>
+    </button>
+  );
 }
 
 /** Marks a search hit with the CSS Custom Highlight API where the browser has it. */
@@ -3553,32 +4057,77 @@ function clearSearchHighlight(win: Window | null): void {
   w?.CSS?.highlights?.delete('pore-search');
 }
 
-/** First words visible on the page, to label a bookmark. */
-function visibleTextStart(doc: Document, geo: FrameGeometry): string {
-  const x = geo.sidePad + 4;
-  const y = geo.topPad + 4;
-  const caret = (doc as Document & { caretRangeFromPoint?: (x: number, y: number) => Range | null })
-    .caretRangeFromPoint?.(x, y);
-  let node: Node | null = caret?.startContainer ?? null;
-  if (!node || !doc.body.contains(node)) return '';
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-  walker.currentNode = node;
-  let text = node.nodeType === Node.TEXT_NODE ? (node.nodeValue ?? '').slice(caret?.startOffset ?? 0) : '';
-  while (text.replace(/\s+/g, ' ').trim().length < 90) {
-    node = walker.nextNode();
-    if (!node) break;
-    text += ` ${node.nodeValue ?? ''}`;
-  }
-  const clean = text.replace(/\s+/g, ' ').trim();
-  return clean.length > 90 ? `${clean.slice(0, 90).trimEnd()}…` : clean;
+/** Changes whenever the marks of a chapter have to be drawn again. */
+function marksKey(marks: readonly BookMark[]): string {
+  return marks
+    .map((m) => `${m.id}:${m.start}:${m.end}:${m.color}:${m.style}:${m.favorite ? 1 : 0}:${m.note.trim() ? 1 : 0}`)
+    .join('|');
+}
+
+interface FrameHost {
+  build: (index: number) => string;
+  load: (index: number, frame: HTMLIFrameElement, sheet: HTMLElement) => void;
+  gone: (index: number, frame: HTMLIFrameElement) => void;
+}
+
+/**
+ * One chapter file in its own frame. The files next to the one being read are
+ * laid out here too, out of sight, so turning into them needs no loading.
+ */
+const ChapterFrame = memo(function ChapterFrame({
+  index,
+  current,
+  title,
+  host,
+}: {
+  index: number;
+  current: boolean;
+  title: string;
+  host: FrameHost;
+}) {
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [srcDoc] = useState(() => host.build(index));
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    return () => {
+      if (frame) host.gone(index, frame);
+    };
+  }, [host, index]);
+  return (
+    <div ref={sheetRef} className={`book-sheet${current ? ' is-current' : ''}`} aria-hidden={current ? undefined : true}>
+      <iframe
+        ref={frameRef}
+        className="book-frame"
+        title={title}
+        tabIndex={current ? undefined : -1}
+        sandbox="allow-same-origin"
+        srcDoc={srcDoc}
+        onLoad={() => {
+          if (frameRef.current && sheetRef.current) host.load(index, frameRef.current, sheetRef.current);
+        }}
+      />
+    </div>
+  );
+});
+
+/** The time, for when the page covers the phone's own clock. */
+function Clock() {
+  const read = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  const [time, setTime] = useState(read);
+  useEffect(() => {
+    const timer = window.setInterval(() => setTime(read()), 10_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <span className="book-clock">{time}</span>;
 }
 
 function BookStatsPanel({
   data,
   progress,
   secondsLeft,
-  chapterNumber,
-  chapterCount,
+  page,
+  pageTotal,
   readOnly,
   canSaveProgress,
   onRestart,
@@ -3589,8 +4138,8 @@ function BookStatsPanel({
   data: BookData;
   progress: number;
   secondsLeft: number | null;
-  chapterNumber: number;
-  chapterCount: number;
+  page: number;
+  pageTotal: number;
   readOnly: boolean;
   canSaveProgress: boolean;
   onRestart: () => void;
@@ -3606,8 +4155,22 @@ function BookStatsPanel({
   const maxSecs = Math.max(60, ...days.map((d) => d.secs));
   const today = data.stats.days[dayKey(now)] ?? 0;
   const streak = readingStreak(data.stats.days, now);
-  const dateFmt = (ts: number | null) =>
-    ts ? new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : '—';
+  const date = (ts: number | null) =>
+    ts ? new Date(ts).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  // Only what there is something to say about.
+  const facts = (
+    [
+      ['Tempo de leitura', data.stats.totalSeconds > 0 ? formatDuration(data.stats.totalSeconds) : ''],
+      ['Hoje', today > 0 ? formatDuration(today) : ''],
+      ['Para terminar', !data.stats.finishedAt && secondsLeft !== null ? formatDuration(secondsLeft) : ''],
+      ['Sequência', streak > 0 ? `${streak} ${streak === 1 ? 'dia' : 'dias'}` : ''],
+      ['Sessões', data.stats.sessions > 0 ? String(data.stats.sessions) : ''],
+      ['Marcadores', data.bookmarks.length > 0 ? String(data.bookmarks.length) : ''],
+      ['Marcações e notas', data.marks.length + data.pins.length > 0 ? String(data.marks.length + data.pins.length) : ''],
+      ['Começou', date(data.stats.startedAt)],
+      [data.stats.finishedAt ? 'Terminou' : 'Última leitura', date(data.stats.finishedAt ?? data.stats.lastReadAt)],
+    ] as const
+  ).filter(([, value]) => value !== '');
   const extraMeta = [data.publishedYear, data.publisher, data.isbn ? `ISBN ${data.isbn}` : '']
     .filter(Boolean)
     .join(' · ');
@@ -3650,62 +4213,40 @@ function BookStatsPanel({
         <div className="book-stats-progress-row">
           <span>{data.stats.finishedAt ? 'Concluído' : `${Math.round(progress * 100)}% lido`}</span>
           <span>
-            Parte {chapterNumber} de {chapterCount}
+            Página {page} de {pageTotal}
           </span>
         </div>
       </div>
 
-      <dl className="book-stats-grid">
-        <div>
-          <dt>Tempo de leitura</dt>
-          <dd>{data.stats.totalSeconds > 0 ? formatDuration(data.stats.totalSeconds) : '—'}</dd>
-        </div>
-        <div>
-          <dt>Hoje</dt>
-          <dd>{today > 0 ? formatDuration(today) : '—'}</dd>
-        </div>
-        <div>
-          <dt>Para terminar</dt>
-          <dd>{data.stats.finishedAt ? '—' : secondsLeft !== null ? formatDuration(secondsLeft) : 'calculando…'}</dd>
-        </div>
-        <div>
-          <dt>Sequência</dt>
-          <dd>{streak > 0 ? `${streak} ${streak === 1 ? 'dia' : 'dias'}` : '—'}</dd>
-        </div>
-        <div>
-          <dt>Sessões</dt>
-          <dd>{data.stats.sessions || '—'}</dd>
-        </div>
-        <div>
-          <dt>Marcadores</dt>
-          <dd>{data.bookmarks.length || '—'}</dd>
-        </div>
-        <div>
-          <dt>Marcações e notas</dt>
-          <dd>{data.marks.length + data.pins.length || '—'}</dd>
-        </div>
-        <div>
-          <dt>Começou</dt>
-          <dd>{dateFmt(data.stats.startedAt)}</dd>
-        </div>
-        <div>
-          <dt>{data.stats.finishedAt ? 'Terminou' : 'Última leitura'}</dt>
-          <dd>{dateFmt(data.stats.finishedAt ?? data.stats.lastReadAt)}</dd>
-        </div>
-      </dl>
+      {facts.length > 0 ? (
+        <dl className="book-stats-grid">
+          {facts.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="book-stats-note">Leia um pouco e o seu tempo, o seu ritmo e a sua sequência aparecem aqui.</p>
+      )}
 
-      <div className="book-stats-days" aria-label="Minutos lidos nos últimos 14 dias">
-        {days.map((d) => (
-          <div key={d.key} className="book-stats-day" title={`${d.key}: ${formatDuration(d.secs)}`}>
-            <span
-              className="book-stats-day-bar"
-              style={{ height: `${Math.max(d.secs > 0 ? 8 : 2, (d.secs / maxSecs) * 100)}%` }}
-            />
-            <span className="book-stats-day-label">{d.label}</span>
+      {days.some((d) => d.secs > 0) && (
+        <>
+          <div className="book-stats-days" aria-label="Minutos lidos nos últimos 14 dias">
+            {days.map((d) => (
+              <div key={d.key} className="book-stats-day" title={`${d.key}: ${formatDuration(d.secs)}`}>
+                <span
+                  className="book-stats-day-bar"
+                  style={{ height: `${Math.max(d.secs > 0 ? 8 : 2, (d.secs / maxSecs) * 100)}%` }}
+                />
+                <span className="book-stats-day-label">{d.label}</span>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-      <p className="book-stats-note">Últimos 14 dias. Só conta o tempo com o livro aberto e em uso.</p>
+          <p className="book-stats-note">Últimos 14 dias. Só conta o tempo com o livro aberto e em uso.</p>
+        </>
+      )}
 
       <div className="book-stats-actions">
         <button type="button" className="book-text-btn" onClick={onEditCover}>
@@ -3731,12 +4272,14 @@ function BookStatsPanel({
 
 function ReaderSettings({
   prefs,
+  phone,
   onChange,
   onReset,
   onFullscreen,
   onClose,
 }: {
   prefs: ReaderPrefs;
+  phone: boolean;
   onChange: (patch: Partial<ReaderPrefs>) => void;
   onReset: () => void;
   onFullscreen: () => void;
@@ -3815,14 +4358,7 @@ function ReaderSettings({
               className="book-theme-swatch"
               style={{ background: t.previewBg, color: t.previewFg }}
             >
-              {t.id === 'auto' ? (
-                <>
-                  <span style={{ color: '#1a1a1c' }}>A</span>
-                  <span style={{ color: '#f5f5f7' }}>a</span>
-                </>
-              ) : (
-                'Aa'
-              )}
+              Aa
             </span>
             <span className="book-theme-label">{t.label}</span>
           </button>
@@ -3832,10 +4368,11 @@ function ReaderSettings({
       <div className="book-set-row">
         <span className="book-set-label">Formato</span>
         <Seg
-          value={prefs.layout}
+          // Two pages side by side never fit on a phone; it shows one whatever was chosen elsewhere.
+          value={phone && prefs.layout === 'spread' ? 'paged' : prefs.layout}
           options={[
             ['paged', 'Página'],
-            ['spread', 'Duas páginas'],
+            ...(phone ? [] : [['spread', 'Duas páginas'] as [ReaderPrefs['layout'], string]]),
             ['scroll', 'Rolagem'],
           ]}
           onChange={(layout) => onChange({ layout })}

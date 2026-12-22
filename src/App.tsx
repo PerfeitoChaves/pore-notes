@@ -608,8 +608,19 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId]);
 
+  /** A book open on a phone: the page takes the whole screen, and brings its own bars. */
+  const bookReading =
+    isMobileScreen &&
+    !myDayOpen &&
+    !activeFolderId &&
+    Boolean(activeNote) &&
+    getNotePageType(activeNote!) === 'book' &&
+    activeNote!.lock === undefined &&
+    /"src"\s*:\s*"media:/.test(activeNote!.content);
+
   useEdgeSwipe({
-    enabled: !focusMode && isMobileScreen,
+    // Swiping from the left turns the page of a book.
+    enabled: !focusMode && isMobileScreen && !bookReading,
     // The Android app leaves the left edge to the system back gesture.
     openFromEdge: !isNativeAndroid(),
     sidebarOpen: prefs.sidebarOpen,
@@ -1820,14 +1831,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         updateNote(target.id, { content });
         notesForBooksRef.current = all.map((n) => (n.id === target!.id ? { ...n, content } : n));
       }
-      if (open) {
+      if (open && isMobileScreen) {
+        // Two pages side by side do not fit a phone: the note opens on its own, and back returns to the book.
+        handleSelectNote(target.id);
+      } else if (open) {
         const id = target.id;
         setSecondaryNoteId(id);
         setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-11), id]));
       }
       return target.id;
     },
-    [createSubpage, isNoteLocked, readOnly, showFeedback, updateNote],
+    [createSubpage, handleSelectNote, isMobileScreen, isNoteLocked, readOnly, showFeedback, updateNote],
   );
 
   const handleAppendStudyPdfSnippet = useCallback(
@@ -2055,6 +2069,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     () => goToPlaceAt(validForwardIndex, 'forward'),
     [goToPlaceAt, validForwardIndex],
   );
+
+  /** Out of a book: back to where it was opened from, or to the shelf. */
+  const handleLeaveBook = useCallback(() => {
+    if (validBackIndex >= 0) goToPlaceAt(validBackIndex, 'back');
+    else handleOpenLibrary('books');
+  }, [goToPlaceAt, handleOpenLibrary, validBackIndex]);
 
   const openTabs = useMemo(() => {
     const byId = new Map(activeNotes.map((n) => [n.id, n]));
@@ -3972,80 +3992,82 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             <span role="status">{vaultFailed ? 'Falha no cofre em disco' : mirrorWarning} · Ver detalhes</span>
           </button>
         )}
-        <TopBar
-          isMobile={isMobileScreen}
-          railMode={showRail}
-          sidebarOpen={effectiveSidebarOpen}
-          saveState={saveState}
-          backupDueDays={
-            !readOnly && notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS
-              ? daysSinceBackup
-              : null
-          }
-          readOnly={readOnly}
-          viewMode={prefs.viewMode}
-          theme={prefs.theme}
-          focusMode={focusMode}
-          hasActiveNote={Boolean(activeNote)}
-          activeNote={activeNote}
-          ancestors={ancestors}
-          folderPath={folderPath}
-          category={activeCategory}
-          activeFolder={activeFolder}
-          myDayOpen={myDayOpen}
-          screenTitle={
-            libraryScreen === 'books'
-              ? 'Livros'
-              : libraryScreen === 'gallery'
-                ? 'Galeria'
-                : libraryScreen === 'files'
-                  ? 'Arquivos'
-                  : undefined
-          }
-          unlockedProtectedCount={unlockedProtectedCount}
-          isPinned={Boolean(activeNote?.pinned)}
-          isProtected={activeProtected}
-          isLocked={activeLocked}
-          onToggleSidebar={handleToggleSidebar}
-          onSelectNote={handleSelectNote}
-          onSelectFolder={handleSelectFolder}
-          onChangeViewMode={setViewMode}
-          onTogglePin={() => activeNote && togglePin(activeNote.id)}
-          onToggleFocus={toggleFocusMode}
-          onToggleTheme={handleThemeToggle}
-          onLockNow={() => activeNote && handleLockNoteWithFeedback(activeNote.id)}
-          onLockAll={handleLockAllWithFeedback}
-          onOpenPinModal={(mode) => {
-            if (activeNote) setPinModal({ noteId: activeNote.id, mode });
-          }}
-          onOpenPalette={() => setPaletteOpen(true)}
-          onExportBackup={handleExportBackup}
-          canGoBack={validBackIndex >= 0}
-          canGoForward={validForwardIndex >= 0}
-          onGoBack={handleNavBack}
-          onGoForward={handleNavForward}
-          onOpenGraph={() => setGraphOpen(true)}
-          onOpenHistory={() => {
-            setHistoryTargetId(null);
-            setHistoryOpen(true);
-          }}
-          onNotify={showFeedback}
-          isPageSettingsOpen={Boolean(
-            activeNote &&
-              (pageQuickMenu?.noteId === activeNote.id ||
-                pageSettingsAnchor?.noteId === activeNote.id),
-          )}
-          onOpenPageSettings={(rect) =>
-            activeNote && handleTogglePageQuickMenu(activeNote.id, rect)
-          }
-          onOpenAppSettings={() => setAppSettingsOpen(true)}
-          studyRecallMode={studyRecallMode}
-          onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
-          cloudPhase={driveStatus.phase}
-          cloudPending={driveStatus.pending}
-          cloudTitle={driveCloudTitle}
-          onOpenSync={() => setDesktopSyncOpen(true)}
-        />
+        {!bookReading && (
+          <TopBar
+            isMobile={isMobileScreen}
+            railMode={showRail}
+            sidebarOpen={effectiveSidebarOpen}
+            saveState={saveState}
+            backupDueDays={
+              !readOnly && notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS
+                ? daysSinceBackup
+                : null
+            }
+            readOnly={readOnly}
+            viewMode={prefs.viewMode}
+            theme={prefs.theme}
+            focusMode={focusMode}
+            hasActiveNote={Boolean(activeNote)}
+            activeNote={activeNote}
+            ancestors={ancestors}
+            folderPath={folderPath}
+            category={activeCategory}
+            activeFolder={activeFolder}
+            myDayOpen={myDayOpen}
+            screenTitle={
+              libraryScreen === 'books'
+                ? 'Livros'
+                : libraryScreen === 'gallery'
+                  ? 'Galeria'
+                  : libraryScreen === 'files'
+                    ? 'Arquivos'
+                    : undefined
+            }
+            unlockedProtectedCount={unlockedProtectedCount}
+            isPinned={Boolean(activeNote?.pinned)}
+            isProtected={activeProtected}
+            isLocked={activeLocked}
+            onToggleSidebar={handleToggleSidebar}
+            onSelectNote={handleSelectNote}
+            onSelectFolder={handleSelectFolder}
+            onChangeViewMode={setViewMode}
+            onTogglePin={() => activeNote && togglePin(activeNote.id)}
+            onToggleFocus={toggleFocusMode}
+            onToggleTheme={handleThemeToggle}
+            onLockNow={() => activeNote && handleLockNoteWithFeedback(activeNote.id)}
+            onLockAll={handleLockAllWithFeedback}
+            onOpenPinModal={(mode) => {
+              if (activeNote) setPinModal({ noteId: activeNote.id, mode });
+            }}
+            onOpenPalette={() => setPaletteOpen(true)}
+            onExportBackup={handleExportBackup}
+            canGoBack={validBackIndex >= 0}
+            canGoForward={validForwardIndex >= 0}
+            onGoBack={handleNavBack}
+            onGoForward={handleNavForward}
+            onOpenGraph={() => setGraphOpen(true)}
+            onOpenHistory={() => {
+              setHistoryTargetId(null);
+              setHistoryOpen(true);
+            }}
+            onNotify={showFeedback}
+            isPageSettingsOpen={Boolean(
+              activeNote &&
+                (pageQuickMenu?.noteId === activeNote.id ||
+                  pageSettingsAnchor?.noteId === activeNote.id),
+            )}
+            onOpenPageSettings={(rect) =>
+              activeNote && handleTogglePageQuickMenu(activeNote.id, rect)
+            }
+            onOpenAppSettings={() => setAppSettingsOpen(true)}
+            studyRecallMode={studyRecallMode}
+            onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
+            cloudPhase={driveStatus.phase}
+            cloudPending={driveStatus.pending}
+            cloudTitle={driveCloudTitle}
+            onOpenSync={() => setDesktopSyncOpen(true)}
+          />
+        )}
 
         {prefs.showTabsBar &&
           !isMobileScreen &&
@@ -4359,6 +4381,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onCloseReadingNote={() => setSecondaryNoteId(null)}
                 focusMode={focusMode}
                 onToggleFocusMode={toggleFocusMode}
+                phone={bookReading}
+                onExit={bookReading ? handleLeaveBook : undefined}
+                onOpenPageMenu={(rect) => handleTogglePageQuickMenu(activeNote.id, rect)}
                 onNotify={showFeedback}
               />
             ) : activePageType === 'database' ? (
@@ -4663,7 +4688,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ))}
         </div>
 
-        {isMobileScreen && !focusMode && (
+        {isMobileScreen && !focusMode && !bookReading && (
           <MobileBottomNav
             sidebarOpen={effectiveSidebarOpen}
             myDayOpen={myDayShown}

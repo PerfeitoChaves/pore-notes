@@ -79,6 +79,8 @@ interface PoreNativePluginContract {
   cancelSaveFile(options: { token: string }): Promise<void>;
   // Field names must match PoreNativePlugin.setBackHandler (checked by tests/nativeBridge.test.ts).
   setBackHandler(options: { enabled: boolean }): Promise<void>;
+  // Field names must match PoreNativePlugin.setReading (checked by tests/nativeBridge.test.ts).
+  setReading(options: { keepAwake: boolean; fullScreen: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -105,6 +107,14 @@ export function reportNativeBackHandling(canHandle: boolean): void {
   PoreNative.setBackHandler({ enabled: canHandle }).catch(() => {
     // Native keeps taking every back (the old behaviour); retry on the next change.
     reportedBackHandling = null;
+  });
+}
+
+/** While a book is read: keeps the screen on and takes the status bar away, as asked. */
+export function setNativeReading(options: { keepAwake: boolean; fullScreen: boolean }): void {
+  if (!isNativeAndroid()) return;
+  PoreNative.setReading({ keepAwake: options.keepAwake, fullScreen: options.fullScreen }).catch(() => {
+    // The book reads the same; the screen just sleeps when it always did.
   });
 }
 
