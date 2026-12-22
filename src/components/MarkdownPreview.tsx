@@ -432,6 +432,7 @@ function renderBlock(
           <button
             type="button"
             className="subpage-card"
+            data-opens={`note:${target?.id}`}
             onClick={() => target && onSelectNote(target.id)}
           >
             <span className="subpage-card-icon">
@@ -531,6 +532,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                   key={child.id}
                   type="button"
                   className="subpage-card"
+                  data-opens={`note:${child.id}`}
                   onClick={() => onSelectNote(child.id)}
                 >
                   <span className="subpage-card-icon">
@@ -560,6 +562,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                 key={refNote.id}
                 type="button"
                 className="backlink-chip"
+                data-opens={`note:${refNote.id}`}
                 onClick={() => onSelectNote(refNote.id)}
               >
                 {refNote.icon ? (

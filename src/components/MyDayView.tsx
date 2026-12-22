@@ -634,6 +634,7 @@ export function MyDayView({
   const renderRow = (row: TimelineRow) => (
     <li
       key={row.key}
+      data-opens={`note:${row.noteId}`}
       className={`day-row${row.done ? ' is-done' : ''}${row.key === pointed ? ' is-pointed' : ''}`}
       onMouseEnter={row.start ? () => setPointed(row.key) : undefined}
       onMouseLeave={row.start ? () => setPointed(null) : undefined}
@@ -685,7 +686,7 @@ export function MyDayView({
   const hasAside = workouts.length > 0 || reading.length > 0 || shows('study');
 
   return (
-    <div className="spec-page">
+    <div className="spec-page-scroll">
       <div className="myday-view">
         <header className="day-head">
           <div>
@@ -743,7 +744,7 @@ export function MyDayView({
                 <h2>Atrasadas</h2>
                 <ul className="day-list">
                   {summary.overdueTasks.map((it) => (
-                    <li key={it.key} className="day-row">
+                    <li key={it.key} className="day-row" data-opens={`note:${it.noteId}`}>
                       <button
                         type="button"
                         className="routine-check"
@@ -797,7 +798,7 @@ export function MyDayView({
                 <section className="day-section">
                   <h2>Treino</h2>
                   {workouts.map((wk) => (
-                    <div key={wk.noteId} className="day-workout">
+                    <div key={wk.noteId} className="day-workout" data-opens={`note:${wk.noteId}`}>
                       <button type="button" className="day-workout-name" onClick={() => onSelectNote(wk.noteId)}>
                         {wk.completedToday ? wk.completedSplitName : wk.scheduledSplitName}
                       </button>
@@ -824,7 +825,7 @@ export function MyDayView({
                   <h2>
                     Lendo agora
                     {onOpenBooks && (
-                      <button type="button" className="day-row-source" onClick={onOpenBooks}>
+                      <button type="button" className="day-row-source" data-opens="screen:books" onClick={onOpenBooks}>
                         Ver estante
                       </button>
                     )}
@@ -834,6 +835,7 @@ export function MyDayView({
                       key={book.noteId}
                       type="button"
                       className="day-book"
+                      data-opens={`note:${book.noteId}`}
                       onClick={() => onSelectNote(book.noteId)}
                       title={`Continuar ${book.title}`}
                     >

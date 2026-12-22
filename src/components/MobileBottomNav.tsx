@@ -74,6 +74,7 @@ export function MobileBottomNav({
       <button
         type="button"
         className={`mobile-nav-item${!sidebarOpen && myDayOpen ? ' is-active' : ''}`}
+        data-opens="screen:myday"
         onClick={onOpenMyDay}
         aria-label="Abrir Meu Dia"
       >
@@ -105,6 +106,7 @@ export function MobileBottomNav({
       <button
         type="button"
         className={`mobile-nav-item${!sidebarOpen && !myDayOpen && studyActive ? ' is-active' : ''}`}
+        data-opens="*study"
         onClick={onOpenStudyDeck}
         aria-label="Abrir Flashcards e Estudos"
       >

@@ -1622,6 +1622,7 @@ export function CommandPalette({
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    data-opens="*command"
                     className={`palette-item${isSelected ? ' palette-item--active' : ''}`}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => executeEntry(entry)}

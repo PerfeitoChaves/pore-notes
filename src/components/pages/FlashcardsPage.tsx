@@ -669,6 +669,7 @@ export function FlashcardsPage({
                       <button
                         type="button"
                         className="fc-jump-note-btn"
+                        data-opens={`note:${currentCard.noteId}`}
                         onClick={() => onSelectNote(currentCard.noteId)}
                       >
                         <FileDocIcon size={11} />
@@ -873,6 +874,7 @@ export function FlashcardsPage({
                           <button
                             type="button"
                             className="icon-btn"
+                            data-opens={`note:${c.noteId}`}
                             onClick={() => onSelectNote(c.noteId)}
                             title="Abrir nota de origem"
                           >

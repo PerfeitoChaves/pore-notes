@@ -20,10 +20,10 @@ import {
   releaseTabLock,
   requestTakeover,
 } from './lib/tabLock';
-import { installMotionRuntime } from './lib/motion/runtime';
+import { installMotion } from './lib/motion';
 import './index.css';
 
-installMotionRuntime();
+installMotion();
 
 const container = document.getElementById('root')!;
 let root: Root = createRoot(container);

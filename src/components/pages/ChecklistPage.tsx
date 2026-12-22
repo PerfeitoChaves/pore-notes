@@ -347,6 +347,7 @@ export function ChecklistPage({
                         onDragEnd={() => setDragInfo(null)}
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => handleDropOnItem(e, section.id, item.id)}
+                        data-item={item.id}
                         className={`checklist-row${item.done ? ' checklist-row--done' : ''}${
                           item.indent === 1 ? ' checklist-row--sub' : ''
                         }`}

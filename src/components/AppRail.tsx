@@ -126,6 +126,8 @@ interface RailButtonProps {
   pressed?: boolean;
   badge?: number;
   className?: string;
+  /** The page it opens, which grows out of this button (see lib/motion/pages). */
+  opens?: string;
   onClick: (e: MouseEvent<HTMLButtonElement>) => void;
   children: ReactNode;
 }
@@ -139,6 +141,7 @@ function RailButton({
   pressed,
   badge,
   className,
+  opens,
   onClick,
   children,
 }: RailButtonProps) {
@@ -146,6 +149,7 @@ function RailButton({
     <button
       type="button"
       className={`app-rail-btn${active ? ' is-active' : ''}${className ? ` ${className}` : ''}`}
+      data-opens={opens}
       onClick={onClick}
       aria-label={shortcut ? `${label} (${shortcut})` : label}
       aria-pressed={pressed}
@@ -258,6 +262,7 @@ export function AppRail({
             shortcut="Alt+H"
             active={myDayOpen}
             badge={showBadge ? myDayPendingCount : undefined}
+            opens="screen:myday"
             onClick={onOpenMyDay}
           >
             <RailTodayIcon />
@@ -269,6 +274,7 @@ export function AppRail({
             label="Calendário"
             shortcut="Alt+C"
             active={calendarActive}
+            opens="*calendar"
             onClick={onOpenCalendar}
           >
             <RailCalendarIcon />
@@ -279,6 +285,7 @@ export function AppRail({
             name={nameOf('Galeria')}
             label="Galeria de imagens"
             active={galleryActive}
+            opens="screen:gallery"
             onClick={onOpenGallery}
           >
             <RailGalleryIcon />
@@ -289,6 +296,7 @@ export function AppRail({
             name={nameOf('Arquivos')}
             label="Arquivos anexados"
             active={filesActive}
+            opens="screen:files"
             onClick={onOpenFiles}
           >
             <RailFilesIcon />

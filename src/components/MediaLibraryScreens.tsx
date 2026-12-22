@@ -161,6 +161,7 @@ function GalleryCard({
           <button
             type="button"
             className="library-card-page"
+            data-opens={`note:${first.id}`}
             onClick={() => onSelectNote(first.id)}
             title={item.referencedByNotes.map((r) => r.title).join(', ')}
           >
@@ -526,6 +527,7 @@ function FileRow({
                 key={ref.id}
                 type="button"
                 className="library-ref"
+                data-opens={`note:${ref.id}`}
                 onClick={() => onSelectNote(ref.id)}
                 title={`Abrir ${ref.title}`}
               >
@@ -554,6 +556,7 @@ function FileRow({
             <button
               type="button"
               className="side-icon-btn"
+              data-opens={`note:${refs[0].id}`}
               onClick={() => onSelectNote(refs[0].id)}
               title={group === 'books' ? 'Abrir o livro' : 'Abrir a página'}
               aria-label={group === 'books' ? `Abrir o livro ${item.name}` : `Abrir a página de ${item.name}`}

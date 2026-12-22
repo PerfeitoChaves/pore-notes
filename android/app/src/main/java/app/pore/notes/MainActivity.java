@@ -5,7 +5,9 @@ import android.os.Bundle;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebView;
 
+import androidx.activity.BackEventCompat;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
@@ -58,6 +60,23 @@ public class MainActivity extends BridgeActivity {
         }
 
         pageBackCallback = new OnBackPressedCallback(true) {
+            // Android 14 and later report the gesture while the finger is still down (older
+            // versions, and the back button, only call handleOnBackPressed): the page follows it.
+            @Override
+            public void handleOnBackStarted(@NonNull BackEventCompat event) {
+                tellPage("pore:android-back-progress", event.getProgress());
+            }
+
+            @Override
+            public void handleOnBackProgressed(@NonNull BackEventCompat event) {
+                tellPage("pore:android-back-progress", event.getProgress());
+            }
+
+            @Override
+            public void handleOnBackCancelled() {
+                tellPage("pore:android-back-cancel", 0f);
+            }
+
             @Override
             public void handleOnBackPressed() {
                 WebView webView = getBridge() != null ? getBridge().getWebView() : null;
@@ -83,6 +102,17 @@ public class MainActivity extends BridgeActivity {
         };
         getOnBackPressedDispatcher().addCallback(this, pageBackCallback);
         updateBackCallback();
+    }
+
+    private void tellPage(String event, float detail) {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) {
+            return;
+        }
+        webView.evaluateJavascript(
+            "window.dispatchEvent(new CustomEvent('" + event + "',{detail:" + detail + "}))",
+            null
+        );
     }
 
     /** Called by PoreNativePlugin, on the main thread. */

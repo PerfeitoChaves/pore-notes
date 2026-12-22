@@ -107,6 +107,7 @@ export function PageTypeModal({
               <button
                 key={meta.type}
                 type="button"
+                data-opens="*new"
                 className="page-type-card"
                 title={meta.description}
                 onClick={() => {
@@ -130,6 +131,7 @@ export function PageTypeModal({
               <button
                 key={tpl.id}
                 type="button"
+                data-opens="*new"
                 className="page-type-card"
                 title={tpl.description}
                 onClick={() => {

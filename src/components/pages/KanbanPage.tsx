@@ -321,6 +321,7 @@ export function KanbanPage({
                           setDropColId(col.id);
                         }}
                         onDrop={(e) => handleDropOnColumn(e, col.id, card.id)}
+                        data-item={card.id}
                         className={`kanban-card${
                           dragState?.cardId === card.id ? ' kanban-card--dragging' : ''
                         }`}

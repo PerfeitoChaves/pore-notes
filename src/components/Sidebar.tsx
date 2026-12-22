@@ -1015,6 +1015,7 @@ export function Sidebar({
           role="button"
           tabIndex={open ? 0 : -1}
           draggable={!selectionMode && !readOnly}
+          data-opens={`note:${note.id}`}
           aria-selected={isActive}
           className={`note-item${options.treeDensity ? ' note-item--tree' : ''}${
             isActive ? ' note-item--active' : ''
@@ -1406,6 +1407,7 @@ export function Sidebar({
               tabIndex={open ? 0 : -1}
               draggable={!selectionMode}
               className="ws-tree-select"
+              data-opens={`folder:${folder.id}`}
               onClick={() => onSelectFolder(folder.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1734,6 +1736,7 @@ export function Sidebar({
               <button
                 type="button"
                 className="sidebar-nav-item"
+                data-opens="*new"
                 onClick={() => onCreateNote('note')}
                 title="Criar uma nota em branco (Alt+N)"
                 tabIndex={open ? 0 : -1}
@@ -1746,6 +1749,7 @@ export function Sidebar({
             <button
               type="button"
               className={`sidebar-nav-item${myDayOpen && !booksActive ? ' is-active' : ''}`}
+              data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
@@ -1760,6 +1764,7 @@ export function Sidebar({
               <button
                 type="button"
                 className={`sidebar-nav-item${booksActive ? ' is-active' : ''}`}
+                data-opens="screen:books"
                 onClick={onOpenBooks}
                 title="Estante de livros e capas"
                 tabIndex={open ? 0 : -1}
@@ -1771,6 +1776,7 @@ export function Sidebar({
             <button
               type="button"
               className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}
+              data-opens="*calendar"
               onClick={onOpenCalendar}
               title="Calendário: eventos, tarefas e rotinas (Alt+C)"
               tabIndex={open ? 0 : -1}
@@ -2129,6 +2135,7 @@ export function Sidebar({
                       className={`sidebar-archive-item sidebar-archive-item--note${
                         isActiveArchived ? ' is-active' : ''
                       }`}
+                      data-opens={`note:${note.id}`}
                       onClick={() => onSelectNote(note.id)}
                       onContextMenu={ctx(() => [
                         { label: 'Abrir', onSelect: () => onSelectNote(note.id) },
@@ -2240,6 +2247,7 @@ export function Sidebar({
                       className={`sidebar-archive-item sidebar-archive-item--note${
                         isActiveTrashed ? ' is-active' : ''
                       }`}
+                      data-opens={`note:${note.id}`}
                       onClick={() => onSelectNote(note.id)}
                       onContextMenu={ctx(() => [
                         { label: 'Ver conteúdo', onSelect: () => onSelectNote(note.id) },

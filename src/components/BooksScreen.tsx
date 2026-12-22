@@ -196,6 +196,7 @@ export function BooksScreen({
                   key={item.noteId}
                   type="button"
                   className="books-reading-card"
+                  data-opens={`note:${item.noteId}`}
                   onClick={() => onSelectNote(item.noteId)}
                 >
                   <BookCover
@@ -344,6 +345,7 @@ export function BooksScreen({
                     <button
                       type="button"
                       className="book-shelf-open-cover"
+                      data-opens={`note:${item.noteId}`}
                       onClick={() => onSelectNote(item.noteId)}
                       aria-label={`Abrir ${item.title}`}
                     >
@@ -383,6 +385,7 @@ export function BooksScreen({
                   <button
                     type="button"
                     className="book-shelf-meta"
+                    data-opens={`note:${item.noteId}`}
                     onClick={() => onSelectNote(item.noteId)}
                   >
                     <strong title={item.title}>{item.title}</strong>
@@ -403,6 +406,7 @@ export function BooksScreen({
                   <button
                     type="button"
                     className="books-list-main"
+                    data-opens={`note:${item.noteId}`}
                     onClick={() => onSelectNote(item.noteId)}
                   >
                     <BookCover

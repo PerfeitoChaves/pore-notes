@@ -386,6 +386,7 @@ export function TopBar({
                 <button
                   type="button"
                   className="breadcrumb-link breadcrumb-link--folder"
+                  data-opens={`folder:${folder.id}`}
                   onClick={() => onSelectFolder(folder.id)}
                 >
                   {idx === 0 &&
@@ -417,6 +418,7 @@ export function TopBar({
                   <button
                     type="button"
                     className="breadcrumb-link breadcrumb-link--folder"
+                    data-opens={`folder:${folder.id}`}
                     onClick={() => onSelectFolder(folder.id)}
                   >
                     {idx === 0 &&
@@ -436,6 +438,7 @@ export function TopBar({
                     <button
                       type="button"
                       className="breadcrumb-link breadcrumb-link--cat"
+                      data-opens={`folder:${category.folderId}`}
                       onClick={() => onSelectFolder(category.folderId!)}
                     >
                       {category.name}
@@ -451,6 +454,7 @@ export function TopBar({
                   <button
                     type="button"
                     className="breadcrumb-link"
+                    data-opens={`note:${ancestor.id}`}
                     onClick={() => onSelectNote(ancestor.id)}
                   >
                     {ancestor.title.trim() || 'Sem título'}

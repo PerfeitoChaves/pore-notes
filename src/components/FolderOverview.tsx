@@ -308,6 +308,7 @@ export function FolderOverview({
         role="button"
         tabIndex={0}
         className={`folder-page-card${bookInfo ? ' folder-page-card--book' : ''}`}
+        data-opens={`note:${note.id}`}
         onClick={() => onSelectNote(note.id)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
@@ -446,6 +447,7 @@ export function FolderOverview({
             <button
               type="button"
               className="folder-parent-back"
+              data-opens={`folder:${parentFolder.id}`}
               onClick={() => onSelectFolder(parentFolder.id)}
             >
               <ArrowLeftIcon size={12} />
@@ -839,6 +841,7 @@ export function FolderOverview({
                         key={sub.id}
                         type="button"
                         className="folder-sub-card"
+                        data-opens={`folder:${sub.id}`}
                         onClick={() => onSelectFolder(sub.id)}
                       >
                         <span className="folder-sub-card-main">

@@ -1,6 +1,5 @@
 import {
   Suspense,
-  lazy,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -165,117 +164,133 @@ import type { BatchReplacePatch } from './lib/workspaceReplace';
 import { runThemeTransition } from './lib/viewTransition';
 import {
   animatePanelToggle,
-  animateStageEntrance,
-  type StageEntrance,
 } from './lib/motion/runtime';
+import { StageTransition } from './components/StageTransition';
+import { lazyScreen, preloadScreens } from './lib/lazyScreen';
+import { cancelPeek, peekBack } from './lib/motion/pages';
+import { NO_HISTORY, neighbour, parsePlace, visit, type PlaceHistory } from './lib/placeHistory';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
-const BooksScreen = lazy(() =>
+const BooksScreen = lazyScreen(() =>
   import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
 );
-const GalleryScreen = lazy(() =>
+const GalleryScreen = lazyScreen(() =>
   import('./components/MediaLibraryScreens').then((m) => ({ default: m.GalleryScreen })),
 );
-const FilesScreen = lazy(() =>
+const FilesScreen = lazyScreen(() =>
   import('./components/MediaLibraryScreens').then((m) => ({ default: m.FilesScreen })),
 );
-const CalendarPage = lazy(() =>
+const CalendarPage = lazyScreen(() =>
   import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
+  'first',
 );
-const DatabasePage = lazy(() =>
+const DatabasePage = lazyScreen(() =>
   import('./components/pages/DatabasePage').then((m) => ({ default: m.DatabasePage })),
 );
-const FlashcardsPage = lazy(() =>
+const FlashcardsPage = lazyScreen(() =>
   import('./components/pages/FlashcardsPage').then((m) => ({ default: m.FlashcardsPage })),
 );
-const BookPage = lazy(() =>
+const BookPage = lazyScreen(() =>
   import('./components/pages/BookPage').then((m) => ({ default: m.BookPage })),
+  'on-demand',
 );
-const ActiveRecallNoteView = lazy(() =>
+const ActiveRecallNoteView = lazyScreen(() =>
   import('./components/ActiveRecallNoteView').then((m) => ({ default: m.ActiveRecallNoteView })),
 );
-const StudyPdfSplitPane = lazy(() =>
+const StudyPdfSplitPane = lazyScreen(() =>
   import('./components/StudyPdfSplitPane').then((m) => ({ default: m.StudyPdfSplitPane })),
+  'on-demand',
 );
-const AgendaPage = lazy(() =>
+const AgendaPage = lazyScreen(() =>
   import('./components/pages/AgendaPage').then((m) => ({ default: m.AgendaPage })),
 );
-const KanbanPage = lazy(() =>
+const KanbanPage = lazyScreen(() =>
   import('./components/pages/KanbanPage').then((m) => ({ default: m.KanbanPage })),
+  'first',
 );
-const MatrixPage = lazy(() =>
+const MatrixPage = lazyScreen(() =>
   import('./components/pages/MatrixPage').then((m) => ({ default: m.MatrixPage })),
 );
-const ChecklistPage = lazy(() =>
+const ChecklistPage = lazyScreen(() =>
   import('./components/pages/ChecklistPage').then((m) => ({ default: m.ChecklistPage })),
+  'first',
 );
-const RoutinePage = lazy(() =>
+const RoutinePage = lazyScreen(() =>
   import('./components/pages/RoutinePage').then((m) => ({ default: m.RoutinePage })),
 );
-const StreamPage = lazy(() =>
+const StreamPage = lazyScreen(() =>
   import('./components/pages/StreamPage').then((m) => ({ default: m.StreamPage })),
 );
-const CanvasPage = lazy(() =>
+const CanvasPage = lazyScreen(() =>
   import('./components/pages/CanvasPage').then((m) => ({ default: m.CanvasPage })),
 );
-const MyDayView = lazy(() =>
+const MyDayView = lazyScreen(() =>
   import('./components/MyDayView').then((m) => ({ default: m.MyDayView })),
+  'first',
 );
-const FolderOverview = lazy(() =>
+const FolderOverview = lazyScreen(() =>
   import('./components/FolderOverview').then((m) => ({ default: m.FolderOverview })),
+  'first',
 );
-const EmojiPicker = lazy(() =>
+const EmojiPicker = lazyScreen(() =>
   import('./components/EmojiPicker').then((m) => ({ default: m.EmojiPicker })),
 );
-const GifPicker = lazy(() =>
+const GifPicker = lazyScreen(() =>
   import('./components/GifPicker').then((m) => ({ default: m.GifPicker })),
+  'on-demand',
 );
-const MediaInsertModal = lazy(() =>
+const MediaInsertModal = lazyScreen(() =>
   import('./components/MediaInsertModal').then((m) => ({ default: m.MediaInsertModal })),
 );
-const BackupModal = lazy(() =>
+const BackupModal = lazyScreen(() =>
   import('./components/BackupModal').then((m) => ({ default: m.BackupModal })),
 );
-const VersionHistoryModal = lazy(() =>
+const VersionHistoryModal = lazyScreen(() =>
   import('./components/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
 );
-const DesktopSyncModal = lazy(() =>
+const DesktopSyncModal = lazyScreen(() =>
   import('./components/DesktopSyncModal').then((m) => ({ default: m.DesktopSyncModal })),
+  'on-demand',
 );
-const AppSettingsModal = lazy(() =>
+const AppSettingsModal = lazyScreen(() =>
   import('./components/AppSettingsModal').then((m) => ({ default: m.AppSettingsModal })),
 );
-const CommandPalette = lazy(() =>
+const CommandPalette = lazyScreen(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+  'first',
 );
-const PageSettingsPopover = lazy(() =>
+const PageSettingsPopover = lazyScreen(() =>
   import('./components/PageSettingsPopover').then((m) => ({ default: m.PageSettingsPopover })),
 );
-const KnowledgeGraphModal = lazy(() =>
+const KnowledgeGraphModal = lazyScreen(() =>
   import('./components/KnowledgeGraphModal').then((m) => ({ default: m.KnowledgeGraphModal })),
+  'on-demand',
 );
-const ImageStudioModal = lazy(() =>
+const ImageStudioModal = lazyScreen(() =>
   import('./components/ImageStudioModal').then((m) => ({ default: m.ImageStudioModal })),
+  'on-demand',
 );
-const WorkspaceSearchModal = lazy(() =>
+const WorkspaceSearchModal = lazyScreen(() =>
   import('./components/WorkspaceSearchModal').then((m) => ({ default: m.WorkspaceSearchModal })),
 );
-const WritingAssistantModal = lazy(() =>
+const WritingAssistantModal = lazyScreen(() =>
   import('./components/WritingAssistantModal').then((m) => ({ default: m.WritingAssistantModal })),
+  'on-demand',
 );
-const ProactiveWritingOverlay = lazy(() =>
+const ProactiveWritingOverlay = lazyScreen(() =>
   import('./components/ProactiveWritingOverlay').then((m) => ({
     default: m.ProactiveWritingOverlay,
   })),
 );
-const SecondaryNotePane = lazy(() =>
+const SecondaryNotePane = lazyScreen(() =>
   import('./components/SecondaryNotePane').then((m) => ({ default: m.SecondaryNotePane })),
 );
-const PageTypeModal = lazy(() =>
+const PageTypeModal = lazyScreen(() =>
   import('./components/PageTypeModal').then((m) => ({ default: m.PageTypeModal })),
+  'first',
 );
-const PinModal = lazy(() =>
+const PinModal = lazyScreen(() =>
   import('./components/PinModal').then((m) => ({ default: m.PinModal })),
 );
 
@@ -410,8 +425,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    * for a page or folder also leaves these screens.
    */
   const [libraryScreen, setLibraryScreen] = useState<'books' | 'gallery' | 'files' | null>(null);
-  /** Books/Gallery/Files was opened from Meu Dia, so Android's back returns there. */
-  const [libraryOverMyDay, setLibraryOverMyDay] = useState(false);
   useEffect(() => {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
@@ -451,10 +464,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [studyPdfTarget, setStudyPdfTarget] = useState<StudyPdfTarget | null>(null);
   const studyPdfPickerRef = useRef<HTMLInputElement>(null);
   const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
-    stack: [],
-    index: -1,
-  });
+  const [navHistory, setNavHistory] = useState<PlaceHistory>(NO_HISTORY);
   const isNavJumpRef = useRef(false);
   const drainingCapturesRef = useRef(false);
   const prevActiveTabIdRef = useRef<string | null>(null);
@@ -1005,8 +1015,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleOpenLibrary = useCallback(
     (screen: 'books' | 'gallery' | 'files') => {
-      // Switching between library screens keeps where the first one came from.
-      if (!libraryScreen) setLibraryOverMyDay(myDayOpen);
       setActiveFolderId(null);
       setLibraryScreen(screen);
       setMyDayOpen(true);
@@ -1014,7 +1022,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [libraryScreen, myDayOpen, setSidebarOpen],
+    [setSidebarOpen],
   );
 
   const handleImportEpubFiles = useCallback(
@@ -1885,65 +1893,64 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [activeNoteId, activeNotes, secondaryNoteId]);
 
+  /** What fills the stage right now. */
+  const place = myDayOpen
+    ? `screen:${libraryScreen ?? 'myday'}`
+    : activeFolderId && folders.some((f) => f.id === activeFolderId)
+      ? `folder:${activeFolderId}`
+      : activeNoteId
+        ? `note:${activeNoteId}`
+        : null;
+
   useEffect(() => {
-    if (!activeNoteId) return;
+    if (!place) return;
     if (isNavJumpRef.current) {
       isNavJumpRef.current = false;
       return;
     }
-    setNavHistory((prev) => {
-      const headId = prev.stack[prev.index];
-      if (headId === activeNoteId) return prev;
-      const nextStack = [...prev.stack.slice(0, prev.index + 1), activeNoteId].slice(-40);
-      return { stack: nextStack, index: nextStack.length - 1 };
-    });
-  }, [activeNoteId]);
+    setNavHistory((prev) => visit(prev, place));
+  }, [place]);
 
   const activeNoteIdSet = useMemo(() => new Set(activeNotes.map((n) => n.id)), [activeNotes]);
 
-  const validBackIndex = useMemo(() => {
-    for (let i = navHistory.index - 1; i >= 0; i -= 1) {
-      const candidate = navHistory.stack[i];
-      if (candidate && candidate !== activeNoteId && activeNoteIdSet.has(candidate)) {
-        return i;
-      }
-    }
-    return -1;
-  }, [activeNoteId, activeNoteIdSet, navHistory]);
+  const placeExists = useCallback(
+    (candidate: string) => {
+      const { kind, id } = parsePlace(candidate);
+      if (kind === 'note') return activeNoteIdSet.has(id);
+      if (kind === 'folder') return folders.some((f) => f.id === id);
+      return true;
+    },
+    [activeNoteIdSet, folders],
+  );
+  const validBackIndex = useMemo(
+    () => neighbour(navHistory, 'back', place, placeExists),
+    [navHistory, place, placeExists],
+  );
+  const validForwardIndex = useMemo(
+    () => neighbour(navHistory, 'forward', place, placeExists),
+    [navHistory, place, placeExists],
+  );
 
-  const validForwardIndex = useMemo(() => {
-    for (let i = navHistory.index + 1; i < navHistory.stack.length; i += 1) {
-      const candidate = navHistory.stack[i];
-      if (candidate && candidate !== activeNoteId && activeNoteIdSet.has(candidate)) {
-        return i;
-      }
-    }
-    return -1;
-  }, [activeNoteId, activeNoteIdSet, navHistory]);
-
-  const handleNavBack = useCallback(() => {
-    if (validBackIndex < 0) return;
-    const targetId = navHistory.stack[validBackIndex];
-    if (!targetId) return;
-    isNavJumpRef.current = true;
-    stageNavDirRef.current = { dir: 'back', at: performance.now() };
-    setNavHistory((prev) => ({ ...prev, index: validBackIndex }));
-    setMyDayOpen(false);
-    setActiveFolderId(null);
-    setActiveNoteId(targetId);
-  }, [navHistory.stack, setActiveNoteId, validBackIndex]);
-
-  const handleNavForward = useCallback(() => {
-    if (validForwardIndex < 0) return;
-    const targetId = navHistory.stack[validForwardIndex];
-    if (!targetId) return;
-    isNavJumpRef.current = true;
-    stageNavDirRef.current = { dir: 'forward', at: performance.now() };
-    setNavHistory((prev) => ({ ...prev, index: validForwardIndex }));
-    setMyDayOpen(false);
-    setActiveFolderId(null);
-    setActiveNoteId(targetId);
-  }, [navHistory.stack, setActiveNoteId, validForwardIndex]);
+  const goToPlaceAt = useCallback(
+    (index: number, dir: 'back' | 'forward') => {
+      const target = navHistory.stack[index];
+      if (!target) return;
+      isNavJumpRef.current = true;
+      stageNavDirRef.current = { dir, at: performance.now() };
+      setNavHistory((prev) => ({ ...prev, index }));
+      const { kind, id } = parsePlace(target);
+      setActiveFolderId(kind === 'folder' ? id : null);
+      setLibraryScreen(id === 'books' || id === 'gallery' || id === 'files' ? id : null);
+      setMyDayOpen(kind === 'screen');
+      if (kind === 'note') setActiveNoteId(id);
+    },
+    [navHistory.stack, setActiveNoteId],
+  );
+  const handleNavBack = useCallback(() => goToPlaceAt(validBackIndex, 'back'), [goToPlaceAt, validBackIndex]);
+  const handleNavForward = useCallback(
+    () => goToPlaceAt(validForwardIndex, 'forward'),
+    [goToPlaceAt, validForwardIndex],
+  );
 
   const openTabs = useMemo(() => {
     const byId = new Map(activeNotes.map((n) => [n.id, n]));
@@ -2863,10 +2870,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         secondaryPane: Boolean(secondaryNoteId),
         focusMode,
       },
-      // The same precedence the stage renders with.
-      screen: myDayOpen ? (libraryScreen ? 'library' : 'my-day') : activeFolder ? 'folder' : 'page',
-      libraryOverMyDay,
-      pageBehind: Boolean(activeNote),
       historyBack: validBackIndex >= 0,
     }),
     [
@@ -2893,11 +2896,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       studyPdfTarget,
       secondaryNoteId,
       focusMode,
-      myDayOpen,
-      libraryScreen,
-      activeFolder,
-      libraryOverMyDay,
-      activeNote,
       validBackIndex,
     ],
   );
@@ -2984,28 +2982,38 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         closeOverlay(step.overlay);
         return;
       }
-      // Every other step unmounts the page or screen. Blur the focused field first, as a
-      // tap elsewhere would, so a field that saves on blur (a folder's title) keeps its text.
+      // Going back unmounts what is on the stage. Blur the focused field first, as a tap
+      // elsewhere would, so a field that saves on blur (a folder's title) keeps its text.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      if (step.kind === 'history') {
-        handleNavBack();
-        return;
-      }
-      // Leaving a screen: the page underneath comes in as it would from Alt+←.
-      stageNavDirRef.current = { dir: 'back', at: performance.now() };
-      if (step.kind === 'library') {
-        if (step.to === 'my-day') setLibraryScreen(null);
-        else setMyDayOpen(false);
-      } else if (step.kind === 'folder') {
-        setActiveFolderId(null);
-      } else {
-        setMyDayOpen(false);
-      }
+      handleNavBack();
     };
 
     window.addEventListener('pore:android-back', handleAndroidBack);
     return () => window.removeEventListener('pore:android-back', handleAndroidBack);
   }, [backState, handleNavBack, setFocusMode, setSidebarOpen]);
+
+  useEffect(preloadScreens, []);
+
+  // While the finger is still down on Android's back gesture, the page follows it and shows
+  // where back leads. Letting go arrives as `pore:android-back`, above.
+  useEffect(() => {
+    const onProgress = (e: Event) => {
+      const progress = (e as CustomEvent<number>).detail;
+      const step = nextBackStep({ ...backState, open: { ...backState.open, layer: hasBackLayer() } });
+      if (step?.kind !== 'history' || typeof progress !== 'number') return;
+      const target = navHistory.stack[validBackIndex] ?? null;
+      const { kind, id } = parsePlace(target ?? '');
+      // A page behind a PIN is never shown as a picture of when it was open.
+      const hidden = kind === 'note' && Boolean(notes.find((n) => n.id === id)?.lock);
+      peekBack(progress, stageMotionKey, hidden ? null : target);
+    };
+    window.addEventListener('pore:android-back-progress', onProgress);
+    window.addEventListener('pore:android-back-cancel', cancelPeek);
+    return () => {
+      window.removeEventListener('pore:android-back-progress', onProgress);
+      window.removeEventListener('pore:android-back-cancel', cancelPeek);
+    };
+  });
 
   const backHasUse = canHandleBack(backState);
   useEffect(() => {
@@ -3366,27 +3374,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ? `stage:locked:${activeNote.id}`
           : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
 
-  // Each new page arrives with motion that says where it came from.
-  const shownStageKeyRef = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    const before = shownStageKeyRef.current;
-    shownStageKeyRef.current = stageMotionKey;
+  /** Back or forward through the history, for the page about to be shown (used once). */
+  const takeStageDirection = useCallback(() => {
     const nav = stageNavDirRef.current;
     stageNavDirRef.current = null;
-    const direction = nav && performance.now() - nav.at < 1000 ? nav.dir : null;
-    const el = stageWrapRef.current;
-    if (!el || before === stageMotionKey) return;
-    const pageOf = (key: string | null) => key?.match(/^stage:(?:note|locked):([^:]+)/)?.[1] ?? null;
-    let entrance: StageEntrance = 'page';
-    if (before === null) entrance = 'launch';
-    else if (direction) entrance = direction;
-    else if (pageOf(before) !== null && pageOf(before) === pageOf(stageMotionKey)) {
-      entrance = before.startsWith('stage:locked') ? 'screen' : 'swap';
-    } else if (stageMotionKey.startsWith('stage:myday') || stageMotionKey.startsWith('stage:library')) {
-      entrance = 'screen';
-    }
-    animateStageEntrance(el, entrance);
-  }, [stageMotionKey]);
+    return nav && performance.now() - nav.at < 1000 ? nav.dir : null;
+  }, []);
 
   const stageFallback = (
     <div className="stage-loading" aria-busy="true">
@@ -4122,7 +4115,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           )}
 
         <div className={`workspace-stage-split${showSecondaryPane || showStudyPdfPane ? ' has-secondary' : ''}`}>
-          <div ref={stageWrapRef} key={stageMotionKey} className="stage-motion-wrap">
+          <StageTransition stageKey={stageMotionKey} takeDirection={takeStageDirection} pageRef={stageWrapRef}>
           <PageBoundary key={stageMotionKey} onExport={handleExportBackup}>
           <Suspense fallback={stageFallback}>
             {myDayOpen ? (
@@ -4472,7 +4465,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             )}
           </Suspense>
           </PageBoundary>
-        </div>
+        </StageTransition>
 
         {showStudyPdfPane && studyPdfTarget && (
           <PageBoundary key={`study-pdf-${studyPdfTarget.src}`} onExport={handleExportBackup}>

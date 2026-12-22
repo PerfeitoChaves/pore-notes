@@ -112,6 +112,7 @@ export function WorkspaceTabsBar({
                 <button
                   type="button"
                   className="workspace-tab-main"
+                  data-opens={`note:${note.id}`}
                   onClick={() => onSelectNote(note.id)}
                   title={label}
                 >

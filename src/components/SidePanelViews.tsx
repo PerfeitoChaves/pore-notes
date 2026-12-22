@@ -190,6 +190,7 @@ export function SearchView({
                   <button
                     type="button"
                     className={`side-search-result${note.id === activeNoteId ? ' is-active' : ''}`}
+                    data-opens={`note:${note.id}`}
                     onClick={() => onSelectNote(note.id)}
                   >
                     <span className="side-search-result-icon" aria-hidden="true">
@@ -718,6 +719,7 @@ export function BooksView({
                 <button
                   type="button"
                   className={`side-book-row${active ? ' is-active' : ''}`}
+                  data-opens={`note:${book.noteId}`}
                   onClick={() => onSelectNote(book.noteId)}
                 >
                   <BookCover

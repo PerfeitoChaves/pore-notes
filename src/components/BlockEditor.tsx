@@ -3741,6 +3741,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         <button
                           type="button"
                           className="subpage-card"
+                          data-opens={`note:${block.noteId}`}
                           onClick={() => {
                             if (targetSub) {
                               onSelectNote(block.noteId);
@@ -3814,6 +3815,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     key={child.id}
                     type="button"
                     className="subpage-card"
+                    data-opens={`note:${child.id}`}
                     onClick={() => onSelectNote(child.id)}
                   >
                     <span className="subpage-card-icon">
@@ -3843,6 +3845,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   key={refNote.id}
                   type="button"
                   className="backlink-chip"
+                  data-opens={`note:${refNote.id}`}
                   onClick={() => onSelectNote(refNote.id)}
                 >
                   {refNote.icon ? (

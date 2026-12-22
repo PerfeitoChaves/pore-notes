@@ -235,6 +235,7 @@ export function MatrixPage({
                         setDragItemId(null);
                         setDropQuadrant(null);
                       }}
+                      data-item={item.id}
                       className={`matrix-item${item.done ? ' matrix-item--done' : ''}`}
                     >
                       <button
