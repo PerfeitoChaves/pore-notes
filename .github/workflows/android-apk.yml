@@ -239,8 +239,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Get a voice for the tests
-        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}\voices faber
+      - name: Get the voices for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}\voices faber kokoro
 
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
