@@ -28,6 +28,7 @@ import {
   FileDocIcon,
   FlashcardsIcon,
   GlobeBrowserIcon,
+  HeadphonesIcon,
   HighlightIcon,
   SearchIcon,
   SmileIcon,
@@ -214,6 +215,7 @@ export function MarkToolbar({
   onSticker,
   onCopy,
   onSearchSelection,
+  onListen,
   onLookupWord,
   onSendToNotes,
   onFlashcard,
@@ -224,6 +226,8 @@ export function MarkToolbar({
   onSendToNotes?: () => void;
   /** Makes a fill-in-the-blank study card from the passage. */
   onFlashcard?: () => void;
+  /** Reads aloud from here on. */
+  onListen?: () => void;
   /** Searches the selected passage across the book. */
   onSearchSelection?: () => void;
   /** External dictionary lookup for short 1–3 word selections. */
@@ -277,6 +281,11 @@ export function MarkToolbar({
               <EditIcon size={16} />
             </ToolButton>
           </>
+        )}
+        {onListen && (
+          <ToolButton label="Ouvir daqui" onClick={onListen}>
+            <HeadphonesIcon size={16} />
+          </ToolButton>
         )}
         {onSearchSelection && (
           <ToolButton label="Buscar no livro" onClick={onSearchSelection}>

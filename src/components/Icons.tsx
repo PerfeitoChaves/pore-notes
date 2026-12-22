@@ -1325,6 +1325,34 @@ export function PauseIcon(props: IconProps) {
   );
 }
 
+export function HeadphonesIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M3.5 18v-6a8.5 8.5 0 0 1 17 0v6" />
+      <path d="M20.5 17.5a2 2 0 0 1-2 2h-1a1.5 1.5 0 0 1-1.5-1.5v-3.5a1.5 1.5 0 0 1 1.5-1.5h3z" />
+      <path d="M3.5 17.5a2 2 0 0 0 2 2h1A1.5 1.5 0 0 0 8 18v-3.5A1.5 1.5 0 0 0 6.5 13h-3z" />
+    </SvgBase>
+  );
+}
+
+export function SkipBackIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M18.5 6v12a1 1 0 0 1-1.6.8l-7.6-6a1 1 0 0 1 0-1.6l7.6-6a1 1 0 0 1 1.6.8z" />
+      <line x1="5.5" y1="5.5" x2="5.5" y2="18.5" />
+    </SvgBase>
+  );
+}
+
+export function SkipForwardIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M5.5 6v12a1 1 0 0 0 1.6.8l7.6-6a1 1 0 0 0 0-1.6l-7.6-6a1 1 0 0 0-1.6.8z" />
+      <line x1="18.5" y1="5.5" x2="18.5" y2="18.5" />
+    </SvgBase>
+  );
+}
+
 export function FlashcardsIcon(props: IconProps) {
   return (
     <SvgBase {...props}>

@@ -644,7 +644,8 @@ const BLOCK_TAGS = new Set([
   'section', 'table', 'td', 'th', 'tr', 'ul',
 ]);
 
-function blockOf(node: Node): Element | null {
+/** The block a piece of text is laid out in. */
+export function blockOf(node: Node): Element | null {
   for (let el = node.parentElement; el; el = el.parentElement) {
     if (BLOCK_TAGS.has(el.localName.toLowerCase())) return el;
   }

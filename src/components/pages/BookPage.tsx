@@ -90,12 +90,16 @@ import {
   type PinBox,
   type PopAnchor,
 } from './BookAnnotations';
+import { ListenBar, ListenPanel } from './BookListen';
 import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
 import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheCleaner, saveMediaFile } from '../../lib/mediaStore';
 import { useBackLayer } from '../../hooks/useBackLayer';
+import { useBookListening } from '../../hooks/useBookListening';
+import { smallCover } from '../../lib/listen/cover';
+import { isNativeAndroid } from '../../lib/poreNative';
 import {
   DEFAULT_READER_PREFS,
   READER_FACES,
@@ -131,6 +135,7 @@ import {
   ExitFocusIcon,
   FileDocIcon,
   FocusIcon,
+  HeadphonesIcon,
   ImageIcon,
   ListTreeIcon,
   MoreHorizontalIcon,
@@ -171,7 +176,10 @@ interface BookPageProps {
   onNotify?: (msg: string) => void;
 }
 
-type Panel = 'contents' | 'search' | 'settings' | 'stats' | null;
+/** How a person moves the page. */
+const HAND_EVENTS = ['pointerdown', 'keydown', 'wheel'] as const;
+
+type Panel = 'contents' | 'search' | 'settings' | 'stats' | 'listen' | null;
 type ContentsTab = 'toc' | 'bookmarks' | 'notes';
 
 interface PendingTarget {
@@ -703,6 +711,56 @@ export function BookPage({
     else onNotify?.('Solte um arquivo .epub');
   };
 
+  const lastActivityRef = useRef(Date.now());
+  const [chromeHidden, setChromeHidden] = useState(false);
+
+  /* ───────────── Read aloud ───────────── */
+  const chaptersRef = useRef(chapters);
+  chaptersRef.current = chapters;
+  const listening = useBookListening({
+    book,
+    resources: () => resRef.current,
+    faces: READER_FACES,
+    chapterAt: (spine, share) => {
+      const index = chapterAt(chaptersRef.current, { spineIndex: spine, fraction: share });
+      return { index, label: chaptersRef.current[index]?.label ?? '' };
+    },
+    about: async () => ({
+      title: dataRef.current.title || note.title || 'Livro',
+      author: dataRef.current.author,
+      cover: isNativeAndroid() ? await smallCover(dataRef.current.coverSrc) : '',
+    }),
+    onNotify: (message) => onNotify?.(message),
+  });
+  const heard = listening.state.line;
+  const isListening = listening.state.status !== 'off';
+  const isListeningRef = useRef(isListening);
+  isListeningRef.current = isListening;
+  /** The page goes where the voice goes, until the reader turns away from it. */
+  const [following, setFollowing] = useState(true);
+  const followingRef = useRef(following);
+  followingRef.current = following;
+  /** When the voice last moved the page: what follows from it is not the reader's doing. */
+  const voiceMovedRef = useRef(-Infinity);
+  const movedByVoice = () => Date.now() - voiceMovedRef.current < 1500;
+  /** A finger, a key or the wheel: from here on, what moves is the reader's doing again. */
+  const byHand = useCallback(() => {
+    voiceMovedRef.current = -Infinity;
+  }, []);
+  useEffect(() => {
+    if (!isListening) return;
+    for (const type of HAND_EVENTS) window.addEventListener(type, byHand, { capture: true, passive: true });
+    return () => {
+      for (const type of HAND_EVENTS) window.removeEventListener(type, byHand, { capture: true });
+    };
+  }, [byHand, isListening]);
+  /** The reader turned the page: the voice reads on, and the page stays with the reader. */
+  const leaveVoice = useCallback(() => {
+    if (!isListeningRef.current || !followingRef.current) return;
+    followingRef.current = false;
+    setFollowing(false);
+  }, []);
+
   /* ───────────── Layout (zero-reflow safe margins) ───────────── */
   const stageRef = useRef<HTMLDivElement>(null);
   const frameWrapRef = useRef<HTMLDivElement>(null);
@@ -744,7 +802,8 @@ export function BookPage({
     const minTopPad = w >= 768 ? 48 : 38;
     const evenPad = Math.round(Math.min(64, Math.max(minTopPad, h * 0.075)));
     const topPad = phone ? stage.top + 46 : evenPad;
-    const bottomPad = phone ? stage.bottom + 46 : evenPad;
+    // The voice's controls stay with the page: the text makes room for them.
+    const bottomPad = (phone ? stage.bottom + 46 : evenPad) + (isListening ? (phone ? 30 : 40) : 0);
     if (isScroll) {
       const width = Math.min(w, READER_WIDTHS[prefs.width] + sidePadFor(w) * 2);
       return { columns: 0, width, height: h, sidePad: sidePadFor(w), topPad, bottomPad };
@@ -754,7 +813,7 @@ export function BookPage({
     const sidePad = sidePadFor(Math.min(w / columns, page));
     const width = Math.min(w, columns * (page + sidePad * 2));
     return { columns, width: Math.floor(width), height: h, sidePad, topPad, bottomPad };
-  }, [stage, phone, prefs.margin, prefs.width, prefs.layout, isScroll]);
+  }, [stage, phone, prefs.margin, prefs.width, prefs.layout, isScroll, isListening]);
 
   const readerCss = useMemo(
     () => `${buildReaderCss(prefs, palette, geo)}\n${marksCss(MARK_COLOR_HEX, palette.dark)}`,
@@ -806,6 +865,7 @@ export function BookPage({
   const bumpLayoutRef = useRef(bumpLayout);
   bumpLayoutRef.current = bumpLayout;
   const [popover, setPopover] = useState<Popover | null>(null);
+  const [lightbox, setLightbox] = useState<string | null>(null);
   const popoverRef = useRef(popover);
   popoverRef.current = popover;
   /** The last page was passed: the closing card is up. */
@@ -903,9 +963,11 @@ export function BookPage({
 
   /** Records where the reader is, and counts forward movement as reading. */
   const lastMoveAtRef = useRef(Date.now());
-  const recordLocation = useCallback(() => {
+  const recordLocation = useCallback((said?: BookLocation) => {
     if (!book) return;
-    const loc = currentPlace();
+    // While a voice reads, the place in the book is the voice's.
+    if (isListeningRef.current && !said) return;
+    const loc = said ?? currentPlace();
     const prev = dataRef.current.location;
     if (prev.spineIndex === loc.spineIndex && prev.at === loc.at && Math.abs(prev.fraction - loc.fraction) < 1e-4) {
       return;
@@ -922,6 +984,7 @@ export function BookPage({
     commit((d) => {
       const atEnd =
         steppedForward &&
+        !said &&
         loc.spineIndex === n - 1 &&
         (isScroll ? scrolledShare() > 0.98 : pageRef.current >= pageCountRef.current - 1);
       return {
@@ -934,7 +997,7 @@ export function BookPage({
         },
       };
     });
-    lastActivityRef.current = Date.now();
+    if (!said) lastActivityRef.current = Date.now();
   }, [book, commit, currentPlace, isScroll, weightsFor]);
   const recordLocationRef = useRef(recordLocation);
   recordLocationRef.current = recordLocation;
@@ -981,6 +1044,7 @@ export function BookPage({
   afterTurnRef.current = {
     land: (way, crossed) => {
       stickyRef.current = null;
+      if (!movedByVoice()) leaveVoice();
       // Pins belong to the page that just left; the next ones come once this one rests.
       if (frameWrapRef.current) frameWrapRef.current.dataset.turned = '1';
       if (!crossed) {
@@ -1155,6 +1219,7 @@ export function BookPage({
   const goTo = useCallback(
     (index: number, target: PendingTarget, recordJump = false) => {
       if (!book) return;
+      if (!movedByVoice()) leaveVoice();
       if (recordJump) pushJumpBack();
       const i = Math.max(0, Math.min(book.spine.length - 1, index));
       turner.cancel();
@@ -1170,7 +1235,7 @@ export function BookPage({
         setSpineIndex(i);
       }
     },
-    [book, frameReady, pushJumpBack, relayout, turner],
+    [book, frameReady, leaveVoice, pushJumpBack, relayout, turner],
   );
   const goToRef = useRef(goTo);
   goToRef.current = goTo;
@@ -1339,6 +1404,133 @@ export function BookPage({
     [isScroll, kept, spineIndex],
   );
 
+  /* ───────────── Following the voice ───────────── */
+  const word = listening.state.word;
+  /** What the page should show: the word being said, or where its line begins. */
+  const voiceAt = word ? word[0] : (heard?.start ?? 0);
+
+  /** Brings the voice's place on screen, as a turn when it is just the next page. */
+  const followVoice = useCallback(() => {
+    const line = listening.stateRef.current.line;
+    if (!line || !followingRef.current || document.hidden || turner.busy) return;
+    const at = listening.stateRef.current.word?.[0] ?? line.start;
+    const move = (go: () => void) => {
+      voiceMovedRef.current = Date.now();
+      go();
+    };
+    const doc = frameDoc();
+    const se = doc?.scrollingElement;
+    if (line.spine !== spineRef.current) {
+      const nextFile = line.spine === spineRef.current + 1 && pageRef.current >= pageCountRef.current - 1;
+      move(() => {
+        if (!nextFile || isScroll || !turnPage(1)) goToRef.current(line.spine, { at });
+      });
+      return;
+    }
+    if (!frameReady || !doc?.body || !se) return;
+    const rect = rectAt(doc, chapterTextOf(doc), at);
+    if (!rect) return;
+    if (isScroll) {
+      // A hand on the page goes first.
+      if (Date.now() - lastActivityRef.current < 1500) return;
+      const { topPad, bottomPad = topPad } = geoRef.current;
+      if (rect.top >= topPad && rect.bottom <= se.clientHeight - bottomPad - 24) return;
+      move(() => se.scrollTo({ top: Math.max(0, se.scrollTop + rect.top - se.clientHeight * 0.22), behavior: 'smooth' }));
+      return;
+    }
+    const { width } = geoRef.current;
+    const target = stepOfRect(rect, se.scrollLeft, width, width, pageDirection(doc));
+    if (target === pageRef.current) return;
+    move(() => {
+      if (target !== pageRef.current + 1 || !turnPage(1)) goToRef.current(line.spine, { at });
+    });
+  }, [frameReady, isScroll, listening.stateRef, turnPage, turner]);
+
+  const followVoiceRef = useRef(followVoice);
+  followVoiceRef.current = followVoice;
+
+  // The voice went on: so does the page, unless the reader is elsewhere or busy with a passage.
+  useEffect(() => {
+    if (!heard || !following || popover || lightbox) return;
+    followVoiceRef.current();
+  }, [heard, voiceAt, following, popover, lightbox]);
+
+  // Back on the page being read, whoever turned there, the page follows again.
+  useEffect(() => {
+    const line = listening.stateRef.current.line;
+    if (!view || !line) return;
+    const near = view.spine === line.spine && line.start < view.end && line.end > view.start;
+    if (near || !movedByVoice()) setFollowing(near);
+  }, [listening.stateRef, view]);
+
+  const heardSpine = heard?.spine;
+  const heardStart = heard?.start;
+  useEffect(() => {
+    const line = listening.stateRef.current.line;
+    if (!line) return;
+    recordLocationRef.current({
+      spineIndex: line.spine,
+      at: line.start,
+      fraction: line.start / Math.max(1, line.length),
+    });
+  }, [heardSpine, heardStart, listening.stateRef]);
+
+  // Back from another app or a dark screen: to where the voice got meanwhile.
+  useEffect(() => {
+    if (!isListening) return;
+    const onShow = () => {
+      if (!document.hidden) followVoiceRef.current();
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [isListening]);
+
+  // The sentence being said, and in it the word.
+  useEffect(() => {
+    const win = frameRef.current?.contentWindow ?? null;
+    const doc = frameDoc();
+    if (!frameReady || !doc?.body || !heard || heard.spine !== spineIndex) {
+      highlight(win, 'pore-voice', null);
+      highlight(win, 'pore-voice-word', null);
+      return;
+    }
+    const text = chapterTextOf(doc);
+    highlight(win, 'pore-voice', rangeForOffsets(doc, text, heard.start, heard.end));
+    highlight(win, 'pore-voice-word', word ? rangeForOffsets(doc, text, word[0], word[1]) : null);
+    // Marks drawn on the page split its text, and a new layout may bring a new frame.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [heard, word, frameReady, frameKey, spineIndex, data.marks]);
+
+  // The voice got to the end of the book, and so did whoever listened.
+  const quiet = listening.state.quiet;
+  useEffect(() => {
+    if (quiet !== 'finished') return;
+    commit((d) => (d.stats.finishedAt ? d : { ...d, stats: { ...d.stats, finishedAt: Date.now() } }));
+    setEnded(true);
+  }, [commit, quiet]);
+
+  /** Reads from the page on screen, taking up where the voice left it when that is here. */
+  const listenHere = useCallback(() => {
+    const seen = viewRef.current;
+    const saved = dataRef.current.location;
+    const spine = spineRef.current;
+    const inView =
+      seen?.spine === spine && saved.spineIndex === spine && saved.at !== undefined && saved.at >= seen.start && saved.at < seen.end;
+    setFollowing(true);
+    // The page is what counts now; the capsule stays. A bar with the focus in it would stay too.
+    if (phone) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      setChromeHidden(true);
+    }
+    void listening.start(spine, inView ? (saved.at ?? 0) : seen?.spine === spine ? seen.start : 0);
+  }, [listening, phone]);
+  const toggleListening = useCallback(() => {
+    if (listening.stateRef.current.status === 'off') listenHere();
+    else listening.toggle();
+  }, [listenHere, listening]);
+  const toggleListeningRef = useRef(toggleListening);
+  toggleListeningRef.current = toggleListening;
+
   /* ───────────── Which chapter this is ───────────── */
   const spineCount = book?.spine.length ?? data.spineWeights.length;
   const weights = useMemo(
@@ -1407,11 +1599,8 @@ export function BookPage({
   const panelRef = useRef<Panel>(panel);
   panelRef.current = panel;
   const [contentsTab, setContentsTab] = useState<ContentsTab>('toc');
-  const [chromeHidden, setChromeHidden] = useState(false);
   const [chromePeek, setChromePeek] = useState(false);
-  const [lightbox, setLightbox] = useState<string | null>(null);
   const [rulerY, setRulerY] = useState<number | null>(null);
-  const lastActivityRef = useRef(Date.now());
   const isScrollRef = useRef(isScroll);
   isScrollRef.current = isScroll;
   const measureViewRef = useRef(measureView);
@@ -1539,7 +1728,10 @@ export function BookPage({
         return;
       }
 
-      if (key === 'ArrowRight') {
+      if (key === 'MediaPlayPause' || key === 'l' || key === 'L' || (key === ' ' && isListeningRef.current)) {
+        e.preventDefault();
+        toggleListeningRef.current();
+      } else if (key === 'ArrowRight') {
         e.preventDefault();
         if (rtl) handlersRef.current.prev();
         else handlersRef.current.next();
@@ -1660,6 +1852,7 @@ export function BookPage({
     let hadSelection = false;
     let selTimer = 0;
 
+    for (const type of HAND_EVENTS) doc.addEventListener(type, byHand, { capture: true, passive: true });
     doc.addEventListener('pointerdown', () => {
       pointerDown = true;
       hadPopover = Boolean(popoverRef.current);
@@ -1945,7 +2138,8 @@ export function BookPage({
       if (open === 'select' || open === 'mark' || open === 'stickers' || open === 'footnote') {
         setPopover(null);
       }
-      lastActivityRef.current = Date.now();
+      // Following the voice does not keep the phone awake; reading along by hand does.
+      if (!movedByVoice()) lastActivityRef.current = Date.now();
       setScrollFrac(scrolledShare());
       window.clearTimeout(scrollTimer);
       scrollTimer = window.setTimeout(() => {
@@ -2014,10 +2208,17 @@ export function BookPage({
       }));
     };
     let ticks = 0;
+    let tickedAt = Date.now();
     const timer = window.setInterval(() => {
-      const active =
-        document.visibilityState === 'visible' && Date.now() - lastActivityRef.current < IDLE_AFTER_MS;
-      if (active) pendingSecondsRef.current += TICK_MS / 1000;
+      const now = Date.now();
+      const active = document.visibilityState === 'visible' && now - lastActivityRef.current < IDLE_AFTER_MS;
+      if (listening.stateRef.current.status === 'playing') {
+        // With the screen off the page's clock ticks once a minute, if that.
+        pendingSecondsRef.current += Math.min(120, (now - tickedAt) / 1000);
+      } else if (active) {
+        pendingSecondsRef.current += TICK_MS / 1000;
+      }
+      tickedAt = now;
       ticks += 1;
       if (ticks % 6 === 0) flushTime();
     }, TICK_MS);
@@ -2034,7 +2235,7 @@ export function BookPage({
       flushTime();
       flushSave();
     };
-  }, [book, commit, flushSave]);
+  }, [book, commit, flushSave, listening.stateRef]);
 
   // Android's back closes one surface per press, newest first. The panel, the card and
   // the picture each get a layer, so a picture opened over a panel closes on its own.
@@ -2809,7 +3010,7 @@ export function BookPage({
 
   return (
     <div
-      className={`book-page${!chromeVisible ? ' is-immersive' : ''}${palette.dark ? ' is-dark' : ''}${phone ? ' is-phone' : ''}${isScroll ? ' is-scroll' : ''}`}
+      className={`book-page${!chromeVisible ? ' is-immersive' : ''}${palette.dark ? ' is-dark' : ''}${phone ? ' is-phone' : ''}${isScroll ? ' is-scroll' : ''}${isListening ? ' is-listening' : ''}`}
       style={
         {
           '--book-bg': palette.bg,
@@ -2852,6 +3053,16 @@ export function BookPage({
             <span className="book-bar-book">{bookTitle}</span>
             {chapterLabel && <span className="book-bar-chapter">{chapterLabel}</span>}
           </div>
+          {listening.supported && (
+            <button
+              type="button"
+              className={`book-icon-btn${isListening ? ' is-listening' : ''}`}
+              aria-label={isListening ? 'Voz, velocidade e timer' : 'Ouvir o livro'}
+              onClick={() => (isListening ? togglePanel('listen') : listenHere())}
+            >
+              <HeadphonesIcon size={20} />
+            </button>
+          )}
           <button
             type="button"
             className={`book-icon-btn${pageBookmark ? ' is-bookmarked' : ''}`}
@@ -2899,6 +3110,15 @@ export function BookPage({
           </div>
 
           <div className="book-bar-group">
+            {listening.supported && (
+              <BarButton
+                label={isListening ? 'Voz, velocidade e timer' : 'Ouvir o livro (L)'}
+                active={isListening || panel === 'listen'}
+                onClick={() => (isListening ? togglePanel('listen') : listenHere())}
+              >
+                <HeadphonesIcon size={16} />
+              </BarButton>
+            )}
             {canUseReadingNote && (
               <BarButton
                 label={readingNoteShown ? 'Fechar fichamento' : 'Fichamento ao lado'}
@@ -3288,6 +3508,16 @@ export function BookPage({
                 ? () => searchFromSelection(popover.sel.quote)
                 : undefined
             }
+            onListen={
+              listening.supported
+                ? () => {
+                    setPopover(null);
+                    frameRef.current?.contentWindow?.getSelection()?.removeAllRanges();
+                    setFollowing(true);
+                    void listening.start(spineRef.current, popover.sel.start, true);
+                  }
+                : undefined
+            }
             onLookupWord={
               lookupCandidate(popover.sel.quote)
                 ? () => lookupWord(popover.sel.quote)
@@ -3427,7 +3657,7 @@ export function BookPage({
           />
         )}
 
-        {panel && panel !== 'settings' && (
+        {panel && panel !== 'settings' && panel !== 'listen' && (
           <aside className="book-panel" aria-label="Painel do livro">
             <div className="book-panel-head">
               <span>
@@ -3783,6 +4013,8 @@ export function BookPage({
           </aside>
         )}
 
+        {panel === 'listen' && <ListenPanel listening={listening} onClose={() => openPanel(null)} />}
+
         {panel === 'settings' && (
           <ReaderSettings
             prefs={prefs}
@@ -3798,6 +4030,22 @@ export function BookPage({
           />
         )}
       </div>
+
+      {isListening && (
+        <ListenBar
+          listening={listening}
+          chapter={heard ? (chapters[chapterAt(chapters, { spineIndex: heard.spine, fraction: heard.start / Math.max(1, heard.length) })]?.label ?? '') : chapterLabel}
+          astray={!following}
+          panelOpen={panel === 'listen'}
+          onOpenPanel={() => togglePanel('listen')}
+          onFollow={() => {
+            followingRef.current = true;
+            setFollowing(true);
+            followVoice();
+          }}
+          onListenHere={listenHere}
+        />
+      )}
 
       <footer
         className="book-foot"
@@ -4050,6 +4298,14 @@ function highlightRange(win: Window | null, range: Range): void {
   if (w?.CSS?.highlights && w.Highlight) {
     w.CSS.highlights.set('pore-search', new w.Highlight(range));
   }
+}
+
+/** Paints a stretch of the page under this name, or clears it. */
+function highlight(win: Window | null, name: string, range: Range | null): void {
+  const w = win as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (r: Range) => unknown }) | null;
+  if (!w?.CSS?.highlights || !w.Highlight) return;
+  if (range) w.CSS.highlights.set(name, new w.Highlight(range));
+  else w.CSS.highlights.delete(name);
 }
 
 function clearSearchHighlight(win: Window | null): void {

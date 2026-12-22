@@ -38,6 +38,33 @@ function epub() {
   }));
 }
 
+/** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second. */
+function pretendVoice() {
+  const said = [];
+  const voice = { cps: 30 };
+  let timers = [];
+  class Utterance {
+    constructor(text) { this.text = text; this.rate = 1; this.pitch = 1; }
+  }
+  const synth = Object.assign(new EventTarget(), {
+    getVoices: () => [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }],
+    speak(u) {
+      said.push(u.text);
+      const at = (letters) => (letters / voice.cps) * 1000;
+      for (const m of u.text.matchAll(/\S+/g)) {
+        timers.push(setTimeout(() => u.onboundary?.({ name: 'word', charIndex: m.index, charLength: m[0].length }), at(m.index)));
+      }
+      timers.push(setTimeout(() => u.onend?.({}), at(u.text.length)));
+    },
+    cancel() { timers.forEach(clearTimeout); timers = []; },
+    pause() {},
+    resume() {},
+  });
+  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+  window.SpeechSynthesisUtterance = Utterance;
+  window.pretend = { said, voice };
+}
+
 test('Reading a book', {
   skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 180000,
 }, async (t) => {
@@ -64,8 +91,9 @@ test('Reading a book', {
   });
 
   /** Opens the app and puts the book in, through the shelf. */
-  const start = async (options) => {
+  const start = async (options, init) => {
     const page = await (await browser.newContext({ locale: 'pt-BR', ...options })).newPage();
+    if (init) await page.addInitScript(init);
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
@@ -233,6 +261,77 @@ test('Reading a book', {
       await page.locator('.book-end').getByRole('button', { name: 'Fechar' }).click();
       await page.locator('.book-end').waitFor({ state: 'detached' });
       assert.equal((await rested(page)).chapter, 'Fim');
+      assert.deepEqual(errors, []);
+    }),
+
+    t.test('aloud', async () => {
+      const { page, errors } = await start({ viewport: { width: 1280, height: 800 } }, pretendVoice);
+      const speed = (cps) => page.evaluate((n) => { window.pretend.voice.cps = n; }, cps);
+      const said = () => page.evaluate(() => window.pretend.said);
+      /** The sentence lit on the page: its words, and whether they are in view. */
+      const lit = () => page.evaluate(() => {
+        const frame = document.querySelector('.book-sheet.is-current iframe');
+        const range = [...(frame.contentWindow.CSS.highlights.get('pore-voice') ?? [])][0];
+        const box = range?.getClientRects()[0];
+        return { text: range?.toString() ?? '', seen: Boolean(box) && box.left >= 0 && box.left < frame.clientWidth };
+      });
+      const capsule = page.locator('.book-listen');
+      const until = (what, check) => page.waitForFunction(check).catch(() => assert.fail(what));
+      await rested(page);
+
+      await page.keyboard.press('l');
+      await capsule.waitFor();
+      assert.equal((await said())[0], 'A partida');
+      assert.deepEqual(await lit(), { text: 'A partida', seen: true });
+
+      // The page turns by itself, and what is being said is on it.
+      await speed(4000);
+      await until('the page follows the voice', () => {
+        const frame = document.querySelector('.book-sheet.is-current iframe');
+        return frame.contentDocument.scrollingElement.scrollLeft >= frame.clientWidth;
+      });
+      await speed(30);
+      const there = await rested(page);
+      assert.equal(there.square, true);
+      assert.equal((await lit()).seen, true);
+
+      // Whoever turns back is left alone there, until they ask for the voice.
+      await page.keyboard.press('Home');
+      await page.keyboard.press('ArrowLeft');
+      await capsule.getByRole('button', { name: 'Voltar à voz' }).waitFor();
+      const back = await rested(page);
+      assert.notDeepEqual([back.page, back.first], [there.page, there.first]);
+      await capsule.getByRole('button', { name: 'Voltar à voz' }).click();
+      await capsule.getByRole('button', { name: 'Avançar um parágrafo' }).waitFor();
+      await rested(page);
+      assert.equal((await lit()).seen, true);
+
+      // Space holds it, and picks the sentence up from its start.
+      await page.keyboard.press(' ');
+      const held = (await said()).length;
+      await speed(4000);
+      await page.waitForTimeout(400);
+      assert.equal((await said()).length, held);
+      await speed(30);
+      await page.keyboard.press(' ');
+      await page.waitForFunction((n) => window.pretend.said.length > n, held);
+      assert.equal((await said())[held], (await said())[held - 1]);
+
+      // From another chapter, and through the last one to the end of the book.
+      await page.keyboard.press(']');
+      await page.keyboard.press(']');
+      await rested(page);
+      await capsule.getByRole('button', { name: 'Ouvir daqui' }).click();
+      await page.waitForFunction(() => window.pretend.said.at(-1) === 'A volta');
+      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
+      for (let i = 0; i < 12 && (await said()).at(-1) !== 'Fim'; i++) await on.click();
+      assert.equal((await said()).at(-1), 'Fim');
+      assert.equal((await rested(page)).chapter, 'Fim');
+      assert.equal((await lit()).seen, true);
+      await speed(6000);
+      await page.locator('.book-end-title', { hasText: 'O papel no jardim' }).waitFor();
+      assert.equal((await said()).at(-1), 'Acabou.');
+      assert.equal(await capsule.count(), 0);
       assert.deepEqual(errors, []);
     }),
   ]);
