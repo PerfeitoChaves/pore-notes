@@ -87,3 +87,23 @@ describe('Android back handler bridge', () => {
     assert.match(activity, /onPageStarted[\s\S]*?setPageHandlesBack\(true\)/);
   });
 });
+
+describe('Android reading-screen bridge', () => {
+  const body = javaMethod('setReading');
+  const reads = [...body.matchAll(/call\.getBoolean\("([^"]+)"/g)].map((m) => m[1]);
+
+  it('sends exactly the flags the plugin reads', () => {
+    assert.deepEqual(reads, ['keepAwake', 'fullScreen']);
+    const call = ts.slice(ts.indexOf('PoreNative.setReading({'));
+    const sent = call.slice(0, call.indexOf('})'));
+    for (const flag of reads) assert.match(sent, new RegExp(`\\b${flag}\\b`), `TS does not send ${flag}`);
+  });
+
+  it('touches the window on the main thread and can undo both', () => {
+    assert.match(body, /runOnUiThread/);
+    assert.match(body, /addFlags\(WindowManager\.LayoutParams\.FLAG_KEEP_SCREEN_ON\)/);
+    assert.match(body, /clearFlags\(WindowManager\.LayoutParams\.FLAG_KEEP_SCREEN_ON\)/);
+    assert.match(body, /bars\.hide\(/);
+    assert.match(body, /bars\.show\(/);
+  });
+});

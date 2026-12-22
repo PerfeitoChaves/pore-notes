@@ -9,7 +9,6 @@ import {
   estimateBookPages,
   estimateCurrentBookPage,
   estimateSecondsLeft,
-  formatChapterPageStatus,
   formatDuration,
   getBookExcerpt,
   parseBookData,
@@ -91,27 +90,6 @@ describe('book progress', () => {
       estimateCurrentBookPage(bookWeights, 3, { spineIndex: 2, fraction: 1 }),
       { page: 10, total: 10 },
     );
-
-    assert.deepEqual(formatChapterPageStatus(0, 4, 1), {
-      rangeLabel: 'Página 1 de 4',
-      leftLabel: '3 págs. restantes no capítulo',
-      leftCount: 3,
-    });
-    assert.deepEqual(formatChapterPageStatus(3, 4, 1), {
-      rangeLabel: 'Página 4 de 4',
-      leftLabel: 'Última página do capítulo',
-      leftCount: 0,
-    });
-    assert.deepEqual(formatChapterPageStatus(0, 3, 2), {
-      rangeLabel: 'Páginas 1–2 de 6',
-      leftLabel: '4 págs. restantes no capítulo',
-      leftCount: 4,
-    });
-    assert.deepEqual(formatChapterPageStatus(2, 3, 2), {
-      rangeLabel: 'Páginas 5–6 de 6',
-      leftLabel: 'Última página do capítulo',
-      leftCount: 0,
-    });
 
     const entries = tocProgressEntries(
       [

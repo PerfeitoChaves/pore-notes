@@ -6,6 +6,7 @@ import {
   resolveZipPath,
   splitFragment,
 } from './epubPaths.ts';
+import { anchorFractions } from './bookSections.ts';
 
 /**
  * Reads an EPUB (2 or 3) in the browser: the package (metadata, manifest,
@@ -30,6 +31,13 @@ export interface EpubTocEntry {
   depth: number;
 }
 
+/** Where a page of the printed edition begins. */
+export interface EpubPageMark {
+  number: number;
+  spineIndex: number;
+  fragment: string;
+}
+
 export interface EpubBook {
   title: string;
   author: string;
@@ -38,6 +46,8 @@ export interface EpubBook {
   spine: EpubSpineItem[];
   /** Flattened table of contents, in reading order, with nesting depth. */
   toc: EpubTocEntry[];
+  /** The printed edition's pages, when the file lists them. */
+  pages: EpubPageMark[];
   coverPath: string | null;
   files: Unzipped;
   mediaTypes: Map<string, string>;
@@ -206,15 +216,26 @@ export async function openEpub(source: Blob | ArrayBuffer): Promise<EpubBook> {
 
   // Table of contents: EPUB 3 nav document, else the EPUB 2 NCX.
   const toc: EpubTocEntry[] = [];
+  const pages: EpubPageMark[] = [];
+  const addPage = (label: string, from: string, href: string) => {
+    const spineIndex = href ? toSpineIndex(resolveZipPath(from, href)) : -1;
+    // Front matter counted in roman numerals stays out: it would start the count twice.
+    if (spineIndex >= 0 && /^\d+$/.test(label)) {
+      pages.push({ number: Number(label), spineIndex, fragment: splitFragment(href).fragment });
+    }
+  };
   const navEntry = Array.from(manifest.values()).find((e) => /\bnav\b/.test(e.props));
   const navText = navEntry ? read(navEntry.path) : null;
   if (navEntry && navText) {
     const navDoc = parseXml(navText, 'application/xhtml+xml');
     const navs = byLocalName(navDoc, 'nav');
-    const tocNav =
-      navs.find((n) =>
-        /\btoc\b/.test(n.getAttribute('epub:type') ?? n.getAttributeNS('http://www.idpf.org/2007/ops', 'type') ?? ''),
-      ) ?? navs[0];
+    const typeOf = (n: Element) =>
+      n.getAttribute('epub:type') ?? n.getAttributeNS('http://www.idpf.org/2007/ops', 'type') ?? '';
+    const tocNav = navs.find((n) => /\btoc\b/.test(typeOf(n))) ?? navs[0];
+    const pageNav = navs.find((n) => /\bpage-list\b/.test(typeOf(n)));
+    for (const a of pageNav ? byLocalName(pageNav, 'a') : []) {
+      addPage(a.textContent?.trim() ?? '', navEntry.path, a.getAttribute('href') ?? '');
+    }
     const walk = (list: Element, depth: number) => {
       for (const li of Array.from(list.children).filter((c) => c.localName === 'li')) {
         const a = Array.from(li.children).find((c) => c.localName === 'a' || c.localName === 'span');
@@ -240,7 +261,7 @@ export async function openEpub(source: Blob | ArrayBuffer): Promise<EpubBook> {
       : undefined;
     if (rootList) walk(rootList, 0);
   }
-  if (toc.length === 0) {
+  if (toc.length === 0 || pages.length === 0) {
     const ncxId = spineEl?.getAttribute('toc') ?? '';
     const ncxEntry =
       manifest.get(ncxId) ??
@@ -270,7 +291,13 @@ export async function openEpub(source: Blob | ArrayBuffer): Promise<EpubBook> {
           walk(point, depth + 1);
         }
       };
-      if (navMap) walk(navMap, 0);
+      if (navMap && toc.length === 0) walk(navMap, 0);
+      if (pages.length === 0) {
+        for (const target of byLocalName(ncx, 'pageTarget')) {
+          const src = byLocalName(target, 'content')[0]?.getAttribute('src') ?? '';
+          addPage(firstText(target, 'text'), ncxEntry.path, src);
+        }
+      }
     }
   }
   // Entries pointing outside the reading order cannot be opened.
@@ -283,6 +310,7 @@ export async function openEpub(source: Blob | ArrayBuffer): Promise<EpubBook> {
     rtl,
     spine,
     toc: usableToc,
+    pages,
     coverPath,
     files,
     mediaTypes,
@@ -295,13 +323,56 @@ export function getEpubFileBytes(book: EpubBook, path: string): Uint8Array | nul
 }
 
 /**
+ * Books ask for new pages with the print properties, which do nothing here:
+ * the reader's pages are columns.
+ */
+export function pageBreaksToColumns(css: string): string {
+  return css.replace(
+    /(^|[\s;{"])(?:-webkit-column-|page-)?break-(before|after)(\s*:\s*)(?:always|page|left|right|recto|verso)\b/gi,
+    '$1break-$2$3column',
+  );
+}
+
+interface Fractions {
+  /** Where each entry of the contents starts inside its chapter file (0 … 1). */
+  toc: number[];
+  pages: number[];
+}
+const fractionCache = new WeakMap<EpubBook, Fractions>();
+
+/** Finds the places the contents and the page list point to, reading each file once. */
+export function bookFractions(book: EpubBook): Fractions {
+  const cached = fractionCache.get(book);
+  if (cached) return cached;
+  const ids = new Map<number, Set<string>>();
+  for (const { spineIndex, fragment } of [...book.toc, ...book.pages]) {
+    if (!fragment) continue;
+    const set = ids.get(spineIndex);
+    if (set) set.add(fragment);
+    else ids.set(spineIndex, new Set([fragment]));
+  }
+  const found = new Map<number, Map<string, number>>();
+  for (const [index, wanted] of ids) {
+    const bytes = getEpubFileBytes(book, book.spine[index]?.path ?? '');
+    if (bytes) found.set(index, anchorFractions(decodeText(bytes), wanted));
+  }
+  const at = (e: { spineIndex: number; fragment: string }) => found.get(e.spineIndex)?.get(e.fragment) ?? 0;
+  const out = { toc: book.toc.map(at), pages: book.pages.map(at) };
+  fractionCache.set(book, out);
+  return out;
+}
+
+/**
  * Hands out blob URLs for files inside the book, one per file, and frees them
  * all at once when the book is closed.
  */
 export class EpubResources {
   private urls = new Map<string, string>();
   private cssCache = new Map<string, string>();
-  constructor(private book: EpubBook) {}
+  private book: EpubBook;
+  constructor(book: EpubBook) {
+    this.book = book;
+  }
 
   url(path: string): string | null {
     const key = findZipKey(this.book.files, path);
@@ -333,7 +404,7 @@ export class EpubResources {
   }
 
   rewriteCss(text: string, fromPath: string, depth = 0, visiting: Set<string> = new Set()): string {
-    let out = text.replace(/@import\s+(?:url\()?\s*['"]?([^'")]+)['"]?\s*\)?\s*([^;]*);/gi, (_m, href: string) => {
+    let out = pageBreaksToColumns(text).replace(/@import\s+(?:url\()?\s*['"]?([^'")]+)['"]?\s*\)?\s*([^;]*);/gi, (_m, href: string) => {
       if (depth > 3 || isExternalHref(href)) return '';
       return this.css(resolveZipPath(fromPath, href), depth + 1, visiting);
     });
@@ -364,12 +435,80 @@ export interface ChapterHtml {
 
 const XLINK = 'http://www.w3.org/1999/xlink';
 
+/** The sibling before `el`, passing over comments and white space; null when it opens its parent. */
+function siblingBefore(el: Element): Node | null {
+  let node = el.previousSibling;
+  while (node && node.nodeType !== 1 && !(node.nodeType === 3 && (node.nodeValue ?? '').trim())) {
+    node = node.previousSibling;
+  }
+  return node;
+}
+
+/** Under this many characters of text apiece, chapters keep sharing pages. */
+const MIN_CHAPTER_TEXT = 600;
+
+/**
+ * Marks where the chapters inside one file begin, so each opens on a page of
+ * its own. The contents may point at a title that has its number in a heading
+ * above it, or at an empty anchor: the new page starts at the first of them.
+ */
+function markChapterStarts(body: Element, ids: readonly string[]): void {
+  if (ids.length === 0) return;
+  if ((body.textContent ?? '').length / ids.length < MIN_CHAPTER_TEXT) return;
+  const wanted = new Set(ids);
+  const targets = Array.from(body.getElementsByTagName('*')).filter(
+    (el) => wanted.has(el.getAttribute('id') ?? '') || (el.localName === 'a' && wanted.has(el.getAttribute('name') ?? '')),
+  );
+  for (const target of targets) {
+    let el = target;
+    while (el !== body && !BLOCK_TAGS.has(el.localName.toLowerCase()) && el.parentElement) el = el.parentElement;
+    const joined: Element[] = [];
+    let opens = false;
+    for (let step = 0; step < 24 && el !== body; step++) {
+      const before = siblingBefore(el);
+      if (!before) {
+        const parent: Element | null = el.parentElement;
+        if (!parent || parent === body) {
+          // Nothing comes before it in the file: it is on a new page already.
+          opens = true;
+          break;
+        }
+        joined.push(el);
+        el = parent;
+        continue;
+      }
+      if (before.nodeType !== 1) break;
+      const above = before as Element;
+      const name = above.localName.toLowerCase();
+      if (name === 'hr') {
+        // A rule between chapters is what the new page replaces.
+        above.setAttribute('data-pore-gap', '');
+        break;
+      }
+      const empty = !(above.textContent ?? '').trim() && !above.querySelector('img, svg, video');
+      if (!/^h[1-6]$/.test(name) && !(empty && name !== 'img' && name !== 'svg')) break;
+      joined.push(el);
+      el = above;
+    }
+    if (opens || el === body) continue;
+    for (const part of joined) part.setAttribute('data-pore-joined', '');
+    el.removeAttribute('data-pore-joined');
+    el.setAttribute('data-pore-start', '');
+  }
+}
+
 /**
  * Rebuilds a chapter so it can be shown in a sandboxed iframe: scripts and
  * event handlers removed, images, media, fonts and styles pointed at blob URLs,
  * links inside the book marked so the reader can follow them.
  */
-export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: number): ChapterHtml {
+export function buildChapter(
+  book: EpubBook,
+  res: EpubResources,
+  spineIndex: number,
+  /** Ids of the elements where this file's chapters begin. */
+  chapterIds: readonly string[] = [],
+): ChapterHtml {
   const item = book.spine[spineIndex];
   const bytes = item ? getEpubFileBytes(book, item.path) : null;
   if (!item || !bytes) return { bookStyles: '', body: '', bodyAttrs: {}, htmlAttrs: {} };
@@ -405,7 +544,7 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
       if (/^(on|data-pore-)/i.test(attr.name)) el.removeAttribute(attr.name);
     }
     const style = el.getAttribute('style');
-    if (style && /url\(/i.test(style)) el.setAttribute('style', res.rewriteCss(style, from));
+    if (style && /url\(|break-/i.test(style)) el.setAttribute('style', res.rewriteCss(style, from));
 
     for (const name of ['src', 'poster']) {
       const v = el.getAttribute(name);
@@ -452,6 +591,8 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
     }
   }
 
+  markChapterStarts(body, chapterIds);
+
   const serializer = new XMLSerializer();
   const isXml = !isHtml && doc.documentElement.namespaceURI === 'http://www.w3.org/1999/xhtml';
   const bodyHtml = isXml
@@ -471,12 +612,16 @@ export function buildChapter(book: EpubBook, res: EpubResources, spineIndex: num
     return out;
   };
 
-  return {
-    bookStyles: styles.join('\n'),
-    body: bodyHtml,
-    bodyAttrs: attrs(body),
-    htmlAttrs: attrs(doc.documentElement),
-  };
+  const bodyAttrs = attrs(body);
+  const htmlAttrs = attrs(doc.documentElement);
+  // Without a language the browser does not hyphenate; the book as a whole states one.
+  if (!htmlAttrs.lang && !bodyAttrs.lang && book.language) htmlAttrs.lang = book.language;
+  // A cover or a plate: one picture and not a word. It gets the whole page.
+  if (!(body.textContent ?? '').trim() && body.querySelectorAll('img, image').length === 1) {
+    bodyAttrs.class = `${bodyAttrs.class ?? ''} pore-picture`.trim();
+  }
+
+  return { bookStyles: styles.join('\n'), body: bodyHtml, bodyAttrs, htmlAttrs };
 }
 
 /** Plain text of a chapter, for search. */
@@ -514,10 +659,11 @@ function blockOf(node: Node): Element | null {
  */
 export function collectText(root: Element): { text: string; nodes: Text[]; starts: number[] } {
   // Style and script text is not part of what is read (and the search panel's
-  // copy of the chapter has none), so it must not shift the offsets.
+  // copy of the chapter has none), so it must not shift the offsets. Neither may
+  // the links to the next chapter that the reader itself adds when scrolling.
   const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) =>
-      n.parentElement?.closest('style, script, noscript, template, title')
+      n.parentElement?.closest('style, script, noscript, template, title, .pore-chapter-nav')
         ? NodeFilter.FILTER_REJECT
         : NodeFilter.FILTER_ACCEPT,
   });

@@ -21434,6 +21434,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   --book-bg: #ffffff;
   --book-fg: #1d1d1f;
   --book-muted: #86868b;
+  --book-accent: var(--icon-accent);
+  /* Where the phone's cutout and gesture bar eat into the page. */
+  --book-top: 0px;
+  --book-bottom: 0px;
   --book-line: color-mix(in srgb, var(--book-fg) 12%, transparent);
   --book-raise: color-mix(in srgb, var(--book-bg) 94%, var(--book-fg));
   position: relative;
@@ -21448,6 +21452,19 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-page:fullscreen {
   width: 100vw;
   height: 100vh;
+}
+
+.book-page.is-phone {
+  --book-top: env(safe-area-inset-top, 0px);
+  --book-bottom: env(safe-area-inset-bottom, 0px);
+}
+/* As wide as the top inset and as tall as the bottom one, for the script to read. */
+.book-insets {
+  position: absolute;
+  width: var(--book-top);
+  height: var(--book-bottom);
+  visibility: hidden;
+  pointer-events: none;
 }
 
 .book-edge-reveal {
@@ -21619,6 +21636,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-frame-wrap {
   position: relative;
   flex-shrink: 0;
+  overflow: hidden;
   opacity: 0;
   transition: opacity var(--dur-fast) ease;
 }
@@ -21652,8 +21670,25 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 }
 
+/* One chapter file each. The ones before and after wait underneath, laid out but
+   not drawn, and are only seen while a turn slides them in. */
+.book-sheet {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.book-sheet.is-current {
+  visibility: visible;
+  pointer-events: auto;
+}
+.book-sheet.is-passing {
+  visibility: visible;
+}
 .book-frame {
   display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
   background: transparent;
   color-scheme: normal;
@@ -21754,7 +21789,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   font-size: 11px;
   letter-spacing: 0.02em;
   color: var(--book-muted);
-  opacity: 0.72;
 }
 .book-running-head span {
   max-width: 75%;
@@ -21783,7 +21817,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: var(--book-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
   cursor: pointer;
   max-width: calc(100% - 32px);
   white-space: nowrap;
@@ -21792,7 +21825,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   transition: opacity var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 .book-running-foot:hover {
-  opacity: 1;
+  color: var(--book-fg);
   background: color-mix(in srgb, var(--book-fg) 6%, transparent);
 }
 .book-running-foot.is-hidden-label {
@@ -21818,6 +21851,14 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 74%, 0 100%);
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.22));
   transition: height var(--dur-fast) ease, filter var(--dur-fast) ease;
+}
+.book-frame-wrap > .book-bookmark-ribbon,
+.book-frame-wrap > .book-pins {
+  translate: var(--book-shift, 0px) 0;
+}
+.book-frame-wrap[data-turned] > .book-bookmark-ribbon,
+.book-frame-wrap[data-turned] > .book-pins {
+  visibility: hidden;
 }
 .book-bookmark-ribbon:hover {
   height: 30px;
@@ -21971,7 +22012,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   border-radius: 3px;
   background: linear-gradient(
     to right,
-    color-mix(in srgb, var(--book-fg) 58%, transparent) var(--scrub, 0%),
+    var(--book-accent) var(--scrub, 0%),
     var(--book-line) var(--scrub, 0%)
   );
 }
@@ -21981,7 +22022,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   height: 12px;
   margin-top: -4.5px;
   border-radius: 50%;
-  background: var(--book-fg);
+  background: var(--book-accent);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
   transition: transform var(--dur-fast) ease;
 }
@@ -21997,14 +22038,14 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-scrub::-moz-range-progress {
   height: 3px;
   border-radius: 3px;
-  background: color-mix(in srgb, var(--book-fg) 58%, transparent);
+  background: var(--book-accent);
 }
 .book-scrub::-moz-range-thumb {
   width: 12px;
   height: 12px;
   border: 0;
   border-radius: 50%;
-  background: var(--book-fg);
+  background: var(--book-accent);
 }
 
 /* Immersive: tap the middle of the page or turn a page to hide the bars. */
@@ -22028,7 +22069,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-link-back-wrap {
   position: absolute;
   left: 50%;
-  bottom: 48px;
+  bottom: 52px;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -22040,6 +22081,13 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   z-index: 5;
   overflow: hidden;
   max-width: calc(100% - 28px);
+}
+/* With the bars away it sits in the bottom margin, where the page number was: never over the text. */
+.book-page.is-immersive .book-link-back-wrap {
+  bottom: 6px;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
 }
 .book-link-back {
   display: inline-flex;
@@ -22892,21 +22940,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   .book-turn {
     display: none;
   }
-  .book-bar-title {
-    display: none;
-  }
-  .book-bar {
-    justify-content: space-between;
-  }
-  .book-foot-chapter {
-    display: none;
-  }
-  .book-foot-pct {
-    width: auto;
-  }
-  .book-scrub-step {
-    display: none;
-  }
   .book-panel,
   .book-settings {
     top: auto;
@@ -22915,9 +22948,250 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     right: 0;
     width: auto;
     max-height: 76%;
-    border-radius: 18px 18px 0 0;
+    padding-bottom: var(--book-bottom);
+    border-radius: 22px 22px 0 0;
     border-bottom: 0;
   }
+  .book-panel {
+    height: 76%;
+  }
+  /* Half the page stays in view: type and colours are judged on the text. */
+  .book-settings {
+    max-height: 56%;
+  }
+}
+
+/* The book has the phone's whole screen, with bars of its own. */
+.book-page.is-phone .book-bar {
+  gap: 0;
+  min-height: calc(56px + var(--book-top));
+  padding: calc(4px + var(--book-top)) 6px 4px;
+}
+.book-page.is-phone .book-bar .book-icon-btn {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  color: var(--book-fg);
+}
+.book-page.is-phone .book-bar .book-icon-btn.is-bookmarked {
+  color: #e5484d;
+}
+.book-page.is-phone .book-bar-title {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  padding: 0 4px;
+  font-size: 12.5px;
+  line-height: 1.3;
+}
+.book-page.is-phone .book-bar-title > span {
+  max-width: 100%;
+}
+.book-page.is-phone .book-bar-book {
+  font-size: 15px;
+  font-weight: 600;
+}
+.book-page.is-phone .book-bar-chapter::before {
+  content: none;
+}
+.book-page.is-phone .book-foot {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 12px;
+  padding: 12px 8px calc(6px + var(--book-bottom));
+  font-size: 12.5px;
+}
+.book-page.is-phone .book-foot-chapter,
+.book-page.is-phone .book-foot-pct {
+  width: auto;
+  padding: 0 12px;
+}
+.book-page.is-phone .book-scrub-group {
+  order: 1;
+  grid-column: 1 / -1;
+  gap: 0;
+}
+.book-page.is-phone .book-scrub-step {
+  width: 44px;
+  height: 44px;
+  color: var(--book-fg);
+}
+.book-page.is-phone .book-scrub {
+  height: 44px;
+  touch-action: none;
+}
+.book-page.is-phone .book-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+}
+.book-page.is-phone .book-scrub::-webkit-slider-thumb {
+  width: 20px;
+  height: 20px;
+  margin-top: -8px;
+}
+.book-page.is-phone .book-scrub-ticks {
+  left: 10px;
+  right: 10px;
+}
+.book-page.is-phone .book-scrub-tip {
+  bottom: 46px;
+}
+.book-tools {
+  order: 2;
+  grid-column: 1 / -1;
+  display: flex;
+}
+.book-tool {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--book-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.book-tool-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  color: var(--book-fg);
+}
+.book-tool .book-aa-glyph {
+  font-size: 18px;
+}
+.book-tool.is-active,
+.book-tool.is-active .book-tool-icon {
+  color: var(--book-accent);
+}
+.book-page.is-phone .book-running-head {
+  top: calc(16px + var(--book-top));
+  justify-content: space-between;
+  font-size: 12px;
+}
+.book-page.is-phone .book-running-head span:only-child {
+  margin: 0 auto;
+}
+.book-clock {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.book-page.is-phone .book-running-foot {
+  bottom: calc(6px + var(--book-bottom));
+  min-height: 32px;
+  font-size: 12px;
+}
+/* A finger leaves its :hover behind. */
+.book-page.is-phone .book-running-foot:hover {
+  color: var(--book-muted);
+  background: transparent;
+}
+.book-page.is-phone .book-link-back-wrap {
+  bottom: calc(158px + var(--book-bottom));
+}
+.book-page.is-phone.is-immersive .book-link-back-wrap {
+  bottom: calc(4px + var(--book-bottom));
+}
+.book-page.is-phone .book-link-back,
+.book-page.is-phone .book-link-back-dismiss {
+  min-height: 36px;
+}
+.book-page.is-phone .book-link-back-dismiss {
+  width: 40px;
+}
+.book-hit-stepper .book-link-back {
+  padding: 6px 12px;
+  border-left: 1px solid var(--book-line);
+  font-variant-numeric: tabular-nums;
+}
+.book-hit-stepper > :first-child {
+  border-left: 0;
+}
+.book-page.is-phone.is-immersive .book-hit-stepper {
+  border-color: var(--book-line);
+  background: var(--book-raise);
+}
+.book-error-back {
+  position: absolute;
+  top: calc(4px + env(safe-area-inset-top, 0px));
+  left: 6px;
+  width: 48px;
+  height: 48px;
+}
+
+/* Scrolling text runs under the title and the page number: the page fades out before them. */
+.book-page.is-scroll .book-frame-wrap::before,
+.book-page.is-scroll .book-frame-wrap::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 12px;
+  height: calc(46px + var(--book-top));
+  z-index: 1;
+  pointer-events: none;
+}
+.book-page.is-scroll .book-frame-wrap::before {
+  top: 0;
+  background: linear-gradient(var(--book-bg) 72%, transparent);
+}
+.book-page.is-scroll .book-frame-wrap::after {
+  bottom: 0;
+  height: calc(46px + var(--book-bottom));
+  background: linear-gradient(transparent, var(--book-bg) 28%);
+}
+
+/* Past the last page. */
+.book-end {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--book-bg);
+  animation: book-end-in var(--dur-fluid) ease both;
+}
+@keyframes book-end-in {
+  from {
+    opacity: 0;
+  }
+}
+.book-end-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 340px;
+  text-align: center;
+}
+.book-end-title {
+  margin: 22px 0 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.book-end-sub {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--book-muted);
+}
+.book-end-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+}
+.book-end-actions .book-text-btn {
+  min-height: 40px;
 }
 
 @media (prefers-reduced-motion: reduce) {

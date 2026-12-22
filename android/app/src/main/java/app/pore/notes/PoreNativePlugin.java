@@ -18,6 +18,8 @@ import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.RequiresApi;
@@ -26,6 +28,9 @@ import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -284,6 +289,37 @@ public class PoreNativePlugin extends Plugin {
         if (activity instanceof MainActivity) {
             final MainActivity main = (MainActivity) activity;
             main.runOnUiThread(() -> main.setPageHandlesBack(enabled));
+        }
+        call.resolve();
+    }
+
+    /**
+     * While a book is being read: keepAwake holds the screen on, and
+     * fullScreen takes the status bar away (a swipe from the top still brings
+     * it over the page for a moment). The navigation bar stays, so going back
+     * or home takes one swipe, as everywhere else.
+     */
+    @PluginMethod
+    public void setReading(PluginCall call) {
+        final boolean keepAwake = Boolean.TRUE.equals(call.getBoolean("keepAwake", Boolean.FALSE));
+        final boolean fullScreen = Boolean.TRUE.equals(call.getBoolean("fullScreen", Boolean.FALSE));
+        final AppCompatActivity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                final Window window = activity.getWindow();
+                if (keepAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                final WindowInsetsControllerCompat bars =
+                    WindowCompat.getInsetsController(window, window.getDecorView());
+                if (fullScreen) {
+                    bars.setSystemBarsBehavior(
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    );
+                    bars.hide(WindowInsetsCompat.Type.statusBars());
+                } else {
+                    bars.show(WindowInsetsCompat.Type.statusBars());
+                }
+            });
         }
         call.resolve();
     }

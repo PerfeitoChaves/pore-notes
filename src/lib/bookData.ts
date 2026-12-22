@@ -17,6 +17,12 @@ export interface BookLocation {
   spineIndex: number;
   /** Position inside that chapter, 0 (start) to 1 (end). */
   fraction: number;
+  /**
+   * The exact spot: an offset in the chapter's text (see `collectText`). With
+   * it, `fraction` is the share of the text before it. Without it (places saved
+   * by older versions, pages with pictures only) `fraction` is a share of pages.
+   */
+  at?: number;
 }
 
 export interface BookBookmark extends BookLocation {
@@ -108,9 +114,11 @@ const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 function parseLocation(raw: unknown): BookLocation {
   const r = (raw ?? {}) as Record<string, unknown>;
+  const at = numOrNull(r.at);
   return {
     spineIndex: Math.max(0, Math.floor(num(r.spineIndex))),
     fraction: clamp01(num(r.fraction)),
+    ...(at !== null && at >= 0 ? { at: Math.floor(at) } : {}),
   };
 }
 
@@ -402,56 +410,21 @@ export function estimateCurrentBookPage(
 }
 
 /**
- * Formats chapter page status for single-column and two-page spread modes.
+ * Enriches TOC entries with index, whole-book progress (0…1), and estimated
+ * page. `fractions[i]` is where entry i starts inside its chapter file.
  */
-export function formatChapterPageStatus(
-  pageIndex: number,
-  pageCount: number,
-  columns: number,
-): { rangeLabel: string; leftLabel: string; leftCount: number } {
-  const safeCount = Math.max(1, pageCount);
-  const idx = Math.min(safeCount - 1, Math.max(0, pageIndex));
-  if (columns === 2) {
-    const totalPages = Math.max(1, safeCount * 2);
-    const first = idx * 2 + 1;
-    const second = Math.min(totalPages, first + 1);
-    const rangeLabel =
-      first === second
-        ? `Página ${first} de ${totalPages}`
-        : `Páginas ${first}–${second} de ${totalPages}`;
-    const leftCount = Math.max(0, totalPages - second);
-    const leftLabel =
-      leftCount === 0
-        ? 'Última página do capítulo'
-        : leftCount === 1
-          ? '1 pág. restante no capítulo'
-          : `${leftCount} págs. restantes no capítulo`;
-    return { rangeLabel, leftLabel, leftCount };
-  }
-  const rangeLabel = `Página ${idx + 1} de ${safeCount}`;
-  const leftCount = Math.max(0, safeCount - 1 - idx);
-  const leftLabel =
-    leftCount === 0
-      ? 'Última página do capítulo'
-      : leftCount === 1
-        ? '1 pág. restante no capítulo'
-        : `${leftCount} págs. restantes no capítulo`;
-  return { rangeLabel, leftLabel, leftCount };
-}
-
-/** Enriches TOC entries with index, whole-book progress (0…1), and estimated page. */
 export function tocProgressEntries<
   T extends { label: string; spineIndex: number; fragment: string; depth: number },
 >(
   toc: T[],
   weights: number[],
   spineCount: number,
+  fractions: readonly number[] = [],
+  pageAt: (place: BookLocation) => number = (place) => estimateCurrentBookPage(weights, spineCount, place).page,
 ): Array<T & { index: number; progress: number; page: number }> {
-  const total = estimateBookPages(weights, spineCount);
   return toc.map((entry, index) => {
-    const progress =
-      spineCount > 0 ? bookProgress(weights, spineCount, { spineIndex: entry.spineIndex, fraction: 0 }) : 0;
-    const page = Math.min(total, Math.max(1, Math.floor(progress * total) + 1));
-    return { ...entry, index, progress, page };
+    const place = { spineIndex: entry.spineIndex, fraction: fractions[index] ?? 0 };
+    const progress = spineCount > 0 ? bookProgress(weights, spineCount, place) : 0;
+    return { ...entry, index, progress, page: pageAt(place) };
   });
 }
