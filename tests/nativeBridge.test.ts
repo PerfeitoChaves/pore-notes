@@ -4,15 +4,11 @@ import { describe, it } from 'node:test';
 
 // The Capacitor bridge is untyped across the language boundary: a field renamed on one side
 // compiles fine on both and only fails on a phone. These checks read both sources instead.
-const java = readFileSync(
-  new URL('../android/app/src/main/java/app/pore/notes/PoreNativePlugin.java', import.meta.url),
-  'utf8',
-);
-const ts = readFileSync(new URL('../src/lib/poreNative.ts', import.meta.url), 'utf8');
-const activity = readFileSync(
-  new URL('../android/app/src/main/java/app/pore/notes/MainActivity.java', import.meta.url),
-  'utf8',
-);
+// On Windows, git writes them with CRLF.
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const java = read('../android/app/src/main/java/app/pore/notes/PoreNativePlugin.java');
+const ts = read('../src/lib/poreNative.ts');
+const activity = read('../android/app/src/main/java/app/pore/notes/MainActivity.java');
 
 function javaMethod(name: string): string {
   const start = java.indexOf(`public void ${name}(PluginCall call)`);
@@ -109,7 +105,6 @@ describe('Android reading-screen bridge', () => {
 });
 
 describe('Android reading-aloud bridge', () => {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
   const plugin = read('../android/app/src/main/java/app/pore/notes/PoreSpeechPlugin.java');
   const service = read('../android/app/src/main/java/app/pore/notes/PoreSpeechService.java');
   const speaker = read('../src/lib/listen/nativeSpeaker.ts');

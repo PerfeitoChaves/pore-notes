@@ -1,0 +1,350 @@
+/**
+ * The app on a real Android, used the way a person would: the very APK that is published, on
+ * the device adb finds.
+ *
+ *   PORE_APK=Pore.apk PORE_SHOTS=shots node --test android/tests/device.test.mjs
+ *
+ * The device must run a system made for development, like the emulator's google_apis images:
+ * there a WebView can be looked into even when its app does not allow it. What is in the app
+ * on that device is lost.
+ */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { promisify } from 'node:util';
+import { _android } from 'playwright-core';
+import { epub, litSentence } from '../../desktop/tests/book.mjs';
+
+const APP = 'app.pore.notes';
+const APK = process.env.PORE_APK || 'Pore.apk';
+const SHOTS = process.env.PORE_SHOTS || '';
+/** How many times slower than usual this device may be. */
+const PATIENCE = Number(process.env.PORE_PATIENCE) || 1;
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const adb = async (...args) => (await promisify(execFile)('adb', args, { maxBuffer: 1 << 28, encoding: 'buffer' })).stdout;
+const shell = async (command) => String(await adb('shell', command)).trim();
+const press = (key) => shell(`input keyevent KEYCODE_${key}`);
+
+/** Waits for something to be so. What it saw last is told when it never is. */
+async function until(what, look, seconds = 20) {
+  const end = Date.now() + seconds * 1000 * PATIENCE;
+  let seen;
+  do {
+    try {
+      seen = await look();
+      if (seen) return seen;
+    } catch (e) {
+      seen = e;
+    }
+    await wait(250);
+  } while (Date.now() < end);
+  return assert.fail(`${what}: it never was so (${seen instanceof Error ? seen.message : JSON.stringify(seen)})`);
+}
+
+/** What Android itself says about the reading. */
+const player = async () => {
+  const session = (await shell('dumpsys media_session')).split(/\n(?=\s*\S+ app\.pore\.notes\/)/).find((s) => /^\s*PoreListen /.test(s)) ?? '';
+  return {
+    state: /state=(?:PlaybackState \{state=)?(\w+)/.exec(session)?.[1] ?? 'none',
+    service: (await shell(`dumpsys activity services ${APP}`)).includes('.PoreSpeechService'),
+    notification: /NotificationRecord\(\S+ pkg=app\.pore\.notes .*id=7301 /.test(await shell('dumpsys notification')),
+  };
+};
+const isPlaying = (p) => /^(3|PLAYING)/.test(p.state) && p.service && p.notification;
+
+describe('The app on an Android', () => {
+  let device;
+  let page;
+  /** Where the page begins on the glass, and how many of the glass's dots make one of its own. */
+  let glass;
+  const errors = [];
+  /** Each step begins where the one before it left the app. */
+  let broken = '';
+  const step = (name, run, seconds = 60) =>
+    it(name, { timeout: seconds * 1000 * PATIENCE }, async (t) => {
+      if (broken) return t.skip(`after "${broken}" failed`);
+      broken = name;
+      await run(t);
+      assert.deepEqual(errors, []);
+      broken = '';
+    });
+
+  const shoot = async (name) => {
+    if (SHOTS) writeFileSync(path.join(SHOTS, `${name}.png`), await adb('exec-out', 'screencap', '-p'));
+  };
+
+  /** Opens the app from the launcher, and looks into the page it shows. */
+  const open = async () => {
+    const said = await shell(`am start -W -n ${APP}/.MainActivity`);
+    assert.match(said, /Status: ok/);
+    const view = await until('its WebView can be reached', async () => {
+      const pid = Number(await shell(`pidof ${APP}`));
+      return device.webViews().find((v) => v.pid() === pid);
+    });
+    page = await view.page();
+    page.setDefaultTimeout(15000 * PATIENCE);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.locator('.mobile-bottom-nav, .book-page').first().waitFor();
+    await page.evaluate(litSentence);
+    // A touch that the app does not get to hear tells where its page lies.
+    const told = page.evaluate(() => new Promise((tell) => {
+      const types = ['pointerdown', 'touchstart', 'touchend', 'pointerup', 'click'];
+      const take = (e) => {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (e.type !== 'pointerdown') return;
+        setTimeout(() => {
+          for (const type of types) window.removeEventListener(type, take, { capture: true });
+          tell([e.clientX, e.clientY, devicePixelRatio]);
+        }, 800);
+      };
+      for (const type of types) window.addEventListener(type, take, { capture: true, passive: false });
+      window.deaf = true;
+    }));
+    await page.waitForFunction(() => window.deaf);
+    await shell('input tap 500 900');
+    const [x, y, scale] = await told;
+    glass = { x: 500 - x * scale, y: 900 - y * scale, scale };
+  };
+  const onGlass = (x, y) => `${Math.round(glass.x + x * glass.scale)} ${Math.round(glass.y + y * glass.scale)}`;
+  /** A finger where the app shows something. Whatever Android had on top would get it instead. */
+  const tap = async (target) => {
+    // There, still, and not under anything else of the page.
+    await target.click({ trial: true });
+    const { x, y, width, height } = await target.boundingBox();
+    await shell(`input tap ${onGlass(x + width / 2, y + height / 2)}`);
+  };
+  const size = () => page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  /** The finger goes across the middle of the page, from one share of its width to another. */
+  const swipe = async (from, to) => {
+    const { width, height } = await size();
+    await shell(`input swipe ${onGlass(width * from, height / 2)} ${onGlass(width * to, height / 2)} 180`);
+  };
+  /** Leaves the app, and then Android ends it, as when it needs the memory. */
+  const end = async () => {
+    await press('HOME');
+    await wait(2500 * PATIENCE);
+    await shell(`am force-stop ${APP}`);
+    await until('it is gone', async () => !(await shell(`pidof ${APP} || true`)));
+  };
+  const command = async (words, label) => {
+    await tap(page.getByRole('button', { name: 'Buscar páginas e comandos' }));
+    await page.locator('.palette-dialog input').fill(words);
+    await tap(page.locator('.palette-dialog').getByText(label).first());
+    await page.locator('.palette-dialog').waitFor({ state: 'detached' });
+  };
+
+  const panel = () => page.getByRole('dialog', { name: 'Leitura em voz alta' });
+  const capsule = () => page.locator('.book-listen');
+  const lit = () => page.evaluate(() => window.lit());
+  /** The number of the paragraph being read, once it is in sight. */
+  const paragraph = async () => {
+    const { text, seen } = await lit();
+    return seen ? Number(/^Trecho 1\.(\d+) /.exec(text)?.[1] ?? 0) : 0;
+  };
+  /** A tap in the middle of the page brings the bars, and sends them away. */
+  const bars = async (shown) => {
+    const wanted = page.locator(shown ? '.book-page:not(.is-immersive)' : '.book-page.is-immersive');
+    if (await wanted.count()) return;
+    const { width, height } = await size();
+    await shell(`input tap ${onGlass(width / 2, height / 2)}`);
+    await wanted.waitFor();
+  };
+  /** Where the reader is, as the foot of the page tells when the bars are away. */
+  const place = async () => {
+    await bars(false);
+    return page.locator('.book-running-foot').innerText();
+  };
+
+  before(async () => {
+    if (SHOTS) mkdirSync(SHOTS, { recursive: true });
+    [device] = await _android.devices();
+    assert.ok(device, 'adb finds no device');
+    await shell(`pm uninstall ${APP} || true`);
+    // Its screen only goes off when it is told to.
+    await shell('settings put system screen_off_timeout 1800000');
+    await shell('logcat -c || true');
+    // With -g, it may show notifications without asking first.
+    assert.match(String(await adb('install', '-g', APK)), /Success/);
+  }, { timeout: 180_000 * PATIENCE });
+  after(async () => {
+    if (SHOTS) {
+      writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
+      // Nothing was touched since the step that failed.
+      if (broken) {
+        await shoot('falhou');
+        const words = await Promise.race([page?.evaluate(() => document.body.innerText), wait(5000)]).catch(String);
+        writeFileSync(path.join(SHOTS, 'falhou.txt'), `${broken}\n\n${errors.join('\n')}\n\n${words}`);
+      }
+    }
+    await device?.close();
+  }, { timeout: 60_000 * PATIENCE });
+
+  step('opens, and takes what is typed', async () => {
+    await open();
+    await tap(page.getByRole('button', { name: 'Criar nova página ou usar modelo' }));
+    await tap(page.locator('.page-type-card', { hasText: 'Nota' }).first());
+    const title = page.locator('.title-input').first();
+    await until('it is a new note', async () => (await title.inputValue()) === '');
+    await tap(title);
+    // Through the phone's own input, not the page's.
+    await shell('input text Escrito%sno%stelefone');
+    await until('the title is there', async () => (await title.inputValue()) === 'Escrito no telefone');
+    await shoot('1-nota');
+  });
+
+  step('keeps the note after Android ends the app', async () => {
+    await end();
+    await open();
+    await until('the note is there', async () => (await page.locator('.title-input').first().inputValue()) === 'Escrito no telefone');
+  });
+
+  step('opens each of its places', async () => {
+    for (const [words, label, place] of [
+      ['abrir meu dia', 'Abrir Meu Dia', '.myday-view'],
+      ['abrir galeria', 'Abrir Galeria', '.library-screen'],
+      ['abrir arquivos', 'Abrir Arquivos', '.library-screen'],
+      ['abrir livros', 'Abrir Livros', '.books-screen'],
+    ]) {
+      await command(words, label);
+      await page.locator(place).first().waitFor();
+      await wait(600 * PATIENCE);
+      await shoot(`2-${words.replaceAll(' ', '-')}`);
+    }
+  });
+
+  step('takes a book in, and turns its pages', async () => {
+    await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub(14, 80) });
+    await page.locator('.book-frame-wrap.is-ready').waitFor();
+    // On the page alone, a swipe of the finger turns it, and another brings it back.
+    await page.locator('.book-page.is-immersive').waitFor();
+    const first = await place();
+    await swipe(0.85, 0.2);
+    await until('the page turned', async () => (await place()) !== first);
+    await swipe(0.2, 0.85);
+    await until('and came back', async () => (await place()) === first);
+    await shoot('3-livro');
+  });
+
+  step('downloads a voice of its own', async (t) => {
+    await bars(true);
+    await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
+    // With no voice on the phone, where to get one opens by itself. With one, it is reading.
+    await panel().or(capsule()).first().waitFor();
+    if (!(await panel().count())) {
+      await tap(capsule().getByRole('button', { name: 'Pausar leitura' }));
+      await tap(capsule().locator('.book-listen-info'));
+    }
+    const row = panel().locator('.book-pack', { hasText: 'Faber' });
+    await tap(row.getByRole('button', { name: 'Baixar: Faber' }));
+    await until('it is on its way', async () => /de 63 MB|Conferindo|Pronta/.test(await row.innerText()));
+    await shoot('4-baixando');
+    // Its files, its fingerprint and a trial: only then it is ready.
+    const said = await until('it is ready', async () => {
+      const text = await row.innerText();
+      return /Pronta|Lenta|Tentar de novo/.test(text) && text.replace(/\s*\n\s*/g, ' | ');
+    }, 240);
+    t.diagnostic(said);
+    assert.doesNotMatch(said, /Tentar de novo/);
+    // It is chosen by itself, unless this device cannot make voice as fast as it is heard.
+    const faber = panel().getByRole('radiogroup', { name: 'Voz do narrador' }).getByRole('radio', { name: 'Faber' });
+    await faber.waitFor();
+    if (/Lenta/.test(said)) await tap(faber);
+    await until('it is the one that reads', async () => (await faber.getAttribute('aria-checked')) === 'true');
+    await shoot('5-pronta');
+    await press('BACK');
+    await panel().waitFor({ state: 'detached' });
+    // The system's back closed the panel, and not the book.
+    assert.equal(await page.locator('.book-page').count(), 1);
+    if (await capsule().count()) await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
+    await capsule().waitFor({ state: 'detached' });
+  }, 320);
+
+  step('reads the book aloud, lighting what it says', async (t) => {
+    // Everything the voice tells the page, as it comes.
+    await page.evaluate(() => {
+      window.told = [];
+      return window.Capacitor.Plugins.PoreSpeech.addListener('speech', (e) => window.told.push(e));
+    });
+    await bars(true);
+    await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
+    await until('the title is read', async () => (await lit()).text === 'A partida', 60);
+    await until('then the first paragraphs', async () => (await paragraph()) >= 2, 60);
+    await shoot('6-lendo');
+    const now = await player();
+    assert.ok(isPlaying(now), JSON.stringify(now));
+    // The app's voice makes each line, and knows how long it is before it is heard.
+    const told = await page.evaluate(() => window.told);
+    assert.deepEqual(told.filter((e) => e.type === 'fallback' || e.type === 'quiet'), []);
+    const lines = told.filter((e) => e.type === 'line');
+    assert.ok(lines.length >= 3 && lines.every((e) => e.duration > 300), JSON.stringify(lines));
+    t.diagnostic(`lines, in ms: ${lines.map((e) => e.duration).join(', ')}`);
+  }, 150);
+
+  step('goes on with the screen off', async (t) => {
+    const from = await paragraph();
+    await press('SLEEP');
+    await until('it sleeps', async () => /mWakefulness=(Asleep|Dozing)/.test(await shell('dumpsys power')));
+    await wait(20_000);
+    const asleep = await player();
+    assert.ok(isPlaying(asleep), JSON.stringify(asleep));
+    await press('WAKEUP');
+    await shell('wm dismiss-keyguard');
+    // The page catches up with the voice.
+    const to = await until('the page is where the voice is', async () => (await paragraph()) > from + 1 && paragraph());
+    t.diagnostic(`paragraph ${from} when it went off, ${to} when it came back`);
+    await shoot('7-tela-de-volta');
+  }, 120);
+
+  step("obeys the lock screen's and the headphones' buttons", async () => {
+    const button = (name) => shell(`cmd media_session dispatch ${name}`);
+    await button('pause');
+    await capsule().getByRole('button', { name: 'Continuar leitura' }).waitFor();
+    assert.match((await player()).state, /^(2|PAUSED)/);
+    const at = await paragraph();
+    await button('next');
+    await until('a paragraph on', async () => (await paragraph()) === at + 1);
+    await button('play');
+    await capsule().getByRole('button', { name: 'Pausar leitura' }).waitFor();
+    await until('it goes on from there', async () => (await paragraph()) > at + 1);
+    await shell('cmd statusbar expand-notifications');
+    await wait(1500 * PATIENCE);
+    await shoot('8-notificacao');
+    await shell('cmd statusbar collapse');
+  });
+
+  step('stops when it is told to, and leaves nothing behind', async () => {
+    await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
+    await capsule().waitFor({ state: 'detached' });
+    await until('Android has it no more', async () => {
+      const now = await player();
+      return !now.service && !now.notification;
+    });
+  });
+
+  step('comes back to the same page of the book, with the voice still there', async () => {
+    const before = await place();
+    await end();
+    await open();
+    await page.locator('.book-frame-wrap.is-ready').waitFor();
+    // The bars a book opens with leave by themselves.
+    await page.locator('.book-page.is-immersive').waitFor();
+    assert.equal(await place(), before);
+    await bars(true);
+    await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
+    await until('and the voice reads from there', async () => (await paragraph()) > 0, 60);
+    await tap(capsule().locator('.book-listen-info'));
+    await panel().getByRole('radio', { name: 'Faber', checked: true }).waitFor();
+    await press('BACK');
+    await panel().waitFor({ state: 'detached' });
+    await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
+  }, 120);
+
+  step('never crashed nor froze', async () => {
+    assert.equal(await shell(`logcat -b crash -d | grep -F ${APP} || true`), '');
+    assert.equal(await shell(`logcat -d | grep -F 'ANR in ${APP}' || true`), '');
+  });
+});

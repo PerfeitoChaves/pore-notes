@@ -12,9 +12,16 @@ on:
       # Built and tried on both systems before the merge; only main publishes.
       - 'main-*'
 
+# A newer push to a work branch leaves the older build with nothing to say. On main, every
+# build is a release of its own.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -46,6 +53,35 @@ jobs:
           VITE_PORE_COMMIT: ${{ github.sha }}
         run: npm run android:sync
 
+      - name: Keep the test voice and the pretend Androids from one build to the next
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/voices
+            ~/.m2/repository/org/robolectric
+          key: android-tests-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
+
+      # A real voice, for the Java that speaks with it. Only the site it comes from may fail
+      # without stopping the build: what needs the voice is then passed over.
+      - name: Get a voice for the tests
+        shell: bash
+        run: |
+          code=0
+          node desktop/tests/get-voice.mjs "$RUNNER_TEMP/voices" faber || code=$?
+          if [ "$code" = 0 ]; then
+            echo "PORE_TEST_VOICES=$RUNNER_TEMP/voices" >> "$GITHUB_ENV"
+          elif [ "$code" = 3 ]; then
+            echo "::warning::Nao deu para baixar a voz de teste: os testes que falam foram pulados"
+          else
+            exit "$code"
+          fi
+
+      - name: Test the Android code
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest
+
       - name: Restore personal Android keystore (if configured)
         shell: bash
         env:
@@ -65,9 +101,7 @@ jobs:
 
       - name: Build signed APK
         working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease
+        run: ./gradlew assembleRelease
 
       - name: Package Pore.apk & print SHA-1
         shell: bash
@@ -123,8 +157,13 @@ jobs:
             --notes "$NOTES" \
             --latest
 
-  build-windows:
-    runs-on: windows-latest
+  # The same signed APK, on a real Android: installed, used, and left reading with the screen
+  # off. Not on main, which only gets what went through here.
+  try-android:
+    needs: build-apk
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -139,6 +178,76 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Download Pore.apk
+        uses: actions/download-artifact@v4
+        with:
+          name: Pore-Android-APK
+
+      - name: Start an Android
+        shell: bash
+        run: |
+          # Without the processor's help, the system would take an hour to start.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # google_apis, not google_play: only there a WebView can be looked into. It also runs
+          # the APK's ARM code, as a phone does.
+          IMAGE='system-images;android-36;google_apis;x86_64'
+          (yes || true) | "$TOOLS/sdkmanager" --licenses > /dev/null
+          "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          echo no | "$TOOLS/avdmanager" create avd -n pore -k "$IMAGE" -d pixel_7
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          timeout 300 adb wait-for-device || { cat emulator.log; exit 1; }
+          for i in $(seq 150); do
+            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+            sleep 2
+          done
+          adb shell getprop sys.boot_completed | grep -q 1 || { cat emulator.log; exit 1; }
+          echo "Android $(adb shell getprop ro.build.version.release), $(adb shell getprop ro.product.cpu.abilist), pronto em ${SECONDS} s"
+
+      - name: Use the app on it
+        env:
+          PORE_APK: Pore.apk
+          PORE_SHOTS: shots
+        run: node --test --test-reporter=spec android/tests/device.test.mjs
+
+      - name: Keep the pictures and Android's own log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pore-Android-Shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 7
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # What talks to the system itself: files, processes, the voices' library.
+      - name: Test what depends on Windows
+        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
 
       - name: Build web bundle & Pore.exe
         env:
