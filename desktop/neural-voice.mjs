@@ -317,7 +317,14 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
       // The first time.
     }
     fs.rmSync(shared, { recursive: true, force: true });
-    fs.cpSync(assets, shared, { recursive: true });
+    // File by file: on Windows, fs.cpSync ends the whole process when the path has an accent in it.
+    for (const name of fs.readdirSync(assets, { recursive: true })) {
+      const from = path.join(assets, name);
+      if (!fs.statSync(from).isFile()) continue;
+      const to = path.join(shared, name);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(from, to);
+    }
     fs.writeFileSync(path.join(shared, 'stamp'), stamp);
   }
 
