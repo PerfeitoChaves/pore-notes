@@ -1,3 +1,4 @@
+import type { IconSize } from '../lib/iconScale';
 import type { PageType } from '../types/note';
 import {
   BookOpenIcon,
@@ -16,7 +17,7 @@ import {
 
 interface PageTypeIconProps {
   type: PageType;
-  size?: number;
+  size?: IconSize;
 }
 
 export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {

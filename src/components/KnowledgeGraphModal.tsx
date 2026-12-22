@@ -1107,7 +1107,7 @@ export function KnowledgeGraphModal({
 
         <div className="galaxy-head">
           <div className="galaxy-title">
-            <SparklesIcon size={15} />
+            <SparklesIcon size={16} />
             <h2>Galáxia</h2>
             <span className="galaxy-stats">
               {trimmedQuery ? `${matches.length} de ${starCount}` : starCount} {starCount === 1 ? 'estrela' : 'estrelas'} ·{' '}
@@ -1117,7 +1117,7 @@ export function KnowledgeGraphModal({
 
           <div className="galaxy-controls">
             <div className="knowledge-graph-search">
-              <SearchIcon size={12} />
+              <SearchIcon size={14} />
               <input
                 type="text"
                 value={query}
@@ -1176,7 +1176,7 @@ export function KnowledgeGraphModal({
             </button>
 
             <button type="button" className="icon-btn galaxy-close" onClick={onClose} aria-label="Fechar galáxia">
-              <CloseIcon size={15} />
+              <CloseIcon size={16} />
             </button>
           </div>
         </div>

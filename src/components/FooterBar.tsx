@@ -130,7 +130,7 @@ export function FooterBar({
             aria-expanded={fontOpen}
           >
             <span>{activeFont.label}</span>
-            <ChevronDownIcon size={11} />
+            <ChevronDownIcon size={12} />
           </button>
 
           {fontOpen && (

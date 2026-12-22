@@ -299,7 +299,7 @@ function RestTimerControl({
             setRemaining(presetSec);
           }}
         >
-          <CloseIcon size={10} />
+          <CloseIcon size={12} />
         </button>
       )}
     </div>
@@ -1150,7 +1150,7 @@ export function RoutinePage({
                         onCreateSubpage();
                       }}
                     >
-                      <FilePlusIcon size={13} />
+                      <FilePlusIcon size={14} />
                       <span>Criar subpágina</span>
                     </button>
                     {activeSplit && (
@@ -1163,7 +1163,7 @@ export function RoutinePage({
                           resetActiveSplitSets();
                         }}
                       >
-                        <DumbbellIcon size={13} />
+                        <DumbbellIcon size={14} />
                         <span>Desmarcar séries</span>
                       </button>
                     )}
@@ -1292,7 +1292,7 @@ export function RoutinePage({
                     }
                   >
                     <span>{areaLabel}</span>
-                    <ChevronDownIcon size={11} />
+                    <ChevronDownIcon size={12} />
                   </button>
 
                   {openMenu === 'area' && (
@@ -1313,7 +1313,7 @@ export function RoutinePage({
                         }}
                       >
                         <span className="cascade-item-check">
-                          {areaFilter === 'all' && <CheckIcon size={11} />}
+                          {areaFilter === 'all' && <CheckIcon size={14} />}
                         </span>
                         <span>Todas</span>
                       </button>
@@ -1331,7 +1331,7 @@ export function RoutinePage({
                           }}
                         >
                           <span className="cascade-item-check">
-                            {areaFilter === p.id && <CheckIcon size={11} />}
+                            {areaFilter === p.id && <CheckIcon size={14} />}
                           </span>
                           <span>{p.label}</span>
                         </button>
@@ -1345,7 +1345,7 @@ export function RoutinePage({
                   className="primary-mono-btn routine-new-btn"
                   onClick={() => setHabitCreateOpen((prev) => !prev)}
                 >
-                  <PlusIcon size={13} />
+                  <PlusIcon size={14} />
                   <span>Nova rotina</span>
                 </button>
               </div>
@@ -1453,7 +1453,7 @@ export function RoutinePage({
                     {showGymShortcut && scheduledSplitForDay && (
                       <div className="routine-gym-shortcut">
                         <span className="routine-gym-shortcut-text">
-                          <DumbbellIcon size={13} />
+                          <DumbbellIcon size={14} />
                           <span>
                             {logsForSelectedDate.length > 0 ? (
                               <>
@@ -1661,7 +1661,7 @@ export function RoutinePage({
                                 aria-pressed={isDone}
                                 onClick={() => toggleHabitOnDate(habit.id, selectedDate)}
                               >
-                                {isDone && <CheckIcon size={11} />}
+                                {isDone && <CheckIcon size={12} />}
                               </button>
 
                               <span className="routine-row-title">{habit.title}</span>
@@ -1682,7 +1682,7 @@ export function RoutinePage({
                                   aria-label={`Editar ${habit.title}`}
                                   onClick={() => startEditHabit(habit)}
                                 >
-                                  <EditIcon size={11} />
+                                  <EditIcon size={12} />
                                 </button>
                                 <button
                                   type="button"
@@ -1691,7 +1691,7 @@ export function RoutinePage({
                                   aria-label={`Excluir ${habit.title}`}
                                   onClick={() => deleteHabit(habit.id)}
                                 >
-                                  <TrashIcon size={11} />
+                                  <TrashIcon size={12} />
                                 </button>
                               </span>
                             </div>
@@ -1882,7 +1882,7 @@ export function RoutinePage({
                       <div className="routine-checkin-card routine-checkin-card--done">
                         <div className="routine-checkin-head">
                           <span className="routine-checkin-badge">
-                            <CheckIcon size={13} />
+                            <CheckIcon size={14} />
                             <span>Dia concluído</span>
                           </span>
                           <span className="routine-checkin-date-tag">
@@ -2110,7 +2110,7 @@ export function RoutinePage({
                       setOpenMenu((prev) => (prev === 'split' ? null : 'split'))
                     }
                   >
-                    <MoreHorizontalIcon size={15} />
+                    <MoreHorizontalIcon size={16} />
                   </button>
 
                   {openMenu === 'split' && (
@@ -2131,7 +2131,7 @@ export function RoutinePage({
                           });
                         }}
                       >
-                        <EditIcon size={12} />
+                        <EditIcon size={14} />
                         <span>Renomear ficha</span>
                       </button>
                       <button
@@ -2143,7 +2143,7 @@ export function RoutinePage({
                           deleteActiveSplit();
                         }}
                       >
-                        <TrashIcon size={12} />
+                        <TrashIcon size={14} />
                         <span>Excluir ficha</span>
                       </button>
                     </div>
@@ -2250,7 +2250,7 @@ export function RoutinePage({
                         className="primary-mono-btn routine-finish-btn"
                         onClick={handleFinishWorkout}
                       >
-                        <CheckIcon size={13} />
+                        <CheckIcon size={14} />
                         <span>Finalizar treino</span>
                       </button>
                     </div>
@@ -2354,7 +2354,7 @@ export function RoutinePage({
                           )}
                           {isNewLivePr && (
                             <span className="routine-pr-badge">
-                              <TrophyIcon size={11} />
+                              <TrophyIcon size={12} />
                               <span>Novo PR ({liveMaxDoneWeight} kg)</span>
                             </span>
                           )}
@@ -2451,7 +2451,7 @@ export function RoutinePage({
                                 }));
                               }}
                             >
-                              {setItem.done && <CheckIcon size={11} />}
+                              {setItem.done && <CheckIcon size={12} />}
                             </button>
                             <button
                               type="button"
@@ -2472,7 +2472,7 @@ export function RoutinePage({
                                 }))
                               }
                             >
-                              <CloseIcon size={10} />
+                              <CloseIcon size={12} />
                             </button>
                           </div>
                         ))}
@@ -2503,7 +2503,7 @@ export function RoutinePage({
                           }))
                         }
                       >
-                        <PlusIcon size={11} />
+                        <PlusIcon size={12} />
                         <span>Série</span>
                       </button>
                     </div>
@@ -2686,7 +2686,7 @@ export function RoutinePage({
                         aria-label={`Excluir registro ${log.splitName}`}
                         onClick={() => deleteWorkoutLog(log.id)}
                       >
-                        <TrashIcon size={11} />
+                        <TrashIcon size={12} />
                       </button>
                     </div>
                   ))}

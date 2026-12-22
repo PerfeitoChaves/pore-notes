@@ -293,7 +293,7 @@ function MenuList({
               }}
             >
               <span className="ctx-menu-icon" aria-hidden="true">
-                {item.checked ? <CheckIcon size={13} /> : item.icon}
+                {item.checked ? <CheckIcon size={14} /> : item.icon}
               </span>
               <span className="ctx-menu-text">{item.label}</span>
               {item.shortcut && <span className="ctx-menu-shortcut">{item.shortcut}</span>}

@@ -233,12 +233,12 @@ export function PromptBlockView({
           aria-label={collapsed ? 'Expandir prompt' : 'Minimizar prompt'}
         >
           <span className={`pore-chevron${!collapsed ? ' pore-chevron--open' : ''}`}>
-            <ChevronRightIcon size={13} />
+            <ChevronRightIcon size={14} />
           </span>
         </button>
 
         <span className="pore-prompt-icon" aria-hidden="true">
-          <PromptIcon size={13} />
+          <PromptIcon size={14} />
         </span>
 
         {editable && onChange ? (
@@ -308,7 +308,7 @@ export function PromptBlockView({
             }
             aria-label={headerCopyLabel}
           >
-            {copied ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+            {copied ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
           </button>
           {editable && onRemove && (
             <button

@@ -1,6 +1,12 @@
 import { useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
 import type { TableAlignment } from '../types/note';
-import { ArrowDownIcon, ArrowUpIcon, CopyIcon, PlusIcon, TrashIcon } from './Icons';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CopyIcon,
+  PlusIcon,
+  TrashIcon,
+} from './Icons';
 
 interface TableBlockEditorProps {
   headers: string[];
@@ -373,7 +379,7 @@ export function TableBlockEditor({
                       title="Mover linha para cima"
                       aria-label="Mover linha para cima"
                     >
-                      <ArrowUpIcon size={11} />
+                      <ArrowUpIcon size={12} />
                     </button>
                     <button
                       type="button"
@@ -383,7 +389,7 @@ export function TableBlockEditor({
                       title="Mover linha para baixo"
                       aria-label="Mover linha para baixo"
                     >
-                      <ArrowDownIcon size={11} />
+                      <ArrowDownIcon size={12} />
                     </button>
                     <button
                       type="button"
@@ -392,7 +398,7 @@ export function TableBlockEditor({
                       title="Inserir linha abaixo"
                       aria-label="Inserir linha abaixo"
                     >
-                      <PlusIcon size={11} />
+                      <PlusIcon size={12} />
                     </button>
                     {rows.length > 1 && (
                       <button
@@ -432,10 +438,12 @@ export function TableBlockEditor({
       <div className="pore-table-footer">
         <div className="pore-table-footer-left">
           <button type="button" className="pore-table-add-btn" onClick={() => addRowAt(rows.length)}>
-            + Linha
+            <PlusIcon size={12} />
+            Linha
           </button>
           <button type="button" className="pore-table-add-btn" onClick={addColumn}>
-            + Coluna
+            <PlusIcon size={12} />
+            Coluna
           </button>
           <button
             type="button"
@@ -443,7 +451,7 @@ export function TableBlockEditor({
             onClick={() => void handleCopyTsv()}
             title="Copiar tabela para colar no Excel/Planilhas"
           >
-            <CopyIcon size={11} />
+            <CopyIcon size={12} />
             <span>{copiedTsv ? 'Copiada!' : 'Copiar TSV'}</span>
           </button>
         </div>

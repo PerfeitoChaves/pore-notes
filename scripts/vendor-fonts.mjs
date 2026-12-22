@@ -4,8 +4,12 @@
 // (behind a proxy: NODE_USE_ENV_PROXY=1 node scripts/vendor-fonts.mjs)
 //
 // Only the latin and latin-ext subsets are kept: they cover Portuguese and the other
-// latin-script languages; other scripts fall back to the system fonts.
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+// latin-script languages; other scripts fall back to the system fonts. The emoji font is kept
+// whole: Windows draws its own emoji (and no flags), so without it the PC and the phone differ.
+//
+// To fetch one family again and leave the others as they are, name it:
+//   node scripts/vendor-fonts.mjs noto-color-emoji
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,6 +28,7 @@ const FAMILIES = [
   { slug: 'caveat', query: 'Caveat:wght@400..600', license: 'caveat', ui: true },
   { slug: 'jetbrains-mono', query: 'JetBrains+Mono:wght@400..500', license: 'jetbrainsmono', ui: true },
   { slug: 'fira-code', query: 'Fira+Code:wght@400..500', license: 'firacode', ui: true },
+  { slug: 'noto-color-emoji', query: 'Noto+Color+Emoji', license: 'notocoloremoji', ui: true, whole: true },
   { slug: 'literata', query: 'Literata:ital,opsz,wght@0,7..72,400..600;1,7..72,400', license: 'literata', ui: false },
   { slug: 'atkinson-hyperlegible', query: 'Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400', license: 'atkinsonhyperlegible', ui: false },
 ];
@@ -37,16 +42,24 @@ async function get(url, as) {
   return as === 'text' ? res.text() : Buffer.from(await res.arrayBuffer());
 }
 
-await rm(out, { recursive: true, force: true });
+const only = process.argv[2];
+if (only && !FAMILIES.some((f) => f.slug === only)) throw new Error(`unknown family ${only}`);
+if (!only) await rm(out, { recursive: true, force: true });
 await mkdir(join(out, 'licenses'), { recursive: true });
 const uiCss = [];
 let bytes = 0;
 for (const family of FAMILIES) {
+  if (only && family.slug !== only) {
+    if (family.ui) uiCss.push(await readFile(join(out, `${family.slug}.css`), 'utf8'));
+    continue;
+  }
   const css = await get(`https://fonts.googleapis.com/css2?family=${family.query}&display=swap`, 'text');
-  const blocks = [...css.matchAll(/\/\* ([a-z-]+) \*\/\s*(@font-face \{[^}]+\})/g)];
+  const blocks = [...css.matchAll(/(?:\/\* ([a-z-]+) \*\/\s*)?(@font-face \{[^}]+\})/g)];
   const faces = [];
-  for (const [, subset, block] of blocks) {
-    if (!KEEP.has(subset)) continue;
+  for (const [i, [, named, block]] of blocks.entries()) {
+    // Google cuts the emoji font in unnamed slices, each with its own range of characters.
+    const subset = named ?? String(i);
+    if (!family.whole && !KEEP.has(subset)) continue;
     const style = /font-style: (\w+)/.exec(block)[1];
     const weight = /font-weight: ([\d ]+);/.exec(block)[1].trim().replace(/ /g, '-');
     const url = /src: url\(([^)]+)\)/.exec(block)[1];
@@ -56,7 +69,7 @@ for (const family of FAMILIES) {
     await writeFile(join(out, file), font);
     faces.push(block.replace(url, `./${file}`));
   }
-  if (faces.length === 0) throw new Error(`no latin faces for ${family.slug}`);
+  if (faces.length === 0) throw new Error(`no faces for ${family.slug}`);
   const text = `/* ${family.query.split(':')[0].replace(/\+/g, ' ')}, SIL Open Font License 1.1 (licenses/${family.slug}-OFL.txt) */\n${faces.join('\n')}\n`;
   await writeFile(join(out, `${family.slug}.css`), text);
   if (family.ui) uiCss.push(text);

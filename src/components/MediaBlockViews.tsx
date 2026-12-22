@@ -207,7 +207,7 @@ export function ImageBlockView({
                   onClick={onEditImage}
                   title="Editar imagem: cortar, girar, distorcer e ajustar"
                 >
-                  <CropIcon size={11} />
+                  <CropIcon size={12} />
                   <span>Editar</span>
                 </button>
               )}
@@ -380,7 +380,7 @@ export function VideoBlockView({
       {editable ? (
         <figcaption className="pore-gif-bar">
           <span className="pore-file-badge">
-            <VideoIcon size={11} />
+            <VideoIcon size={12} />
             <span>Vídeo</span>
           </span>
           <input
@@ -975,7 +975,7 @@ export function LinkBookmarkView({
               onError={() => setFaviconFailed(true)}
             />
           ) : (
-            <LinkIcon size={11} />
+            <LinkIcon size={12} />
           )}
           <span>{siteLabel}</span>
         </div>

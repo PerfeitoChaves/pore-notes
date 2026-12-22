@@ -141,7 +141,6 @@ function renderInlineList(
             key={key}
             code={node.code}
             fallback={node.fallback}
-            size={18}
           />
         );
       case 'poreIcon':
@@ -149,7 +148,6 @@ function renderInlineList(
           <NoteIcon
             key={key}
             value={formatPoreIconToken(node.iconId, node.tint)}
-            size={22}
             className="md-inline-pore-icon"
           />
         );
@@ -180,7 +178,7 @@ function renderInlineList(
             }
           >
             {resolved?.icon && !resolved.lock?.hideTitle && (
-              <NoteIcon value={resolved.icon} size={18} className="md-wikilink-icon" />
+              <NoteIcon value={resolved.icon} className="md-wikilink-icon" />
             )}
             {resolved ? resolved.title.trim() || node.target : node.target}
           </button>

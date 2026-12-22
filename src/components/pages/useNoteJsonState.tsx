@@ -177,7 +177,7 @@ export function SubpageFooterStrip({
             onClick={() => onSelectNote(child.id)}
           >
             <span className="subpage-card-icon">
-              <NoteIcon value={child.icon} size={20} fallbackDoc />
+              <NoteIcon value={child.icon} size={16} fallbackDoc />
             </span>
             <span className="subpage-card-title">{child.title.trim() || 'Sem título'}</span>
             <ChevronRightIcon size={14} />

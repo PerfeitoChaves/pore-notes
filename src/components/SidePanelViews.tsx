@@ -195,13 +195,13 @@ export function SearchView({
                   >
                     <span className="side-search-result-icon" aria-hidden="true">
                       {locked ? (
-                        <LockIcon size={13} />
+                        <LockIcon size={14} />
                       ) : note.icon ? (
                         <NoteIcon value={note.icon} size={14} />
                       ) : bookInfo?.coverSrc ? (
                         <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
                       ) : (
-                        <PageTypeIcon type={pageType} size={13} />
+                        <PageTypeIcon type={pageType} size={14} />
                       )}
                     </span>
                     <span className="side-search-result-main">
@@ -479,7 +479,7 @@ export function Lightbox({
           />
         ) : (
           <div className="side-lightbox-locked">
-            <LockIcon size={18} />
+            <LockIcon size={20} />
             <span>Imagem protegida: abra a página para ver.</span>
           </div>
         )}
@@ -528,11 +528,11 @@ export function Lightbox({
                 );
               }}
             >
-              <DownloadIcon size={15} />
+              <DownloadIcon size={16} />
             </button>
           )}
           <button type="button" className="side-icon-btn" onClick={requestClose} aria-label="Fechar">
-            <CloseIcon size={15} />
+            <CloseIcon size={16} />
           </button>
         </div>
       </div>
@@ -690,7 +690,7 @@ export function BooksView({
                   className="library-ghost-btn"
                   onClick={() => fileInputRef.current?.click()}
                 >
-                  <UploadIcon size={12} />
+                  <UploadIcon size={14} />
                   <span>Importar EPUB</span>
                 </button>
               )}
@@ -700,7 +700,7 @@ export function BooksView({
                   className="library-ghost-btn"
                   onClick={() => setSearchModalOpen(true)}
                 >
-                  <SearchIcon size={12} />
+                  <SearchIcon size={14} />
                   <span>Buscar online</span>
                 </button>
               )}

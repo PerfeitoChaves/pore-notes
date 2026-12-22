@@ -647,7 +647,7 @@ export function MyDayView({
           aria-pressed={row.done}
           aria-label={`Concluir ${row.title || 'item sem título'}`}
         >
-          {row.done && <CheckIcon size={11} />}
+          {row.done && <CheckIcon size={12} />}
         </button>
       ) : (
         <span
@@ -701,12 +701,12 @@ export function MyDayView({
           <div className="day-head-actions">
             {onOpenCalendar && (
               <button type="button" className="spec-ghost-btn" onClick={onOpenCalendar} title="Abrir o calendário (Alt+C)">
-                <CalendarGridIcon size={13} />
+                <CalendarGridIcon size={14} />
                 <span>Calendário</span>
               </button>
             )}
             <button type="button" className="spec-primary-btn" onClick={onCreateQuickNote}>
-              <PlusIcon size={13} />
+              <PlusIcon size={14} />
               <span>Nova nota</span>
             </button>
           </div>
@@ -880,7 +880,7 @@ export function MyDayView({
                       className={studyCardsSummary.dueCount > 0 ? 'spec-primary-btn' : 'spec-ghost-btn'}
                       onClick={onOpenStudyDeck}
                     >
-                      <FlashcardsIcon size={13} />
+                      <FlashcardsIcon size={14} />
                       <span>
                         {studyCardsSummary.dueCount > 0
                           ? `Revisar ${studyCardsSummary.dueCount} ${studyCardsSummary.dueCount === 1 ? 'cartão' : 'cartões'}`

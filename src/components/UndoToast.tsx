@@ -29,7 +29,7 @@ export function UndoToast({ message, actionLabel, onAction, onDismiss }: UndoToa
         onClick={onDismiss}
         aria-label="Fechar aviso"
       >
-        <CloseIcon size={13} />
+        <CloseIcon size={14} />
       </button>
     </div>
   );

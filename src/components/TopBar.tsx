@@ -209,7 +209,7 @@ export function TopBar({
             onClick={onToggleSidebar}
             aria-label={sidebarOpen ? 'Fechar menu lateral' : 'Abrir menu lateral'}
           >
-            <SidebarIcon size={19} />
+            <SidebarIcon size={20} />
           </button>
 
           {!readOnly && saveState === 'error' ? (
@@ -258,7 +258,7 @@ export function TopBar({
                   aria-label="Modo Revisão Ativa"
                   aria-pressed={studyRecallMode}
                 >
-                  <GraduationCapIcon size={18} />
+                  <GraduationCapIcon size={20} />
                 </button>
               )}
             </>
@@ -287,7 +287,7 @@ export function TopBar({
               aria-label={cloudTitle ?? 'Sincronização'}
               title={cloudTitle ?? 'Sincronização'}
             >
-              <CloudIcon size={18} />
+              <CloudIcon size={20} />
             </button>
           )}
 
@@ -300,7 +300,7 @@ export function TopBar({
               aria-label="Opções da página"
               aria-expanded={isPageSettingsOpen}
             >
-              <MoreHorizontalIcon size={19} />
+              <MoreHorizontalIcon size={20} />
             </button>
           ) : (
             <>
@@ -316,7 +316,7 @@ export function TopBar({
                 }}
                 aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
               >
-                {theme === 'light' ? <MoonIcon size={18} /> : <SunIcon size={18} />}
+                {theme === 'light' ? <MoonIcon size={20} /> : <SunIcon size={20} />}
               </button>
               {onOpenAppSettings && (
                 <button
@@ -325,7 +325,7 @@ export function TopBar({
                   onClick={onOpenAppSettings}
                   aria-label="Configurações"
                 >
-                  <SettingsIcon size={18} />
+                  <SettingsIcon size={20} />
                 </button>
               )}
             </>
@@ -360,7 +360,7 @@ export function TopBar({
               title="Página anterior (Alt+←)"
               aria-label="Página anterior"
             >
-              <ArrowLeftIcon size={14} />
+              <ArrowLeftIcon size={16} />
             </button>
             <button
               type="button"
@@ -370,7 +370,7 @@ export function TopBar({
               title="Próxima página (Alt+→)"
               aria-label="Próxima página"
             >
-              <ArrowRightIcon size={14} />
+              <ArrowRightIcon size={16} />
             </button>
           </div>
         )}
@@ -391,7 +391,7 @@ export function TopBar({
                 >
                   {idx === 0 &&
                     (folder.icon ? (
-                      <NoteIcon value={folder.icon} size={15} className="breadcrumb-folder-icon" />
+                      <NoteIcon value={folder.icon} size={14} className="breadcrumb-folder-icon" />
                     ) : (
                       <FolderIcon size={12} className="breadcrumb-folder-icon" />
                     ))}
@@ -403,7 +403,7 @@ export function TopBar({
             <span className="breadcrumb-current breadcrumb-current--folder">
               {folderPath.length <= 1 &&
                 (activeFolder.icon ? (
-                  <NoteIcon value={activeFolder.icon} size={15} className="breadcrumb-folder-icon" />
+                  <NoteIcon value={activeFolder.icon} size={14} className="breadcrumb-folder-icon" />
                 ) : (
                   <FolderIcon size={12} className="breadcrumb-folder-icon" />
                 ))}
@@ -423,7 +423,7 @@ export function TopBar({
                   >
                     {idx === 0 &&
                     (folder.icon ? (
-                      <NoteIcon value={folder.icon} size={15} className="breadcrumb-folder-icon" />
+                      <NoteIcon value={folder.icon} size={14} className="breadcrumb-folder-icon" />
                     ) : (
                       <FolderIcon size={12} className="breadcrumb-folder-icon" />
                     ))}
@@ -525,7 +525,7 @@ export function TopBar({
               />
             ) : (
               <span className="page-type-pill" title={activeTypeMeta.description}>
-                <PageTypeIcon type={activePageType} size={13} />
+                <PageTypeIcon type={activePageType} size={14} />
                 <span>{activeTypeMeta.label}</span>
               </span>
             )}
@@ -540,7 +540,7 @@ export function TopBar({
                   aria-label="Opções de PIN"
                   aria-expanded={pinMenuOpen}
                 >
-                  <UnlockIcon size={15} />
+                  <UnlockIcon size={16} />
                 </button>
               ) : (
                 <button
@@ -550,7 +550,7 @@ export function TopBar({
                   title="Proteger página com PIN de 4 dígitos"
                   aria-label="Proteger com PIN"
                 >
-                  <LockIcon size={15} />
+                  <LockIcon size={16} />
                 </button>
               )}
 
@@ -566,7 +566,7 @@ export function TopBar({
                         onLockNow();
                       }}
                     >
-                      <LockIcon size={13} />
+                      <LockIcon size={14} />
                       <span>Bloquear agora</span>
                     </button>
                     <button
@@ -577,7 +577,7 @@ export function TopBar({
                         onOpenPinModal('change');
                       }}
                     >
-                      <UnlockIcon size={13} />
+                      <UnlockIcon size={14} />
                       <span>Alterar PIN</span>
                     </button>
                     <button
@@ -599,7 +599,7 @@ export function TopBar({
                           onLockAll();
                         }}
                       >
-                        <LockIcon size={13} />
+                        <LockIcon size={14} />
                         <span>Trancar tudo ({unlockedProtectedCount})</span>
                       </button>
                     )}
@@ -615,7 +615,7 @@ export function TopBar({
               title={isPinned ? 'Desafixar nota' : 'Fixar nota'}
               aria-label={isPinned ? 'Desafixar nota' : 'Fixar nota'}
             >
-              <PinIcon size={15} filled={isPinned} />
+              <PinIcon size={16} filled={isPinned} />
             </button>
 
             {activePageType === 'note' && onToggleStudyRecall && (
@@ -627,7 +627,7 @@ export function TopBar({
                 aria-label="Alternar modo de Revisão Ativa"
                 aria-pressed={studyRecallMode}
               >
-                <GraduationCapIcon size={15} />
+                <GraduationCapIcon size={16} />
               </button>
             )}
 
@@ -638,7 +638,7 @@ export function TopBar({
               title="Modo foco (Ctrl+Shift+F)"
               aria-label="Alternar modo foco"
             >
-              <FocusIcon size={15} />
+              <FocusIcon size={16} />
             </button>
           </>
         )}
@@ -664,7 +664,7 @@ export function TopBar({
             title="Log e História (Ctrl+Shift+H)"
             aria-label="Abrir log e histórico de versões"
           >
-            <HistoryIcon size={15} />
+            <HistoryIcon size={16} />
           </button>
         )}
         </div>
@@ -691,7 +691,7 @@ export function TopBar({
             title="Galáxia de notas (Ctrl+Shift+G)"
             aria-label="Abrir galáxia de notas"
           >
-            <GraphNetworkIcon size={15} />
+            <GraphNetworkIcon size={16} />
           </button>
         )}
 
@@ -713,7 +713,7 @@ export function TopBar({
             }
             aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
           >
-            {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+            {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
           </button>
         )}
 
@@ -725,7 +725,7 @@ export function TopBar({
             title={`Paleta de comandos (${cmdHint})`}
             aria-label="Abrir paleta de comandos"
           >
-            <CommandIcon size={13} />
+            <CommandIcon size={14} />
             <span className="kbd-hint">{cmdHint}</span>
           </button>
         )}
@@ -738,7 +738,7 @@ export function TopBar({
             title="Configurações globais do pore. (Ctrl+,)"
             aria-label="Configurações globais do aplicativo"
           >
-            <SettingsIcon size={15} />
+            <SettingsIcon size={16} />
           </button>
         )}
       </div>

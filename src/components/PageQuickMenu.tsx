@@ -157,7 +157,7 @@ export function PageQuickMenu({
           onOpenSettings(note.id, 'general');
         }}
       >
-        <SettingsIcon size={12} />
+        <SettingsIcon size={14} />
         <span>Configurações…</span>
       </button>
 
@@ -171,7 +171,7 @@ export function PageQuickMenu({
             onOpenSideBySide(note.id);
           }}
         >
-          <SplitPaneIcon size={12} />
+          <SplitPaneIcon size={14} />
           <span>{isSideBySide ? 'Fechar painel ao lado' : 'Abrir ao lado'}</span>
         </button>
       )}
@@ -191,7 +191,7 @@ export function PageQuickMenu({
                   onCreateSubpage(note.id);
                 }}
               >
-                <FilePlusIcon size={12} />
+                <FilePlusIcon size={14} />
                 <span>Criar subpágina</span>
               </button>
 
@@ -204,7 +204,7 @@ export function PageQuickMenu({
                   onTogglePin(note.id);
                 }}
               >
-                <PinIcon size={12} filled={note.pinned} />
+                <PinIcon size={14} filled={note.pinned} />
                 <span>{note.pinned ? 'Desafixar' : 'Fixar'}</span>
               </button>
 
@@ -217,7 +217,7 @@ export function PageQuickMenu({
                   onDuplicateNote(note.id);
                 }}
               >
-                <CopyIcon size={12} />
+                <CopyIcon size={14} />
                 <span>Duplicar</span>
               </button>
             </>
@@ -233,7 +233,7 @@ export function PageQuickMenu({
                 onOpenPinModal(note.id, 'set');
               }}
             >
-              <LockIcon size={12} />
+              <LockIcon size={14} />
               <span>Proteger com PIN</span>
             </button>
           ) : !isLocked ? (
@@ -246,7 +246,7 @@ export function PageQuickMenu({
                 onLockNote(note.id);
               }}
             >
-              <LockIcon size={12} />
+              <LockIcon size={14} />
               <span>Bloquear agora</span>
             </button>
           ) : (
@@ -259,7 +259,7 @@ export function PageQuickMenu({
                 onSelectNote(note.id);
               }}
             >
-              <UnlockIcon size={12} />
+              <UnlockIcon size={14} />
               <span>Desbloquear</span>
             </button>
           )}
@@ -279,9 +279,9 @@ export function PageQuickMenu({
                 }}
               >
                 {note.archived ? (
-                  <ArchiveRestoreIcon size={12} />
+                  <ArchiveRestoreIcon size={14} />
                 ) : (
-                  <ArchiveIcon size={12} />
+                  <ArchiveIcon size={14} />
                 )}
                 <span>{note.archived ? 'Restaurar' : 'Arquivar'}</span>
               </button>
@@ -295,7 +295,7 @@ export function PageQuickMenu({
                   onDeleteNote(note.id);
                 }}
               >
-                <TrashIcon size={12} />
+                <TrashIcon size={14} />
                 <span>Excluir</span>
               </button>
             </>

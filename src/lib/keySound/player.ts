@@ -131,6 +131,8 @@ export function startKeySound(pack: KeySoundPack, volume: number): () => void {
   const down = new Set<string>();
   let last = 0;
   let pressedAt = -1000;
+  /** Until when the text of the key just struck may still arrive. */
+  let owed = 0;
   let composed = '';
 
   const fieldOf = (target: EventTarget | null): HTMLElement | null =>
@@ -151,6 +153,7 @@ export function startKeySound(pack: KeySoundPack, volume: number): () => void {
     if (!types) return;
     if (e.repeat && pressedAt - last < REPEAT_GAP) return;
     last = pressedAt;
+    owed = pressedAt + 500;
     const secret = isSecret(field);
     if (!secret) down.add(e.code);
     strike(pack, volume, {
@@ -168,7 +171,12 @@ export function startKeySound(pack: KeySoundPack, volume: number): () => void {
   const onBeforeInput = (e: InputEvent) => {
     const field = fieldOf(e.target);
     const now = performance.now();
-    if (!field || now - pressedAt < 60) return;
+    if (!field) return;
+    // A key that sounded when it went down is followed by its text, late when the app is busy
+    // (the first sound opens the audio): that is not a second touch.
+    const ofTheKey = now < owed || now - pressedAt < 60;
+    owed = 0;
+    if (ofTheKey) return;
     const data = e.data ?? '';
     let kind: KeyKind;
     let key = data.slice(-1).toLowerCase();

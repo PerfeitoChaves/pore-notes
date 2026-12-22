@@ -149,7 +149,7 @@ function ReminderField({
         <span key={m} className="cal-reminder-chip">
           {reminderLabel(m, allDay)}
           <button type="button" onClick={() => onChange(value.filter((x) => x !== m))} aria-label={`Remover lembrete ${reminderLabel(m, allDay)}`}>
-            <CloseIcon size={11} />
+            <CloseIcon size={12} />
           </button>
         </span>
       ))}
@@ -232,7 +232,7 @@ function PeopleField({
             <Avatar contact={c} size={20} />
             <span className="cal-person-name">{c.name}</span>
             <button type="button" aria-label={`Remover ${c.name}`} onClick={() => onChange(selected.filter((x) => x !== id))}>
-              <CloseIcon size={10} />
+              <CloseIcon size={12} />
             </button>
           </span>
         );
@@ -435,7 +435,7 @@ function PlaceField({
           {address && <span className="cal-place-address">{address}</span>}
           {mapUrl && (
             <a href={mapUrl} target="_blank" rel="noopener noreferrer" className="cal-inline-link">
-              Abrir no mapa <ExternalLinkIcon size={11} />
+              Abrir no mapa <ExternalLinkIcon size={12} />
             </a>
           )}
         </div>
@@ -528,7 +528,7 @@ function CoverPicker({
       </div>
       <div className="cal-cover-picker-row">
         <button type="button" className="cal-btn cal-btn--soft" disabled={busy} onClick={() => fileRef.current?.click()}>
-          <ImageIcon size={13} />
+          <ImageIcon size={14} />
           {busy ? 'Enviando…' : 'Enviar imagem do computador'}
         </button>
         <input
@@ -827,7 +827,7 @@ export function EventEditor({
           </div>
 
           <div className="cal-props">
-            <Prop icon={<ClockIcon size={15} />} label="Quando">
+            <Prop icon={<ClockIcon size={16} />} label="Quando">
               <div className="cal-when">
                 <input
                   type="date"
@@ -911,7 +911,7 @@ export function EventEditor({
             </Prop>
 
             {!limited && (
-              <Prop icon={<RepeatIcon size={15} />} label="Repetir" align="start">
+              <Prop icon={<RepeatIcon size={16} />} label="Repetir" align="start">
                 <div className="cal-field-col">
                   <select
                     className="cal-input cal-input--select"
@@ -1058,7 +1058,7 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<BellIcon size={15} />} label="Lembretes" align="start">
+              <Prop icon={<BellIcon size={16} />} label="Lembretes" align="start">
                 <ReminderField
                   value={draft.reminders ?? []}
                   allDay={draft.allDay}
@@ -1068,7 +1068,7 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<CalendarGridIcon size={15} />} label="Agenda">
+              <Prop icon={<CalendarGridIcon size={16} />} label="Agenda">
                 <select
                   className="cal-input cal-input--select"
                   value={draft.calendarId}
@@ -1085,7 +1085,7 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<PaletteIcon size={15} />} label="Cor">
+              <Prop icon={<PaletteIcon size={16} />} label="Cor">
                 <div className="cal-color-pick" role="radiogroup" aria-label="Cor">
                   <button
                     type="button"
@@ -1128,7 +1128,7 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<UsersIcon size={15} />} label="Pessoas" align="start">
+              <Prop icon={<UsersIcon size={16} />} label="Pessoas" align="start">
                 <div className="cal-field-col">
                   <PeopleField
                     selected={draft.people ?? []}
@@ -1142,7 +1142,7 @@ export function EventEditor({
                       href={`mailto:${emails.join(',')}?subject=${encodeURIComponent(draft.title || 'Evento')}`}
                     >
                       Escrever e-mail para {emails.length === 1 ? 'esta pessoa' : `as ${emails.length} pessoas`}{' '}
-                      <ExternalLinkIcon size={11} />
+                      <ExternalLinkIcon size={12} />
                     </a>
                   )}
                 </div>
@@ -1150,7 +1150,7 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<MapPinIcon size={15} />} label="Local" align="start">
+              <Prop icon={<MapPinIcon size={16} />} label="Local" align="start">
                 <PlaceField
                   value={draft.location ?? ''}
                   address={draft.locationAddress}
@@ -1161,12 +1161,12 @@ export function EventEditor({
             )}
 
             {!limited && (
-              <Prop icon={<LinkIcon size={15} />} label="Link" align="start">
+              <Prop icon={<LinkIcon size={16} />} label="Link" align="start">
                 <LinkField value={draft.link ?? ''} onChange={(link) => set({ link })} />
               </Prop>
             )}
 
-            <Prop icon={<AlignLeftIcon size={15} />} label="Descrição" align="start">
+            <Prop icon={<AlignLeftIcon size={16} />} label="Descrição" align="start">
               <textarea
                 ref={notesRef}
                 className="cal-body-input"

@@ -188,7 +188,7 @@ export function MatrixPage({
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
-                <FilePlusIcon size={13} />
+                <FilePlusIcon size={14} />
                 <span>Subpágina</span>
               </button>
             </div>
@@ -244,7 +244,7 @@ export function MatrixPage({
                         onClick={() => updateItem(item.id, { done: !item.done })}
                         aria-label={item.done ? 'Desmarcar tarefa' : 'Concluir tarefa'}
                       >
-                        {item.done && <CheckIcon size={10} />}
+                        {item.done && <CheckIcon size={12} />}
                       </button>
                       <input
                         type="text"
@@ -274,7 +274,7 @@ export function MatrixPage({
                         onClick={() => deleteItem(item.id)}
                         aria-label="Remover tarefa"
                       >
-                        <CloseIcon size={11} />
+                        <CloseIcon size={12} />
                       </button>
                     </div>
                   ))}

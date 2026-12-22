@@ -179,7 +179,7 @@ export function WritingAssistantModal({
       >
         <div className="picker-header">
           <div className="writing-assistant-title-wrap">
-            <SpellCheckIcon size={15} />
+            <SpellCheckIcon size={16} />
             <span className="modal-title-text">Revisor de Escrita</span>
             <span className="writing-assistant-lang">{spellLang}</span>
           </div>
@@ -223,7 +223,7 @@ export function WritingAssistantModal({
               </button>
             ) : (
               <span className="writing-assistant-pin-badge" title="Notas com PIN permanecem 100% offline">
-                <LockIcon size={11} />
+                <LockIcon size={12} />
                 <span>Apenas offline (PIN)</span>
               </span>
             )}

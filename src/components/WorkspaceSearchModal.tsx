@@ -144,7 +144,7 @@ export function WorkspaceSearchModal({
         <div className="workspace-search-controls">
           <div className="workspace-search-inputs">
             <div className="workspace-search-field">
-              <SearchIcon size={13} />
+              <SearchIcon size={14} />
               <input
                 ref={searchInputRef}
                 type="text"
@@ -157,7 +157,7 @@ export function WorkspaceSearchModal({
 
             {!readOnly && (
               <div className="workspace-search-field">
-                <ReplaceAllIcon size={13} />
+                <ReplaceAllIcon size={14} />
                 <input
                   type="text"
                   value={replacement}
@@ -329,7 +329,7 @@ export function WorkspaceSearchModal({
                 disabled={busy || selectedReplaceableCount === 0 || !query.trim()}
                 onClick={() => void runReplaceForIds(selectedIds)}
               >
-                <ReplaceAllIcon size={13} />
+                <ReplaceAllIcon size={14} />
                 <span>
                   {busy
                     ? 'Substituindo…'

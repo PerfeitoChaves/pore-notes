@@ -672,7 +672,7 @@ export function FlashcardsPage({
                         data-opens={`note:${currentCard.noteId}`}
                         onClick={() => onSelectNote(currentCard.noteId)}
                       >
-                        <FileDocIcon size={11} />
+                        <FileDocIcon size={12} />
                         <span>Ver nota</span>
                       </button>
                     )}
@@ -772,7 +772,7 @@ export function FlashcardsPage({
                     className="spec-ghost-btn"
                     onClick={startPractice}
                   >
-                    <RepeatIcon size={13} />
+                    <RepeatIcon size={14} />
                     <span>Treino livre ({allScopedCards.length} cartões)</span>
                   </button>
                 )}
@@ -781,7 +781,7 @@ export function FlashcardsPage({
                   className="spec-primary-btn"
                   onClick={() => setTab('cards')}
                 >
-                  <PlusIcon size={13} />
+                  <PlusIcon size={14} />
                   <span>Adicionar cartões</span>
                 </button>
               </div>
@@ -824,7 +824,7 @@ export function FlashcardsPage({
                     className="spec-primary-btn"
                     disabled={!frontDraft.trim() || !backDraft.trim()}
                   >
-                    <PlusIcon size={13} />
+                    <PlusIcon size={14} />
                     <span>Salvar cartão</span>
                   </button>
                 </div>
@@ -839,7 +839,7 @@ export function FlashcardsPage({
 
             <div className="fc-list-head">
               <div className="kanban-search-box">
-                <SearchIcon size={13} />
+                <SearchIcon size={14} />
                 <input
                   type="text"
                   placeholder="Buscar nos cartões…"
@@ -929,7 +929,7 @@ export function FlashcardsPage({
                 <span>Cancelar</span>
               </button>
               <button type="submit" className="spec-primary-btn" disabled={!bulkDraft.trim()}>
-                <CheckIcon size={13} />
+                <CheckIcon size={14} />
                 <span>Importar cartões</span>
               </button>
             </div>

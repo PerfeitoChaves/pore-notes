@@ -378,9 +378,9 @@ export function PageSettingsPopover({
             }}
           >
             {!hideTitle && activeNote.icon ? (
-              <NoteIcon value={activeNote.icon} size={22} />
+              <NoteIcon value={activeNote.icon} size={16} />
             ) : (
-              <PageTypeIcon type={pageType} size={15} />
+              <PageTypeIcon type={pageType} size={16} />
             )}
           </button>
 
@@ -430,7 +430,7 @@ export function PageSettingsPopover({
             <div className="page-settings-body">
               {isLocked && (
                 <div className="page-settings-locked-msg">
-                  <LockIcon size={15} />
+                  <LockIcon size={16} />
                   <span>
                     Página trancada. Desbloqueie antes de alterar aparência, organização ou edição.
                   </span>
@@ -844,7 +844,7 @@ export function PageSettingsPopover({
             <div className="page-settings-body">
               {isLocked ? (
                 <div className="page-settings-locked-msg">
-                  <LockIcon size={15} />
+                  <LockIcon size={16} />
                   <span>
                     Desbloqueie a página para visualizar e gerenciar vínculos internos.
                   </span>
@@ -954,9 +954,9 @@ export function PageSettingsPopover({
                               }}
                             >
                               {child.icon ? (
-                                <NoteIcon value={child.icon} size={18} />
+                                <NoteIcon value={child.icon} size={14} />
                               ) : (
-                                <PageTypeIcon type={getNotePageType(child)} size={13} />
+                                <PageTypeIcon type={getNotePageType(child)} size={14} />
                               )}
                               <span className="page-settings-link-title">
                                 {child.title.trim() || 'Sem título'}
@@ -992,7 +992,7 @@ export function PageSettingsPopover({
                                 onSelectNote(src.id);
                               }}
                             >
-                              <PageTypeIcon type={getNotePageType(src)} size={13} />
+                              <PageTypeIcon type={getNotePageType(src)} size={14} />
                               <span className="page-settings-link-title">
                                 {src.title.trim() || 'Sem título'}
                               </span>
@@ -1062,7 +1062,7 @@ export function PageSettingsPopover({
                             : 'Copiar vínculo de outra página'}
                         </span>
                         <div className="page-settings-search-box">
-                          <SearchIcon size={12} />
+                          <SearchIcon size={14} />
                           <input
                             type="text"
                             value={linkQuery}
@@ -1112,7 +1112,7 @@ export function PageSettingsPopover({
                       )
                     }
                   >
-                    {copiedId === 'wikilink' ? <CheckIcon size={13} /> : <LinkIcon size={13} />}
+                    {copiedId === 'wikilink' ? <CheckIcon size={14} /> : <LinkIcon size={14} />}
                     <span>
                       Copiar vínculo interno [[{activeNote.title.trim() || 'Sem título'}]]
                     </span>
@@ -1122,7 +1122,7 @@ export function PageSettingsPopover({
 
               {isLocked ? (
                 <div className="page-settings-locked-msg">
-                  <LockIcon size={15} />
+                  <LockIcon size={16} />
                   <span>
                     Página protegida. Desbloqueie antes de copiar ou exportar o conteúdo.
                   </span>
@@ -1142,7 +1142,7 @@ export function PageSettingsPopover({
                         )
                       }
                     >
-                      {copiedId === 'md' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                      {copiedId === 'md' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       <span>Copiar como Markdown</span>
                     </button>
 
@@ -1157,7 +1157,7 @@ export function PageSettingsPopover({
                         )
                       }
                     >
-                      {copiedId === 'plain' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                      {copiedId === 'plain' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                       <span>Copiar texto limpo (sem formatação)</span>
                     </button>
 
@@ -1179,7 +1179,7 @@ export function PageSettingsPopover({
                           });
                         }}
                       >
-                        <ShareIcon size={13} />
+                        <ShareIcon size={14} />
                         <span>Compartilhar pelo sistema…</span>
                       </button>
                     )}
@@ -1203,7 +1203,7 @@ export function PageSettingsPopover({
                         onNotify('Página web (.html) exportada');
                       }}
                     >
-                      <ShareIcon size={13} />
+                      <ShareIcon size={14} />
                       <span>Página web compartilhável (.html)</span>
                     </button>
 
@@ -1212,7 +1212,7 @@ export function PageSettingsPopover({
                       className="cascade-item"
                       onClick={() => onExportMarkdown(activeNote)}
                     >
-                      <DownloadIcon size={13} />
+                      <DownloadIcon size={14} />
                       <span>Arquivo Markdown (.md)</span>
                     </button>
 
@@ -1224,7 +1224,7 @@ export function PageSettingsPopover({
                         onPrintNote(activeNote.id);
                       }}
                     >
-                      <PdfIcon size={13} />
+                      <PdfIcon size={14} />
                       <span>Imprimir / Salvar como PDF</span>
                     </button>
                   </div>

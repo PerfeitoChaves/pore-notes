@@ -199,7 +199,7 @@ export function KanbanPage({
             />
             <div className="spec-header-actions">
               <div className="kanban-search-box">
-                <SearchIcon size={13} />
+                <SearchIcon size={14} />
                 <input
                   type="text"
                   placeholder="Filtrar cartões…"
@@ -223,7 +223,7 @@ export function KanbanPage({
               />
 
               <button type="button" className="spec-primary-btn" onClick={addColumn}>
-                <PlusIcon size={13} />
+                <PlusIcon size={14} />
                 <span>Coluna</span>
               </button>
 
@@ -233,7 +233,7 @@ export function KanbanPage({
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
-                <FilePlusIcon size={13} />
+                <FilePlusIcon size={14} />
                 <span>Subpágina</span>
               </button>
             </div>
@@ -415,7 +415,7 @@ export function KanbanPage({
                                     title={`Mover para ${data.columns[colIndex - 1].title}`}
                                     aria-label="Mover cartão para coluna anterior"
                                   >
-                                    <ArrowLeftIcon size={11} />
+                                    <ArrowLeftIcon size={12} />
                                   </button>
                                 )}
                                 {colIndex < data.columns.length - 1 && (
@@ -432,7 +432,7 @@ export function KanbanPage({
                                     title={`Mover para ${data.columns[colIndex + 1].title}`}
                                     aria-label="Mover cartão para próxima coluna"
                                   >
-                                    <ArrowRightIcon size={11} />
+                                    <ArrowRightIcon size={12} />
                                   </button>
                                 )}
                                 <button
@@ -448,7 +448,7 @@ export function KanbanPage({
                                   onClick={() => deleteCard(col.id, card.id)}
                                   aria-label="Excluir cartão"
                                 >
-                                  <CloseIcon size={11} />
+                                  <CloseIcon size={12} />
                                 </button>
                               </div>
                             </div>

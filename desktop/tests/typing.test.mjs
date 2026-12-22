@@ -169,6 +169,10 @@ test('Typing moves and sounds without touching the text', {
     return page.evaluate(() => window.sounds);
   };
   assert.equal((await heard(() => page.keyboard.press('a'))).length, 2, 'the key goes down and comes back');
+  await page.evaluate(() => window.addEventListener('keydown', () => {
+    for (const from = performance.now(); performance.now() - from < 120;);
+  }, { once: true }));
+  assert.equal((await heard(() => page.keyboard.press('s'))).length, 2, 'the same when the app is busy');
   assert.equal((await heard(() => page.keyboard.press('Control+b'))).length, 0, 'a shortcut types nothing');
   const touch = (text) => keyboard.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
   assert.equal((await heard(async () => {

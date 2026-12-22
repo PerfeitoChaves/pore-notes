@@ -230,7 +230,7 @@ export function AgendaPage({
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
-                <FilePlusIcon size={13} />
+                <FilePlusIcon size={14} />
                 <span>Subpágina</span>
               </button>
             </div>
@@ -396,7 +396,7 @@ export function AgendaPage({
                         onClick={() => updateEvent(ev.id, { done: !ev.done })}
                         aria-label={ev.done ? 'Desmarcar evento' : 'Concluir evento'}
                       >
-                        {ev.done && <CheckIcon size={11} />}
+                        {ev.done && <CheckIcon size={12} />}
                       </button>
 
                       <div className="agenda-event-time">

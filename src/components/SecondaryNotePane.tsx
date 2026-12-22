@@ -77,9 +77,9 @@ export function SecondaryNotePane({
           title="Abrir como página principal"
         >
           {note.icon ? (
-            <NoteIcon value={note.icon} size={18} />
+            <NoteIcon value={note.icon} size={14} />
           ) : (
-            <PageTypeIcon type={pageType} size={13} />
+            <PageTypeIcon type={pageType} size={14} />
           )}
           <span>{title}</span>
         </button>
@@ -102,7 +102,7 @@ export function SecondaryNotePane({
             title="Trocar de lado com a nota principal"
             aria-label="Trocar notas de lado"
           >
-            <ColumnsWidthIcon size={13} />
+            <ColumnsWidthIcon size={14} />
           </button>
           <button
             type="button"
@@ -111,7 +111,7 @@ export function SecondaryNotePane({
             title="Fechar painel auxiliar"
             aria-label="Fechar painel auxiliar"
           >
-            <CloseIcon size={13} />
+            <CloseIcon size={14} />
           </button>
         </div>
       </div>

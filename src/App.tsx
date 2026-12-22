@@ -22,12 +22,14 @@ import {
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  BookOpenIcon,
   CloseIcon,
   CopyIcon,
   DownloadIcon,
   ExitFocusIcon,
   FilePlusIcon,
   FolderIcon,
+  ImageIcon,
   LayersIcon,
   LockIcon,
   PinIcon,
@@ -35,10 +37,7 @@ import {
   SearchIcon,
   SettingsIcon,
   SplitPaneIcon,
-  RailBooksIcon,
-  RailFilesIcon,
-  RailGalleryIcon,
-  RailTodayIcon,
+  TodayIcon,
   TrashIcon,
   UnlockIcon,
 } from './components/Icons';
@@ -3438,7 +3437,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     for (const folder of activeFolders) {
       entries.push({
         label: folder.name,
-        icon: folder.icon ? <NoteIcon value={folder.icon} size={13} /> : <FolderIcon size={13} />,
+        icon: folder.icon ? <NoteIcon value={folder.icon} size={12} /> : <FolderIcon size={14} />,
         checked: here(folder.id, null),
         disabled: here(folder.id, null),
         onSelect: () => {
@@ -3449,7 +3448,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       for (const cat of categories.filter((c) => c.folderId === folder.id)) {
         entries.push({
           label: `${folder.name} › ${cat.name}`,
-          icon: <LayersIcon size={13} />,
+          icon: <LayersIcon size={14} />,
           checked: here(folder.id, cat.id),
           disabled: here(folder.id, cat.id),
           onSelect: () => {
@@ -3462,7 +3461,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     for (const cat of categories.filter((c) => !c.folderId)) {
       entries.push({
         label: cat.name,
-        icon: <LayersIcon size={13} />,
+        icon: <LayersIcon size={14} />,
         checked: here(null, cat.id),
         disabled: here(null, cat.id),
         onSelect: () => {
@@ -3484,7 +3483,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (note.trashedAt) {
       return [
         { kind: 'label', label: 'Na lixeira' },
-        { label: 'Restaurar', icon: <ArchiveRestoreIcon size={13} />, onSelect: () => {
+        { label: 'Restaurar', icon: <ArchiveRestoreIcon size={14} />, onSelect: () => {
             restoreNoteFromTrash(note.id);
             showFeedback('Página restaurada da lixeira');
           } },
@@ -3502,18 +3501,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       },
       opts.includeOpen !== false && {
         label: secondaryNoteId === note.id ? 'Fechar painel lateral' : 'Abrir ao lado',
-        icon: <SplitPaneIcon size={13} />,
+        icon: <SplitPaneIcon size={14} />,
         onSelect: () => handleToggleSideBySide(note.id),
       },
       { kind: 'separator' },
       editable && {
         label: 'Nova subpágina',
-        icon: <PlusIcon size={13} />,
+        icon: <PlusIcon size={14} />,
         onSelect: () => handleCreateSubpage(note.id),
       },
       editable && {
         label: note.pinned ? 'Desafixar' : 'Fixar no topo',
-        icon: <PinIcon size={13} />,
+        icon: <PinIcon size={14} />,
         onSelect: () => togglePin(note.id),
       },
       editable && !isLocked && {
@@ -3536,7 +3535,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       },
       editable && !isLocked && {
         label: note.lock ? 'Duplicar com proteção' : 'Duplicar',
-        icon: <CopyIcon size={13} />,
+        icon: <CopyIcon size={14} />,
         onSelect: () => {
           setActiveFolderId(null);
           setMyDayOpen(false);
@@ -3545,7 +3544,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       },
       !isLocked && {
         label: 'Exportar .md',
-        icon: <DownloadIcon size={13} />,
+        icon: <DownloadIcon size={14} />,
         onSelect: () => {
           exportNoteAsMarkdown(note);
           showFeedback('Arquivo .md exportado');
@@ -3563,20 +3562,20 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         (note.lock
           ? isLocked
             ? false
-            : { label: 'Trancar agora', icon: <LockIcon size={13} />, onSelect: () => handleLockNoteWithFeedback(note.id) }
+            : { label: 'Trancar agora', icon: <LockIcon size={14} />, onSelect: () => handleLockNoteWithFeedback(note.id) }
           : {
               label: 'Proteger com PIN…',
-              icon: <LockIcon size={13} />,
+              icon: <LockIcon size={14} />,
               onSelect: () => setPinModal({ noteId: note.id, mode: 'set' }),
             }),
       { kind: 'separator' },
       editable &&
         (note.archived
-          ? { label: 'Desarquivar', icon: <ArchiveRestoreIcon size={13} />, onSelect: () => handleUnarchiveNote(note.id) }
-          : { label: 'Arquivar', icon: <ArchiveIcon size={13} />, onSelect: () => handleArchiveNoteWithUndo(note.id) }),
+          ? { label: 'Desarquivar', icon: <ArchiveRestoreIcon size={14} />, onSelect: () => handleUnarchiveNote(note.id) }
+          : { label: 'Arquivar', icon: <ArchiveIcon size={14} />, onSelect: () => handleArchiveNoteWithUndo(note.id) }),
       editable && {
         label: 'Mover para a lixeira',
-        icon: <TrashIcon size={13} />,
+        icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => deleteNote(note.id),
       },
@@ -3619,7 +3618,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     return [
       !readOnly && {
         label: 'Nova nota',
-        icon: <FilePlusIcon size={13} />,
+        icon: <FilePlusIcon size={14} />,
         shortcut: 'Ctrl+T',
         onSelect: () => handleCreateNote(),
       },
@@ -3627,15 +3626,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         label: 'Nova página',
         submenu: PAGE_TYPE_LIST.map((meta) => ({
           label: meta.label,
-          icon: <PageTypeIcon type={meta.type} size={13} />,
+          icon: <PageTypeIcon type={meta.type} size={14} />,
           onSelect: () => handleCreatePageOfType(meta.type),
         })),
       },
-      { label: 'Buscar e comandos', icon: <SearchIcon size={13} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
-      { label: 'Meu Dia', icon: <RailTodayIcon size={13} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
-      { label: 'Livros (Estante)', icon: <RailBooksIcon size={13} />, onSelect: () => handleOpenLibrary('books') },
-      { label: 'Galeria', icon: <RailGalleryIcon size={13} />, onSelect: () => handleOpenLibrary('gallery') },
-      { label: 'Arquivos', icon: <RailFilesIcon size={13} />, onSelect: () => handleOpenLibrary('files') },
+      { label: 'Buscar e comandos', icon: <SearchIcon size={14} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
+      { label: 'Meu Dia', icon: <TodayIcon size={14} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      { label: 'Livros (Estante)', icon: <BookOpenIcon size={14} />, onSelect: () => handleOpenLibrary('books') },
+      { label: 'Galeria', icon: <ImageIcon size={14} />, onSelect: () => handleOpenLibrary('gallery') },
+      { label: 'Arquivos', icon: <FolderIcon size={14} />, onSelect: () => handleOpenLibrary('files') },
       pageItems.length > 0 && { kind: 'separator' },
       pageItems.length > 0 && { label: 'Esta página', submenu: pageItems },
       { kind: 'separator' },
@@ -3647,7 +3646,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       { label: focusMode ? 'Sair do modo foco' : 'Modo foco', onSelect: toggleFocusMode },
       { label: 'Alternar tema claro/escuro', onSelect: handleThemeToggle },
       { kind: 'separator' },
-      { label: 'Configurações', icon: <SettingsIcon size={13} />, shortcut: 'Ctrl+,', onSelect: () => setAppSettingsOpen(true) },
+      { label: 'Configurações', icon: <SettingsIcon size={14} />, shortcut: 'Ctrl+,', onSelect: () => setAppSettingsOpen(true) },
     ].filter(Boolean) as MenuEntry[];
   });
 
@@ -3866,7 +3865,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onClick={() => setFocusMode(false)}
             title="Sair do modo foco (Esc)"
           >
-            <ExitFocusIcon size={13} />
+            <ExitFocusIcon size={14} />
             <span>Esc</span>
           </button>
         )}
@@ -4213,7 +4212,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   className="primary-mono-btn"
                   onClick={handleCreateNote}
                 >
-                  <PlusIcon size={15} />
+                  <PlusIcon size={16} />
                   <span>Nova nota</span>
                 </button>
                 <span className="kbd-hint">Alt+N</span>
@@ -4513,7 +4512,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                     onClick={() => setSecondaryNoteId(null)}
                     aria-label="Fechar painel ao lado"
                   >
-                    <CloseIcon size={13} />
+                    <CloseIcon size={14} />
                   </button>
                 </div>
               </div>

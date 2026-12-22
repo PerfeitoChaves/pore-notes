@@ -84,7 +84,7 @@ export function WorkspaceTabsBar({
             aria-label="Rolar abas para a esquerda"
             title="Rolar abas à esquerda"
           >
-            <ChevronLeftIcon size={11} />
+            <ChevronLeftIcon size={12} />
           </button>
         )}
         <div
@@ -118,11 +118,11 @@ export function WorkspaceTabsBar({
                 >
                   <span className="workspace-tab-icon">
                     {isLocked ? (
-                      <LockIcon size={11} />
+                      <LockIcon size={12} />
                     ) : note.icon ? (
-                      <NoteIcon value={note.icon} size={16} />
+                      <NoteIcon value={note.icon} size={14} />
                     ) : (
-                      <PageTypeIcon type={getNotePageType(note)} size={13} />
+                      <PageTypeIcon type={getNotePageType(note)} size={14} />
                     )}
                   </span>
                   <span className="workspace-tab-label">{label}</span>
@@ -139,7 +139,7 @@ export function WorkspaceTabsBar({
                     title={isSecondary ? 'Fechar do painel lateral' : 'Abrir lado a lado'}
                     aria-label="Abrir ao lado"
                   >
-                    <SplitPaneIcon size={10} />
+                    <SplitPaneIcon size={12} />
                   </button>
                   <button
                     type="button"
@@ -151,7 +151,7 @@ export function WorkspaceTabsBar({
                     title="Fechar aba (Ctrl+W ou Alt+W)"
                     aria-label={`Fechar aba ${label}`}
                   >
-                    <CloseIcon size={10} />
+                    <CloseIcon size={12} />
                   </button>
                 </div>
               </div>
@@ -178,7 +178,7 @@ export function WorkspaceTabsBar({
             aria-label="Rolar abas para a direita"
             title="Rolar abas à direita"
           >
-            <ChevronRightIcon size={11} />
+            <ChevronRightIcon size={12} />
           </button>
         )}
       </div>

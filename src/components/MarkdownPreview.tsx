@@ -49,7 +49,7 @@ function ToggleBlockPreview({
         onClick={() => setOpen((v) => !v)}
       >
         <ChevronRightIcon
-          size={13}
+          size={14}
           className={`pore-toggle-chevron${open ? ' is-open' : ''}`}
         />
         <span className="pore-toggle-summary">
@@ -299,7 +299,7 @@ function renderBlock(
           className={`pore-callout pore-callout--${block.kind} preview-block-gap`}
         >
           <div className="pore-callout-badge">
-            <NoteIcon value={meta.icon} size={18} />
+            <NoteIcon value={meta.icon} size={14} />
             <span>{block.title || meta.label}</span>
           </div>
           <div className="pore-callout-content">
@@ -437,9 +437,9 @@ function renderBlock(
           >
             <span className="subpage-card-icon">
               {isSubLocked ? (
-                <LockIcon size={13} />
+                <LockIcon size={14} />
               ) : (
-                <NoteIcon value={target?.icon} size={20} fallbackDoc />
+                <NoteIcon value={target?.icon} size={16} fallbackDoc />
               )}
             </span>
             <span className="subpage-card-title">{subLabel}</span>
@@ -482,7 +482,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
       <h1 className={`preview-title${hasTitle ? '' : ' preview-title--untitled'}`}>
         {note.icon && (
           <span className="preview-title-icon">
-            <NoteIcon value={note.icon} size={36} />
+            <NoteIcon value={note.icon} size={28} />
           </span>
         )}
         {hasTitle ? note.title : 'Sem título'}
@@ -537,9 +537,9 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                 >
                   <span className="subpage-card-icon">
                     {isChildLocked ? (
-                      <LockIcon size={13} />
+                      <LockIcon size={14} />
                     ) : (
-                      <NoteIcon value={child.icon} size={20} fallbackDoc />
+                      <NoteIcon value={child.icon} size={16} fallbackDoc />
                     )}
                   </span>
                   <span className="subpage-card-title">{childTitle}</span>
@@ -566,7 +566,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                 onClick={() => onSelectNote(refNote.id)}
               >
                 {refNote.icon ? (
-                  <NoteIcon value={refNote.icon} size={16} />
+                  <NoteIcon value={refNote.icon} size={14} />
                 ) : (
                   <PageTypeIcon type={getNotePageType(refNote)} size={12} />
                 )}

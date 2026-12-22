@@ -899,7 +899,7 @@ export function CanvasPage({
                   onClick={() => deleteItem(item.id)}
                   aria-label="Excluir item do quadro"
                 >
-                  <CloseIcon size={11} />
+                  <CloseIcon size={12} />
                 </button>
               </div>
 
@@ -977,7 +977,7 @@ export function CanvasPage({
                           }
                           aria-label="Alternar item"
                         >
-                          {row.done && <CheckIcon size={10} />}
+                          {row.done && <CheckIcon size={12} />}
                         </button>
                         <input
                           type="text"
@@ -1068,7 +1068,7 @@ export function CanvasPage({
           title="Criar subpágina"
           aria-label="Criar subpágina"
         >
-          <FilePlusIcon size={13} />
+          <FilePlusIcon size={14} />
         </button>
       </div>
 
@@ -1094,7 +1094,7 @@ export function CanvasPage({
           <ZoomInIcon size={14} />
         </button>
         <button type="button" className="spec-subtle-btn" onClick={fitToScreen}>
-          <MaximizeIcon size={12} />
+          <MaximizeIcon size={14} />
           <span>Ajustar</span>
         </button>
         {data.strokes.length > 0 && (

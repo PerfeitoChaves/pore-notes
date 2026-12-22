@@ -391,7 +391,7 @@ export function PoreCoverSwatch({
         <PoreCoverArtwork coverId={cover.id} />
         {active && (
           <span className="page-cover-gallery-check" aria-hidden="true">
-            <CheckIcon size={10} />
+            <CheckIcon size={12} />
           </span>
         )}
       </span>
@@ -476,7 +476,7 @@ export function PageCoverBanner({
               onClick={() => setGalleryOpen((prev) => !prev)}
               title="Escolher estilo de capa"
             >
-              <CoverBannerIcon size={11} />
+              <CoverBannerIcon size={12} />
               <span>Galeria de capas</span>
             </button>
             <button

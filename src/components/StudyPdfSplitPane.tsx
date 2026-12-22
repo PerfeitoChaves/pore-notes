@@ -143,7 +143,7 @@ export function StudyPdfSplitPane({
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               title="Página anterior"
             >
-              <ArrowLeftIcon size={11} />
+              <ArrowLeftIcon size={12} />
             </button>
             <label className="study-pdf-page-input">
               <span>p.</span>
@@ -163,7 +163,7 @@ export function StudyPdfSplitPane({
               onClick={() => setPage((p) => p + 1)}
               title="Próxima página"
             >
-              <ArrowRightIcon size={11} />
+              <ArrowRightIcon size={12} />
             </button>
           </div>
 
@@ -180,7 +180,7 @@ export function StudyPdfSplitPane({
             onClick={() => fileInputRef.current?.click()}
             title="Abrir outro arquivo PDF"
           >
-            <UploadIcon size={11} />
+            <UploadIcon size={12} />
             <span>Trocar</span>
           </button>
 
@@ -203,7 +203,7 @@ export function StudyPdfSplitPane({
             title="Fechar leitor lateral de PDF"
             aria-label="Fechar leitor lateral de PDF"
           >
-            <CloseIcon size={13} />
+            <CloseIcon size={14} />
           </button>
         </div>
       </div>
@@ -223,7 +223,7 @@ export function StudyPdfSplitPane({
               className={`study-capture-tab${captureMode === 'card' ? ' is-active' : ''}`}
               onClick={() => setCaptureMode('card')}
             >
-              <FlashcardsIcon size={11} />
+              <FlashcardsIcon size={12} />
               <span>Flashcard &gt;&gt;</span>
             </button>
           </div>

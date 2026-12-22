@@ -156,7 +156,7 @@ export function DesktopSyncModal({
       >
         <div className="picker-header">
           <h2 className="backup-confirm-title desktop-modal-title">
-            <MonitorIcon size={15} />
+            <MonitorIcon size={16} />
             <span>Sincronização</span>
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
@@ -187,7 +187,7 @@ export function DesktopSyncModal({
             <div className="desktop-sync-row">
               <span className="desktop-sync-label">Cofre Nativo em Disco (Automático)</span>
               <span className="desktop-runtime-badge">
-                <CheckIcon size={11} />
+                <CheckIcon size={12} />
                 <span>Gravando no PC</span>
               </span>
             </div>
@@ -211,7 +211,7 @@ export function DesktopSyncModal({
                 className="spec-chip"
                 onClick={() => void openNativeVaultFolder()}
               >
-                <FolderIcon size={13} />
+                <FolderIcon size={14} />
                 <span>Abrir pasta do Cofre</span>
               </button>
             </div>
@@ -225,7 +225,7 @@ export function DesktopSyncModal({
             <span className="desktop-sync-label">Espelhamento automático em pasta do PC</span>
             {folderName && permission === 'granted' && (
               <span className="desktop-runtime-badge">
-                <CheckIcon size={11} />
+                <CheckIcon size={12} />
                 <span>Ativo</span>
               </span>
             )}

@@ -69,7 +69,7 @@ function ScreenHead({
         <p>{summary}</p>
       </div>
       <button type="button" className="library-ghost-btn" onClick={onReload}>
-        <RefreshCwIcon size={13} />
+        <RefreshCwIcon size={14} />
         <span>Atualizar</span>
       </button>
     </header>
@@ -561,7 +561,7 @@ function FileRow({
               title={group === 'books' ? 'Abrir o livro' : 'Abrir a página'}
               aria-label={group === 'books' ? `Abrir o livro ${item.name}` : `Abrir a página de ${item.name}`}
             >
-              <ExternalLinkIcon size={13} />
+              <ExternalLinkIcon size={14} />
             </button>
           )}
           {!item.encrypted && (
@@ -572,7 +572,7 @@ function FileRow({
               title="Baixar"
               aria-label={`Baixar ${item.name}`}
             >
-              <DownloadIcon size={13} />
+              <DownloadIcon size={14} />
             </button>
           )}
         </td>

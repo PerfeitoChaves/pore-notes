@@ -51,16 +51,23 @@
   --tok-operator: #737373;
 
   /* Font families (100% offline-resilient Windows/macOS/Linux native stacks) */
-  --font-figtree: 'Figtree', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-inter: 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-plex: 'IBM Plex Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-space: 'Space Grotesk', 'Aptos', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-jetbrains: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-fira: 'Fira Code', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
-  --font-newsreader: 'Newsreader', 'Georgia', 'Times New Roman', serif;
-  --font-lora: 'Lora', 'Palatino Linotype', 'Georgia', 'Times New Roman', serif;
-  --font-caveat: 'Caveat', 'Segoe Print', 'Ink Free', cursive, sans-serif;
+  --font-figtree: 'Figtree', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Noto Color Emoji';
+  --font-inter: 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Noto Color Emoji';
+  --font-plex: 'IBM Plex Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Noto Color Emoji';
+  --font-space: 'Space Grotesk', 'Aptos', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif, 'Noto Color Emoji';
+  --font-jetbrains: 'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace, 'Noto Color Emoji';
+  --font-fira: 'Fira Code', 'Cascadia Code', Consolas, ui-monospace, SFMono-Regular, Menlo, monospace, 'Noto Color Emoji';
+  --font-newsreader: 'Newsreader', 'Georgia', 'Times New Roman', serif, 'Noto Color Emoji';
+  --font-lora: 'Lora', 'Palatino Linotype', 'Georgia', 'Times New Roman', serif, 'Noto Color Emoji';
+  --font-caveat: 'Caveat', 'Segoe Print', 'Ink Free', cursive, sans-serif, 'Noto Color Emoji';
 
+  /* Icon and emoji boxes (lib/iconScale.ts); a phone takes the small ones a step up. */
+  --icon-12: 12px;
+  --icon-14: 14px;
+  --icon-16: 16px;
+  --icon-20: 20px;
+  --icon-28: 28px;
+  --icon-36: 36px;
   --font-sans: var(--font-figtree);
   --font-mono: var(--font-jetbrains);
   --font-serif: var(--font-newsreader);
@@ -1136,7 +1143,6 @@ a:focus-visible {
 }
 
 .note-item-emoji {
-  font-size: 13px;
   line-height: 1;
   flex-shrink: 0;
 }
@@ -2836,13 +2842,18 @@ a:focus-visible {
   font-size: 1.18em;
 }
 
+/* As large as a typed emoji of the text around it: those draw 1.11 of the font size,
+   and the animated ones fill 94% of their frame. */
 .animated-emoji-wrap {
+  --box: 1.18em;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  vertical-align: -0.22em;
-  margin: 0 1px;
+  width: var(--box);
+  height: var(--box);
+  vertical-align: -0.26em;
+  margin: 0 0.04em;
   flex-shrink: 0;
 }
 
@@ -2878,6 +2889,7 @@ a:focus-visible {
 
 .animated-emoji-fallback {
   display: inline-block;
+  font-size: calc(var(--box) * 0.86);
   line-height: 1;
   vertical-align: middle;
   animation: pore-emoji-float 1.8s ease-in-out infinite;
@@ -3870,7 +3882,8 @@ a:focus-visible {
 .emoji-cell {
   height: 36px;
   border-radius: 5px;
-  font-size: 19px;
+  font-size: calc(var(--icon-28) * 0.86);
+  line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3895,6 +3908,10 @@ a:focus-visible {
   padding: 8px 4px;
   border-radius: 6px;
   border: 1px solid var(--border-hairline);
+}
+
+.animated-emoji-cell .animated-emoji-wrap {
+  --box: var(--icon-28);
 }
 
 .animated-emoji-cell:hover {
@@ -5138,11 +5155,6 @@ a:focus-visible {
   align-items: center;
   gap: 7px;
   word-break: break-word;
-}
-
-.pin-lock-emoji {
-  font-size: 18px;
-  line-height: 1;
 }
 
 .pin-lock-subtitle {
@@ -7630,6 +7642,25 @@ html[data-theme='dark'] .kanban-card {
   color: var(--ink-muted);
 }
 
+/* Side by side on a phone: the zoom panel used to cover the button of the title one. */
+@media (max-width: 767px) {
+  .canvas-hud--tl {
+    right: 230px;
+    padding-right: 4px;
+  }
+
+  .canvas-hud-title {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+
+  .canvas-hud-stats {
+    display: none;
+  }
+}
+
 .canvas-swatch-row {
   display: inline-flex;
   align-items: center;
@@ -8581,11 +8612,6 @@ html[data-theme='dark'] .kanban-card {
   font-size: 11px;
   font-weight: 500;
   color: var(--ink-muted);
-}
-
-.folder-page-card-emoji {
-  font-size: 13px;
-  line-height: 1;
 }
 
 .folder-page-card-lock {
@@ -11405,10 +11431,6 @@ html[data-theme='dark'] .day-row-dot[style] {
 /* PageTypeModal Tabs */
 .page-type-tabs-wrap {
   padding: 10px 14px 0;
-}
-
-.page-type-card-emoji {
-  font-size: 16px;
 }
 
 /* Version History Modal */
@@ -16065,11 +16087,6 @@ html[data-density='spacious'] .sidebar-list {
     font-size: 15px;
   }
 
-  .sidebar-list :is(.note-item-type-icon, .ws-tree-icon, .pore-note-icon-wrap) > svg {
-    width: 17px;
-    height: 17px;
-  }
-
   .sidebar-list .note-item--tree .note-batch-check {
     width: 20px;
     height: 20px;
@@ -17803,6 +17820,26 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   --icon-accent-soft: rgba(128, 128, 128, 0.22);
 }
 
+/* Emoji come from the app's own Google font on every system, but a plain ✔ or ☑ typed in a
+   note is text and stays the colour of the text. */
+:root {
+  font-variant-emoji: unicode;
+}
+
+/* One ruler for every icon (lib/iconScale.ts). `:where` keeps the weight at zero, so a slot
+   that needs its own size still wins. */
+:where(svg.pore-icon[width='12']) { width: var(--icon-12); height: var(--icon-12); }
+:where(svg.pore-icon[width='14']) { width: var(--icon-14); height: var(--icon-14); }
+:where(svg.pore-icon[width='16']) { width: var(--icon-16); height: var(--icon-16); }
+
+@media (max-width: 767px) {
+  :root {
+    --icon-12: 14px;
+    --icon-14: 17px;
+    --icon-16: 18px;
+  }
+}
+
 /* SVG layer styling */
 .pore-svg-icon {
   display: inline-block;
@@ -17835,33 +17872,50 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   transition: fill var(--dur-fluid) ease;
 }
 
+/* A page icon, whatever it is made of, fills the same box. */
 .pore-note-icon-wrap {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: var(--note-icon, 1.2em);
+  height: var(--note-icon, 1.2em);
   line-height: 1;
   flex-shrink: 0;
 }
-.md-inline-pore-icon {
-  display: inline-flex;
-  align-items: center;
-  vertical-align: -0.16em;
-  margin: 0 2px;
+.pore-note-icon-wrap > svg {
+  width: 100%;
+  height: 100%;
 }
-/* Icons inside running text sit at the size of the letters around them. */
-.md-inline-pore-icon .pore-svg-icon {
-  width: 1.1em;
-  height: 1.1em;
+.pore-note-icon-wrap > .animated-emoji-wrap {
+  --box: var(--note-icon, 1.2em);
+  margin: 0;
 }
-.md-wikilink-icon {
-  display: inline-flex;
-  align-items: center;
-  margin-right: 4px;
-  vertical-align: -0.12em;
+/* Emoji are drawn 1.11 to 1.17 of the font size, so the letter is set smaller than the box.
+   Without a size of its own the box follows from the letter. */
+.pore-note-icon-emoji {
+  font-family: 'Noto Color Emoji', sans-serif;
+  font-size: calc(var(--note-icon, 1.18em) * 0.86);
+  width: calc(1em / 0.86);
+  height: calc(1em / 0.86);
 }
-.md-wikilink-icon .pore-svg-icon {
+.pore-note-icon-glyph {
+  font-size: var(--note-icon, 1em);
   width: 1em;
   height: 1em;
+}
+.md-inline-pore-icon,
+.md-wikilink-icon {
+  vertical-align: -0.25em;
+}
+.md-inline-pore-icon {
+  margin: 0 2px;
+}
+.md-wikilink-icon {
+  margin-right: 4px;
+}
+/* A letter already sits on the line by itself; only the drawn ones have to be lowered. */
+.md-wikilink-icon:is(.pore-note-icon-emoji, .pore-note-icon-glyph) {
+  vertical-align: baseline;
 }
 
 /* Settings: Icon accent selector */
@@ -18202,12 +18256,11 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   border-radius: 5px;
   background: var(--icon-accent-soft);
   color: var(--icon-accent);
-  font-size: 10px;
-  font-weight: 700;
 }
 
 .db-th-sort {
-  padding: 2px 5px;
+  display: inline-flex;
+  padding: 3px 4px;
   border-radius: 5px;
   border: none;
   background: transparent;
@@ -20045,6 +20098,12 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     padding: 0 10px;
     border-radius: 12px;
     font-size: 13px;
+  }
+
+  .topbar--mobile .pomodoro-pill > svg {
+    width: var(--icon-20);
+    height: var(--icon-20);
+    stroke-width: 1.62;
   }
 
   /* 2. Native Thumb-Zone Bottom Navigation Bar */
@@ -23279,9 +23338,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-pin--sticker:hover,
 .book-pin--sticker.is-dragging {
   transform: rotate(0deg) scale(1.1);
-}
-.book-pin--sticker .pore-note-icon-wrap {
-  display: block;
 }
 
 .book-undo {
