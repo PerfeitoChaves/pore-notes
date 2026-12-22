@@ -73,6 +73,8 @@ public class PoreSpeechService extends Service {
 
     /** Lines made ready beyond the one being said. */
     private static final int AHEAD = 3;
+    /** The same for the app's own voices: on a phone that barely keeps up, a long sentence eats the lead. */
+    private static final int AHEAD_NEURAL = 8;
     /** Slow engines think for a while; past this, it is not coming. */
     private static final long LINE_LIMIT_MS = 60_000;
     /** Longer than this without sound, the page is told that the voice is being prepared. */
@@ -124,10 +126,13 @@ public class PoreSpeechService extends Service {
         final JSONArray words = new JSONArray();
         int sampleRate;
         boolean ready;
+        /** Made at 1×: speed is up to the player. The phone's engines speak at the speed asked for. */
+        boolean plain;
         /** The chosen voice failed: the phone's own is speaking instead. */
         boolean fallback;
         boolean failed;
-        String utterance;
+        /** Read by the thread of the app's own voices too. */
+        volatile String utterance;
 
         Clip(File file) {
             this.file = file;
@@ -198,6 +203,16 @@ public class PoreSpeechService extends Service {
         // Trying a voice empties the engine's queue: what was waiting in it is asked for again later.
         if (running != null) running.dropClips();
         String voice = voiceOf(cast, "narrator");
+        dropSample();
+        if (PoreNeural.owns(voice)) {
+            int mine = samples;
+            File file = new File(context.getCacheDir(), "voice-sample-" + mine + ".wav");
+            PoreNeural.say(context, voice, text, file, () -> mine == samples, (ok) -> {
+                if (ok && mine == samples) playSample(file, rate(cast), pitchOf(cast, "narrator"));
+                else file.delete();
+            });
+            return;
+        }
         PoreVoices.connect(context, PoreVoices.engineOf(voice), (engine) -> {
             if (engine == null) return;
             dress(engine, cast, "narrator", null);
@@ -205,6 +220,37 @@ public class PoreSpeechService extends Service {
             engine.setOnUtteranceProgressListener(null);
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sample");
         });
+    }
+
+    private static MediaPlayer samplePlayer;
+    private static File sampleFile;
+    /** Counts the samples, so that only the last one asked for is heard. */
+    private static volatile int samples = 0;
+
+    private static void playSample(File file, float speed, float pitch) {
+        MediaPlayer p = new MediaPlayer();
+        samplePlayer = p;
+        sampleFile = file;
+        try {
+            p.setAudioAttributes(attributes());
+            p.setDataSource(file.getPath());
+            p.prepare();
+            p.setOnCompletionListener((done) -> {
+                if (done == samplePlayer) dropSample();
+            });
+            tune(p, speed, pitch);
+            p.start();
+        } catch (java.io.IOException | RuntimeException e) {
+            dropSample();
+        }
+    }
+
+    private static void dropSample() {
+        samples++;
+        if (samplePlayer != null) samplePlayer.release();
+        if (sampleFile != null) sampleFile.delete();
+        samplePlayer = null;
+        sampleFile = null;
     }
 
     private static List<Cue> parse(JSONArray json) throws JSONException {
@@ -417,6 +463,7 @@ public class PoreSpeechService extends Service {
         session.release();
         clearFiles();
         PoreVoices.release();
+        PoreNeural.release();
         if ("released".equals(why)) tellPlain("released");
         else tellQuiet(why, "");
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
@@ -459,6 +506,7 @@ public class PoreSpeechService extends Service {
             return;
         }
         playing = true;
+        dropSample();
         MAIN.removeCallbacks(idle);
         tellPlain("playing");
         startLine();
@@ -519,10 +567,18 @@ public class PoreSpeechService extends Service {
     }
 
     private void changeVoices(JSONObject next) {
-        cast = next;
         cancelTimers();
         dropPlayer();
-        dropClips();
+        // What was made at 1× still serves when only the speed or the tone changed.
+        List<Integer> gone = new ArrayList<>();
+        for (Map.Entry<Integer, Clip> entry : clips.entrySet()) {
+            String part = cues.get(entry.getKey()).part;
+            boolean serves = entry.getValue().plain && voiceOf(cast, part).equals(voiceOf(next, part));
+            if (!serves) gone.add(entry.getKey());
+        }
+        for (int index : gone) discard(clips.remove(index));
+        cast = next;
+        keepClips();
         if (playing) startLine();
     }
 
@@ -570,7 +626,7 @@ public class PoreSpeechService extends Service {
                 if (failed == player) lineBroken();
                 return true;
             });
-            tune(p, pitchOf(cast, cues.get(at).part));
+            tune(p, paceOf(clip), pitchOf(cast, cues.get(at).part));
             p.start();
             tellLine();
         } catch (java.io.IOException | RuntimeException e) {
@@ -579,12 +635,12 @@ public class PoreSpeechService extends Service {
     }
 
     /** The pitch is ours to change: many engines, the neural ones above all, ignore the one they are asked for. */
-    private static void tune(MediaPlayer p, float pitch) {
-        if (pitch == 1f) return;
+    private static void tune(MediaPlayer p, float speed, float pitch) {
+        if (speed == 1f && pitch == 1f) return;
         try {
-            p.setPlaybackParams(new PlaybackParams().setPitch(pitch).setSpeed(1f));
+            p.setPlaybackParams(new PlaybackParams().setPitch(pitch).setSpeed(speed));
         } catch (RuntimeException ignored) {
-            // This phone cannot: the voice's own pitch it is.
+            // This phone cannot: the voice's own speed and pitch it is.
         }
     }
 
@@ -620,7 +676,7 @@ public class PoreSpeechService extends Service {
         JSObject event = new JSObject();
         event.put("type", "line");
         event.put("id", cues.get(at).id);
-        event.put("duration", player != null ? player.getDuration() : 0);
+        event.put("duration", player != null ? Math.round(player.getDuration() / paceOf(sounding)) : 0);
         event.put("words", sounding != null ? sounding.words : new JSONArray());
         tell(reading, event);
     }
@@ -644,7 +700,7 @@ public class PoreSpeechService extends Service {
 
     /** Asks for the lines from here on that nobody has asked for. */
     private void prepare() {
-        for (int i = at; i <= at + AHEAD && i < cues.size(); i++) {
+        for (int i = at; i <= at + ahead() && i < cues.size(); i++) {
             if (clips.containsKey(i)) continue;
             Clip clip = new Clip(new File(folder(), "line-" + (asked++) + ".wav"));
             clips.put(i, clip);
@@ -652,10 +708,32 @@ public class PoreSpeechService extends Service {
         }
     }
 
+    private float paceOf(Clip clip) {
+        return clip.plain ? rate(cast) : 1f;
+    }
+
+    private int ahead() {
+        return PoreNeural.owns(voiceOf(cast, "narrator")) ? AHEAD_NEURAL : AHEAD;
+    }
+
     private void ask(Cue cue, Clip clip) {
         String utterance = "line-" + (asked++);
         clip.utterance = utterance;
-        String engineName = clip.fallback ? "" : PoreVoices.engineOf(voiceOf(cast, cue.part));
+        String voice = voiceOf(cast, cue.part);
+        clip.plain = !clip.fallback && PoreNeural.owns(voice);
+        if (clip.plain) {
+            PoreNeural.say(
+                this, voice, cue.text, clip.file, () -> utterance.equals(clip.utterance),
+                (ok) -> {
+                    // Discarded while it was being made: the file came to be after it was deleted.
+                    if (!utterance.equals(clip.utterance)) clip.file.delete();
+                    else if (ok) clipReady(clip);
+                    else lineFailed(clip, "");
+                }
+            );
+            return;
+        }
+        String engineName = clip.fallback ? "" : PoreVoices.engineOf(voice);
         PoreVoices.connect(this, engineName, (engine) -> {
             if (closing || !utterance.equals(clip.utterance)) return;
             if (engine == null) {
@@ -724,9 +802,7 @@ public class PoreSpeechService extends Service {
         public void onDone(String utterance) {
             MAIN.post(() -> {
                 Clip clip = clipOf(utterance);
-                if (clip == null) return;
-                clip.ready = true;
-                if (waiting && clip == clips.get(at)) startLine();
+                if (clip != null) clipReady(clip);
             });
         }
 
@@ -744,6 +820,11 @@ public class PoreSpeechService extends Service {
             });
         }
     };
+
+    private void clipReady(Clip clip) {
+        clip.ready = true;
+        if (waiting && clip == clips.get(at)) startLine();
+    }
 
     @Nullable
     private Clip clipOf(String utterance) {
@@ -778,7 +859,7 @@ public class PoreSpeechService extends Service {
 
     private void keepClips() {
         List<Integer> gone = new ArrayList<>();
-        for (int index : clips.keySet()) if (index < at || index > at + AHEAD) gone.add(index);
+        for (int index : clips.keySet()) if (index < at || index > at + ahead()) gone.add(index);
         for (int index : gone) discard(clips.remove(index));
     }
 

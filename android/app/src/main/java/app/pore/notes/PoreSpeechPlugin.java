@@ -30,6 +30,7 @@ public class PoreSpeechPlugin extends Plugin {
         PoreSpeechService.setListener(null);
         PoreSpeechService.close();
         PoreVoices.release();
+        PoreNeural.release();
     }
 
     @PluginMethod
@@ -146,6 +147,44 @@ public class PoreSpeechPlugin extends Plugin {
         JSObject cast = call.getObject("cast");
         main.post(() -> {
             if (cast != null) PoreSpeechService.sample(getContext(), text, cast);
+            call.resolve();
+        });
+    }
+
+    /** The voices that can live inside the app, and how each one stands. */
+    @PluginMethod
+    public void packs(PluginCall call) {
+        main.post(() -> {
+            JSObject ret = new JSObject();
+            ret.put("packs", PoreNeural.status(getContext()));
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void installPack(PluginCall call) {
+        String id = call.getString("id", "");
+        boolean metered = call.getBoolean("metered", false);
+        main.post(() -> {
+            PoreNeural.install(getContext(), id, metered);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void cancelPack(PluginCall call) {
+        String id = call.getString("id", "");
+        main.post(() -> {
+            PoreNeural.cancel(getContext(), id);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void removePack(PluginCall call) {
+        String id = call.getString("id", "");
+        main.post(() -> {
+            PoreNeural.remove(getContext(), id);
             call.resolve();
         });
     }

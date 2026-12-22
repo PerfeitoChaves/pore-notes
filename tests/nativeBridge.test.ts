@@ -126,7 +126,7 @@ describe('Android reading-aloud bridge', () => {
     assert.match(plugin, /@CapacitorPlugin\(name = "PoreSpeech"\)/);
     assert.match(activity, /registerPlugin\(PoreSpeechPlugin\.class\)/);
     const methods = [...contract.matchAll(/^  (\w+)\((?:options: \{([^}]*)\})?\): Promise/gm)];
-    assert.equal(methods.length, 11);
+    assert.equal(methods.length, 15);
     for (const [, name, options = ''] of methods) {
       const at = plugin.indexOf(`public void ${name}(PluginCall call)`);
       assert.ok(at >= 0, `PoreSpeechPlugin.${name} not found`);

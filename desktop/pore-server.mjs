@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './web-bridge.mjs';
 import { handleGoogleAuthRoute, resolveVaultDir } from './google-auth.mjs';
+import { createNeuralVoice } from './neural-voice.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -21,6 +22,7 @@ const MAX_DAILY_SNAPSHOTS = 14;
 const VAULT_DIR = resolveVaultDir(ROOT_DIR);
 const SNAPSHOTS_DIR = path.join(VAULT_DIR, 'snapshots');
 const QUICK_CAPTURE_PATH = path.join(VAULT_DIR, 'quick-capture.json');
+const neuralVoice = createNeuralVoice({ assets: path.join(DIST_DIR, 'voice') });
 
 const ALLOWED_ORIGINS = new Set([
   `http://127.0.0.1:${PORT}`,
@@ -588,6 +590,15 @@ async function handleRequest(req, res) {
     return;
   }
 
+  if (url.pathname.startsWith('/__pore_voice/')) {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await neuralVoice.handle(req, res, url, readJsonBody, sendJson);
+    return;
+  }
+
   if (url.pathname.startsWith('/__pore_')) {
     if (!isTrustedLocalRequest(req, false)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
@@ -652,6 +663,8 @@ server.on('error', (err) => {
 });
 
 server.listen(PORT, HOST, () => {
+  // A voice that was still arriving when the app closed goes on arriving.
+  neuralVoice.status();
   if (process.argv.includes('--print-ready')) {
     console.log(`pore. desktop server listening on http://${HOST}:${PORT}`);
   }

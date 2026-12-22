@@ -119,6 +119,14 @@ describe('pore-server', () => {
     assert.equal(res.status, 403);
   });
 
+  it('only tells the app itself about its voices', async () => {
+    assert.equal((await get(port, '/__pore_voice/packs')).status, 403);
+    assert.equal((await get(port, '/__pore_voice/packs', { 'x-pore-client': '1', Origin: 'https://example.com' })).status, 403);
+    const told = await get(port, '/__pore_voice/packs', { 'x-pore-client': '1' });
+    assert.equal(told.status, 200);
+    assert.ok(Array.isArray(JSON.parse(told.body).packs));
+  });
+
   it('accepts case-insensitive local Origin, HEAD ping, and blocks unknown /__pore_ routes or spoofed Host', async () => {
     const headRes = await fetch(`http://127.0.0.1:${port}/__pore_ping`, {
       method: 'HEAD',

@@ -172,7 +172,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = Join-Path $env:LOCALAPPDATA 'Programs\pore'
           Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          foreach ($f in 'Pore.exe','dist\index.html','desktop\pore-server.mjs','desktop\lib\WebView2Loader.dll','node\node.exe','unins000.exe') {
+          foreach ($f in 'Pore.exe','dist\index.html','desktop\pore-server.mjs','desktop\lib\WebView2Loader.dll','node\node.exe','desktop\neural-voice.mjs','dist\voice\packs.json','node_modules\sherpa-onnx-win-x64\sherpa-onnx.node','unins000.exe') {
             if (-not (Test-Path (Join-Path $app $f))) { throw "Faltou no instalado: $f" }
           }
 
@@ -189,6 +189,27 @@ jobs:
           $server = Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
+
+          # The app's own voices: the lightest is downloaded and says a sentence. Only the
+          # download may fail without stopping the release: that is another site's trouble.
+          $voice = 'http://127.0.0.1:45771/__pore_voice'
+          $h = @{ 'x-pore-client' = '1' }
+          Invoke-RestMethod "$voice/install" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"faber"}' | Out-Null
+          $pack = $null
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $pack = (Invoke-RestMethod "$voice/packs" -Headers $h).packs | Where-Object { $_.id -eq 'faber' }
+            if (-not $pack) { throw 'O app instalado nao tem a biblioteca de vozes' }
+            if ($pack.state -in 'ready','failed') { break }
+          }
+          if ($pack.state -eq 'ready') {
+            $wav = Join-Path $env:RUNNER_TEMP 'pore-voice.wav'
+            Invoke-WebRequest "$voice/say" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"pore|faber/faber","text":"Clara fechou o livro devagar."}' -OutFile $wav
+            if ((Get-Item $wav).Length -lt 30000) { throw 'A voz do app falou curto demais' }
+            Write-Host "Voz do app: ok, $([math]::Round($pack.speed, 1))x o tempo da fala"
+          } elseif ($pack.error -in 'network','' ) {
+            Write-Host "::warning::Nao deu para baixar a voz de teste ($($pack.state) $($pack.error))"
+          } else { throw "A voz do app nao funcionou: $($pack.error)" }
 
           # Clipboard history: every copy is kept, encrypted on disk; copies a
           # password manager marks as private are left out.
@@ -289,6 +310,7 @@ jobs:
           foreach ($f in 'Pore.exe','node\node.exe','dist\index.html') {
             if (Test-Path (Join-Path $app $f)) { throw "A desinstalacao deixou $f" }
           }
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'PoreNotes\voices')) { throw 'A desinstalacao deixou as vozes baixadas' }
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }) { throw 'O servidor continuou rodando depois de desinstalar' }
           Write-Host 'Instalar, abrir e desinstalar: ok'
 

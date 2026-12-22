@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SpokenChapter } from '../src/lib/listen/chapter.ts';
-import { wordTimes } from '../src/lib/listen/nativeSpeaker.ts';
+import { wordTimes } from '../src/lib/listen/words.ts';
 import { linesOf, type Block } from '../src/lib/listen/script.ts';
 import { ListenSession, type ListenHost, type ListenState } from '../src/lib/listen/session.ts';
 import { paragraphStep, type Cue, type Speaker, type SpeakerEvents, type SpeechVoice } from '../src/lib/listen/speaker.ts';

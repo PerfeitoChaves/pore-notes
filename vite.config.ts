@@ -5,6 +5,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './desktop/web-bridge.mjs';
 import { handleGoogleAuthRoute, resolveVaultDir } from './desktop/google-auth.mjs';
+import { createNeuralVoice } from './desktop/neural-voice.mjs';
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
@@ -76,6 +77,7 @@ function sendDevJson(
 
 function webBridgeDevPlugin(): Plugin {
   const devVaultDir = resolveVaultDir(process.cwd());
+  const neuralVoice = createNeuralVoice({ assets: join(process.cwd(), 'public/voice') });
   const isLocalOrigin = (origin: string | undefined) =>
     !origin || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin);
 
@@ -90,6 +92,14 @@ function webBridgeDevPlugin(): Plugin {
             return;
           }
           await handleGoogleAuthRoute(req, res, urlObj, readDevJsonBody, sendDevJson, devVaultDir);
+          return;
+        }
+        if (urlObj.pathname.startsWith('/__pore_voice/')) {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          await neuralVoice.handle(req, res, urlObj, readDevJsonBody, sendDevJson);
           return;
         }
         if (urlObj.pathname === '/__pore_web/preview' && req.method === 'GET') {

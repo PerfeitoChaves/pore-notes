@@ -23408,6 +23408,73 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   line-height: 1.45;
   color: var(--book-muted);
 }
+/* Voices that can live in the app. */
+.book-packs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.book-pack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+}
+.book-pack + .book-pack {
+  border-top: 1px solid var(--book-line);
+}
+.book-pack-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--book-muted);
+}
+.book-pack-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--book-fg);
+}
+.book-pack-state {
+  font-variant-numeric: tabular-nums;
+}
+.book-pack-state.is-bad {
+  color: #e5484d;
+}
+.book-pack-acts {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.book-pack-acts .book-text-btn {
+  text-align: center;
+  white-space: nowrap;
+}
+.book-page.is-phone .book-pack-acts .book-text-btn {
+  min-height: 40px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+}
+.book-pack-bar {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--book-fg) 10%, transparent);
+  overflow: hidden;
+}
+.book-pack-bar span {
+  display: block;
+  height: 100%;
+  background: var(--book-fg);
+  transform-origin: left;
+  /* As long as the time between two looks at the download. */
+  transition: transform 800ms linear;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .book-listen,

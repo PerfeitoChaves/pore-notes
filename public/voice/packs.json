@@ -1,0 +1,140 @@
+{
+  "packs": [
+    {
+      "id": "kokoro",
+      "name": "Kokoro",
+      "kind": "kokoro",
+      "about": "A mais natural. Três vozes brasileiras, e também em inglês e espanhol.",
+      "license": "Apache 2.0",
+      "quality": 95,
+      "memory": 5,
+      "tokens": "kokoro.tokens.txt",
+      "files": [
+        {
+          "name": "model.onnx",
+          "url": "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/model.onnx",
+          "bytes": 325560556,
+          "sha256": "b40f62b166ac8164b0627ef48a0b358eda0985e272fb03ef5252e7206305da11"
+        },
+        {
+          "name": "voices.bin",
+          "url": "https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0/resolve/f7b96bb6bef5c5da4d3aa4f4e0498fbbf62dc78b/voices.bin",
+          "bytes": 28200960,
+          "sha256": "1c5a5b983d3d50d8586d437a51f3faa2da7919ce76a013c081e65671a3447c29"
+        }
+      ],
+      "voices": [
+        {
+          "id": "pm_santa",
+          "name": "Santa",
+          "lang": "pt-BR",
+          "espeak": "pt-br",
+          "sid": 44
+        },
+        {
+          "id": "pm_alex",
+          "name": "Alex",
+          "lang": "pt-BR",
+          "espeak": "pt-br",
+          "sid": 43
+        },
+        {
+          "id": "pf_dora",
+          "name": "Dora",
+          "lang": "pt-BR",
+          "espeak": "pt-br",
+          "sid": 42
+        },
+        {
+          "id": "af_heart",
+          "name": "Heart",
+          "lang": "en-US",
+          "espeak": "en-us",
+          "sid": 3
+        },
+        {
+          "id": "af_bella",
+          "name": "Bella",
+          "lang": "en-US",
+          "espeak": "en-us",
+          "sid": 2
+        },
+        {
+          "id": "am_michael",
+          "name": "Michael",
+          "lang": "en-US",
+          "espeak": "en-us",
+          "sid": 16
+        },
+        {
+          "id": "ef_dora",
+          "name": "Dora",
+          "lang": "es-ES",
+          "espeak": "es",
+          "sid": 28
+        },
+        {
+          "id": "em_alex",
+          "name": "Alex",
+          "lang": "es-ES",
+          "espeak": "es",
+          "sid": 29
+        }
+      ]
+    },
+    {
+      "id": "faber",
+      "name": "Faber",
+      "kind": "vits",
+      "about": "Voz masculina leve. Roda bem em qualquer aparelho.",
+      "license": "CC0",
+      "quality": 82,
+      "memory": 0,
+      "tokens": "faber.tokens.txt",
+      "files": [
+        {
+          "name": "model.onnx",
+          "url": "https://huggingface.co/csukuangfj/vits-piper-pt_BR-faber-medium/resolve/4f385076a8f9d5bc7b4cd9fea4dc77e6e8ca8167/pt_BR-faber-medium.onnx",
+          "bytes": 63201428,
+          "sha256": "39fb6b580d6d40a3230b7a9d0851d282074537b9694892b5b3cd90ff87c6cbb3"
+        }
+      ],
+      "voices": [
+        {
+          "id": "faber",
+          "name": "Faber",
+          "lang": "pt-BR",
+          "espeak": "",
+          "sid": 0
+        }
+      ]
+    },
+    {
+      "id": "dii",
+      "name": "Dii",
+      "kind": "vits",
+      "about": "Voz feminina leve. Roda bem em qualquer aparelho.",
+      "license": "CC BY-NC, uso pessoal",
+      "quality": 81,
+      "memory": 0,
+      "tokens": "dii.tokens.txt",
+      "files": [
+        {
+          "name": "model.onnx",
+          "url": "https://huggingface.co/csukuangfj/vits-piper-pt_BR-dii-high/resolve/cec12143297927fca80fb070c93d84b907bdde5a/pt_BR-dii-high.onnx",
+          "bytes": 63511201,
+          "sha256": "0238b83d2c6f4a6690a256303cccd34e35aa28f1ee08cb53af6addb70c0401a7"
+        }
+      ],
+      "voices": [
+        {
+          "id": "dii",
+          "name": "Dii",
+          "lang": "pt-BR",
+          "espeak": "",
+          "sid": 0
+        }
+      ]
+    }
+  ]
+}

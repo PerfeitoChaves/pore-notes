@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EpubBook, EpubResources } from '../lib/epub';
 import { readChapterAloud, type SpokenChapter } from '../lib/listen/chapter';
-import { NativeSpeaker } from '../lib/listen/nativeSpeaker';
+import { localPacks } from '../lib/listen/localVoice';
+import { NativeSpeaker, nativePacks } from '../lib/listen/nativeSpeaker';
+import { isArriving, keepsUp, type PackHost, type VoicePack } from '../lib/listen/packs';
 import { ListenSession, SILENT, type ListenHost, type ListenState } from '../lib/listen/session';
 import type { About, Sleep, SpeechVoice } from '../lib/listen/speaker';
 import { castFor, clampRate, loadListenPrefs, saveListenPrefs, voicesFor, type ListenPrefs } from '../lib/listen/voices';
@@ -25,6 +27,9 @@ const SAMPLE: Record<string, string> = {
   en: 'Hi! This is how I read this book to you.',
   es: '¡Hola! Así es como te leo este libro.',
 };
+
+/** How often a voice on its way is looked at. */
+const LOOK_MS = 800;
 
 /** There is one voice: a book starting to be read quiets the one open beside it. */
 let speaking: ListenSession | null = null;
@@ -157,8 +162,50 @@ export function useBookListening(options: ListeningOptions) {
     [langKey, language, setPrefs],
   );
 
+  const [packs, setPacks] = useState<VoicePack[]>([]);
+  const packsRef = useRef<VoicePack[]>([]);
+  const packHost: PackHost = isNativeAndroid() ? nativePacks : localPacks;
+
+  /** Looks at the voices that can live in the app. One that has just arrived starts to read. */
+  const loadPacks = useCallback(async () => {
+    const before = packsRef.current;
+    const found = await packHost.list().catch(() => []);
+    packsRef.current = found;
+    setPacks(found);
+    const arrived = found.find((p) => p.state === 'ready' && before.some((b) => b.id === p.id && isArriving(b)));
+    if (!arrived) return;
+    const own = voicesFor(await loadVoices(), language).find((v) => v.id.startsWith(`pore|${arrived.id}/`));
+    if (own && keepsUp(arrived, prefsRef.current.rate)) chooseVoice('narrator', own.id);
+  }, [packHost, loadVoices, language, chooseVoice]);
+
+  const changePack = useCallback(
+    async (id: string, change: 'install' | 'cancel' | 'remove', metered = false) => {
+      await (change === 'install' ? packHost.install(id, metered) : packHost[change](id)).catch(() => {});
+      if (change === 'remove') {
+        await loadVoices();
+        sessionRef.current?.recast();
+      }
+      await loadPacks();
+    },
+    [packHost, loadPacks, loadVoices],
+  );
+
+  const arriving = packs.some(isArriving);
+  useEffect(() => {
+    if (!arriving) return;
+    let timer = 0;
+    const look = () => {
+      timer = window.setTimeout(() => void loadPacks().then(look), LOOK_MS);
+    };
+    look();
+    return () => window.clearTimeout(timer);
+  }, [arriving, loadPacks]);
+
   return {
     supported,
+    packs,
+    loadPacks,
+    changePack,
     state,
     stateRef,
     prefs,
