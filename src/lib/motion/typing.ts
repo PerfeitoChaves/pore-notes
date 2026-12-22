@@ -100,6 +100,12 @@ function caretInLine(line: Line, aim: number | null): Box | null {
     }
     return { x: rect.left, y: rect.top, width: 0, height: rect.height };
   }
+  // Right after a mark (see RichLineEditor) there is an empty image, as tall as a caret.
+  const before = caret.startContainer.childNodes[caret.startOffset - 1];
+  if (before instanceof HTMLImageElement) {
+    const { left, top, height } = before.getBoundingClientRect();
+    if (height > 0) return { x: left, y: top, width: 0, height };
+  }
   // An empty line has no text to measure.
   const box = line.getBoundingClientRect();
   if (box.height === 0) return null;

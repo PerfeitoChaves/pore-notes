@@ -2193,6 +2193,15 @@ a:focus-visible {
   display: none;
 }
 
+/* Between a mark and the caret right after it. As tall as the caret, which takes its height from it. */
+.rich-line .md-after {
+  display: inline;
+  width: 0;
+  height: 1.2em;
+  margin: 0;
+  vertical-align: -0.25em;
+}
+
 .rich-line .md-live-prefix {
   color: var(--ink-faint);
 }

@@ -891,6 +891,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         if (!block || block.type !== 'line') return;
 
         const el = lineRefs.current[block.id];
+        // The same shortcut that opened the mark, at its end, closes it.
+        const close =
+          action.kind === 'wrap'
+            ? (action.suffix ?? action.prefix)
+            : action.kind === 'highlight'
+              ? '=='
+              : action.kind === 'underline'
+                ? '++'
+                : null;
+        if (close && isLineEditorElement(el) && document.activeElement === el && el.leaveMark(close)) return;
+
         const start = el ? el.selectionStart : 0;
         const end = el ? el.selectionEnd : block.text.length;
         const res = applyActionToRange(block.text, start, end);

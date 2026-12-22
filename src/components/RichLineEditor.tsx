@@ -9,6 +9,7 @@ import {
   type SyntheticEvent,
 } from 'react';
 import { renderLiveInlineHtml } from '../lib/markdown';
+import { characters } from '../lib/motion/typedText';
 
 /**
  * The editable line exposes the same small surface the block editor used on its
@@ -24,6 +25,8 @@ export type LineEditorElement = HTMLDivElement & {
   select: () => void;
   /** Splits the line at the given raw range, closing/reopening inline markup on each side. */
   splitAt: (start: number, end: number) => { before: string; after: string };
+  /** With the caret at the end of a mark closed by `close`, moves it out of the mark. False anywhere else. */
+  leaveMark: (close: string) => boolean;
   /** Puts the caret at the character under a screen point; false if the point is outside the line. */
   placeCaretAtPoint: (x: number, y: number) => boolean;
 };
@@ -185,6 +188,7 @@ function readRawSelection(root: HTMLElement): { start: number; end: number } | n
 }
 
 interface MarkSpan {
+  el: Element;
   outerStart: number;
   innerStart: number;
   innerEnd: number;
@@ -221,6 +225,7 @@ function collectMarkSpans(root: HTMLElement): MarkSpan[] {
     const close = last.textContent ?? '';
     const outerEnd = outerStart + (el.textContent ?? '').length;
     spans.push({
+      el,
       outerStart,
       innerStart: outerStart + open.length,
       innerEnd: outerEnd - close.length,
@@ -268,6 +273,47 @@ function splitBalanced(root: HTMLElement, value: string, start: number, end: num
   };
 }
 
+/**
+ * With the marks hidden, "last letter in bold" and "first one after the bold"
+ * are the same place on screen, and the browser always types in the bold. An
+ * empty image between the two is the only thing that makes them two places: it
+ * adds nothing to the text, and keyboards that compose words respect it. It is
+ * there only while the caret stands right after a mark.
+ */
+const AFTER_MARK = 'md-after';
+
+const getAfterMark = (root: HTMLElement) => root.querySelector(`.${AFTER_MARK}`);
+
+function putCaretAfterMark(mark: Element) {
+  const gate = document.createElement('img');
+  gate.className = AFTER_MARK;
+  gate.alt = '';
+  mark.after(gate);
+  const range = document.createRange();
+  range.setStartAfter(gate);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(range);
+}
+
+/** True while the caret stands right after a mark, out of it. */
+function isAfterMark(root: HTMLElement): boolean {
+  const gate = getAfterMark(root);
+  const sel = window.getSelection();
+  if (!gate || !sel?.isCollapsed || !sel.focusNode || !root.contains(sel.focusNode)) return false;
+  const between = document.createRange();
+  between.setStartAfter(gate);
+  if (between.comparePoint(sel.focusNode, sel.focusOffset) < 0) return false;
+  between.setEnd(sel.focusNode, sel.focusOffset);
+  return between.toString() === '';
+}
+
+/** From the end of a mark, the offset out of it and of any other that ends there too. */
+function outOfMarks(spans: MarkSpan[], offset: number): number {
+  const mark = spans.find((s) => s.innerEnd === offset);
+  return mark ? outOfMarks(spans, mark.outerEnd) : offset;
+}
+
 /** Raw characters before/after the caret that are all hidden tokens count as the line edge. */
 function normalizeOffset(root: HTMLElement, offset: number, length: number): number {
   const slots = collectSlots(root);
@@ -276,6 +322,54 @@ function normalizeOffset(root: HTMLElement, offset: number, length: number): num
   const visibleAfter = slots.some((s) => !s.hidden && s.end > offset);
   if (!visibleAfter) return length;
   return offset;
+}
+
+/** The end of the line is after everything in it, marks too. For a click or the End key. */
+function settleAtLineEnd(el: LineEditorElement) {
+  const sel = readRawSelection(el);
+  const { length } = el.value;
+  if (!sel || sel.start !== sel.end || sel.start === length) return;
+  if (normalizeOffset(el, sel.start, length) === length) el.setSelectionRange(length, length);
+}
+
+/** Back from right after a mark to its last letter, where the arrow and Backspace keys go on from. */
+function stepIntoMark(el: LineEditorElement) {
+  const gate = getAfterMark(el);
+  if (!gate) return;
+  const at = pointToOffset(el, gate, 0);
+  const letter = collectSlots(el).filter((s) => !s.hidden && s.end > s.start && s.end <= at).pop();
+  gate.remove();
+  if (letter) window.getSelection()?.collapse(letter.node, letter.node.data.length);
+}
+
+/**
+ * The caret at the edge of a mark is on the side it came from: walking to the
+ * end of a bold word goes on in bold, walking back to it from the text after
+ * goes on out of it. At the end of the line, one more step to the right leaves
+ * the mark. Returns true when the key is done.
+ */
+function crossMarkEdge(el: LineEditorElement, e: ReactKeyboardEvent): boolean {
+  if (e.altKey) return false;
+  if (e.key === 'ArrowLeft' && isAfterMark(el)) {
+    stepIntoMark(el);
+    return false;
+  }
+  const sel = readRawSelection(el);
+  if (!sel || sel.start !== sel.end || e.shiftKey || e.ctrlKey || e.metaKey) return false;
+  const at = sel.start;
+  if (e.key === 'ArrowLeft') {
+    const mark = collectMarkSpans(el).find(
+      (s) => s.outerEnd < at && characters(el.value.slice(s.outerEnd, at), 0).length === 1,
+    );
+    if (mark) el.setSelectionRange(mark.outerEnd, mark.outerEnd);
+    return Boolean(mark);
+  }
+  if (e.key === 'ArrowRight' && normalizeOffset(el, at, el.value.length) === el.value.length) {
+    const out = outOfMarks(collectMarkSpans(el), at);
+    if (out !== at) el.setSelectionRange(out, out);
+    return out !== at;
+  }
+  return false;
 }
 
 interface RichLineEditorProps {
@@ -303,6 +397,8 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
     const elRef = useRef<LineEditorElement | null>(null);
     const renderedRef = useRef<string | null>(null);
     const composingRef = useRef(false);
+    /** The End key was pressed and the caret has not moved yet. */
+    const endKeyRef = useRef(false);
     const lastSelRef = useRef<{ start: number; end: number }>({ start: value.length, end: value.length });
 
     useImperativeHandle(ref, () => elRef.current as LineEditorElement, []);
@@ -345,6 +441,12 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
           setSelectionRange: {
             value: (start: number, end: number) => {
               lastSelRef.current = { start, end };
+              getAfterMark(el)?.remove();
+              const mark = start === end && collectMarkSpans(el).find((s) => s.outerEnd === start);
+              if (mark) {
+                putCaretAfterMark(mark.el);
+                return;
+              }
               const a = offsetToPoint(el, start);
               const b = offsetToPoint(el, end);
               const sel = window.getSelection();
@@ -369,6 +471,21 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
               splitBalanced(el, el.textContent ?? '', start, end),
             configurable: true,
           },
+          leaveMark: {
+            value: (close: string) => {
+              const sel = readRawSelection(el);
+              if (!sel || sel.start !== sel.end) return false;
+              const spans = collectMarkSpans(el);
+              let mark = spans.find((s) => s.innerEnd === sel.start);
+              while (mark && mark.close !== close) {
+                const { outerEnd } = mark;
+                mark = spans.find((s) => s.innerEnd === outerEnd);
+              }
+              if (mark) el.setSelectionRange(mark.outerEnd, mark.outerEnd);
+              return Boolean(mark);
+            },
+            configurable: true,
+          },
           placeCaretAtPoint: {
             value: (x: number, y: number) => {
               const doc = document as Document & {
@@ -390,6 +507,7 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
               if (!node || !el.contains(node)) return false;
               const raw = pointToOffset(el, node, offset);
               el.setSelectionRange(raw, raw);
+              settleAtLineEnd(el);
               return true;
             },
             configurable: true,
@@ -428,6 +546,10 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
 
     const handleBeforeInput = (e: InputEvent) => {
       const type = e.inputType;
+      if (/^delete.*Backward$/.test(type) && elRef.current && isAfterMark(elRef.current)) {
+        stepIntoMark(elRef.current);
+        return;
+      }
       if (type.startsWith('format')) {
         e.preventDefault();
         return;
@@ -460,6 +582,11 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
       e.preventDefault();
       e.clipboardData.setData('text/plain', (el.textContent ?? '').slice(sel.start, sel.end));
       if (cut) document.execCommand('delete');
+    };
+
+    const settleEndKey = () => {
+      if (endKeyRef.current && elRef.current && !composingRef.current) settleAtLineEnd(elRef.current);
+      endKeyRef.current = false;
     };
 
     const { lineClass } = renderLine(value);
@@ -498,10 +625,24 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
           composingRef.current = false;
           emitChange();
         }}
-        onKeyDown={(e) => onKeyDown(e as ReactKeyboardEvent<LineEditorElement>)}
+        onKeyDown={(e) => {
+          onKeyDown(e as ReactKeyboardEvent<LineEditorElement>);
+          const el = elRef.current;
+          if (!el || e.defaultPrevented || composingRef.current) return;
+          endKeyRef.current = e.key === 'End' && !e.shiftKey;
+          if (crossMarkEdge(el, e)) e.preventDefault();
+        }}
+        onKeyUp={(e) => {
+          if (e.key === 'End') settleEndKey();
+        }}
+        onClick={() => {
+          if (elRef.current && !composingRef.current) settleAtLineEnd(elRef.current);
+        }}
         onSelect={(e) => {
           const el = elRef.current;
           if (el) {
+            settleEndKey();
+            if (!composingRef.current && !isAfterMark(el)) getAfterMark(el)?.remove();
             const sel = readRawSelection(el);
             if (sel) lastSelRef.current = sel;
           }
