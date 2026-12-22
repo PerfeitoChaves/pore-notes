@@ -52,6 +52,10 @@ android {
             }
         }
     }
+    testOptions {
+        // The tests run the app's own code on a made-up phone, with the resources it really has.
+        unitTests.includeAndroidResources = true
+    }
 }
 
 repositories {
@@ -67,13 +71,18 @@ repositories {
                 metadataSources { artifact() }
             }
         }
-        filter { includeModule('com.k2fsa', 'sherpa-onnx') }
+        filter { includeGroup('com.k2fsa') }
     }
 }
 
 // Runs inside the app: the build stops if the file is not the one that was looked at.
 def sherpaVersion = '1.13.8'
-def sherpaSha256 = '633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96'
+def sherpa = { String module, String sha256 ->
+    def file = configurations.detachedConfiguration(dependencies.create("com.k2fsa:$module".toString())).singleFile
+    def digest = java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+    if (digest != sha256) throw new GradleException("${file.name} mudou: SHA-256 $digest")
+    return file
+}
 
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
@@ -86,6 +95,7 @@ dependencies {
     // The 1.x line is the last that spells Portuguese by itself (2.0 took espeak-ng out).
     implementation "com.k2fsa:sherpa-onnx:$sherpaVersion@aar"
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.robolectric:robolectric:4.18.1"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
@@ -94,13 +104,33 @@ dependencies {
 apply from: 'capacitor.build.gradle'
 
 tasks.register('checkSherpa') {
-    def files = configurations.detachedConfiguration(dependencies.create("com.k2fsa:sherpa-onnx:$sherpaVersion@aar"))
-    doLast {
-        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(files.singleFile.bytes).encodeHex().toString()
-        if (digest != sherpaSha256) throw new GradleException("sherpa-onnx $sherpaVersion mudou: SHA-256 $digest")
-    }
+    doLast { sherpa("sherpa-onnx:$sherpaVersion@aar", '633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96') }
 }
 preBuild.dependsOn 'checkSherpa'
+
+// The same library made for Linux: with PORE_TEST_VOICES, the tests have a voice speak for real.
+tasks.register('unpackSherpaForTests', Copy) {
+    from { zipTree(sherpa("sherpa-onnx-native-lib-linux-x64:$sherpaVersion@jar", '30c93b59381113f9c20aedbbf9fc1ad399158f6bc03dddc0f8934a6e28e069ba')) }
+    include '**/*.so'
+    eachFile { path = name }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('sherpa-linux')
+}
+tasks.withType(Test).configureEach {
+    maxHeapSize = '2g'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
+    def voices = System.getenv('PORE_TEST_VOICES') ?: ''
+    inputs.property('voices', voices)
+    if (voices) {
+        dependsOn 'unpackSherpaForTests'
+        def library = layout.buildDirectory.dir('sherpa-linux').get().asFile.path
+        systemProperty 'java.library.path', library
+        environment 'LD_LIBRARY_PATH', library
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')
