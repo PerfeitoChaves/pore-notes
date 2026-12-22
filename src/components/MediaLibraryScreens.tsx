@@ -1,11 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { useImageSizes, useWorkspaceMedia } from '../hooks/useWorkspaceMedia';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
+import { canCopyImage, copyImage } from '../lib/copyImage';
+import type { ImageSize } from '../lib/imageSize';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
-import { isNativeAndroid } from '../lib/poreNative';
+import { springTiming, springsOn } from '../lib/motion/runtime';
 import {
   FILE_GROUP_LABELS,
+  FILE_GROUP_ORDER,
   MEDIA_SORT_LABELS,
   fileBadgeOf,
   fileGroupOf,
@@ -13,157 +28,367 @@ import {
   groupByMonth,
   listGalleryImages,
   listWorkspaceFiles,
+  mediaDayLabel,
   pagesUsingMedia,
   sortMedia,
+  tileRatio,
   type FileGroupId,
   type MediaSort,
 } from '../lib/sidePanel';
+import { useThumb } from '../lib/thumbs';
 import type { Note } from '../types/note';
 import { BookCover } from './BookCover';
+import { useContextMenu, useMenuButton, type MenuEntry } from './ContextMenu';
+import { EmptyStateArt } from './EmptyStateArt';
+import { FileGlyph, fileTint } from './FilePreview';
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  ArrowUpRightIcon,
   CloseIcon,
+  CopyIcon,
   DownloadIcon,
-  ExternalLinkIcon,
+  EyeIcon,
+  FileDocIcon,
   LockIcon,
-  RefreshCwIcon,
+  MoreHorizontalIcon,
+  PlayIcon,
+  PlusIcon,
   SearchIcon,
+  SortIcon,
+  UploadIcon,
 } from './Icons';
-import { SegmentedControl } from './SegmentedControl';
-import { Lightbox, useWorkspaceMedia } from './SidePanelViews';
+import { MediaViewer } from './MediaViewer';
 
 interface ScreenProps {
   notes: Note[];
   unlockedIds: Set<string>;
+  readOnly: boolean;
   onSelectNote: (id: string) => void;
+  /** Opens the page at the place where it uses this file. */
+  onOpenPage: (noteId: string, src: string) => void;
+  onAddFiles: (files: File[]) => void;
   onNotify?: (msg: string) => void;
-}
-
-function download(item: MediaDiagnosticItem, onNotify?: (msg: string) => void) {
-  downloadMediaSrc(item.src, item.name).catch(() =>
-    onNotify?.('Não foi possível baixar o arquivo.'),
-  );
-}
-
-function formatDay(ts: number): string {
-  if (!ts) return '—';
-  return new Date(ts).toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function plural(n: number, one: string, many: string) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function ScreenHead({
+/** A choice of this screen that is still there the next time it opens. */
+function useKept<T extends string>(key: string, allowed: readonly T[], fallback: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const kept = localStorage.getItem(key) as T | null;
+      return kept && allowed.includes(kept) ? kept : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const keep = useCallback(
+    (next: T) => {
+      setValue(next);
+      try {
+        localStorage.setItem(key, next);
+      } catch {
+        // Private windows: the choice lasts while the screen is open.
+      }
+    },
+    [key],
+  );
+  return [value, keep] as const;
+}
+
+const SORTS = Object.keys(MEDIA_SORT_LABELS) as MediaSort[];
+
+/** Entries that lead to the pages a file is on, one line each or a submenu. */
+function pageEntries(item: MediaDiagnosticItem, onOpenPage: ScreenProps['onOpenPage']): MenuEntry | null {
+  const refs = item.referencedByNotes;
+  if (refs.length === 0) return null;
+  const icon = <ArrowUpRightIcon size={14} />;
+  if (refs.length === 1) {
+    return { label: 'Ir para a página', icon, onSelect: () => onOpenPage(refs[0].id, item.src) };
+  }
+  return {
+    label: 'Ir para a página',
+    icon,
+    submenu: refs.map((ref) => ({
+      label: ref.title,
+      icon: <FileDocIcon size={14} />,
+      onSelect: () => onOpenPage(ref.id, item.src),
+    })),
+  };
+}
+
+function downloadEntry(item: MediaDiagnosticItem, onNotify?: (msg: string) => void): MenuEntry | false {
+  return (
+    !item.encrypted && {
+      label: 'Baixar',
+      icon: <DownloadIcon size={14} />,
+      onSelect: () => {
+        downloadMediaSrc(item.src, item.name).catch(() => onNotify?.('Não foi possível baixar o arquivo.'));
+      },
+    }
+  );
+}
+
+/* ───────────────────────────── Shared frame ───────────────────────────── */
+
+/** Title, search, display options and adding: the same on both screens. */
+function LibraryFrame({
   title,
   summary,
-  onReload,
+  query,
+  onQuery,
+  viewMenu,
+  viewLabel,
+  accept,
+  addLabel,
+  dropHint,
+  readOnly,
+  onAddFiles,
+  children,
+  scrollRef,
 }: {
   title: string;
   summary: string;
-  onReload: () => void;
+  query: string;
+  onQuery: (value: string) => void;
+  viewMenu: () => MenuEntry[];
+  viewLabel: string;
+  accept?: string;
+  addLabel: string;
+  dropHint: string;
+  readOnly: boolean;
+  onAddFiles: (files: File[]) => void;
+  children: (openPicker: () => void) => ReactNode;
+  scrollRef: RefObject<HTMLDivElement | null>;
 }) {
+  const menuButton = useMenuButton();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [over, setOver] = useState(false);
+  const openPicker = () => inputRef.current?.click();
+
+  const carriesFiles = (e: DragEvent) => !readOnly && Array.from(e.dataTransfer.types).includes('Files');
   return (
-    <header className="library-head">
-      <div className="library-head-text">
-        <h1>{title}</h1>
-        <p>{summary}</p>
+    <div
+      ref={scrollRef}
+      className="spec-page-scroll"
+      onDragOver={(e) => {
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!(e.relatedTarget instanceof Node && e.currentTarget.contains(e.relatedTarget))) setOver(false);
+      }}
+      onDrop={(e) => {
+        if (!carriesFiles(e)) return;
+        e.preventDefault();
+        setOver(false);
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length > 0) onAddFiles(files);
+      }}
+    >
+      <div className="library-screen media-library">
+        <header className="media-head">
+          <div className="library-head-text">
+            <h1>{title}</h1>
+            <p role="status">{summary}</p>
+          </div>
+          <div className="media-tools">
+            <label className="library-search">
+              <SearchIcon size={14} />
+              <input
+                type="search"
+                value={query}
+                placeholder="Buscar nome ou página"
+                aria-label="Buscar por nome ou página"
+                onChange={(e) => onQuery(e.target.value)}
+              />
+              {query && (
+                <button type="button" className="side-icon-btn" onClick={() => onQuery('')} aria-label="Limpar busca">
+                  <CloseIcon size={12} />
+                </button>
+              )}
+            </label>
+            <button
+              type="button"
+              className="library-ghost-btn"
+              aria-haspopup="menu"
+              title="Ordem e tamanho"
+              aria-label={`Exibição: ${viewLabel}`}
+              onClick={menuButton(viewMenu)}
+            >
+              <SortIcon size={14} />
+              <span>{viewLabel}</span>
+            </button>
+            {!readOnly && (
+              <button type="button" className="primary-mono-btn" aria-label={addLabel} onClick={openPicker}>
+                <PlusIcon size={14} />
+                <span>Adicionar</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {children(openPicker)}
       </div>
-      <button type="button" className="library-ghost-btn" onClick={onReload}>
-        <RefreshCwIcon size={14} />
-        <span>Atualizar</span>
-      </button>
-    </header>
+
+      {over && (
+        <div className="books-drop-overlay" aria-hidden="true">
+          <div className="books-drop-overlay-card">
+            <UploadIcon size={28} />
+            <strong>Solte para adicionar</strong>
+            <span>{dropHint}</span>
+          </div>
+        </div>
+      )}
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept={accept}
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          e.target.value = '';
+          if (files.length > 0) onAddFiles(files);
+        }}
+      />
+    </div>
   );
 }
 
-function SearchBox({
-  value,
-  placeholder,
-  onChange,
+function EmptyLibrary({
+  art = 'search-empty',
+  title,
+  hint,
+  action,
+  onAction,
 }: {
-  value: string;
-  placeholder: string;
-  onChange: (v: string) => void;
+  art?: 'blank-page' | 'search-empty';
+  title: string;
+  hint: string;
+  action?: string;
+  onAction?: () => void;
 }) {
   return (
-    <label className="library-search">
-      <SearchIcon size={14} />
-      <input
-        type="search"
-        value={value}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      {value && (
-        <button type="button" className="side-icon-btn" onClick={() => onChange('')} aria-label="Limpar">
-          <CloseIcon size={12} />
+    <div className="library-empty media-empty">
+      <EmptyStateArt kind={art} />
+      <strong>{title}</strong>
+      <span>{hint}</span>
+      {action && onAction && (
+        <button type="button" className="library-ghost-btn" onClick={onAction}>
+          {action}
         </button>
       )}
-    </label>
-  );
-}
-
-function SortSelect({ value, onChange }: { value: MediaSort; onChange: (v: MediaSort) => void }) {
-  return (
-    <select
-      className="library-select"
-      value={value}
-      aria-label="Ordenar"
-      onChange={(e) => onChange(e.target.value as MediaSort)}
-    >
-      {(Object.keys(MEDIA_SORT_LABELS) as MediaSort[]).map((key) => (
-        <option key={key} value={key}>
-          {MEDIA_SORT_LABELS[key]}
-        </option>
-      ))}
-    </select>
+    </div>
   );
 }
 
 /* ───────────────────────────── Gallery ───────────────────────────── */
 
-type ThumbSize = 's' | 'm' | 'l';
+const TILE_SIZES = ['s', 'm', 'l'] as const;
+type TileSize = (typeof TILE_SIZES)[number];
+const TILE_SIZE_LABELS: Record<TileSize, string> = { s: 'Pequenas', m: 'Médias', l: 'Grandes' };
+/** Pages offered as chips; the others wait in a menu. */
+const MAX_CHIPS = 8;
+/** Pictures smaller than this are shown at their own size, not blown up. */
+const SMALL_SIDE = 140;
 
-function GalleryCard({
+/** What to show for a picture in a list: a small copy when the picture is a large one. */
+function useListImage(
+  ref: RefObject<Element | null>,
+  item: MediaDiagnosticItem | undefined,
+  size: ImageSize | undefined,
+): string | null {
+  const shown = item && !item.encrypted ? item : undefined;
+  const thumb = useThumb(ref, shown, size);
+  const { url } = useMediaUrl(shown && (!thumb.wanted || thumb.failed) ? shown.src : '');
+  return thumb.url ?? url ?? null;
+}
+
+function GalleryTile({
   item,
+  size,
   onOpen,
-  onSelectNote,
+  onOpenPage,
+  onNotify,
+  onSize,
 }: {
   item: MediaDiagnosticItem;
+  size: ImageSize | undefined;
   onOpen: () => void;
-  onSelectNote: (id: string) => void;
+  onOpenPage: ScreenProps['onOpenPage'];
+  onNotify?: (msg: string) => void;
+  onSize: (id: string, size: ImageSize) => void;
 }) {
-  const { url } = useMediaUrl(item.encrypted ? '' : item.src);
+  const menu = useContextMenu();
+  const ref = useRef<HTMLElement>(null);
+  const url = useListImage(ref, item, size);
   const first = item.referencedByNotes[0];
+  const small = size && Math.max(size.width, size.height) < SMALL_SIDE;
+  const crop = small ? 'none' : size && size.width / size.height < 0.5 ? 'top' : undefined;
   return (
-    <figure className="library-card">
+    <figure
+      ref={ref}
+      className="gallery-tile"
+      style={{ '--ratio': tileRatio(size) } as CSSProperties}
+      data-tile={item.id}
+      onContextMenu={menu(() => [
+        !item.encrypted && { label: 'Ver', icon: <EyeIcon size={14} />, onSelect: onOpen },
+        pageEntries(item, onOpenPage),
+        { kind: 'separator' },
+        !item.encrypted &&
+          canCopyImage() && {
+            label: 'Copiar imagem',
+            icon: <CopyIcon size={14} />,
+            onSelect: () => {
+              copyImage(item.src).then(
+                () => onNotify?.('Imagem copiada'),
+                () => onNotify?.('Não foi possível copiar a imagem.'),
+              );
+            },
+          },
+        downloadEntry(item, onNotify),
+      ])}
+    >
       <button
         type="button"
-        className="library-card-image"
+        className="gallery-tile-open"
         data-media-thumb={item.id}
-        onClick={onOpen}
-        aria-label={`Ver ${item.name}`}
+        data-crop={crop}
+        onClick={item.encrypted && first ? () => onOpenPage(first.id, item.src) : onOpen}
+        aria-label={
+          item.encrypted ? `Imagem protegida${first ? `, em ${first.title}` : ''}` : `Ver ${item.name}`
+        }
       >
         {url ? (
-          <img src={url} alt={item.name} loading="lazy" decoding="async" />
+          <img
+            src={url}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onLoad={(e) => {
+              onSize(item.id, { width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight });
+            }}
+          />
         ) : (
-          <span className="library-card-placeholder" aria-hidden="true">
-            {item.encrypted ? <LockIcon size={16} /> : null}
-          </span>
+          item.encrypted && <LockIcon size={20} />
         )}
       </button>
+      {item.mime === 'image/gif' && <span className="gallery-tile-tag">GIF</span>}
       <figcaption>
-        <span className="library-card-name" title={item.name}>
-          {item.name}
-        </span>
+        <span className="gallery-tile-name">{item.name}</span>
         {first && (
           <button
             type="button"
-            className="library-card-page"
-            data-opens={`note:${first.id}`}
-            onClick={() => onSelectNote(first.id)}
-            title={item.referencedByNotes.map((r) => r.title).join(', ')}
+            className="gallery-tile-page"
+            data-no-press=""
+            onClick={() => onOpenPage(first.id, item.src)}
+            title={`Ir para “${first.title}”`}
           >
             {first.title}
             {item.referencedByNotes.length > 1 ? ` +${item.referencedByNotes.length - 1}` : ''}
@@ -174,416 +399,625 @@ function GalleryCard({
   );
 }
 
-/** Full-page gallery of every image the visible pages use. */
-export function GalleryScreen({ notes, unlockedIds, onSelectNote, onNotify }: ScreenProps) {
-  const { items, error, reload } = useWorkspaceMedia(notes, unlockedIds);
+function PageChip({
+  label,
+  count,
+  cover,
+  coverSize,
+  active,
+  onClick,
+}: {
+  label: string;
+  count: number;
+  cover?: MediaDiagnosticItem;
+  coverSize?: ImageSize;
+  active: boolean;
+  onClick: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const url = useListImage(ref, cover, coverSize);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`media-chip${active ? ' is-active' : ''}`}
+      aria-pressed={active}
+      onClick={onClick}
+    >
+      {cover && <span className="media-chip-cover">{url && <img src={url} alt="" decoding="async" />}</span>}
+      <span className="media-chip-label">{label}</span>
+      <span className="media-chip-count">{count}</span>
+    </button>
+  );
+}
+
+/**
+ * Changes the size of the tiles keeping what was being looked at in place:
+ * every tile on screen travels from where it was to where it now belongs.
+ */
+function useTileResize(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  size: TileSize,
+  setSize: (size: TileSize) => void,
+) {
+  const before = useRef<{ boxes: Map<string, DOMRect>; anchor: string | null } | null>(null);
+  const tiles = () => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-tile]') ?? []);
+
+  const resize = useCallback(
+    (next: TileSize, near?: { x: number; y: number }) => {
+      if (next === size) return;
+      const boxes = new Map<string, DOMRect>();
+      let anchor: string | null = null;
+      let closest = Infinity;
+      for (const el of tiles()) {
+        const box = el.getBoundingClientRect();
+        if (box.bottom < -200 || box.top > window.innerHeight + 200) continue;
+        const id = el.dataset.tile!;
+        boxes.set(id, box);
+        const distance = near
+          ? Math.hypot(box.left + box.width / 2 - near.x, box.top + box.height / 2 - near.y)
+          : box.top >= 0
+            ? box.top + box.left / 1e4
+            : Infinity;
+        if (distance < closest) {
+          closest = distance;
+          anchor = id;
+        }
+      }
+      before.current = { boxes, anchor };
+      setSize(next);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [size, setSize],
+  );
+
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = null;
+    const scroll = scrollRef.current;
+    if (!was || !scroll) return;
+    const now = new Map(tiles().map((el) => [el.dataset.tile!, el]));
+    const anchorBox = was.anchor ? was.boxes.get(was.anchor) : undefined;
+    const anchorEl = was.anchor ? now.get(was.anchor) : undefined;
+    // At the very top nothing needs holding: the title should stay in view.
+    if (anchorBox && anchorEl && scroll.scrollTop > 0) {
+      const box = anchorEl.getBoundingClientRect();
+      scroll.scrollTop += box.top + box.height / 2 - (anchorBox.top + anchorBox.height / 2);
+    }
+    if (!springsOn()) return;
+    const timing = springTiming('move');
+    for (const [id, el] of now) {
+      const from = was.boxes.get(id);
+      const to = el.getBoundingClientRect();
+      if (!from || to.bottom < -400 || to.top > window.innerHeight + 400 || !to.width || !to.height) continue;
+      el.animate(
+        [
+          {
+            transformOrigin: '0 0',
+            transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+          },
+          { transformOrigin: '0 0', transform: 'none' },
+        ],
+        timing,
+      );
+    }
+  }, [size, scrollRef]);
+
+  // Two fingers (or Ctrl + wheel) step through the sizes, as in a phone's own gallery.
+  const latest = useRef({ size, resize });
+  latest.current = { size, resize };
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let spread = 0;
+    let turned = 0;
+    const step = (dir: 1 | -1, near: { x: number; y: number }) => {
+      const next = TILE_SIZES[TILE_SIZES.indexOf(latest.current.size) + dir];
+      if (next) latest.current.resize(next, near);
+    };
+    const apart = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onStart = (e: TouchEvent) => {
+      spread = e.touches.length === 2 ? apart(e.touches) : 0;
+    };
+    const onMove = (e: TouchEvent) => {
+      if (!spread || e.touches.length !== 2) return;
+      e.preventDefault();
+      const now = apart(e.touches);
+      if (now / spread < 1.35 && now / spread > 0.74) return;
+      const near = {
+        x: (e.touches[0].clientX + e.touches[1].clientX) / 2,
+        y: (e.touches[0].clientY + e.touches[1].clientY) / 2,
+      };
+      step(now > spread ? 1 : -1, near);
+      spread = now;
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      turned = Math.sign(turned) === Math.sign(e.deltaY) ? turned + e.deltaY : e.deltaY;
+      if (Math.abs(turned) < 60) return;
+      step(turned < 0 ? 1 : -1, { x: e.clientX, y: e.clientY });
+      turned = 0;
+    };
+    el.addEventListener('touchstart', onStart, { passive: true });
+    el.addEventListener('touchmove', onMove, { passive: false });
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', onStart);
+      el.removeEventListener('touchmove', onMove);
+      el.removeEventListener('wheel', onWheel);
+    };
+  }, [scrollRef]);
+
+  return resize;
+}
+
+/** Every picture the visible pages use, each in its own shape. */
+export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddFiles, onNotify }: ScreenProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { items, error } = useWorkspaceMedia(notes, unlockedIds);
   const [query, setQuery] = useState('');
   const [pageId, setPageId] = useState<string | null>(null);
-  const [sort, setSort] = useState<MediaSort>('newest');
-  const [size, setSize] = useState<ThumbSize>('m');
-  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const [sort, setSort] = useKept<MediaSort>('pore.gallery.sort', SORTS, 'newest');
+  const [size, setSize] = useKept<TileSize>('pore.gallery.size', TILE_SIZES, 'm');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const resize = useTileResize(scrollRef, size, setSize);
+  const menuButton = useMenuButton();
 
-  const all = useMemo(() => (items ? listGalleryImages(items) : []), [items]);
-  const pages = useMemo(() => pagesUsingMedia(all), [all]);
-  const visible = useMemo(
-    () => sortMedia(filterMedia(all, query, pageId), sort),
-    [all, query, pageId, sort],
-  );
-  useEffect(() => {
-    if (openIndex !== null && openIndex >= visible.length) {
-      setOpenIndex(null);
+  const all = useMemo(() => (items ? listGalleryImages(items) : null), [items]);
+  const { ready, sizeOf, learn } = useImageSizes(all);
+  const pages = useMemo(() => pagesUsingMedia(all ?? []), [all]);
+  const covers = useMemo(() => {
+    const byPage = new Map<string, MediaDiagnosticItem>();
+    for (const item of all ?? []) {
+      for (const ref of item.referencedByNotes) if (!byPage.has(ref.id)) byPage.set(ref.id, item);
     }
-  }, [openIndex, visible.length]);
+    return byPage;
+  }, [all]);
+  // A page can lose its last picture while it is the filter.
+  const page = pages.find((p) => p.id === pageId) ?? null;
+  const visible = useMemo(
+    () => sortMedia(filterMedia(all ?? [], query, page?.id ?? null), sort),
+    [all, query, page?.id, sort],
+  );
   const groups = useMemo(
     () =>
-      sort === 'newest' || sort === 'oldest'
-        ? groupByMonth(visible)
-        : [{ key: 'all', label: '', items: visible }],
+      sort === 'newest' || sort === 'oldest' ? groupByMonth(visible) : [{ key: 'all', label: '', items: visible }],
     [visible, sort],
   );
-  const indexOf = useMemo(() => new Map(visible.map((item, i) => [item.id, i])), [visible]);
-  const totalBytes = all.reduce((sum, item) => sum + item.size, 0);
+  const viewable = useMemo(() => visible.filter((item) => !item.encrypted), [visible]);
+  const openIndex = openId ? viewable.findIndex((item) => item.id === openId) : -1;
+
+  const chips = pages.slice(0, MAX_CHIPS);
+  if (page && !chips.includes(page)) chips[chips.length - 1] = page;
+  const more = pages.filter((p) => !chips.includes(p));
+  const total = all?.reduce((sum, item) => sum + item.size, 0) ?? 0;
 
   return (
-    <div className="spec-page-scroll">
-    <div className="library-screen">
-      <ScreenHead
-        title="Galeria"
-        summary={
-          items
-            ? `${plural(all.length, 'imagem', 'imagens')} · ${formatFileSize(totalBytes)} · em ${plural(pages.length, 'página', 'páginas')}`
-            : 'Lendo imagens…'
-        }
-        onReload={() => void reload()}
-      />
-
-      <div className="library-toolbar">
-        <SearchBox value={query} placeholder="Buscar por nome ou página" onChange={setQuery} />
-        <select
-          className="library-select"
-          value={pageId ?? ''}
-          aria-label="Filtrar por página"
-          onChange={(e) => setPageId(e.target.value || null)}
-        >
-          <option value="">Todas as páginas</option>
-          {pages.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.title} ({p.count})
-            </option>
-          ))}
-        </select>
-        <SortSelect value={sort} onChange={setSort} />
-        <SegmentedControl<ThumbSize>
-          options={[
-            { value: 's', label: 'P' },
-            { value: 'm', label: 'M' },
-            { value: 'l', label: 'G' },
-          ]}
-          value={size}
-          onChange={setSize}
-          ariaLabel="Tamanho das miniaturas"
-        />
-      </div>
-
-      {error ? (
-        <p className="library-empty">Não foi possível ler as imagens.</p>
-      ) : !items ? (
-        <p className="library-empty">Carregando…</p>
-      ) : all.length === 0 ? (
-        <div className="library-empty">
-          <strong>Nenhuma imagem ainda</strong>
-          <span>Cole, arraste ou insira imagens nas páginas e elas aparecem aqui.</span>
-        </div>
-      ) : visible.length === 0 ? (
-        <p className="library-empty">Nenhuma imagem com esse filtro.</p>
-      ) : (
-        groups.map((group) => (
-          <section key={group.key} className="library-section" aria-label={group.label || 'Imagens'}>
-            {group.label && (
-              <h2 className="library-section-title">
-                {group.label}
-                <span>{group.items.length}</span>
-              </h2>
-            )}
-            <div className={`library-masonry library-masonry--${size}`}>
-              {group.items.map((item) => (
-                <GalleryCard
-                  key={item.id}
-                  item={item}
-                  onOpen={() => setOpenIndex(indexOf.get(item.id) ?? 0)}
-                  onSelectNote={onSelectNote}
+    <LibraryFrame
+      title="Galeria"
+      summary={
+        !all
+          ? 'Lendo imagens…'
+          : all.length === 0
+            ? 'As imagens das suas páginas'
+            : `${plural(all.length, 'imagem', 'imagens')} · ${formatFileSize(total)}`
+      }
+      query={query}
+      onQuery={setQuery}
+      viewLabel={MEDIA_SORT_LABELS[sort]}
+      viewMenu={() => [
+        { kind: 'label', label: 'Ordem' },
+        ...SORTS.map((key) => ({
+          label: MEDIA_SORT_LABELS[key],
+          checked: key === sort,
+          onSelect: () => setSort(key),
+        })),
+        { kind: 'separator' },
+        { kind: 'label', label: 'Tamanho' },
+        ...TILE_SIZES.map((key) => ({
+          label: TILE_SIZE_LABELS[key],
+          checked: key === size,
+          onSelect: () => resize(key),
+        })),
+      ]}
+      accept="image/*"
+      addLabel="Adicionar imagens"
+      dropHint="As imagens vão para a página de hoje."
+      readOnly={readOnly}
+      onAddFiles={onAddFiles}
+      scrollRef={scrollRef}
+    >
+      {(openPicker) => (
+        <>
+          {pages.length > 1 && all && ready && (
+            <div className="media-chips" role="group" aria-label="Filtrar por página">
+              <PageChip label="Todas" count={all.length} active={!page} onClick={() => setPageId(null)} />
+              {chips.map((p) => (
+                <PageChip
+                  key={p.id}
+                  label={p.title}
+                  count={p.count}
+                  cover={covers.get(p.id)}
+                  coverSize={sizeOf(covers.get(p.id)?.id ?? '')}
+                  active={page === p}
+                  onClick={() => setPageId(page === p ? null : p.id)}
                 />
               ))}
+              {more.length > 0 && (
+                <button
+                  type="button"
+                  className="media-chip"
+                  aria-haspopup="menu"
+                  onClick={menuButton(() =>
+                    more.map((p) => ({ label: `${p.title} (${p.count})`, onSelect: () => setPageId(p.id) })),
+                  )}
+                >
+                  <span className="media-chip-label">Mais {plural(more.length, 'página', 'páginas')}</span>
+                </button>
+              )}
             </div>
-          </section>
-        ))
-      )}
+          )}
 
-      {openIndex !== null && visible[openIndex] && (
-        <Lightbox
-          items={visible}
-          index={openIndex}
-          onIndex={setOpenIndex}
-          onClose={() => setOpenIndex(null)}
-          onSelectNote={onSelectNote}
-          onNotify={onNotify}
-        />
+          {error ? (
+            <EmptyLibrary title="Não foi possível ler as imagens" hint="Feche e abra o pore. para tentar de novo." />
+          ) : !all || !ready ? null : all.length === 0 ? (
+            <EmptyLibrary
+              art="blank-page"
+              title="Nenhuma imagem ainda"
+              hint="Toda imagem que você colocar numa página aparece aqui."
+              action={readOnly ? undefined : 'Adicionar imagens'}
+              onAction={readOnly ? undefined : openPicker}
+            />
+          ) : visible.length === 0 ? (
+            <EmptyLibrary
+              title="Nada com essa busca"
+              hint={page ? `Só a página “${page.title}” foi procurada.` : 'Tente outra parte do nome ou da página.'}
+              action="Limpar filtros"
+              onAction={() => {
+                setQuery('');
+                setPageId(null);
+              }}
+            />
+          ) : (
+            groups.map((group) => (
+              <section key={group.key} className="media-section" aria-label={group.label || 'Imagens'}>
+                {group.label && (
+                  <h2 className="media-section-title">
+                    {group.label}
+                    <span>{group.items.length}</span>
+                  </h2>
+                )}
+                <div className="gallery-grid" data-size={size}>
+                  {group.items.map((item) => (
+                    <GalleryTile
+                      key={item.id}
+                      item={item}
+                      size={sizeOf(item.id)}
+                      onSize={learn}
+                      onOpen={() => setOpenId(item.id)}
+                      onOpenPage={onOpenPage}
+                      onNotify={onNotify}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+
+          {openIndex >= 0 && (
+            <MediaViewer
+              items={viewable}
+              index={openIndex}
+              onIndex={(i) => setOpenId(viewable[i].id)}
+              onClose={() => setOpenId(null)}
+              onOpenPage={onOpenPage}
+              onNotify={onNotify}
+            />
+          )}
+        </>
       )}
-    </div>
-    </div>
+    </LibraryFrame>
   );
 }
 
 /* ───────────────────────────── Files ───────────────────────────── */
 
-type TypeFilter = 'all' | FileGroupId;
+const ACCEPTED_FILES =
+  '.epub,.pdf,.docx,.xlsx,.xls,.csv,.tsv,.md,.markdown,.txt,audio/*,video/*';
 
-const PREVIEWABLE: ReadonlySet<FileGroupId> = new Set<FileGroupId>(['audio', 'video', 'pdf']);
-
-function FilePreview({
-  item,
-  onDownload,
-}: {
-  item: MediaDiagnosticItem;
-  onDownload?: () => void;
-}) {
-  const group = fileGroupOf(item);
-  const { url, loading, error } = useMediaUrl(
-    item.encrypted ? '' : item.src,
-    group === 'pdf' ? { expectedMime: 'application/pdf' } : undefined,
-  );
-  if (item.encrypted) {
-    return <div className="library-preview-note">Arquivo protegido: abra a página para ver.</div>;
-  }
-  if (group === 'pdf' && isNativeAndroid()) {
-    return (
-      <div className="library-preview-note">
-        <span>Prévia de PDF integrada não está disponível no Android WebView.</span>{' '}
-        {onDownload && (
-          <button
-            type="button"
-            className="spec-chip"
-            onClick={onDownload}
-          >
-            Salvar PDF
-          </button>
-        )}
-      </div>
-    );
-  }
-  if (error) return <div className="library-preview-note">Não foi possível abrir a prévia.</div>;
-  if (loading || !url) return <div className="library-preview-note">Carregando prévia…</div>;
-  if (group === 'audio') return <audio className="library-preview-audio" src={url} controls />;
-  if (group === 'video') return <video className="library-preview-video" src={url} controls />;
-  return <iframe className="library-preview-pdf" src={url} title={item.name} />;
-}
-
-/** Full-page list of every attachment (books, PDFs, audio, video, others). */
-export function FilesScreen({ notes, unlockedIds, onSelectNote, onNotify }: ScreenProps) {
-  const { items, error, reload } = useWorkspaceMedia(notes, unlockedIds);
-  const [query, setQuery] = useState('');
-  const [type, setType] = useState<TypeFilter>('all');
-  const [sort, setSort] = useState<MediaSort>('name');
-  const [previewId, setPreviewId] = useState<string | null>(null);
-
-  const all = useMemo(() => (items ? listWorkspaceFiles(items) : []), [items]);
-  const bookInfoById = useMemo(() => {
-    const map = new Map<string, BookNoteSummary>();
-    for (const n of notes) {
-      const info = getBookSummaryFromNote(n, unlockedIds);
-      if (info) map.set(n.id, info);
-    }
-    return map;
-  }, [notes, unlockedIds]);
-  const stats = useMemo(() => {
-    const byType = new Map<FileGroupId, { count: number; bytes: number }>();
-    for (const item of all) {
-      const id = fileGroupOf(item);
-      const s = byType.get(id) ?? { count: 0, bytes: 0 };
-      s.count += 1;
-      s.bytes += item.size;
-      byType.set(id, s);
-    }
-    return byType;
-  }, [all]);
-  const visible = useMemo(
-    () =>
-      sortMedia(
-        filterMedia(all, query).filter((item) => type === 'all' || fileGroupOf(item) === type),
-        sort,
-      ),
-    [all, query, type, sort],
-  );
-  const totalBytes = all.reduce((sum, item) => sum + item.size, 0);
-  const typeOrder: FileGroupId[] = ['books', 'pdf', 'audio', 'video', 'other'];
-
+function FileThumb({ item, group, book }: { item: MediaDiagnosticItem; group: FileGroupId; book: BookNoteSummary | null }) {
+  const { url } = useMediaUrl(group === 'video' && !item.encrypted ? item.src : '');
+  const [frame, setFrame] = useState(false);
+  if (book?.coverSrc) return <BookCover src={book.coverSrc} title={book.title} size="xs" />;
   return (
-    <div className="spec-page-scroll">
-    <div className="library-screen">
-      <ScreenHead
-        title="Arquivos"
-        summary={
-          items
-            ? `${plural(all.length, 'arquivo', 'arquivos')} · ${formatFileSize(totalBytes)}`
-            : 'Lendo arquivos…'
-        }
-        onReload={() => void reload()}
-      />
-
-      {all.length > 0 && (
-        <div className="library-type-cards" role="group" aria-label="Filtrar por tipo">
-          <button
-            type="button"
-            className={`library-type-card${type === 'all' ? ' is-active' : ''}`}
-            aria-pressed={type === 'all'}
-            onClick={() => setType('all')}
-          >
-            <strong>{all.length}</strong>
-            <span>Todos</span>
-          </button>
-          {typeOrder
-            .filter((id) => stats.has(id))
-            .map((id) => {
-              const s = stats.get(id)!;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className={`library-type-card${type === id ? ' is-active' : ''}`}
-                  aria-pressed={type === id}
-                  onClick={() => setType(type === id ? 'all' : id)}
-                >
-                  <strong>{s.count}</strong>
-                  <span>
-                    {FILE_GROUP_LABELS[id]} · {formatFileSize(s.bytes)}
-                  </span>
-                </button>
-              );
-            })}
-        </div>
+    <span className={`file-glyph${frame ? ' has-frame' : ''}`} style={fileTint(group)} aria-hidden="true">
+      {url && (
+        <video src={`${url}#t=0.5`} muted playsInline preload="metadata" tabIndex={-1} onLoadedData={() => setFrame(true)} />
       )}
-
-      <div className="library-toolbar">
-        <SearchBox value={query} placeholder="Buscar por nome ou página" onChange={setQuery} />
-        <SortSelect value={sort} onChange={setSort} />
-      </div>
-
-      {error ? (
-        <p className="library-empty">Não foi possível ler os arquivos.</p>
-      ) : !items ? (
-        <p className="library-empty">Carregando…</p>
-      ) : all.length === 0 ? (
-        <div className="library-empty">
-          <strong>Nenhum arquivo ainda</strong>
-          <span>Livros EPUB, PDFs, áudios e outros anexos das páginas aparecem aqui.</span>
-        </div>
-      ) : visible.length === 0 ? (
-        <p className="library-empty">Nenhum arquivo com esse filtro.</p>
-      ) : (
-        <table className="library-table">
-          <thead>
-            <tr>
-              <th scope="col">Nome</th>
-              <th scope="col" className="library-col-type">Tipo</th>
-              <th scope="col" className="library-col-num">Tamanho</th>
-              <th scope="col" className="library-col-date">Adicionado</th>
-              <th scope="col">Usado em</th>
-              <th scope="col" className="library-col-actions">
-                <span className="sr-only">Ações</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((item) => {
-              const group = fileGroupOf(item);
-              const canPreview = PREVIEWABLE.has(group) && !item.encrypted;
-              const previewing = previewId === item.id;
-              const first = item.referencedByNotes[0];
-              const bookInfo =
-                group === 'books' && first ? bookInfoById.get(first.id) ?? null : null;
-              return (
-                <FileRow
-                  key={item.id}
-                  item={item}
-                  group={group}
-                  bookInfo={bookInfo}
-                  canPreview={canPreview}
-                  previewing={previewing}
-                  onTogglePreview={() => setPreviewId(previewing ? null : item.id)}
-                  onSelectNote={onSelectNote}
-                  onDownload={() => download(item, onNotify)}
-                />
-              );
-            })}
-          </tbody>
-        </table>
-      )}
-    </div>
-    </div>
+      {frame ? <PlayIcon size={16} /> : <FileGlyph item={item} />}
+    </span>
   );
 }
 
 function FileRow({
   item,
-  group,
-  bookInfo,
-  canPreview,
-  previewing,
-  onTogglePreview,
+  book,
+  onOpen,
   onSelectNote,
-  onDownload,
+  onOpenPage,
+  onNotify,
 }: {
   item: MediaDiagnosticItem;
-  group: FileGroupId;
-  bookInfo: BookNoteSummary | null;
-  canPreview: boolean;
-  previewing: boolean;
-  onTogglePreview: () => void;
+  book: BookNoteSummary | null;
+  onOpen: () => void;
   onSelectNote: (id: string) => void;
-  onDownload: () => void;
+  onOpenPage: ScreenProps['onOpenPage'];
+  onNotify?: (msg: string) => void;
 }) {
-  const refs = item.referencedByNotes;
+  const menu = useContextMenu();
+  const menuButton = useMenuButton();
+  const group = fileGroupOf(item);
+  const [first, ...others] = item.referencedByNotes;
+  // A book opens in the reader; a protected file, on the page that asks for the PIN.
+  const isPage = Boolean(first) && (group === 'books' || item.encrypted);
+  const open = isPage ? () => onSelectNote(first.id) : onOpen;
+  const verb =
+    group === 'books' ? 'Ler' : group === 'audio' || group === 'video' ? 'Tocar' : 'Ver';
+  const entries = (): (MenuEntry | false | null)[] => [
+    { label: isPage && group !== 'books' ? 'Abrir a página' : verb, icon: <EyeIcon size={14} />, onSelect: open },
+    !isPage && pageEntries(item, onOpenPage),
+    downloadEntry(item, onNotify),
+  ];
+  const title = book?.title && group === 'books' ? book.title : item.name;
   return (
-    <>
-      <tr className={previewing ? 'is-previewing' : undefined}>
-        <td>
-          <span className="library-file-name">
-            {bookInfo ? (
-              <BookCover src={bookInfo.coverSrc} title={bookInfo.title} size="xs" />
-            ) : (
-              <span className={`side-file-badge side-file-badge--${group}`}>{fileBadgeOf(item)}</span>
-            )}
-            <span title={item.name}>{item.name}</span>
-            {item.encrypted && <LockIcon size={12} />}
+    <li className="file-row" onContextMenu={menu(entries)}>
+      <FileThumb item={item} group={group} book={book} />
+      <span className="file-row-main">
+        <button
+          type="button"
+          className="file-row-open"
+          data-no-press=""
+          data-opens={isPage ? `note:${first.id}` : undefined}
+          title={item.name}
+          aria-label={`${verb} ${title}`}
+          onClick={open}
+        >
+          {title}
+        </button>
+        <span className="file-row-meta">
+          {item.encrypted && <LockIcon size={12} />}
+          {fileBadgeOf(item)}
+          <span className="file-row-meta-phone">
+            {' · '}
+            {formatFileSize(item.size)} · {first ? first.title : mediaDayLabel(item.createdAt)}
           </span>
-        </td>
-        <td className="library-col-type">{FILE_GROUP_LABELS[group]}</td>
-        <td className="library-col-num">{formatFileSize(item.size)}</td>
-        <td className="library-col-date">{formatDay(item.createdAt)}</td>
-        <td>
-          <span className="library-refs">
-            {refs.slice(0, 2).map((ref) => (
-              <button
-                key={ref.id}
-                type="button"
-                className="library-ref"
-                data-opens={`note:${ref.id}`}
-                onClick={() => onSelectNote(ref.id)}
-                title={`Abrir ${ref.title}`}
-              >
-                {ref.title}
-              </button>
-            ))}
-            {refs.length > 2 && (
-              <span className="library-ref-more" title={refs.slice(2).map((r) => r.title).join(', ')}>
-                +{refs.length - 2}
-              </span>
-            )}
-          </span>
-        </td>
-        <td className="library-col-actions">
-          {canPreview && (
-            <button
-              type="button"
-              className={`library-row-btn${previewing ? ' is-active' : ''}`}
-              onClick={onTogglePreview}
-              aria-expanded={previewing}
-            >
-              {previewing ? 'Fechar' : group === 'pdf' ? 'Ver' : 'Tocar'}
-            </button>
-          )}
-          {refs[0] && (
-            <button
-              type="button"
-              className="side-icon-btn"
-              data-opens={`note:${refs[0].id}`}
-              onClick={() => onSelectNote(refs[0].id)}
-              title={group === 'books' ? 'Abrir o livro' : 'Abrir a página'}
-              aria-label={group === 'books' ? `Abrir o livro ${item.name}` : `Abrir a página de ${item.name}`}
-            >
-              <ExternalLinkIcon size={14} />
-            </button>
-          )}
-          {!item.encrypted && (
-            <button
-              type="button"
-              className="side-icon-btn"
-              onClick={onDownload}
-              title="Baixar"
-              aria-label={`Baixar ${item.name}`}
-            >
-              <DownloadIcon size={14} />
-            </button>
-          )}
-        </td>
-      </tr>
-      {previewing && (
-        <tr className="library-preview-row">
-          <td colSpan={6}>
-            <FilePreview item={item} onDownload={onDownload} />
-          </td>
-        </tr>
+        </span>
+      </span>
+      <span className="file-row-page">
+        {first && (
+          <button type="button" data-no-press="" title={`Ir para “${first.title}”`} onClick={() => onOpenPage(first.id, item.src)}>
+            {first.title}
+          </button>
+        )}
+        {others.length > 0 && <span title={others.map((ref) => ref.title).join(', ')}>+{others.length}</span>}
+      </span>
+      <span className="file-row-date">{mediaDayLabel(item.createdAt)}</span>
+      <span className="file-row-size">{formatFileSize(item.size)}</span>
+      <button
+        type="button"
+        className="side-icon-btn file-row-more"
+        aria-haspopup="menu"
+        aria-label={`Opções de ${title}`}
+        onClick={menuButton(entries)}
+      >
+        <MoreHorizontalIcon size={16} />
+      </button>
+    </li>
+  );
+}
+
+/** Column titles that sort. The date turns around when pressed again. */
+function FileColumns({ sort, onSort }: { sort: MediaSort; onSort: (sort: MediaSort) => void }) {
+  const column = (label: string, active: boolean, next: MediaSort, up: boolean, className: string) => (
+    <button
+      type="button"
+      className={`files-column ${className}${active ? ' is-active' : ''}`}
+      aria-pressed={active}
+      onClick={() => onSort(next)}
+    >
+      {label}
+      {active && (up ? <ArrowUpIcon size={12} /> : <ArrowDownIcon size={12} />)}
+    </button>
+  );
+  return (
+    <div className="files-columns" role="group" aria-label="Ordenar">
+      {column('Nome', sort === 'name', 'name', true, 'files-column--name')}
+      <span className="files-column files-column--page">Página</span>
+      {column(
+        'Adicionado',
+        sort === 'newest' || sort === 'oldest',
+        sort === 'newest' ? 'oldest' : 'newest',
+        sort === 'oldest',
+        'files-column--date',
       )}
-    </>
+      {column('Tamanho', sort === 'largest', 'largest', false, 'files-column--size')}
+    </div>
+  );
+}
+
+/** Every attachment of the visible pages: books, PDFs, documents, sound and video. */
+export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpenPage, onAddFiles, onNotify }: ScreenProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const { items, error } = useWorkspaceMedia(notes, unlockedIds);
+  const [query, setQuery] = useState('');
+  const [type, setType] = useState<FileGroupId | null>(null);
+  const [sort, setSort] = useKept<MediaSort>('pore.files.sort', SORTS, 'newest');
+  const [openId, setOpenId] = useState<string | null>(null);
+
+  const all = useMemo(() => (items ? listWorkspaceFiles(items) : null), [items]);
+  const books = useMemo(() => {
+    const byNote = new Map<string, BookNoteSummary>();
+    for (const note of notes) {
+      const info = getBookSummaryFromNote(note, unlockedIds);
+      if (info) byNote.set(note.id, info);
+    }
+    return byNote;
+  }, [notes, unlockedIds]);
+  const kinds = useMemo(
+    () =>
+      FILE_GROUP_ORDER.map((id) => {
+        const own = (all ?? []).filter((item) => fileGroupOf(item) === id);
+        return { id, count: own.length, bytes: own.reduce((sum, item) => sum + Math.max(0, item.size || 0), 0) };
+      }).filter((kind) => kind.count > 0),
+    [all],
+  );
+  const active = kinds.some((kind) => kind.id === type) ? type : null;
+  const visible = useMemo(
+    () => sortMedia(filterMedia(all ?? [], query).filter((item) => !active || fileGroupOf(item) === active), sort),
+    [all, query, active, sort],
+  );
+  const viewable = useMemo(
+    () => visible.filter((item) => !item.encrypted && fileGroupOf(item) !== 'books'),
+    [visible],
+  );
+  const openIndex = openId ? viewable.findIndex((item) => item.id === openId) : -1;
+  const total = kinds.reduce((sum, kind) => sum + kind.bytes, 0);
+
+  return (
+    <LibraryFrame
+      title="Arquivos"
+      summary={
+        !all
+          ? 'Lendo arquivos…'
+          : all.length === 0
+            ? 'Os anexos das suas páginas'
+            : `${plural(all.length, 'arquivo', 'arquivos')} · ${formatFileSize(total)}`
+      }
+      query={query}
+      onQuery={setQuery}
+      viewLabel={MEDIA_SORT_LABELS[sort]}
+      viewMenu={() => [
+        { kind: 'label', label: 'Ordem' },
+        ...SORTS.map((key) => ({
+          label: MEDIA_SORT_LABELS[key],
+          checked: key === sort,
+          onSelect: () => setSort(key),
+        })),
+      ]}
+      accept={ACCEPTED_FILES}
+      addLabel="Adicionar arquivos"
+      dropHint="Os arquivos vão para a página de hoje; livros, para a estante."
+      readOnly={readOnly}
+      onAddFiles={onAddFiles}
+      scrollRef={scrollRef}
+    >
+      {(openPicker) => (
+        <>
+          {all && kinds.length > 1 && (
+            <div className="files-space">
+              <div
+                className="files-space-bar"
+                role="img"
+                aria-label={`Espaço usado: ${kinds
+                  .map((kind) => `${FILE_GROUP_LABELS[kind.id]} ${formatFileSize(kind.bytes)}`)
+                  .join(', ')}`}
+              >
+                {kinds.map((kind) => (
+                  <span
+                    key={kind.id}
+                    className={active && active !== kind.id ? 'is-dim' : undefined}
+                    style={{ ...fileTint(kind.id), flexGrow: Math.max(kind.bytes, total * 0.004) }}
+                    title={`${FILE_GROUP_LABELS[kind.id]}: ${formatFileSize(kind.bytes)}`}
+                  />
+                ))}
+              </div>
+              <div className="media-chips" role="group" aria-label="Filtrar por tipo">
+                <button
+                  type="button"
+                  className={`media-chip${active ? '' : ' is-active'}`}
+                  aria-pressed={!active}
+                  onClick={() => setType(null)}
+                >
+                  <span className="media-chip-label">Todos</span>
+                  <span className="media-chip-count">{all.length}</span>
+                </button>
+                {kinds.map((kind) => (
+                  <button
+                    key={kind.id}
+                    type="button"
+                    className={`media-chip${active === kind.id ? ' is-active' : ''}`}
+                    style={fileTint(kind.id)}
+                    aria-pressed={active === kind.id}
+                    onClick={() => setType(active === kind.id ? null : kind.id)}
+                  >
+                    <span className="media-chip-dot" aria-hidden="true" />
+                    <span className="media-chip-label">{FILE_GROUP_LABELS[kind.id]}</span>
+                    <span className="media-chip-count">{formatFileSize(kind.bytes)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {error ? (
+            <EmptyLibrary title="Não foi possível ler os arquivos" hint="Feche e abra o pore. para tentar de novo." />
+          ) : !all ? null : all.length === 0 ? (
+            <EmptyLibrary
+              art="blank-page"
+              title="Nenhum arquivo ainda"
+              hint="Livros, PDFs, documentos, áudios e vídeos das suas páginas aparecem aqui."
+              action={readOnly ? undefined : 'Adicionar arquivos'}
+              onAction={readOnly ? undefined : openPicker}
+            />
+          ) : visible.length === 0 ? (
+            <EmptyLibrary
+              title="Nada com essa busca"
+              hint={
+                active
+                  ? `Só foram procurados arquivos do tipo ${FILE_GROUP_LABELS[active]}.`
+                  : 'Tente outra parte do nome ou da página.'
+              }
+              action="Limpar filtros"
+              onAction={() => {
+                setQuery('');
+                setType(null);
+              }}
+            />
+          ) : (
+            <div className="files-table">
+              <FileColumns sort={sort} onSort={setSort} />
+              <ul className="files-list">
+                {visible.map((item) => {
+                  const owner = item.referencedByNotes.find((ref) => books.has(ref.id));
+                  return (
+                    <FileRow
+                      key={item.id}
+                      item={item}
+                      book={owner ? books.get(owner.id) ?? null : null}
+                      onOpen={() => setOpenId(item.id)}
+                      onSelectNote={onSelectNote}
+                      onOpenPage={onOpenPage}
+                      onNotify={onNotify}
+                    />
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          {openIndex >= 0 && (
+            <MediaViewer
+              items={viewable}
+              index={openIndex}
+              onIndex={(i) => setOpenId(viewable[i].id)}
+              onClose={() => setOpenId(null)}
+              onOpenPage={onOpenPage}
+              onNotify={onNotify}
+            />
+          )}
+        </>
+      )}
+    </LibraryFrame>
   );
 }

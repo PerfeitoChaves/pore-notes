@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { dayPageTitle, findDayPage } from '../src/lib/dayPage.ts';
 import {
+  documentKindOf,
   fileBadgeOf,
   fileGroupOf,
   groupWorkspaceFiles,
   listGalleryImages,
+  mediaDayLabel,
   rankSearchResults,
+  tileRatio,
 } from '../src/lib/sidePanel.ts';
 
 type Item = Parameters<typeof listGalleryImages>[0][number];
@@ -52,7 +56,16 @@ describe('side panel files', () => {
     assert.equal(fileGroupOf({ mime: 'application/pdf', name: 'x' }), 'pdf');
     assert.equal(fileGroupOf({ mime: 'audio/mpeg', name: 'x' }), 'audio');
     assert.equal(fileGroupOf({ mime: 'video/mp4', name: 'x' }), 'video');
-    assert.equal(fileGroupOf({ mime: 'text/csv', name: 'dados.csv' }), 'other');
+    assert.equal(fileGroupOf({ mime: 'text/csv', name: 'dados.csv' }), 'docs');
+    assert.equal(fileGroupOf({ mime: '', name: 'Contrato.DOCX' }), 'docs');
+    assert.equal(fileGroupOf({ mime: 'application/zip', name: 'backup.zip' }), 'other');
+  });
+
+  it('knows which documents the app can show', () => {
+    assert.equal(documentKindOf({ mime: '', name: 'a.docx' }), 'docx');
+    assert.equal(documentKindOf({ mime: 'text/csv', name: 'dados' }), 'excel');
+    assert.equal(documentKindOf({ mime: '', name: 'Notas.TXT' }), 'md');
+    assert.equal(documentKindOf({ mime: '', name: 'slides.pptx' }), null);
   });
 
   it('labels files by extension, or by type when there is none', () => {
@@ -130,5 +143,38 @@ describe('full media screens', () => {
       media({ id: 'f1', name: 'a.pdf', mime: 'application/pdf', kind: 'document', size: -50 }),
     ]);
     assert.equal(badSizeGroups[0]?.bytes, 0);
+  });
+});
+
+describe('gallery tiles and dates', () => {
+  it('keeps the shape of a picture, within reason', () => {
+    assert.equal(tileRatio({ width: 1600, height: 1200 }), 1.333);
+    assert.equal(tileRatio({ width: 6000, height: 1000 }), 2.4);
+    assert.equal(tileRatio({ width: 500, height: 4000 }), 0.56);
+    assert.equal(tileRatio(undefined), 1);
+    assert.equal(tileRatio({ width: 0, height: 10 }), 1);
+  });
+
+  it('says today, yesterday, or the day', () => {
+    const now = new Date(2026, 11, 22, 0, 30).getTime();
+    assert.equal(mediaDayLabel(new Date(2026, 11, 22, 0, 5).getTime(), now), 'Hoje');
+    assert.equal(mediaDayLabel(new Date(2026, 11, 21, 23, 55).getTime(), now), 'Ontem');
+    assert.equal(mediaDayLabel(new Date(2026, 11, 20, 12).getTime(), now), '20 de dez.');
+    assert.match(mediaDayLabel(new Date(2025, 0, 3, 12).getTime(), now), /^3 de jan\. de 2025$/);
+    assert.equal(mediaDayLabel(0, now), 'Sem data');
+  });
+});
+
+describe('the page that receives added files', () => {
+  const title = dayPageTitle('images', new Date(2026, 11, 22, 12).getTime());
+  const page = (over: object) => ({ id: 'p', title, content: '', ...over }) as Parameters<typeof findDayPage>[0][number];
+
+  it('is one a day, and is reused', () => {
+    assert.equal(title, 'Imagens de 22 de dezembro de 2026');
+    assert.equal(findDayPage([page({ id: 'x', title: 'Outra' }), page({ id: 'y' })], title)?.id, 'y');
+  });
+
+  it('is never a protected page or another kind of page', () => {
+    assert.equal(findDayPage([page({ lock: {} }), page({ lockedEdit: true }), page({ pageType: 'kanban' })], title), undefined);
   });
 });

@@ -35,7 +35,7 @@ function ownsHorizontalTouch(target: EventTarget | null): boolean {
   let el = target instanceof Element ? target : null;
   if (
     el?.closest(
-      'input, textarea, select, [contenteditable="true"], [data-no-drawer-swipe], [role="dialog"], [aria-modal="true"], .side-lightbox, .ctx-menu, canvas',
+      'input, textarea, select, [contenteditable="true"], [data-no-drawer-swipe], [role="dialog"], [aria-modal="true"], .ctx-menu, canvas',
     )
   ) {
     return true;

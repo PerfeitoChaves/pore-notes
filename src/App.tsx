@@ -90,6 +90,7 @@ import {
   createVideoBlock,
   parseContentToBlocks,
   serializeBlocksToContent,
+  type EditorBlock,
 } from './lib/blocks';
 import { getSafeActivityNoteLabel, recordActivity } from './lib/activityLog';
 import {
@@ -99,6 +100,9 @@ import {
 } from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
 import { downloadBlob, saveMediaFile } from './lib/mediaStore';
+import { dayPageTitle, findDayPage } from './lib/dayPage';
+import { fileToEditorBlock } from './lib/fileBlocks';
+import { revealMedia } from './lib/revealMedia';
 import {
   countMyDayPendingItems,
   createDefaultPageContent,
@@ -765,6 +769,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setLastArchived(null);
   }, []);
 
+  /** The pages as they are now, for work that spans several steps. */
+  const notesRef = useRef(activeNotes);
+  notesRef.current = activeNotes;
+
   const showFeedback = useCallback((message: string, durationMs = 2600) => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
@@ -1033,7 +1041,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   const handleImportEpubFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[], stay = false) => {
       if (readOnly || files.length === 0) return;
       const valid = files.filter(
         (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
@@ -1095,7 +1103,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           );
         }
       }
-      if (importedCount === 1) {
+      if (stay) setActiveNoteId(activeNoteId);
+      if (importedCount === 1 && stay) {
+        showFeedback('Livro adicionado à estante');
+      } else if (importedCount === 1) {
         setActiveFolderId(null);
         setLibraryScreen(null);
         setMyDayOpen(false);
@@ -1106,8 +1117,74 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         showFeedback(`${importedCount} livros importados para a estante`);
       }
     },
-    [createNewNote, readOnly, setSidebarOpen, showFeedback],
+    [activeNoteId, createNewNote, readOnly, setActiveNoteId, setSidebarOpen, showFeedback],
   );
+
+  /**
+   * Files added from the gallery or from the files screen. They have to live on
+   * a page (that is how pore. knows they are in use), so they go to one page a
+   * day; books go to the shelf.
+   */
+  const handleAddFiles = useCallback(
+    async (files: File[]) => {
+      if (readOnly || files.length === 0) return;
+      const isBook = (f: File) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
+      const books = files.filter(isBook);
+      const rest = files.filter((f) => !isBook(f));
+      if (books.length > 0) await handleImportEpubFiles(books, true);
+      if (rest.length === 0) return;
+
+      const title = dayPageTitle(rest.every((f) => f.type.startsWith('image/')) ? 'images' : 'files');
+      const existing = findDayPage(notesRef.current, title);
+      const noteId = existing?.id ?? crypto.randomUUID();
+      const blocks: EditorBlock[] = [];
+      const refused: string[] = [];
+      for (const file of rest) {
+        const block = await fileToEditorBlock(file, noteId).catch(() => null);
+        if (block) blocks.push(block);
+        else refused.push(file.name);
+      }
+      if (blocks.length > 0) {
+        const added = serializeBlocksToContent(blocks);
+        // Read again: the page may have been written to while the files were being saved.
+        const page = findDayPage(notesRef.current, title);
+        if (page) updateNote(page.id, { content: `${page.content.trimEnd()}\n\n${added}`.trimStart() });
+        else {
+          createNewNote({ pageType: 'note', title, content: added }, noteId);
+          // A new page becomes the open one; nobody asked to leave theirs.
+          setActiveNoteId(activeNoteId);
+        }
+      }
+      const done =
+        blocks.length === 0
+          ? ''
+          : `${blocks.length === 1 ? 'Adicionado' : `${blocks.length} adicionados`} em “${title}”`;
+      const failed =
+        refused.length === 0
+          ? ''
+          : refused.length === 1
+            ? `${refused[0]} não entrou: formato não aceito`
+            : `${refused.length} não entraram: formato não aceito`;
+      showFeedback([done, failed].filter(Boolean).join('. '), failed ? 5200 : 3200);
+    },
+    [activeNoteId, createNewNote, handleImportEpubFiles, readOnly, setActiveNoteId, showFeedback, updateNote],
+  );
+
+  // A file dropped where nothing takes it would replace the whole app with the file.
+  useEffect(() => {
+    const guard = (e: globalThis.DragEvent) => {
+      if (e.defaultPrevented || !e.dataTransfer?.types.includes('Files')) return;
+      if (e.target instanceof Element && e.target.closest('input[type="file"]')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', guard);
+    window.addEventListener('drop', guard);
+    return () => {
+      window.removeEventListener('dragover', guard);
+      window.removeEventListener('drop', guard);
+    };
+  }, []);
 
   const handleCreateBookFromMeta = useCallback(
     (meta: BookMetaDraft) => {
@@ -1463,6 +1540,26 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
     },
     [setActiveNoteId, setSidebarOpen],
+  );
+
+  /** Opens a page at the block that shows a file (from the gallery and the files screen). */
+  const stopRevealRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopRevealRef.current?.(), []);
+  const handleOpenMediaPage = useCallback(
+    (noteId: string, src: string) => {
+      stopRevealRef.current?.();
+      handleSelectNote(noteId);
+      stopRevealRef.current = revealMedia(
+        () => stageWrapRef.current,
+        src,
+        () => {
+          const lines = notesRef.current.find((n) => n.id === noteId)?.content.split('\n') ?? [];
+          const line = lines.findIndex((text) => text.includes(src));
+          if (line >= 0) editorHandleRef.current?.scrollToLine?.(line);
+        },
+      );
+    },
+    [handleSelectNote],
   );
 
   const [calendarFocus, setCalendarFocus] = useState<{
@@ -4142,14 +4239,20 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               <GalleryScreen
                 notes={activeNotes}
                 unlockedIds={unlockedIds}
+                readOnly={readOnly}
                 onSelectNote={handleSelectNote}
+                onOpenPage={handleOpenMediaPage}
+                onAddFiles={(files) => void handleAddFiles(files)}
                 onNotify={showFeedback}
               />
             ) : libraryScreen === 'files' ? (
               <FilesScreen
                 notes={activeNotes}
                 unlockedIds={unlockedIds}
+                readOnly={readOnly}
                 onSelectNote={handleSelectNote}
+                onOpenPage={handleOpenMediaPage}
+                onAddFiles={(files) => void handleAddFiles(files)}
                 onNotify={showFeedback}
               />
             ) : (

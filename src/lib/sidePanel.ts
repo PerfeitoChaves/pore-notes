@@ -43,17 +43,18 @@ export function listGalleryImages<T extends MediaLike>(items: readonly T[]): T[]
     .sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export type FileGroupId = 'books' | 'pdf' | 'audio' | 'video' | 'other';
+export type FileGroupId = 'books' | 'pdf' | 'docs' | 'audio' | 'video' | 'other';
 
 export const FILE_GROUP_LABELS: Record<FileGroupId, string> = {
   books: 'Livros',
   pdf: 'PDFs',
+  docs: 'Documentos',
   audio: 'Áudios',
   video: 'Vídeos',
-  other: 'Outros arquivos',
+  other: 'Outros',
 };
 
-const GROUP_ORDER: FileGroupId[] = ['books', 'pdf', 'audio', 'video', 'other'];
+export const FILE_GROUP_ORDER: FileGroupId[] = ['books', 'pdf', 'docs', 'audio', 'video', 'other'];
 
 export function fileGroupOf(item: { mime: string; name: string }): FileGroupId {
   const mime = item.mime.toLowerCase();
@@ -61,8 +62,21 @@ export function fileGroupOf(item: { mime: string; name: string }): FileGroupId {
   if (mime === 'application/epub+zip' || name.endsWith('.epub')) return 'books';
   if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
   if (mime.startsWith('video/') || /\.(mp4|webm|mov|mkv)$/.test(name)) return 'video';
-  if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac)$/.test(name)) return 'audio';
+  if (mime.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac|opus)$/.test(name)) return 'audio';
+  if (documentKindOf(item) || /\.(doc|pptx?|od[tsp]|rtf)$/.test(name)) return 'docs';
   return 'other';
+}
+
+/** The document formats the app itself can show, by the reader that opens them. */
+export function documentKindOf(item: { mime: string; name: string }): 'docx' | 'excel' | 'md' | null {
+  const mime = item.mime.toLowerCase();
+  const name = item.name.toLowerCase();
+  if (name.endsWith('.docx') || mime.endsWith('wordprocessingml.document')) return 'docx';
+  if (/\.(xlsx?|csv|tsv)$/.test(name) || mime === 'text/csv' || mime.endsWith('spreadsheetml.sheet')) {
+    return 'excel';
+  }
+  if (/\.(md|markdown|txt)$/.test(name) || mime === 'text/plain' || mime === 'text/markdown') return 'md';
+  return null;
 }
 
 /** Short extension-like tag for a file row, e.g. "EPUB", "PDF", "MP3". */
@@ -102,7 +116,7 @@ export function groupWorkspaceFiles<T extends MediaLike>(
     list.push(item);
     groups.set(id, list);
   }
-  return GROUP_ORDER.filter((id) => groups.has(id)).map((id) => {
+  return FILE_GROUP_ORDER.filter((id) => groups.has(id)).map((id) => {
     const list = groups
       .get(id)!
       .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }));
@@ -177,6 +191,33 @@ export function pagesUsingMedia(
   return [...byId.values()].sort(
     (a, b) => b.count - a.count || a.title.localeCompare(b.title, 'pt-BR'),
   );
+}
+
+/** How far a gallery tile may stretch either way before the picture is cropped. */
+const TILE_RATIO_MIN = 0.56;
+const TILE_RATIO_MAX = 2.4;
+
+/** Width over height of a gallery tile: the picture's own shape, within reason. */
+export function tileRatio(size: { width: number; height: number } | undefined): number {
+  if (!size || !(size.width > 0) || !(size.height > 0)) return 1;
+  const ratio = Math.min(TILE_RATIO_MAX, Math.max(TILE_RATIO_MIN, size.width / size.height));
+  return Math.round(ratio * 1000) / 1000;
+}
+
+/** "Hoje", "Ontem", "20 de dez." or, in another year, "20 de dez. de 2025". */
+export function mediaDayLabel(ts: number, now: number = Date.now()): string {
+  const day = new Date(ts);
+  if (!ts || Number.isNaN(day.getTime())) return 'Sem data';
+  const today = new Date(now);
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const ago = Math.round((midnight(today) - midnight(day)) / 86_400_000);
+  if (ago === 0) return 'Hoje';
+  if (ago === 1) return 'Ontem';
+  return day.toLocaleDateString('pt-BR', {
+    day: 'numeric',
+    month: 'short',
+    ...(day.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }),
+  });
 }
 
 const MONTHS_PT = [

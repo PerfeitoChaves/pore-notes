@@ -1308,6 +1308,14 @@ export function FingerprintIcon(props: IconProps) {
   );
 }
 
+export function PlayIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M5.5 5v14a1 1 0 0 0 1.54.84l11-7a1 1 0 0 0 0-1.68l-11-7A1 1 0 0 0 5.5 5z" />
+    </SvgBase>
+  );
+}
+
 export function PauseIcon(props: IconProps) {
   return (
     <SvgBase {...props}>

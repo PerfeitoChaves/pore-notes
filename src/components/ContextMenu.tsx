@@ -39,13 +39,15 @@ type MenuItemEntry = Extract<MenuEntry, { label: string }> & { kind?: 'item' };
 interface OpenMenu {
   x: number;
   y: number;
+  right?: number;
   items: MenuEntry[];
 }
 
 type FallbackBuilder = (target: Element) => MenuEntry[];
 
 interface ContextMenuApi {
-  openAt: (x: number, y: number, items: MenuEntry[]) => void;
+  /** `right`, when given, is where the menu's right edge goes instead of `x`. */
+  openAt: (x: number, y: number, items: MenuEntry[], right?: number) => void;
   close: () => void;
   setFallback: (build: FallbackBuilder | null) => void;
 }
@@ -146,6 +148,7 @@ function MenuList({
   items,
   x,
   y,
+  right,
   depth,
   onCloseAll,
   onBack,
@@ -154,6 +157,7 @@ function MenuList({
   items: MenuEntry[];
   x: number;
   y: number;
+  right?: number;
   depth: number;
   /** Closes the whole menu tree. */
   onCloseAll: () => void;
@@ -179,12 +183,14 @@ function MenuList({
       left = parentRect.right - 4;
       if (left + w > vw - 6) left = parentRect.left - w + 4;
       top = parentRect.top - 5;
+    } else if (right !== undefined) {
+      left = right - w;
     } else if (left + w > vw - 6) {
       left = Math.max(6, x - w);
     }
     if (top + h > vh - 6) top = Math.max(6, vh - h - 6);
     setPos({ left: Math.max(6, left), top: Math.max(6, top) });
-  }, [x, y, parentRect, items]);
+  }, [x, y, right, parentRect, items]);
 
   const run = useCallback(
     (item: MenuItemEntry) => {
@@ -340,10 +346,10 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const close = useCallback(() => setMenu(null), []);
-  const openAt = useCallback((x: number, y: number, items: MenuEntry[]) => {
+  const openAt = useCallback((x: number, y: number, items: MenuEntry[], right?: number) => {
     const cleaned = cleanMenu(items);
     if (cleaned.length === 0) return;
-    setMenu({ x, y, items: cleaned });
+    setMenu({ x, y, right, items: cleaned });
   }, []);
 
   // Areas no component handled: text boxes get cut/copy/paste, the rest the app-wide menu.
@@ -419,7 +425,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
       {menu &&
         createPortal(
           <div className="ctx-menu-layer">
-            <MenuList items={menu.items} x={menu.x} y={menu.y} depth={0} onCloseAll={close} />
+            <MenuList items={menu.items} x={menu.x} y={menu.y} right={menu.right} depth={0} onCloseAll={close} />
           </div>,
           document.body,
         )}
@@ -443,6 +449,21 @@ export function useContextMenu() {
         e.stopPropagation();
         api.openAt(e.clientX, e.clientY, items);
       },
+    [api],
+  );
+}
+
+/** Returns a handler for `onClick` of a button that opens a menu right below itself. */
+export function useMenuButton() {
+  const api = useContext(ContextMenuContext);
+  return useCallback(
+    (build: () => (MenuEntry | false | null | undefined)[]) => (e: ReactMouseEvent<HTMLElement>) => {
+      const box = e.currentTarget.getBoundingClientRect();
+      // Past the middle of the screen the menu lines up with the button's right edge.
+      const right = box.left + box.width / 2 > window.innerWidth / 2;
+      e.stopPropagation();
+      api?.openAt(box.left, box.bottom + 4, cleanMenu(build()), right ? box.right : undefined);
+    },
     [api],
   );
 }

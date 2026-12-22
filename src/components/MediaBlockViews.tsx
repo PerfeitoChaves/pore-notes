@@ -117,6 +117,7 @@ export function ImageBlockView({
     <div className={`pore-media-align pore-media-align--${align}`}>
       <figure
         ref={figureRef}
+        data-media-src={url}
         className={`pore-gif-card${!liveWidth ? ` pore-gif-card--${size}` : ''}`}
         style={figureStyle}
         draggable={editable && Boolean(onBlockDragStart)}
@@ -272,7 +273,7 @@ export function AudioBlockView({
   const { url, loading, error } = useMediaUrl(src);
 
   return (
-    <div className="pore-media-card">
+    <div className="pore-media-card" data-media-src={src}>
       <div className="pore-media-card-head">
         <div className="pore-media-card-meta">
           <span className="pore-file-badge">
@@ -350,7 +351,7 @@ export function VideoBlockView({
   const { url, loading, error } = useMediaUrl(isEmbed ? '' : src);
 
   return (
-    <figure className={`pore-video-card pore-gif-card--${size}`}>
+    <figure className={`pore-video-card pore-gif-card--${size}`} data-media-src={src}>
       {ytId ? (
         <div className="pore-video-embed">
           <iframe
@@ -453,7 +454,7 @@ export function PdfBlockView({
   const { url, loading, error } = useMediaUrl(src, { expectedMime: 'application/pdf' });
 
   return (
-    <div className="pore-file-card">
+    <div className="pore-file-card" data-media-src={src}>
       <div className="pore-file-card-head">
         <div className="pore-file-card-info">
           <span className="pore-file-badge">
@@ -551,61 +552,63 @@ const FILE_KIND_LABELS: Record<Exclude<AttachmentKind, 'pdf'>, string> = {
   md: 'MD',
 };
 
-export function OfficeFileBlockView({
+type OfficeFileContentProps = Pick<
+  OfficeFileBlockViewProps,
+  'kind' | 'src' | 'name' | 'onInsertMarkdown' | 'onConvertExcelToTable' | 'onOpenAsNewNote'
+>;
+
+/** What is inside a DOCX, spreadsheet or text file: read when it is shown. */
+export function OfficeFileContent({
   kind,
   src,
   name,
-  sizeLabel,
-  editable = false,
-  onRemove,
   onInsertMarkdown,
   onConvertExcelToTable,
   onOpenAsNewNote,
-}: OfficeFileBlockViewProps) {
-  const [expanded, setExpanded] = useState(false);
-  const [loading, setLoading] = useState(false);
+}: OfficeFileContentProps) {
+  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [docxData, setDocxData] = useState<DocxParsed | null>(null);
   const [excelData, setExcelData] = useState<ExcelParsed | null>(null);
   const [activeSheetIdx, setActiveSheetIdx] = useState(0);
   const [mdText, setMdText] = useState<string | null>(null);
 
-  const loadContent = async () => {
-    setLoading(true);
-    setErrorMsg(null);
-    try {
-      const blob = await resolveSrcToBlob(src);
-      if (!blob) {
-        setErrorMsg('Arquivo não encontrado no armazenamento local.');
-        return;
+  useEffect(() => {
+    let gone = false;
+    const read = async () => {
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        const blob = await resolveSrcToBlob(src);
+        if (gone) return;
+        if (!blob) {
+          setErrorMsg('Arquivo não encontrado no armazenamento local.');
+        } else if (kind === 'docx') {
+          const { parseDocxBlob } = await import('../lib/officeParsers');
+          const parsed = await parseDocxBlob(blob);
+          if (!gone) setDocxData(parsed);
+        } else if (kind === 'excel') {
+          const { parseExcelBlob } = await import('../lib/officeParsers');
+          const parsed = await parseExcelBlob(blob, name);
+          if (!gone) {
+            setExcelData(parsed);
+            setActiveSheetIdx(0);
+          }
+        } else {
+          const text = await blob.text();
+          if (!gone) setMdText(text);
+        }
+      } catch (err) {
+        if (!gone) setErrorMsg(err instanceof Error ? err.message : 'Erro ao ler o documento.');
+      } finally {
+        if (!gone) setLoading(false);
       }
-      if (kind === 'docx') {
-        const { parseDocxBlob } = await import('../lib/officeParsers');
-        const parsed = await parseDocxBlob(blob);
-        setDocxData(parsed);
-      } else if (kind === 'excel') {
-        const { parseExcelBlob } = await import('../lib/officeParsers');
-        const parsed = await parseExcelBlob(blob, name);
-        setExcelData(parsed);
-        setActiveSheetIdx(0);
-      } else {
-        const text = await blob.text();
-        setMdText(text);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Erro ao ler o documento.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleToggle = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (next && !docxData && !excelData && mdText === null && !loading) {
-      void loadContent();
-    }
-  };
+    };
+    void read();
+    return () => {
+      gone = true;
+    };
+  }, [kind, name, src]);
 
   const activeSheet = excelData?.sheets[activeSheetIdx];
 
@@ -622,7 +625,218 @@ export function OfficeFileBlockView({
   };
 
   return (
-    <div className="pore-file-card">
+    <div className="pore-file-preview">
+      {loading ? (
+        <div className="pore-media-placeholder">Lendo documento…</div>
+      ) : errorMsg ? (
+        <div className="pore-media-placeholder">{errorMsg}</div>
+      ) : kind === 'docx' && docxData ? (
+        <div className="pore-doc-preview">
+          <div className="pore-doc-actions">
+            {onInsertMarkdown && docxData.markdown && (
+              <button
+                type="button"
+                className="pore-file-btn pore-file-btn--primary"
+                onClick={() => onInsertMarkdown(docxData.markdown)}
+              >
+                Inserir texto na nota
+              </button>
+            )}
+          </div>
+          {docxData.paragraphs.length === 0 && docxData.tables.length === 0 ? (
+            <div className="pore-media-placeholder">Documento sem conteúdo textual.</div>
+          ) : (
+            <div className="pore-doc-body">
+              {docxData.paragraphs.map((p, idx) => {
+                const Tag = p.style === 'h1' ? 'h2' : p.style === 'h2' ? 'h3' : p.style === 'h3' ? 'h4' : 'p';
+                return (
+                  <Tag
+                    key={idx}
+                    className={p.style === 'list' ? 'pore-doc-list-p' : undefined}
+                  >
+                    {p.style === 'list' && '• '}
+                    {p.runs.map((run, rIdx) => {
+                      let el = <span key={rIdx}>{run.text}</span>;
+                      if (run.underline) el = <u key={rIdx}>{el}</u>;
+                      if (run.italic) el = <em key={rIdx}>{el}</em>;
+                      if (run.bold) el = <strong key={rIdx}>{el}</strong>;
+                      return el;
+                    })}
+                  </Tag>
+                );
+              })}
+              {docxData.tables.map((tbl, tIdx) => (
+                <div key={`tbl-${tIdx}`} className="pore-table-scroll">
+                  <table className="pore-table">
+                    <tbody>
+                      {tbl.map((row, rIdx) => (
+                        <tr key={rIdx}>
+                          {row.map((cell, cIdx) => (
+                            <td key={cIdx}>{cell}</td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : kind === 'excel' && excelData ? (
+        <div className="pore-doc-preview">
+          {excelData.legacyUnsupported ? (
+            <div className="pore-media-placeholder">
+              Formato .xls legado (binário). Converta para .xlsx ou .csv para visualizar aqui ou clique em baixar.
+            </div>
+          ) : excelData.sheets.length === 0 ? (
+            <div className="pore-media-placeholder">Planilha vazia.</div>
+          ) : (
+            <>
+              <div className="pore-sheet-bar">
+                <div className="pore-sheet-tabs" role="tablist">
+                  {excelData.sheets.map((sh, sIdx) => (
+                    <button
+                      key={`${sh.name}-${sIdx}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={sIdx === activeSheetIdx}
+                      className={`pore-sheet-tab${
+                        sIdx === activeSheetIdx ? ' pore-sheet-tab--active' : ''
+                      }`}
+                      onClick={() => setActiveSheetIdx(sIdx)}
+                    >
+                      {sh.name}
+                    </button>
+                  ))}
+                </div>
+                {onConvertExcelToTable && activeSheet && activeSheet.rows.length > 0 && (
+                  <button
+                    type="button"
+                    className="pore-file-btn pore-file-btn--primary"
+                    onClick={handleConvertSheet}
+                  >
+                    Converter em tabela
+                  </button>
+                )}
+              </div>
+
+              {activeSheet && activeSheet.rows.length > 0 ? (
+                <>
+                  <div className="pore-table-scroll pore-excel-scroll">
+                    <table className="pore-table">
+                      <thead>
+                        <tr>
+                          {activeSheet.rows[0].map((cell, cIdx) => (
+                            <th key={cIdx}>{cell || `Col ${cIdx + 1}`}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {activeSheet.rows.slice(1, 101).map((row, rIdx) => (
+                          <tr key={rIdx}>
+                            {row.map((cell, cIdx) => (
+                              <td key={cIdx}>{cell}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {activeSheet.rows.length > 101 && (
+                    <div className="pore-excel-note">
+                      Exibindo 100 de {activeSheet.rows.length - 1} linhas.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="pore-media-placeholder">Aba sem células preenchidas.</div>
+              )}
+            </>
+          )}
+        </div>
+      ) : kind === 'md' && mdText !== null ? (
+        <div className="pore-doc-preview">
+          <div className="pore-doc-actions">
+            {onInsertMarkdown && (
+              <button
+                type="button"
+                className="pore-file-btn pore-file-btn--primary"
+                onClick={() => onInsertMarkdown(mdText)}
+              >
+                Inserir na nota
+              </button>
+            )}
+            {onOpenAsNewNote && (
+              <button
+                type="button"
+                className="pore-file-btn"
+                onClick={() =>
+                  onOpenAsNewNote(name.replace(/\.(md|markdown|txt)$/i, ''), mdText)
+                }
+              >
+                Abrir como nova nota
+              </button>
+            )}
+          </div>
+          <div className="pore-md-mini-preview">
+            {parseMarkdown(mdText).map((blk, bIdx) => {
+              if (blk.type === 'heading') {
+                return (
+                  <p key={bIdx} className="pore-md-mini-h">
+                    <MarkdownInline nodes={blk.inlines} />
+                  </p>
+                );
+              }
+              if (blk.type === 'paragraph') {
+                return (
+                  <p key={bIdx}>
+                    <MarkdownInline nodes={blk.inlines} />
+                  </p>
+                );
+              }
+              if (blk.type === 'ul') {
+                return (
+                  <ul key={bIdx}>
+                    {blk.items.map((it, iIdx) => (
+                      <li key={iIdx}>
+                        <MarkdownInline nodes={it} />
+                      </li>
+                    ))}
+                  </ul>
+                );
+              }
+              if (blk.type === 'codeBlock') {
+                return (
+                  <pre key={bIdx}>
+                    <code>{blk.code}</code>
+                  </pre>
+                );
+              }
+              return null;
+            })}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function OfficeFileBlockView({
+  kind,
+  src,
+  name,
+  sizeLabel,
+  editable = false,
+  onRemove,
+  onInsertMarkdown,
+  onConvertExcelToTable,
+  onOpenAsNewNote,
+}: OfficeFileBlockViewProps) {
+  const [expanded, setExpanded] = useState(false);
+
+  return (
+    <div className="pore-file-card" data-media-src={src}>
       <div className="pore-file-card-head">
         <div className="pore-file-card-info">
           <span className="pore-file-badge">
@@ -633,7 +847,7 @@ export function OfficeFileBlockView({
           {sizeLabel && <span className="pore-media-size">{sizeLabel}</span>}
         </div>
         <div className="pore-file-card-actions">
-          <button type="button" className="pore-file-btn" onClick={handleToggle}>
+          <button type="button" className="pore-file-btn" onClick={() => setExpanded((prev) => !prev)}>
             {expanded ? 'Recolher' : 'Visualizar'}
           </button>
           <button
@@ -660,200 +874,14 @@ export function OfficeFileBlockView({
       </div>
 
       {expanded && (
-        <div className="pore-file-preview">
-          {loading ? (
-            <div className="pore-media-placeholder">Lendo documento…</div>
-          ) : errorMsg ? (
-            <div className="pore-media-placeholder">{errorMsg}</div>
-          ) : kind === 'docx' && docxData ? (
-            <div className="pore-doc-preview">
-              <div className="pore-doc-actions">
-                {onInsertMarkdown && docxData.markdown && (
-                  <button
-                    type="button"
-                    className="pore-file-btn pore-file-btn--primary"
-                    onClick={() => onInsertMarkdown(docxData.markdown)}
-                  >
-                    Inserir texto na nota
-                  </button>
-                )}
-              </div>
-              {docxData.paragraphs.length === 0 && docxData.tables.length === 0 ? (
-                <div className="pore-media-placeholder">Documento sem conteúdo textual.</div>
-              ) : (
-                <div className="pore-doc-body">
-                  {docxData.paragraphs.map((p, idx) => {
-                    const Tag = p.style === 'h1' ? 'h2' : p.style === 'h2' ? 'h3' : p.style === 'h3' ? 'h4' : 'p';
-                    return (
-                      <Tag
-                        key={idx}
-                        className={p.style === 'list' ? 'pore-doc-list-p' : undefined}
-                      >
-                        {p.style === 'list' && '• '}
-                        {p.runs.map((run, rIdx) => {
-                          let el = <span key={rIdx}>{run.text}</span>;
-                          if (run.underline) el = <u key={rIdx}>{el}</u>;
-                          if (run.italic) el = <em key={rIdx}>{el}</em>;
-                          if (run.bold) el = <strong key={rIdx}>{el}</strong>;
-                          return el;
-                        })}
-                      </Tag>
-                    );
-                  })}
-                  {docxData.tables.map((tbl, tIdx) => (
-                    <div key={`tbl-${tIdx}`} className="pore-table-scroll">
-                      <table className="pore-table">
-                        <tbody>
-                          {tbl.map((row, rIdx) => (
-                            <tr key={rIdx}>
-                              {row.map((cell, cIdx) => (
-                                <td key={cIdx}>{cell}</td>
-                              ))}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : kind === 'excel' && excelData ? (
-            <div className="pore-doc-preview">
-              {excelData.legacyUnsupported ? (
-                <div className="pore-media-placeholder">
-                  Formato .xls legado (binário). Converta para .xlsx ou .csv para visualizar aqui ou clique em baixar.
-                </div>
-              ) : excelData.sheets.length === 0 ? (
-                <div className="pore-media-placeholder">Planilha vazia.</div>
-              ) : (
-                <>
-                  <div className="pore-sheet-bar">
-                    <div className="pore-sheet-tabs" role="tablist">
-                      {excelData.sheets.map((sh, sIdx) => (
-                        <button
-                          key={`${sh.name}-${sIdx}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={sIdx === activeSheetIdx}
-                          className={`pore-sheet-tab${
-                            sIdx === activeSheetIdx ? ' pore-sheet-tab--active' : ''
-                          }`}
-                          onClick={() => setActiveSheetIdx(sIdx)}
-                        >
-                          {sh.name}
-                        </button>
-                      ))}
-                    </div>
-                    {onConvertExcelToTable && activeSheet && activeSheet.rows.length > 0 && (
-                      <button
-                        type="button"
-                        className="pore-file-btn pore-file-btn--primary"
-                        onClick={handleConvertSheet}
-                      >
-                        Converter em tabela
-                      </button>
-                    )}
-                  </div>
-
-                  {activeSheet && activeSheet.rows.length > 0 ? (
-                    <>
-                      <div className="pore-table-scroll pore-excel-scroll">
-                        <table className="pore-table">
-                          <thead>
-                            <tr>
-                              {activeSheet.rows[0].map((cell, cIdx) => (
-                                <th key={cIdx}>{cell || `Col ${cIdx + 1}`}</th>
-                              ))}
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {activeSheet.rows.slice(1, 101).map((row, rIdx) => (
-                              <tr key={rIdx}>
-                                {row.map((cell, cIdx) => (
-                                  <td key={cIdx}>{cell}</td>
-                                ))}
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                      {activeSheet.rows.length > 101 && (
-                        <div className="pore-excel-note">
-                          Exibindo 100 de {activeSheet.rows.length - 1} linhas.
-                        </div>
-                      )}
-                    </>
-                  ) : (
-                    <div className="pore-media-placeholder">Aba sem células preenchidas.</div>
-                  )}
-                </>
-              )}
-            </div>
-          ) : kind === 'md' && mdText !== null ? (
-            <div className="pore-doc-preview">
-              <div className="pore-doc-actions">
-                {onInsertMarkdown && (
-                  <button
-                    type="button"
-                    className="pore-file-btn pore-file-btn--primary"
-                    onClick={() => onInsertMarkdown(mdText)}
-                  >
-                    Inserir na nota
-                  </button>
-                )}
-                {onOpenAsNewNote && (
-                  <button
-                    type="button"
-                    className="pore-file-btn"
-                    onClick={() =>
-                      onOpenAsNewNote(name.replace(/\.(md|markdown|txt)$/i, ''), mdText)
-                    }
-                  >
-                    Abrir como nova nota
-                  </button>
-                )}
-              </div>
-              <div className="pore-md-mini-preview">
-                {parseMarkdown(mdText).map((blk, bIdx) => {
-                  if (blk.type === 'heading') {
-                    return (
-                      <p key={bIdx} className="pore-md-mini-h">
-                        <MarkdownInline nodes={blk.inlines} />
-                      </p>
-                    );
-                  }
-                  if (blk.type === 'paragraph') {
-                    return (
-                      <p key={bIdx}>
-                        <MarkdownInline nodes={blk.inlines} />
-                      </p>
-                    );
-                  }
-                  if (blk.type === 'ul') {
-                    return (
-                      <ul key={bIdx}>
-                        {blk.items.map((it, iIdx) => (
-                          <li key={iIdx}>
-                            <MarkdownInline nodes={it} />
-                          </li>
-                        ))}
-                      </ul>
-                    );
-                  }
-                  if (blk.type === 'codeBlock') {
-                    return (
-                      <pre key={bIdx}>
-                        <code>{blk.code}</code>
-                      </pre>
-                    );
-                  }
-                  return null;
-                })}
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <OfficeFileContent
+          kind={kind}
+          src={src}
+          name={name}
+          onInsertMarkdown={onInsertMarkdown}
+          onConvertExcelToTable={onConvertExcelToTable}
+          onOpenAsNewNote={onOpenAsNewNote}
+        />
       )}
     </div>
   );
