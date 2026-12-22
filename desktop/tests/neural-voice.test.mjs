@@ -187,16 +187,21 @@ describe('voices that live inside the app, on a computer', () => {
     assert.notEqual(after[3], pid);
   });
 
-  // The library itself, with the voice that get-voice.mjs left there.
-  const voices = process.env.PORE_TEST_VOICES;
-  it('speaks for real, and lets go of a voice still in memory', { skip: voices ? false : 'no voice in PORE_TEST_VOICES' }, async () => {
-    fs.mkdirSync(path.join(home, 'faber'), { recursive: true });
-    fs.copyFileSync(path.join(voices, 'faber', 'model.onnx'), path.join(home, 'faber', 'model.onnx'));
-    const v = start({ assets: path.resolve(import.meta.dirname, '../../public/voice'), workerFile: undefined });
-    const wav = await v.say('pore|faber/faber', 'Clara fechou o livro devagar.');
-    const seconds = (wav.length - 44) / 2 / wav.readUInt32LE(24);
-    assert.ok(seconds > 1 && seconds < 6, `${seconds} s`);
-    v.remove('faber');
-    assert.equal(fs.existsSync(path.join(home, 'faber')), false);
-  });
+  // The library itself, with the voices that get-voice.mjs left there.
+  for (const id of ['faber', 'kokoro']) {
+    const from = path.join(process.env.PORE_TEST_VOICES ?? 'none', id);
+    const skip = fs.existsSync(from) ? false : `no ${id} in PORE_TEST_VOICES`;
+    it(`speaks with ${id} for real, and lets go of it while it is in memory`, { skip }, async () => {
+      fs.mkdirSync(path.join(home, id), { recursive: true });
+      for (const name of fs.readdirSync(from)) fs.copyFileSync(path.join(from, name), path.join(home, id, name));
+      const v = start({ assets: path.resolve(import.meta.dirname, '../../public/voice'), workerFile: undefined });
+      for (const { id: voice, name } of v.voices()) {
+        const wav = await v.say(voice, 'Clara fechou o livro devagar.');
+        const seconds = (wav.length - 44) / 2 / wav.readUInt32LE(24);
+        assert.ok(seconds > 1 && seconds < 6, `${name}: ${seconds} s`);
+      }
+      v.remove(id);
+      assert.equal(fs.existsSync(path.join(home, id)), false);
+    });
+  }
 });

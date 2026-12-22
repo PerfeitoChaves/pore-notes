@@ -43,16 +43,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Keep the test voice and the pretend Androids from one build to the next
+      - name: Keep the test voices and the pretend Androids from one build to the next
         uses: actions/cache@v4
         with:
           path: |
             ${{ runner.temp }}/voices
             ~/.m2/repository/org/robolectric
-          key: android-tests-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
+          key: voices-and-androids-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
 
-      - name: Get a voice for the tests
-        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber
+      # The lightest and the best, which are made in different ways.
+      - name: Get the voices for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber kokoro
 
       - name: Run tests
         run: npm test
@@ -125,7 +126,8 @@ jobs:
         with:
           name: Pore-Android-APK
           path: Pore.apk
-          retention-days: 30
+          # The release keeps it for good. This copy takes room from the account's allowance.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 3 }}
 
       - name: Publish Pore.apk as a GitHub Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -217,7 +219,7 @@ jobs:
           path: |
             shots
             emulator.log
-          retention-days: 7
+          retention-days: 3
 
   build-windows:
     runs-on: windows-latest
@@ -425,7 +427,7 @@ jobs:
         with:
           name: Pore-Windows-Setup
           path: Pore-Setup.exe
-          retention-days: 30
+          retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 3 }}
 
   publish-windows:
     needs: [build-apk, build-windows]

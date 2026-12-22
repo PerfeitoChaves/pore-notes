@@ -43,7 +43,7 @@ Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração us
 
 Três coisas ficam fora do `npm test` comum e rodam em todo build das branches de trabalho:
 
-- **Vozes de verdade**: `node desktop/tests/get-voice.mjs <pasta> faber` baixa a voz como o app baixa. Com `PORE_TEST_VOICES=<pasta>`, os testes que falam deixam de ser pulados, tanto no `npm test` quanto nos do Java.
+- **Vozes de verdade**: `node desktop/tests/get-voice.mjs <pasta> faber kokoro` baixa as vozes como o app baixa. Com `PORE_TEST_VOICES=<pasta>`, os testes que falam deixam de ser pulados, tanto no `npm test` quanto nos do Java.
 - **O lado Android**: em `android/`, `./gradlew testReleaseUnitTest` testa a leitura em voz alta num Android simulado (Robolectric).
 - **O APK num Android**: `PORE_APK=Pore.apk node --test android/tests/device.test.mjs` instala o APK no emulador que o `adb` achar e usa o app como uma pessoa. O que houver do app naquele aparelho é apagado.
 
