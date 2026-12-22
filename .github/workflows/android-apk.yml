@@ -186,6 +186,9 @@ jobs:
 
       - name: Start an Android
         shell: bash
+        env:
+          # Left to themselves, who makes the device and who starts it look in different folders.
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           # Without the processor's help, the system would take an hour to start.
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
@@ -197,18 +200,17 @@ jobs:
           IMAGE='system-images;android-36;google_apis;x86_64'
           (yes || true) | "$TOOLS/sdkmanager" --licenses > /dev/null
           "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | "$TOOLS/avdmanager" create avd -n pore -k "$IMAGE" -d pixel_7
           "$ANDROID_HOME/emulator/emulator" -accel-check
-          nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
-            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          timeout 300 adb wait-for-device || { cat emulator.log; exit 1; }
-          for i in $(seq 150); do
-            [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
+          until [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! && [ $SECONDS -lt 600 ] || { cat emulator.log; exit 1; }
             sleep 2
           done
-          adb shell getprop sys.boot_completed | grep -q 1 || { cat emulator.log; exit 1; }
           echo "Android $(adb shell getprop ro.build.version.release), $(adb shell getprop ro.product.cpu.abilist), pronto em ${SECONDS} s"
 
       - name: Use the app on it
@@ -248,6 +250,15 @@ jobs:
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
         run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
+
+      # Who is called João has it in the path of everything, and the voices' library only opens
+      # names in the system's old alphabet.
+      - name: Speak from a folder with accents in its name
+        shell: pwsh
+        run: |
+          node desktop/tests/get-voice.mjs (Join-Path $env:RUNNER_TEMP 'João Conceição') faber
+          if ($LASTEXITCODE -eq 3) { Write-Host '::warning::Nao deu para baixar a voz de teste'; exit 0 }
+          exit $LASTEXITCODE
 
       - name: Build web bundle & Pore.exe
         env:
