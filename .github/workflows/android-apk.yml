@@ -9,6 +9,8 @@ on:
       # Fix branches touch the Java too; the release step below still runs only for main.
       - 'fix/**'
       - 'claude/**'
+      # Built and tried on both systems before the merge; only main publishes.
+      - 'main-*'
 
 jobs:
   build-apk:
