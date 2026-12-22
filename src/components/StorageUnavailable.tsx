@@ -1,3 +1,4 @@
+import { forgetDriveBaseline } from '../lib/driveSync';
 import { forgetUnreachableWorkspace, getStartupProblem } from '../lib/persistence';
 
 /**
@@ -12,6 +13,9 @@ export function StorageUnavailable() {
       'Começar um espaço novo? Se o armazenamento voltar a funcionar depois, as notas novas podem substituir as antigas.',
     );
     if (!ok) return;
+    // First, so that a failure here leaves everything as it was: a new workspace that still
+    // remembers the old one's sync would delete all of its pages from Drive.
+    forgetDriveBaseline();
     forgetUnreachableWorkspace();
     window.location.reload();
   };
