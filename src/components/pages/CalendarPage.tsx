@@ -1595,10 +1595,12 @@ export function CalendarPage({
   };
 
   const refreshingRef = useRef(new Set<string>());
+  const refreshTriedRef = useRef(new Map<string, number>());
   const refreshSubscription = useCallback(
     async (calendarId: string, url: string): Promise<string | null> => {
       if (refreshingRef.current.has(calendarId)) return null;
       refreshingRef.current.add(calendarId);
+      refreshTriedRef.current.set(calendarId, Date.now());
       try {
         const text = await fetchIcsFeed(url);
         const parsed = parseIcs(text, calendarId);
@@ -1635,6 +1637,9 @@ export function CalendarPage({
       for (const c of subsRef.current) {
         if (!c.subscription) continue;
         if (c.subscription.fetchedAt && Date.now() - c.subscription.fetchedAt < 30 * 60_000) continue;
+        // A failed download saves its error, which renders the page and lands here again:
+        // without this pause an offline calendar would retry in a tight loop.
+        if (Date.now() - (refreshTriedRef.current.get(c.id) ?? 0) < 9 * 60_000) continue;
         void refreshSubscription(c.id, c.subscription.url);
       }
     };

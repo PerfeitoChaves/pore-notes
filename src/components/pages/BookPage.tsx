@@ -302,6 +302,7 @@ export function BookPage({
   useEffect(() => {
     if (note.content !== lastEmittedRef.current && note.content !== JSON.stringify(dataRef.current)) {
       const parsed = parseBookData(note.content);
+      lastEmittedRef.current = note.content;
       dataRef.current = parsed;
       setData(parsed);
     }
@@ -497,6 +498,22 @@ export function BookPage({
       setImporting(true);
       try {
         const opened = await openEpub(file);
+        const spineWeights = opened.spine.map((s) => s.size);
+        const before = dataRef.current;
+        // The same file sent again (it was missing on this device): everything in it still fits.
+        const sameBook =
+          Boolean(before.src) &&
+          before.spineWeights.length > 0 &&
+          JSON.stringify(before.spineWeights) === JSON.stringify(spineWeights);
+        const savedMarks = before.marks.length + before.pins.length + before.bookmarks.length;
+        const started = before.location.spineIndex > 0 || before.location.fraction > 0;
+        if (before.src && !sameBook && (savedMarks > 0 || started)) {
+          const what =
+            savedMarks > 0
+              ? `O progresso e ${savedMarks === 1 ? 'a marcação ou o marcador' : `as ${savedMarks} marcações e marcadores`} deste livro serão apagados.`
+              : 'O progresso começa do zero.';
+          if (!window.confirm(`Este arquivo é de outro livro ou de outra edição. ${what} Trocar mesmo assim?`)) return;
+        }
         const saved = await saveMediaFile(
           new Blob([file], { type: 'application/epub+zip' }),
           file.name,
@@ -518,6 +535,15 @@ export function BookPage({
         const src = `media:${saved.id}`;
         bookCache.set(src, Promise.resolve(opened));
         const prev = dataRef.current;
+        if (sameBook) {
+          commit(
+            (d) => ({ ...d, src, fileName: file.name, fileSize: file.size, coverSrc: d.coverSrc || coverSrc }),
+            true,
+          );
+          pendingRef.current = { fraction: prev.location.fraction };
+          onNotify?.('Arquivo do livro atualizado: progresso e marcações mantidos');
+          return;
+        }
         const wasEmpty = !prev.src;
         const fallbackTitle = opened.title || file.name.replace(/\.epub$/i, '');
         const resolvedTitle = wasEmpty && prev.title.trim() ? prev.title.trim() : fallbackTitle;
@@ -538,7 +564,7 @@ export function BookPage({
             publisher: wasEmpty ? prev.publisher : '',
             publishedYear: wasEmpty ? prev.publishedYear : '',
             isbn: wasEmpty ? prev.isbn : '',
-            spineWeights: opened.spine.map((s) => s.size),
+            spineWeights,
           }),
           true,
         );
@@ -687,6 +713,15 @@ export function BookPage({
       if (!se) return 0;
       const max = se.scrollHeight - se.clientHeight;
       return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
+    }
+    // The saved place, while it is on the page shown. Rounding it to the start of the page at
+    // every resize or reopening would walk the reader back a page at a time.
+    const saved = dataRef.current.location;
+    if (
+      saved.spineIndex === spineRef.current &&
+      pageForFraction(saved.fraction, pageCountRef.current) === pageRef.current
+    ) {
+      return saved.fraction;
     }
     return fractionForPage(pageRef.current, pageCountRef.current);
   }, [isScroll]);
@@ -1984,13 +2019,15 @@ export function BookPage({
     async (explicitQuery?: string) => {
       if (!book) return;
       const q = (explicitQuery ?? query).trim();
+      // Starting (or clearing) a search ends the one still running.
+      const run = ++searchRunRef.current;
       if (q.length < 2) {
         setHits(null);
         setActiveHitIndex(0);
+        setSearching(false);
         clearSearchHighlight(frameRef.current?.contentWindow ?? null);
         return;
       }
-      const run = ++searchRunRef.current;
       setSearching(true);
       const needle = q.toLocaleLowerCase();
       const found: SearchHit[] = [];
@@ -2034,9 +2071,7 @@ export function BookPage({
     if (panel !== 'search') return;
     const q = query.trim();
     if (q.length < 2) {
-      setHits(null);
-      setActiveHitIndex(0);
-      clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+      void runSearch(q);
       return;
     }
     const t = window.setTimeout(() => {
@@ -2387,8 +2422,7 @@ export function BookPage({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         if (!readOnly && Array.from(e.dataTransfer.files).some((f) => /\.epub$/i.test(f.name))) {
-          if (window.confirm('Trocar este livro pelo arquivo solto? O progresso começa do zero.')) onDrop(e);
-          else e.preventDefault();
+          onDrop(e);
         } else e.preventDefault();
       }}
     >

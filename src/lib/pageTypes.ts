@@ -1460,10 +1460,14 @@ function parseLooseNumber(text: string): number | null {
 
 function parseLooseDate(text: string): string | null {
   const t = text.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
   const br = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (br) return `${br[3]}-${br[2].padStart(2, '0')}-${br[1].padStart(2, '0')}`;
-  return null;
+  const parts = iso ? [iso[1], iso[2], iso[3]] : br ? [br[3], br[2], br[1]] : null;
+  if (!parts) return null;
+  const [y, m, d] = parts.map(Number);
+  // A date input shows nothing for 31/02: treat it as text that is not a date.
+  if (m < 1 || m > 12 || d < 1 || d > new Date(y, m, 0).getDate()) return null;
+  return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
 }
 
 /**
@@ -1657,7 +1661,29 @@ export function exportDatabaseToCsv(data: DatabaseData): string {
   return [header, ...lines].join('\r\n');
 }
 
-function parseCsvRows(csvText: string): string[][] {
+/** Text of a CSV file: UTF-8, or the Windows encoding Excel still saves in. */
+export function decodeCsvBytes(bytes: ArrayBuffer | Uint8Array): string {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
+/** The column separator, read from the header line: Excel in Portuguese writes ";". */
+function detectCsvDelimiter(csvText: string): string {
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0 };
+  let inQuotes = false;
+  for (const ch of csvText) {
+    if (ch === '"') inQuotes = !inQuotes;
+    else if (!inQuotes && (ch === '\n' || ch === '\r')) {
+      if (Object.values(counts).some(Boolean)) break;
+    } else if (!inQuotes && ch in counts) counts[ch] += 1;
+  }
+  return Object.entries(counts).reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+}
+
+function parseCsvRows(csvText: string, delimiter = ','): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cur = '';
@@ -1675,7 +1701,7 @@ function parseCsvRows(csvText: string): string[][] {
       }
     } else if (ch === '"') {
       inQuotes = true;
-    } else if (ch === ',') {
+    } else if (ch === delimiter) {
       row.push(cur);
       cur = '';
     } else if (ch === '\n' || ch === '\r') {
@@ -1693,9 +1719,11 @@ function parseCsvRows(csvText: string): string[][] {
   return rows;
 }
 
-export function importCsvIntoDatabase(csvText: string): DatabaseData {
-  const matrix = parseCsvRows(csvText);
-  if (matrix.length === 0) return createDefaultDatabaseData();
+/** The table in a CSV file, or null when the file has nothing in it. */
+export function importCsvIntoDatabase(csvText: string): DatabaseData | null {
+  const text = csvText.replace(/^\uFEFF/, '');
+  const matrix = parseCsvRows(text, detectCsvDelimiter(text));
+  if (matrix.length === 0) return null;
   const headerRow = matrix[0];
   const bodyRows = matrix.slice(1);
   const columns: DatabaseColumn[] = headerRow.map((rawName, idx) => {
@@ -1703,9 +1731,11 @@ export function importCsvIntoDatabase(csvText: string): DatabaseData {
     if (idx === 0) return { id: makePageItemId('col'), name, type: 'title', summary: 'count' };
     const sample = bodyRows.map((r) => (r[idx] ?? '').trim()).filter(Boolean);
     const allNumbers =
-      sample.length > 0 && sample.every((v) => /^-?\d+(?:[.,]\d+)?$/.test(v));
-    const allDates =
-      sample.length > 0 && sample.every((v) => /^\d{4}-\d{2}-\d{2}$/.test(v));
+      sample.length > 0 &&
+      sample.every((v) => /^-?(?:\d+(?:[.,]\d+)?|\d{1,3}(?:\.\d{3})+,\d+)$/.test(v)) &&
+      // "01310" is a postal code and 16 digits a card or barcode: as numbers they would lose digits.
+      !sample.some((v) => /^-?0\d/.test(v) || v.replace(/\D/g, '').length > 15);
+    const allDates = sample.length > 0 && sample.every((v) => parseLooseDate(v) !== null);
     const allBool =
       sample.length > 0 &&
       sample.every((v) => /^(true|false|sim|não|nao|1|0|x)$/i.test(v));
@@ -1730,8 +1760,9 @@ export function importCsvIntoDatabase(csvText: string): DatabaseData {
     columns.forEach((col, cIdx) => {
       const val = (rawCells[cIdx] ?? '').trim();
       if (col.type === 'number') {
-        const num = Number(val.replace(',', '.'));
-        cells[col.id] = val !== '' && Number.isFinite(num) ? num : null;
+        cells[col.id] = parseLooseNumber(val);
+      } else if (col.type === 'date') {
+        cells[col.id] = parseLooseDate(val) ?? '';
       } else if (col.type === 'checkbox') {
         cells[col.id] = /^(true|sim|1|x)$/i.test(val);
       } else {

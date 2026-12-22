@@ -1330,7 +1330,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const handleCreateLinkedNote = useCallback(
     (title: string) => {
       const clean = title.trim() || 'Sem título';
-      createNewNote({
+      const created = createNewNote({
         title: clean,
         pageType: 'note',
         content: '',
@@ -1343,6 +1343,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         noteTitle: clean,
       });
       showFeedback(`Página "${clean}" criada`);
+      return created?.id;
     },
     [createNewNote, prefs.viewMode, setViewMode, showFeedback],
   );

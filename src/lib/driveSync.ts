@@ -13,6 +13,7 @@
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
+import { createSeedNotes } from '../data/seedNotes';
 import {
   extractAllMediaIdsFromText,
   isSvgMedia,
@@ -69,9 +70,12 @@ export interface DriveSyncState {
   lastError?: string;
   changePageToken?: string;
   metaFileId?: string;
-  /** id → hash of the note as last agreed with Drive, and its Drive file id. */
-  notes: Record<string, { h: string; f: string }>;
-  structure?: { h: string; f: string };
+  /** id → hash of the note as last agreed with Drive, its Drive file id and its `updatedAt`. */
+  notes: Record<string, { h: string; f: string; u?: number }>;
+  /** id → other Drive files of the same note (two devices each created one); never the newest. */
+  extraNoteFiles?: Record<string, string[]>;
+  /** `u`: when workspace.json was written, to tell duplicates apart. */
+  structure?: { h: string; f: string; u?: number };
   /** Hash and Drive file id of study.json as last agreed with Drive. */
   study?: { h: string; f: string };
   /** A full listing ran since study sync existed, so a study.json made elsewhere is known. */
@@ -101,6 +105,8 @@ export function loadDriveState(): DriveSyncState {
         changePageToken: typeof raw.changePageToken === 'string' && raw.changePageToken ? raw.changePageToken : undefined,
         metaFileId: typeof raw.metaFileId === 'string' && raw.metaFileId ? raw.metaFileId : undefined,
         notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
+        extraNoteFiles:
+          raw.extraNoteFiles && typeof raw.extraNoteFiles === 'object' ? raw.extraNoteFiles : undefined,
         structure: raw.structure,
         study:
           raw.study && typeof raw.study.h === 'string' && typeof raw.study.f === 'string'
@@ -120,6 +126,28 @@ export function loadDriveState(): DriveSyncState {
 
 function saveDriveState(state: DriveSyncState): void {
   localStorage.setItem(STATE_KEY, JSON.stringify(state));
+}
+
+/**
+ * Forgets what was last agreed with Drive, as on a device that just connected. Needed when this
+ * device starts a new workspace: with the old record, every page missing here would read as
+ * "deleted on this device" and be erased from Drive and from the other devices.
+ */
+export function forgetDriveBaseline(): void {
+  const state = loadDriveState();
+  saveDriveState({
+    ...state,
+    changePageToken: undefined,
+    lastFullSyncAt: undefined,
+    notes: {},
+    extraNoteFiles: undefined,
+    structure: undefined,
+    study: undefined,
+    studyScanned: false,
+    media: {},
+    remoteMedia: undefined,
+    mediaVersions: undefined,
+  });
 }
 
 /* ───────────────────────── token cache & local backend auth ───────────────────────── */
@@ -721,6 +749,13 @@ interface DriveChangeItem {
   file?: DriveFile;
 }
 
+async function shouldRetry(res: Response, method = 'GET'): Promise<boolean> {
+  if (res.status === 429) return true;
+  if (res.status === 403) return /rateLimitExceeded/i.test(await res.clone().text().catch(() => ''));
+  // After a 5xx a POST may already have created its file: sending it again would duplicate it.
+  return res.status >= 500 && method !== 'POST';
+}
+
 async function driveFetch(
   url: string,
   init: RequestInit = {},
@@ -731,6 +766,16 @@ async function driveFetch(
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
   });
+
+  // Drive asks heavy syncs to slow down. Without waiting, one refusal among hundreds of
+  // files would restart the whole pass from zero.
+  for (let attempt = 0; attempt < 4 && (await shouldRetry(res, init.method)); attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + Math.random() * 250));
+    res = await fetch(url, {
+      ...init,
+      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
+    });
+  }
 
   if (res.status === 401) {
     localStorage.removeItem(TOKEN_KEY);
@@ -1028,6 +1073,7 @@ export async function enableDriveSync(passphrase: string | null): Promise<void> 
     lastFullSyncAt: undefined,
     lastError: undefined,
     notes: {},
+    extraNoteFiles: undefined,
     structure: undefined,
     study: undefined,
     studyScanned: false,
@@ -1180,6 +1226,28 @@ async function unpackMedia(data: Bytes): Promise<StoredMediaRecord> {
   return rec;
 }
 
+/** `updatedAt` of the note a Drive file holds (0 when the file predates that property). */
+const fileStamp = (f: DriveFile): number => Number(f.appProperties?.u) || 0;
+
+/** Newest of several Drive files of the same thing; ties go to `current`, then to the lowest id. */
+function newestFile(files: DriveFile[], current?: string): DriveFile {
+  return files.reduce((best, f) => {
+    const diff = fileStamp(f) - fileStamp(best);
+    if (diff !== 0) return diff > 0 ? f : best;
+    if (best.id === current) return best;
+    return f.id === current || f.id < best.id ? f : best;
+  });
+}
+
+/**
+ * Sample page of a new install that nobody edited. Its ids are the same on every device and its
+ * date is the install date, so by date alone it would beat pages really edited elsewhere.
+ */
+function isUntouchedSeed(n: Note): boolean {
+  const seed = createSeedNotes().find((s) => s.id === n.id);
+  return Boolean(seed && n.updatedAt - n.createdAt === seed.updatedAt - seed.createdAt);
+}
+
 interface InternalSyncOutcome {
   result: SyncResult;
   needsFollowUp: boolean;
@@ -1272,6 +1340,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
 
     const remoteNotesFull = new Map<string, DriveFile>();
+    const extras: Record<string, string[]> = { ...state.extraNoteFiles };
     const changedRemoteNotes = new Map<string, DriveFile | 'removed'>();
     let remoteStructureFull: DriveFile | undefined;
     let changedRemoteStructure: DriveFile | 'removed' | undefined;
@@ -1301,6 +1370,9 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           mediaByFileId.set(fileId, mediaId);
         }
         const structureFileId = state.structure?.f;
+        const noteFiles = new Map<string, DriveFile>();
+        const removedNoteFiles = new Set<string>();
+        const touchedNotes = new Set<string>();
 
         for (const change of delta.changes) {
           const isRemoved = Boolean(change.removed || change.file?.trashed || !change.file);
@@ -1314,10 +1386,20 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           if (!isRemoved && change.file) {
             const p = change.file.appProperties ?? {};
             if (p.k === 'note' && p.id) {
-              changedRemoteNotes.set(p.id, change.file);
+              noteFiles.set(change.file.id, change.file);
+              removedNoteFiles.delete(change.file.id);
+              touchedNotes.add(p.id);
               noteByFileId.set(change.file.id, p.id);
             } else if (p.k === 'ws') {
-              changedRemoteStructure = change.file;
+              const known: DriveFile | undefined =
+                changedRemoteStructure && changedRemoteStructure !== 'removed'
+                  ? changedRemoteStructure
+                  : changedRemoteStructure === undefined && state.structure
+                    ? { id: state.structure.f, name: 'workspace.json', appProperties: { u: String(state.structure.u ?? 0) } }
+                    : undefined;
+              if (!known || known.id === change.file.id || newestFile([known, change.file], known.id) === change.file) {
+                changedRemoteStructure = change.file;
+              }
             } else if (p.k === 'study') {
               changedRemoteStudy = change.file;
             } else if (p.k === 'media' && p.id) {
@@ -1326,12 +1408,34 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
             }
           } else {
             const noteId = noteByFileId.get(change.fileId);
-            if (noteId) changedRemoteNotes.set(noteId, 'removed');
-            if (structureFileId && change.fileId === structureFileId) changedRemoteStructure = 'removed';
+            noteFiles.delete(change.fileId);
+            removedNoteFiles.add(change.fileId);
+            if (noteId) touchedNotes.add(noteId);
+            if (
+              typeof changedRemoteStructure === 'object'
+                ? changedRemoteStructure.id === change.fileId
+                : structureFileId && change.fileId === structureFileId
+            ) {
+              changedRemoteStructure = 'removed';
+            }
             if (state.study && change.fileId === state.study.f) changedRemoteStudy = 'removed';
             const mediaId = mediaByFileId.get(change.fileId);
             if (mediaId) remoteMediaMap.delete(mediaId);
           }
+        }
+        for (const id of touchedNotes) {
+          const S = state.notes[id];
+          const files = [...noteFiles.values()].filter((f) => f.appProperties?.id === id);
+          if (S && !noteFiles.has(S.f) && !removedNoteFiles.has(S.f)) {
+            files.push({ id: S.f, name: `note-${id}.json`, appProperties: { k: 'note', id, h: S.h, u: String(S.u ?? 0) } });
+          }
+          // Losing one of two copies is not losing the note, unless it was the one in use here.
+          const chosen = files.length ? newestFile(files, S?.f) : undefined;
+          changedRemoteNotes.set(id, chosen ?? 'removed');
+          const others = new Set([...(extras[id] ?? []), ...files.map((f) => f.id)]);
+          for (const f of removedNoteFiles) others.delete(f);
+          if (chosen) others.delete(chosen.id);
+          extras[id] = [...others];
         }
         nextPageToken = delta.newStartPageToken;
       }
@@ -1348,15 +1452,28 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       state.metaFileId = metaFile.id;
       remoteMediaMap = new Map<string, string>();
       mediaVersions = {};
+      const noteFiles = new Map<string, DriveFile[]>();
+      const structureFiles: DriveFile[] = [];
       for (const f of files) {
         if (f.trashed) continue;
         const p = f.appProperties ?? {};
-        if (p.k === 'note' && p.id) remoteNotesFull.set(p.id, f);
+        if (p.k === 'note' && p.id) noteFiles.set(p.id, [...(noteFiles.get(p.id) ?? []), f]);
         else if (p.k === 'media' && p.id) trackMedia(f);
-        else if (p.k === 'ws') remoteStructureFull = f;
+        else if (p.k === 'ws') structureFiles.push(f);
         // Two devices may each create study.json before seeing the other's; both stay in step
         // because merging is order-independent, so any fixed pick works.
         else if (p.k === 'study' && (!remoteStudyFull || f.id < remoteStudyFull.id)) remoteStudyFull = f;
+      }
+      if (structureFiles.length) remoteStructureFull = newestFile(structureFiles, state.structure?.f);
+      for (const id of Object.keys(extras)) if (!noteFiles.has(id)) delete extras[id];
+      for (const [id, copies] of noteFiles) {
+        const S = state.notes[id];
+        // The copy in use here is gone and only known old ones are left: the note was deleted.
+        const onlyLeftovers =
+          S && !copies.some((f) => f.id === S.f) && copies.every((f) => state.extraNoteFiles?.[id]?.includes(f.id));
+        const chosen = onlyLeftovers ? undefined : newestFile(copies, S?.f);
+        if (chosen) remoteNotesFull.set(id, chosen);
+        extras[id] = copies.filter((f) => f !== chosen).map((f) => f.id);
       }
     }
 
@@ -1403,9 +1520,15 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         await encodeNote(n),
         fileId,
       );
-      state.notes[n.id] = { h, f };
+      state.notes[n.id] = { h, f, u: n.updatedAt };
       noteUploads.add(n.id);
       result.uploaded += 1;
+    };
+
+    /** Old copies of a deleted note would bring it back on the next full listing. */
+    const dropExtraFiles = async (id: string) => {
+      for (const f of extras[id] ?? []) await deleteFile(f);
+      delete extras[id];
     };
 
     await pool([...ids], 4, async (id) => {
@@ -1419,7 +1542,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
 
       if (L && R) {
         if (lh === rh) {
-          state.notes[id] = { h: lh, f: R.id };
+          state.notes[id] = { h: lh, f: R.id, u: L.updatedAt };
         } else if (localChanged && !remoteChanged) {
           await push(L, lh, R.id);
         } else if (!localChanged && remoteChanged) {
@@ -1428,10 +1551,12 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
             pendingUpserts.push({ note: n, rh, fileId: R.id });
           }
         } else {
-          // Both sides changed since last sync: newest wins, the other goes to version history.
+          // Both sides changed since last sync (or this device just connected): newest wins,
+          // the other goes to version history.
           const remote = await fetchNote(R);
-          if (S) result.conflicts += 1;
-          if (remote && (!S || remote.updatedAt > L.updatedAt)) {
+          const seed = !S && isUntouchedSeed(L);
+          if (!seed) result.conflicts += 1;
+          if (remote && (seed || remote.updatedAt > L.updatedAt)) {
             await adapter.keepConflictCopy(L);
             pendingUpserts.push({ note: remote, rh, fileId: R.id });
           } else {
@@ -1441,6 +1566,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         }
       } else if (L && !R) {
         if (S && !localChanged) {
+          await dropExtraFiles(id);
           pendingDeletes.push(id);
         } else {
           await push(L, lh);
@@ -1448,6 +1574,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       } else if (!L && R) {
         if (S && !remoteChanged) {
           await deleteFile(R.id);
+          await dropExtraFiles(id);
           delete state.notes[id];
           result.deletedRemote += 1;
         } else {
@@ -1457,6 +1584,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           }
         }
       } else {
+        await dropExtraFiles(id);
         delete state.notes[id];
       }
     });
@@ -1472,19 +1600,21 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           ? { id: state.structure.f, name: 'workspace.json', appProperties: { k: 'ws', h: state.structure.h } }
           : undefined;
 
-    let pendingStructure: { value: WorkspaceStructure; h: string; f: string } | undefined;
+    let pendingStructure: { value: WorkspaceStructure; h: string; f: string; u?: number } | undefined;
     const lsh = structureHash(adapter.normalizeStructure(structure) ?? structure);
     const rsh = remoteStructure?.appProperties?.h ?? '';
 
+    const agreedStructure = state.structure;
     const pushStructure = async (s: WorkspaceStructure, h: string) => {
+      const u = Date.now();
       const plain = enc.encode(JSON.stringify(s));
       const f = await uploadFile(
         'workspace.json',
-        { k: 'ws', h },
+        { k: 'ws', h, u: String(u) },
         key ? await seal(key, plain) : plain,
         remoteStructure?.id,
       );
-      state.structure = { h, f };
+      state.structure = { h, f, u };
     };
     const fetchStructure = async (): Promise<WorkspaceStructure | null> => {
       if (!remoteStructure) return null;
@@ -1496,7 +1626,10 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     if (!remoteStructure) {
       await pushStructure(structure, lsh);
     } else if (lsh !== rsh) {
-      const localChanged = !state.structure || lsh !== state.structure.h;
+      // Another file than the one in use here: two devices each created theirs, so both hold
+      // folders the other lacks and they must be merged, not replaced.
+      const otherFile = Boolean(state.structure && remoteStructure.id !== state.structure.f);
+      const localChanged = !state.structure || otherFile || lsh !== state.structure.h;
       const remoteChanged = !state.structure || rsh !== state.structure.h;
       if (localChanged && !remoteChanged) {
         await pushStructure(structure, lsh);
@@ -1519,14 +1652,14 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
                 };
             const mh = structureHash(adapter.normalizeStructure(merged) ?? merged);
             await pushStructure(merged, mh);
-            pendingStructure = { value: merged, h: mh, f: state.structure!.f };
+            pendingStructure = { value: merged, h: mh, f: state.structure!.f, u: state.structure!.u };
           } else {
-            pendingStructure = { value: remote, h: rsh, f: remoteStructure.id };
+            pendingStructure = { value: remote, h: rsh, f: remoteStructure.id, u: fileStamp(remoteStructure) };
           }
         }
       }
     } else {
-      state.structure = { h: lsh, f: remoteStructure.id };
+      state.structure = { h: lsh, f: remoteStructure.id, u: fileStamp(remoteStructure) };
     }
 
     // Study progress: merging is order-independent, so both sides converge without conflicts.
@@ -1594,7 +1727,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           continue;
         }
         finalUpserts.push(item.note);
-        state.notes[item.note.id] = { h: item.rh, f: item.fileId };
+        state.notes[item.note.id] = { h: item.rh, f: item.fileId, u: item.note.updatedAt };
         result.downloaded += 1;
       }
 
@@ -1613,10 +1746,13 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       if (pendingStructure) {
         const latestSh = structureHash(adapter.normalizeStructure(snapNow.structure) ?? snapNow.structure);
         if (latestSh !== lsh) {
+          // Folders changed here meanwhile, so the merge was not applied: forget it was agreed,
+          // or the next pass would send the local folders over it and drop the remote ones.
+          state.structure = agreedStructure;
           needsFollowUp = true;
         } else {
           finalStructure = pendingStructure.value;
-          state.structure = { h: pendingStructure.h, f: pendingStructure.f };
+          state.structure = { h: pendingStructure.h, f: pendingStructure.f, u: pendingStructure.u };
         }
       }
     }
@@ -1705,6 +1841,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         media: fetched, expected, expectedStructure: lsh });
     }
 
+    state.extraNoteFiles = Object.fromEntries(Object.entries(extras).filter(([, f]) => f.length));
     state.remoteMedia = Object.fromEntries(remoteMediaMap.entries());
     if (!needsFollowUp) {
       state.changePageToken = nextPageToken || state.changePageToken;
