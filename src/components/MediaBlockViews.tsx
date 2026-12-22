@@ -277,7 +277,7 @@ export function AudioBlockView({
         <div className="pore-media-card-meta">
           <span className="pore-file-badge">
             <AudioIcon size={12} />
-            <span>ÁUDIO</span>
+            <span>Áudio</span>
           </span>
           {editable && onChangeTitle ? (
             <input
@@ -381,7 +381,7 @@ export function VideoBlockView({
         <figcaption className="pore-gif-bar">
           <span className="pore-file-badge">
             <VideoIcon size={11} />
-            <span>VÍDEO</span>
+            <span>Vídeo</span>
           </span>
           <input
             type="text"
@@ -547,7 +547,7 @@ interface OfficeFileBlockViewProps {
 
 const FILE_KIND_LABELS: Record<Exclude<AttachmentKind, 'pdf'>, string> = {
   docx: 'DOCX',
-  excel: 'EXCEL',
+  excel: 'Excel',
   md: 'MD',
 };
 

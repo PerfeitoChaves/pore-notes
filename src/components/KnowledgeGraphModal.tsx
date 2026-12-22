@@ -1054,6 +1054,7 @@ export function KnowledgeGraphModal({
       >
         <div className="knowledge-graph-canvas-wrap">
           <canvas
+            data-opens="*graph"
             ref={canvasRef}
             className="knowledge-graph-canvas"
             onPointerDown={handlePointerDown}

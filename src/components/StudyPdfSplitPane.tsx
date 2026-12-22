@@ -127,7 +127,7 @@ export function StudyPdfSplitPane({
         <div className="study-pdf-title-group">
           <span className="pore-file-badge">
             <PdfIcon size={12} />
-            <span>ESTUDO PDF</span>
+            <span>PDF</span>
           </span>
           <span className="study-pdf-filename" title={target.name}>
             {target.name}

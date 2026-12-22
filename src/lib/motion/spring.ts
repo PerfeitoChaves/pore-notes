@@ -38,7 +38,11 @@ export interface SpringMotion {
 
 export type SpringName =
   | 'pop'
+  | 'menu'
   | 'move'
+  | 'settle'
+  | 'page'
+  | 'handoff'
   | 'glide'
   | 'lead'
   | 'trail'
@@ -46,31 +50,46 @@ export type SpringName =
   | 'press'
   | 'release'
   | 'exit'
+  | 'edge'
+  | 'letter'
   | 'reveal';
 
 /**
- * The app's springs. Most of the screen moves on `move` or `pop`; the others
- * are for one job each.
+ * The app's springs, one per job. The numbers are HyperOS's own, as measured
+ * by the open-source miuix library (compose-miuix-ui), so the app moves like
+ * the system around it.
  */
 export const SPRINGS: Readonly<Record<SpringName, SpringSpec>> = {
-  /** Dialogs, menus and popovers opening: a 1.5% overshoot. */
-  pop: { damping: 0.8, response: 0.38 },
-  /** Pages, panels, sheets and drawers travelling: settles without a bounce. */
-  move: { damping: 0.9, response: 0.42 },
-  /** Selection indicators and segmented thumbs sliding between items. */
-  glide: { damping: 0.84, response: 0.36 },
-  /** The leading edge of a stretching indicator: quick and firm. */
-  lead: { damping: 0.88, response: 0.28 },
+  /** Dialogs opening in the middle of the screen: a 1.5% overshoot. */
+  pop: { damping: 0.8, response: 0.3 },
+  /** Menus and popovers unrolling from their anchor. */
+  menu: { damping: 0.82, response: 0.33 },
+  /** Panels, sheets, drawers and list items travelling: barely any overshoot. */
+  move: { damping: 0.9, response: 0.38 },
+  /** A sheet or drawer let go by the finger, falling back into place. */
+  settle: { damping: 0.85, response: 0.4 },
+  /** A page growing out of what opened it, and going back into it. */
+  page: { damping: 0.95, response: 0.4 },
+  /** A page let go in the middle of a back gesture: long, no overshoot. */
+  handoff: { damping: 1, response: 0.52 },
+  /** Segmented thumbs sliding between options. */
+  glide: { damping: 0.95, response: 0.35 },
+  /** The leading edge of a stretching indicator: it runs ahead. */
+  lead: { damping: 0.7, response: 0.4 },
   /** The trailing edge of a stretching indicator: softer, so it catches up. */
-  trail: { damping: 0.8, response: 0.44 },
+  trail: { damping: 0.75, response: 0.5 },
   /** Switch knobs and check marks: a visible bounce. */
-  bounce: { damping: 0.64, response: 0.42 },
+  bounce: { damping: 0.6, response: 0.346 },
   /** Pressing down: fast and without overshoot. */
-  press: { damping: 1, response: 0.16 },
-  /** Springing back up after a press: a small bounce past rest. */
-  release: { damping: 0.56, response: 0.34 },
+  press: { damping: 0.99, response: 0.15 },
+  /** Springing back up after a press. */
+  release: { damping: 0.8, response: 0.257 },
   /** Leaving: quick and without overshoot. */
-  exit: { damping: 1, response: 0.24 },
+  exit: { damping: 0.95, response: 0.2 },
+  /** Content pulled past its end, coming back. */
+  edge: { damping: 1, response: 0.4 },
+  /** A typed letter growing in: over before the next key, or typing would feel late. */
+  letter: { damping: 0.72, response: 0.17 },
   /**
    * The theme's circular reveal: an even sweep with no bounce. Its slow tail
    * runs past the screen's corners (the circle aims 12% beyond them).
@@ -84,6 +103,7 @@ export const SNAPPY_RESPONSE_SCALE = 0.72;
 /** Springs written into index.css as `--motion-<name>` and `--motion-<name>-dur`. */
 export const CSS_SPRINGS: readonly SpringName[] = [
   'pop',
+  'menu',
   'move',
   'glide',
   'lead',
@@ -92,6 +112,7 @@ export const CSS_SPRINGS: readonly SpringName[] = [
   'press',
   'release',
   'exit',
+  'letter',
 ];
 
 export function scaleSpring(spec: SpringSpec, factor: number): SpringSpec {

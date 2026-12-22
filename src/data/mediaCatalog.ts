@@ -17,6 +17,7 @@ export interface FontOption {
 }
 
 export const FONT_OPTIONS: FontOption[] = [
+  { id: 'figtree', label: 'Figtree', category: 'Sans', cssVar: 'var(--font-figtree)', preview: 'Redonda e leve' },
   { id: 'inter', label: 'Inter', category: 'Sans', cssVar: 'var(--font-inter)', preview: 'Clareza neutra' },
   { id: 'plex', label: 'IBM Plex Sans', category: 'Sans', cssVar: 'var(--font-plex)', preview: 'Editorial técnica' },
   { id: 'space', label: 'Space Grotesk', category: 'Sans', cssVar: 'var(--font-space)', preview: 'Geométrica moderna' },

@@ -891,6 +891,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         if (!block || block.type !== 'line') return;
 
         const el = lineRefs.current[block.id];
+        // The same shortcut that opened the mark, at its end, closes it.
+        const close =
+          action.kind === 'wrap'
+            ? (action.suffix ?? action.prefix)
+            : action.kind === 'highlight'
+              ? '=='
+              : action.kind === 'underline'
+                ? '++'
+                : null;
+        if (close && isLineEditorElement(el) && document.activeElement === el && el.leaveMark(close)) return;
+
         const start = el ? el.selectionStart : 0;
         const end = el ? el.selectionEnd : block.text.length;
         const res = applyActionToRange(block.text, start, end);
@@ -3358,6 +3369,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
                   {block.type === 'callout' && (
                     <div className={`pore-callout pore-callout--${block.kind} pore-callout--editable`}>
+                      <span className="pore-callout-mark" aria-hidden="true">
+                        <NoteIcon
+                          value={(CALLOUT_KIND_OPTIONS.find((k) => k.id === block.kind) ?? CALLOUT_KIND_OPTIONS[0]).icon}
+                          size={17}
+                        />
+                      </span>
                       <div className="pore-callout-head">
                         <div className="pore-callout-kinds" role="group" aria-label="Tipo de caixa">
                           {CALLOUT_KIND_OPTIONS.map((k) => (
@@ -3396,7 +3413,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         type="text"
                         className="pore-callout-title-input"
                         value={block.title}
-                        placeholder="Título opcional da caixa…"
+                        placeholder="Título (opcional)"
                         onChange={(e) =>
                           commitBlocks(
                             blocks.map((b) =>
@@ -3735,6 +3752,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         <button
                           type="button"
                           className="subpage-card"
+                          data-opens={`note:${block.noteId}`}
                           onClick={() => {
                             if (targetSub) {
                               onSelectNote(block.noteId);
@@ -3808,6 +3826,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                     key={child.id}
                     type="button"
                     className="subpage-card"
+                    data-opens={`note:${child.id}`}
                     onClick={() => onSelectNote(child.id)}
                   >
                     <span className="subpage-card-icon">
@@ -3837,6 +3856,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                   key={refNote.id}
                   type="button"
                   className="backlink-chip"
+                  data-opens={`note:${refNote.id}`}
                   onClick={() => onSelectNote(refNote.id)}
                 >
                   {refNote.icon ? (

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { usePresence } from '../hooks/usePresence';
 import { foldAccents } from '../lib/search';
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, ReplaceIcon, SearchIcon } from './Icons';
@@ -81,9 +81,9 @@ export function NoteFindBar({
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Focus once the field exists: on the render that opens the bar it is not mounted yet,
-  // and focusing a frame later lost that race, leaving the keys to go to the note.
-  useEffect(() => {
+  // Focus once the field exists: on the render that opens the bar it is not mounted yet.
+  // In the same step, before it is shown: any later, a quick first letter went to the note.
+  useLayoutEffect(() => {
     if (open && mounted) {
       inputRef.current?.focus();
       inputRef.current?.select();

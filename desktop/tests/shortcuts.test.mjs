@@ -51,10 +51,13 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`, { waitUntil: 'networkidle' });
 
-  const selected = () => page.locator('.block-row--selected').count();
-  const rows = () => page.locator('.block-row').count();
-  const title = () => page.locator('.title-input').inputValue();
-  const lineTexts = () => page.locator('.block-row').evaluateAll((els) =>
+  // While pages change, the old one stays on screen for a moment as an inert copy (.stage-ghost).
+  const live = (selector) => page.locator(`${selector}:not(.stage-ghost *)`);
+  const selected = () => live('.block-row--selected').count();
+  const rows = () => live('.block-row').count();
+  const titleInput = live('.title-input');
+  const title = () => titleInput.inputValue();
+  const lineTexts = () => live('.block-row').evaluateAll((els) =>
     els.map((e) => (e.querySelector('[data-rich-line]')?.value ?? e.textContent ?? '').trim()));
 
   // Ctrl+T opens a new page.
@@ -158,7 +161,7 @@ test('Keyboard shortcuts select, replace, open, close and switch pages', {
     await page.keyboard.press('Control+w');
     await page.waitForFunction((n) => document.querySelectorAll('.workspace-tab').length === (n > 1 ? n : 0), left);
   }
-  await page.locator('.title-input').waitFor();
+  await titleInput.waitFor();
   const lastOne = await title();
   await page.keyboard.press('Control+w');
   await page.locator('.myday-view').waitFor();

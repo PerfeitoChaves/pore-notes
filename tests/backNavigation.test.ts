@@ -17,9 +17,6 @@ import {
 function state(over: Partial<BackState> = {}): BackState {
   return {
     open: {},
-    screen: 'page',
-    libraryOverMyDay: false,
-    pageBehind: true,
     historyBack: false,
     ...over,
   };
@@ -30,14 +27,9 @@ function apply(s: BackState, step: BackStep, history: { stack: string[]; index: 
   switch (step.kind) {
     case 'overlay':
       return { ...s, open: { ...s.open, [step.overlay]: false } };
-    case 'library':
-      return { ...s, screen: step.to === 'my-day' ? 'my-day' : 'page' };
-    case 'folder':
-    case 'my-day':
-      return { ...s, screen: 'page' };
     case 'history':
       history.index -= 1;
-      return { ...s, screen: 'page', historyBack: history.index > 0 };
+      return { ...s, historyBack: history.index > 0 };
   }
 }
 
@@ -49,7 +41,7 @@ describe('android back: what it undoes next', () => {
 
   it('closes overlays first, one per press, in the listed order', () => {
     const open = Object.fromEntries(BACK_OVERLAYS.map((o) => [o, true]));
-    let s = state({ open, screen: 'my-day', historyBack: true });
+    let s = state({ open, historyBack: true });
     const closed: string[] = [];
     for (;;) {
       const step = nextBackStep(s);
@@ -58,8 +50,8 @@ describe('android back: what it undoes next', () => {
       s = { ...s, open: { ...s.open, [step.overlay]: false } };
     }
     assert.deepEqual(closed, [...BACK_OVERLAYS]);
-    // With the overlays gone, the screen is next.
-    assert.deepEqual(nextBackStep(s), { kind: 'my-day' });
+    // With the overlays gone, the path is next.
+    assert.deepEqual(nextBackStep(s), { kind: 'history' });
   });
 
   it('closes a context menu or the lightbox before anything else', () => {
@@ -71,11 +63,11 @@ describe('android back: what it undoes next', () => {
     // A calendar event sheet with a draft: back closes it, not the page.
     const s = state({ open: { layer: true }, historyBack: true });
     assert.deepEqual(nextBackStep(s), { kind: 'overlay', overlay: 'layer' });
-    assert.equal(canHandleBack(state({ open: { layer: true }, pageBehind: false })), true);
+    assert.equal(canHandleBack(state({ open: { layer: true } })), true);
   });
 
-  it('closes the drawer and leaves focus mode before leaving a screen', () => {
-    assert.deepEqual(nextBackStep(state({ open: { drawer: true }, screen: 'folder' })), {
+  it('closes the drawer and leaves focus mode before going anywhere', () => {
+    assert.deepEqual(nextBackStep(state({ open: { drawer: true }, historyBack: true })), {
       kind: 'overlay',
       overlay: 'drawer',
     });
@@ -85,46 +77,14 @@ describe('android back: what it undoes next', () => {
     });
   });
 
-  it('returns from Gallery or Files to Meu Dia when that is where they opened', () => {
-    assert.deepEqual(nextBackStep(state({ screen: 'library', libraryOverMyDay: true, pageBehind: false })), {
-      kind: 'library',
-      to: 'my-day',
-    });
-  });
-
-  it('returns from Gallery or Files to the page under them', () => {
-    assert.deepEqual(nextBackStep(state({ screen: 'library' })), { kind: 'library', to: 'page' });
-  });
-
-  it('closes the folder overview and Meu Dia onto the page under them', () => {
-    assert.deepEqual(nextBackStep(state({ screen: 'folder' })), { kind: 'folder' });
-    assert.deepEqual(nextBackStep(state({ screen: 'my-day' })), { kind: 'my-day' });
-  });
-
-  it('treats a screen with no page under it as the root', () => {
-    for (const screen of ['library', 'folder', 'my-day'] as const) {
-      assert.equal(nextBackStep(state({ screen, pageBehind: false })), null, screen);
-      // An earlier page in the history still comes first.
-      assert.deepEqual(nextBackStep(state({ screen, pageBehind: false, historyBack: true })), {
-        kind: 'history',
-      });
-    }
-  });
-
-  it('leaves a screen before walking the page history', () => {
-    assert.deepEqual(nextBackStep(state({ screen: 'my-day', historyBack: true })), { kind: 'my-day' });
-  });
-
-  it('walks the page history once nothing else is open', () => {
+  it('retraces the path once nothing else is open', () => {
     assert.deepEqual(nextBackStep(state({ historyBack: true })), { kind: 'history' });
   });
 
   it('walks from an overlay to the first page, then lets the system leave', () => {
-    const history = { stack: ['a', 'b', 'c'], index: 2 };
+    const history = { stack: ['note:a', 'screen:myday', 'note:b'], index: 2 };
     let s = state({
       open: { palette: true, drawer: true },
-      screen: 'library',
-      libraryOverMyDay: true,
       historyBack: true,
     });
     const steps: string[] = [];
@@ -132,10 +92,10 @@ describe('android back: what it undoes next', () => {
       assert.equal(canHandleBack(s), nextBackStep(s) !== null);
       const step = nextBackStep(s);
       if (!step) break;
-      steps.push(step.kind === 'overlay' ? step.overlay : step.kind === 'library' ? `library→${step.to}` : step.kind);
+      steps.push(step.kind === 'overlay' ? step.overlay : step.kind);
       s = apply(s, step, history);
     }
-    assert.deepEqual(steps, ['palette', 'drawer', 'library→my-day', 'my-day', 'history', 'history']);
+    assert.deepEqual(steps, ['palette', 'drawer', 'history', 'history']);
     assert.equal(history.index, 0);
     assert.equal(canHandleBack(s), false);
   });

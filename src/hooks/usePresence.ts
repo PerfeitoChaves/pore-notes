@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { springsOn } from '../lib/motion/runtime';
+
+/** On phones dialogs are sheets with the whole screen to fall through, so they stay a little longer. */
+const SHEET_EXIT_MS = 340;
 
 /**
  * Tracks mount + enter/exit stages for interruptible HyperOS-style transitions.
@@ -38,7 +42,7 @@ export function usePresence(
       exitTimerRef.current = window.setTimeout(() => {
         setMounted(false);
         exitTimerRef.current = null;
-      }, exitMs);
+      }, springsOn() && window.innerWidth < 768 ? Math.max(exitMs, SHEET_EXIT_MS) : exitMs);
     }
 
     return () => {

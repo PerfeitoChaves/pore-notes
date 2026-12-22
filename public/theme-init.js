@@ -1,10 +1,10 @@
 (function () {
   var theme = 'light';
-  var surface = 'pure';
+  var surface = 'jabuticaba';
   var iconAccent = 'theme';
   var customAccent = '#7c3aed';
   var density = 'comfortable';
-  var uiFont = 'inter';
+  var uiFont = 'figtree';
   var motion = 'fluid';
   var lineHeight = 'relaxed';
   var sheet = 'plain';
@@ -12,6 +12,7 @@
   var transparency = 'on';
   var caret = 'ink';
   var VALID_SURFACES = {
+    jabuticaba: true,
     pure: true,
     paper: true,
     oled: true,
@@ -44,6 +45,7 @@
     bordered: true,
   };
   var VALID_FONTS = {
+    figtree: true,
     inter: true,
     plex: true,
     space: true,
@@ -58,7 +60,7 @@
     if (val === 'mono') return 'jetbrains';
     if (val === 'serif') return 'newsreader';
     if (typeof val === 'string' && VALID_FONTS[val]) return val;
-    return 'inter';
+    return 'figtree';
   }
   function normalizeHex(val) {
     if (typeof val !== 'string') return null;
@@ -72,6 +74,12 @@
     if (raw) {
       var prefs = JSON.parse(raw);
       if (prefs) {
+        // Same one-time move to the new defaults as normalizeUserPrefs (LAYOUT_REV 2),
+        // so the first paint after updating is already in the new look.
+        if (!(prefs.layoutRev >= 2)) {
+          if (prefs.surfaceTone === 'pure') prefs.surfaceTone = 'jabuticaba';
+          if ((prefs.uiFont || prefs.font) === 'inter') prefs.uiFont = 'figtree';
+        }
         if (prefs.themePreference === 'system' && window.matchMedia) {
           theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         } else if (prefs.themePreference === 'dark' || prefs.themePreference === 'light') {

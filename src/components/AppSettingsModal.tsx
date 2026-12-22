@@ -58,6 +58,8 @@ import {
   ZapIcon,
 } from './Icons';
 import { SegmentedControl } from './SegmentedControl';
+import { previewKeySound } from '../lib/keySound/player';
+import { KEY_SOUND_PACKS } from '../lib/keySound/voices';
 
 export type AppSettingsSection =
   | 'appearance'
@@ -114,7 +116,7 @@ const SECTIONS: { id: AppSettingsSection; label: string }[] = [
   { id: 'appearance', label: 'Aparência' },
   { id: 'sidebar', label: 'Navegação' },
   { id: 'editor', label: 'Escrita' },
-  { id: 'motion', label: 'Movimento' },
+  { id: 'motion', label: 'Movimento e som' },
   { id: 'myday', label: 'Meu Dia' },
   { id: 'privacy', label: 'Privacidade' },
   { id: 'data', label: 'Dados & nuvem' },
@@ -209,8 +211,11 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['sidebar', 'sidebarWidth', 'Largura da barra lateral', 'menu'],
   ['motion', 'motionLevel', 'Animações', 'animação movimento fluida mola física calma rápida nenhuma'],
   ['motion', 'caretAccent', 'Cursor na cor de destaque', 'caret cor'],
-  ['motion', 'typingAnimation', 'Animação rápida de digitação', 'cursor deslizante'],
-  ['motion', 'typingAnimationStyle', 'Estilo do cursor', 'rastro pulso deslize digitação'],
+  ['motion', 'typingAnimation', 'Animação de digitação', 'cursor deslizante letras teclado escrever'],
+  ['motion', 'typingAnimationStyle', 'O que se move', 'letras cursor rastro pulso deslize digitação'],
+  ['motion', 'keySound', 'Som das teclas', 'teclado barulho áudio mecânico opera gx digitação'],
+  ['motion', 'keySoundPack', 'Tipo de som', 'macio clique máquina de escrever gota kalimba teclado'],
+  ['motion', 'keySoundVolume', 'Volume das teclas', 'som teclado alto baixo'],
   ['myday', 'myDayHidden', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
   ['myday', 'myDayStartup', 'Abrir o Meu Dia ao iniciar', 'inicialização tela inicial'],
   ['editor', 'viewMode', 'Modo padrão das notas', 'markdown blocos leitura'],
@@ -1209,11 +1214,11 @@ export function AppSettingsModal({
 
                   <div className={`page-settings-row${hitClass('typingAnimation')}`} {...settingRowProps('typingAnimation')}>
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Animação rápida de digitação</span>
+                      <span className="page-settings-row-title">Animação de digitação</span>
                       <span className="page-settings-row-sub">
                         {typingSuppressed
                           ? `Pausada enquanto Animações estiver em “${prefs.motionLevel === 'minimal' ? 'Nenhuma' : 'Calma'}”`
-                          : 'Cursor deslizante em GPU ao digitar'}
+                          : 'O texto se move enquanto você escreve'}
                       </span>
                     </div>
                     <button
@@ -1221,7 +1226,7 @@ export function AppSettingsModal({
                       role="switch"
                       disabled={typingSuppressed}
                       aria-checked={!typingSuppressed && prefs.typingAnimation}
-                      aria-label="Alternar animação rápida de digitação"
+                      aria-label="Alternar animação de digitação"
                       className={`pore-switch${!typingSuppressed && prefs.typingAnimation ? ' is-on' : ''}`}
                       onClick={() =>
                         onUpdatePrefs({ typingAnimation: !prefs.typingAnimation })
@@ -1234,25 +1239,102 @@ export function AppSettingsModal({
                   {prefs.typingAnimation && !typingSuppressed && (
                     <div className={`page-settings-row${hitClass('typingAnimationStyle')}`} {...settingRowProps('typingAnimationStyle')}>
                       <div className="page-settings-row-info">
-                        <span className="page-settings-row-title">Estilo do cursor</span>
+                        <span className="page-settings-row-title">O que se move</span>
                         <span className="page-settings-row-sub">
                           {prefs.typingAnimationStyle === 'comet'
-                            ? 'Deslize + rastro sutil e pulso por tecla'
-                            : 'Apenas deslize limpo do cursor'}
+                            ? 'As letras nascem na cor de destaque e o cursor deixa rastro'
+                            : 'Só o cursor desliza; as letras aparecem na hora'}
                         </span>
                       </div>
                       <SegmentedControl<TypingAnimationStyle>
                         options={[
-                          { value: 'comet', label: 'Rastro + Pulso' },
-                          { value: 'glide', label: 'Só deslize' },
+                          { value: 'comet', label: 'Letras e cursor' },
+                          { value: 'glide', label: 'Só o cursor' },
                         ]}
                         value={prefs.typingAnimationStyle}
                         onChange={(typingAnimationStyle) =>
                           onUpdatePrefs({ typingAnimationStyle })
                         }
-                        ariaLabel="Estilo da animação de digitação"
+                        ariaLabel="O que se move ao digitar"
                       />
                     </div>
+                  )}
+                </div>
+
+                <h4 className="app-settings-subhead">Som</h4>
+                <div className="page-settings-card">
+                  <div className={`page-settings-row${hitClass('keySound')}`} {...settingRowProps('keySound')}>
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Som das teclas</span>
+                      <span className="page-settings-row-sub">
+                        Toca a cada tecla nos campos de texto do pore.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.keySound}
+                      aria-label="Alternar som das teclas"
+                      className={`pore-switch${prefs.keySound ? ' is-on' : ''}`}
+                      onClick={() => {
+                        if (!prefs.keySound) previewKeySound(prefs.keySoundPack, prefs.keySoundVolume);
+                        onUpdatePrefs({ keySound: !prefs.keySound });
+                      }}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+
+                  {prefs.keySound && (
+                    <>
+                      <div className={`page-settings-row page-settings-row--stacked${hitClass('keySoundPack')}`} {...settingRowProps('keySoundPack')}>
+                        <div className="page-settings-row-info">
+                          <span className="page-settings-row-title">Tipo de som</span>
+                          <span className="page-settings-row-sub">
+                            {KEY_SOUND_PACKS.find((pack) => pack.id === prefs.keySoundPack)?.about}
+                          </span>
+                        </div>
+                        <div className="app-settings-chips" role="radiogroup" aria-label="Tipo de som">
+                          {KEY_SOUND_PACKS.map((pack) => (
+                            <button
+                              key={pack.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={prefs.keySoundPack === pack.id}
+                              className={`app-settings-chip${prefs.keySoundPack === pack.id ? ' is-on' : ''}`}
+                              onClick={() => {
+                                previewKeySound(pack.id, prefs.keySoundVolume);
+                                onUpdatePrefs({ keySoundPack: pack.id });
+                              }}
+                            >
+                              {pack.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className={`page-settings-row${hitClass('keySoundVolume')}`} {...settingRowProps('keySoundVolume')}>
+                        <div className="page-settings-row-info">
+                          <span className="page-settings-row-title">Volume das teclas</span>
+                          <span className="page-settings-row-sub">Além do volume do aparelho</span>
+                        </div>
+                        <div className="app-settings-slider-group">
+                          <input
+                            type="range"
+                            min={5}
+                            max={100}
+                            step={5}
+                            value={prefs.keySoundVolume}
+                            aria-label="Volume das teclas"
+                            className="pore-range"
+                            onChange={(e) => onUpdatePrefs({ keySoundVolume: Number(e.target.value) })}
+                            onPointerUp={() => previewKeySound(prefs.keySoundPack, prefs.keySoundVolume)}
+                            onKeyUp={() => previewKeySound(prefs.keySoundPack, prefs.keySoundVolume)}
+                          />
+                          <span className="app-settings-readout">{prefs.keySoundVolume}%</span>
+                        </div>
+                      </div>
+                    </>
                   )}
                 </div>
               </div>

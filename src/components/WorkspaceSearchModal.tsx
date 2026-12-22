@@ -255,6 +255,7 @@ export function WorkspaceSearchModal({
                       )}
                       <button
                         type="button"
+                        data-opens={`note:${hit.noteId}`}
                         className="workspace-search-hit-title"
                         onClick={() => {
                           onSelectNote(hit.noteId);

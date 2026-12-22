@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type CSSProperties,
 } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
 import {
@@ -176,6 +177,9 @@ type RowMenuInput = Omit<NonNullable<RowMenuState>, 'top' | 'left'>;
 
 const WS_DND_MIME = 'application/x-pore-ws';
 const LOOSE_COLLAPSED_STORAGE_KEY = 'pore.sidebar.looseCollapsed.v1';
+
+/** How deep a row of the tree is. The stylesheet turns it into the indent, wider on a phone. */
+const treeDepth = (depth: number) => ({ '--depth': Math.min(depth, 3) }) as CSSProperties;
 
 export function Sidebar({
   open,
@@ -839,11 +843,10 @@ export function Sidebar({
 
   const renderInlineCreateForm = (depth: number) => {
     if (!createDraft) return null;
-    const padLeft = 8 + Math.min(depth, 3) * 10;
     return (
       <form
         className="ws-inline-form"
-        style={{ paddingLeft: `${padLeft}px` }}
+        style={treeDepth(depth)}
         onSubmit={handleSubmitCreate}
       >
         <input
@@ -967,7 +970,12 @@ export function Sidebar({
   const renderNoteRow = (
     note: Note,
     depth: number,
-    options: { treeDensity: boolean; showLocationHint?: boolean; flat?: boolean },
+    options: {
+      treeDensity: boolean;
+      showLocationHint?: boolean;
+      flat?: boolean;
+      shortcut?: boolean;
+    },
     seen: Set<string>,
   ): ReactNode => {
     if (seen.has(note.id)) return null;
@@ -976,7 +984,10 @@ export function Sidebar({
     const children =
       !isFiltered && !options.flat ? treeModel.childrenByNoteId.get(note.id) ?? [] : [];
     const hasChildren = children.length > 0;
-    const isActive = note.id === activeNoteId && !activeFolderId && !myDayOpen;
+    // A pinned row is a shortcut to a page that also sits in the tree: only the
+    // tree row is marked, so the panel never shows two current pages.
+    const isActive =
+      !options.shortcut && note.id === activeNoteId && !activeFolderId && !myDayOpen;
     const isChecked = selectedNoteIds.includes(note.id);
     const isCollapsed = collapsedNoteIds.has(note.id);
     const hasTitle = note.title.trim().length > 0;
@@ -997,9 +1008,6 @@ export function Sidebar({
         ? getSearchSnippet(getNoteSearchableText(note), trimmedSearch, 36)
         : null;
 
-    const padLeft = options.treeDensity
-      ? 8 + Math.min(depth, 3) * 10
-      : 12 + Math.min(depth, 3) * 12;
 
     return (
       <div key={note.id} className="ws-note-branch">
@@ -1007,13 +1015,16 @@ export function Sidebar({
           role="button"
           tabIndex={open ? 0 : -1}
           draggable={!selectionMode && !readOnly}
+          data-opens={`note:${note.id}`}
           aria-selected={isActive}
           className={`note-item${options.treeDensity ? ' note-item--tree' : ''}${
             isActive ? ' note-item--active' : ''
-          }${isChecked ? ' note-item--checked' : ''}${depth > 0 ? ' note-item--child' : ''}${
+          }${isChecked ? ' note-item--checked' : ''}${
+            depth > 0 && !options.treeDensity ? ' note-item--child' : ''
+          }${
             pageSettingsNoteId === note.id ? ' is-menu-open' : ''
           }`}
-          style={{ paddingLeft: `${padLeft}px` }}
+          style={options.treeDensity ? treeDepth(depth) : { paddingLeft: `${12 + Math.min(depth, 3) * 12}px` }}
           onClick={(e) => handleItemClick(e, note.id)}
           onKeyDown={(e) => handleItemKeyDown(e, note.id)}
           onDragStart={(e) => startDrag(e, { type: 'note', id: note.id })}
@@ -1035,7 +1046,7 @@ export function Sidebar({
                 </span>
               )}
 
-              {hasChildren && !isFiltered && (
+              {hasChildren && !isFiltered ? (
                 <button
                   type="button"
                   className="note-tree-toggle"
@@ -1048,6 +1059,8 @@ export function Sidebar({
                     <ChevronRightIcon size={11} />
                   </span>
                 </button>
+              ) : (
+                options.treeDensity && <span className="note-tree-toggle" aria-hidden="true" />
               )}
 
               {note.pinned && (
@@ -1079,11 +1092,11 @@ export function Sidebar({
                 </span>
               ) : pageType !== 'note' ? (
                 <span className="note-item-type-icon" aria-hidden="true">
-                  <PageTypeIcon type={pageType} size={12} />
+                  <PageTypeIcon type={pageType} size={options.treeDensity ? 14 : 12} />
                 </span>
               ) : options.treeDensity ? (
                 <span className="note-item-type-icon" aria-hidden="true">
-                  <PageTypeIcon type="note" size={12} />
+                  <PageTypeIcon type="note" size={14} />
                 </span>
               ) : null}
 
@@ -1170,7 +1183,6 @@ export function Sidebar({
     const isRenaming = renameDraft?.kind === 'category' && renameDraft.id === cat.id;
     const isDropHere =
       dropTarget === `category:${cat.id}` && canDropOnCategory(dragItem, cat.id);
-    const padLeft = 6 + Math.min(depth, 3) * 10;
 
     return (
       <div key={cat.id} className="ws-tree-branch">
@@ -1178,7 +1190,7 @@ export function Sidebar({
           className={`ws-tree-row ws-cat-row${isDropHere ? ' ws-drop-target' : ''}${
             rowMenu?.kind === 'cat-more' && rowMenu.id === cat.id ? ' is-menu-open' : ''
           }`}
-          style={{ paddingLeft: `${padLeft}px` }}
+          style={treeDepth(depth)}
           onDragOver={(e) => {
             const payload = resolvePayload(e);
             if (!canDropOnCategory(payload, cat.id)) return;
@@ -1240,7 +1252,7 @@ export function Sidebar({
               title={cat.name}
             >
               <span className="ws-tree-icon" aria-hidden="true">
-                <LayersIcon size={12} />
+                <LayersIcon size={14} />
               </span>
               <span className="ws-tree-label">{cat.name}</span>
               {catNotes.length > 0 && <span className="ws-tree-count">{catNotes.length}</span>}
@@ -1291,7 +1303,7 @@ export function Sidebar({
               <button
                 type="button"
                 className="ws-empty-hint"
-                style={{ paddingLeft: `${padLeft + 18}px` }}
+                style={treeDepth(depth + 1)}
                 onClick={() => onOpenCreatePageInCategory(cat.id, cat.folderId)}
                 tabIndex={open ? 0 : -1}
               >
@@ -1335,7 +1347,6 @@ export function Sidebar({
       directNotes.length === 0 &&
       !showDraftHere;
 
-    const padLeft = 6 + Math.min(depth, 3) * 10;
 
     return (
       <div key={folder.id} className="ws-tree-branch">
@@ -1348,7 +1359,7 @@ export function Sidebar({
               ? ' is-menu-open'
               : ''
           }`}
-          style={{ paddingLeft: `${padLeft}px` }}
+          style={treeDepth(depth)}
           onDragOver={(e) => {
             const payload = resolvePayload(e);
             if (!canDropOnFolder(payload, folder.id)) return;
@@ -1398,6 +1409,7 @@ export function Sidebar({
               tabIndex={open ? 0 : -1}
               draggable={!selectionMode}
               className="ws-tree-select"
+              data-opens={`folder:${folder.id}`}
               onClick={() => onSelectFolder(folder.id)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1413,9 +1425,9 @@ export function Sidebar({
                 {folder.icon ? (
                   <NoteIcon value={folder.icon} size={18} />
                 ) : collapsed ? (
-                  <FolderIcon size={13} />
+                  <FolderIcon size={14} />
                 ) : (
-                  <FolderOpenIcon size={13} />
+                  <FolderOpenIcon size={14} />
                 )}
               </span>
               <span className="ws-tree-label">{folder.name}</span>
@@ -1481,7 +1493,7 @@ export function Sidebar({
               <button
                 type="button"
                 className="ws-empty-hint"
-                style={{ paddingLeft: `${padLeft + 18}px` }}
+                style={treeDepth(depth + 1)}
                 onClick={() => onOpenCreatePageInFolder(folder.id)}
                 tabIndex={open ? 0 : -1}
               >
@@ -1726,6 +1738,7 @@ export function Sidebar({
               <button
                 type="button"
                 className="sidebar-nav-item"
+                data-opens="*new"
                 onClick={() => onCreateNote('note')}
                 title="Criar uma nota em branco (Alt+N)"
                 tabIndex={open ? 0 : -1}
@@ -1738,6 +1751,7 @@ export function Sidebar({
             <button
               type="button"
               className={`sidebar-nav-item${myDayOpen && !booksActive ? ' is-active' : ''}`}
+              data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
               tabIndex={open ? 0 : -1}
@@ -1752,6 +1766,7 @@ export function Sidebar({
               <button
                 type="button"
                 className={`sidebar-nav-item${booksActive ? ' is-active' : ''}`}
+                data-opens="screen:books"
                 onClick={onOpenBooks}
                 title="Estante de livros e capas"
                 tabIndex={open ? 0 : -1}
@@ -1763,6 +1778,7 @@ export function Sidebar({
             <button
               type="button"
               className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}
+              data-opens="*calendar"
               onClick={onOpenCalendar}
               title="Calendário: eventos, tarefas e rotinas (Alt+C)"
               tabIndex={open ? 0 : -1}
@@ -1934,7 +1950,7 @@ export function Sidebar({
                       <span className="sidebar-section-title">Fixadas</span>
                     </div>
                     {pinnedNotes.map((note) =>
-                      renderNoteRow(note, 0, { treeDensity: true, flat: true }, new Set()),
+                      renderNoteRow(note, 0, { treeDensity: true, flat: true, shortcut: true }, new Set()),
                     )}
                   </section>
                 )}
@@ -2121,6 +2137,7 @@ export function Sidebar({
                       className={`sidebar-archive-item sidebar-archive-item--note${
                         isActiveArchived ? ' is-active' : ''
                       }`}
+                      data-opens={`note:${note.id}`}
                       onClick={() => onSelectNote(note.id)}
                       onContextMenu={ctx(() => [
                         { label: 'Abrir', onSelect: () => onSelectNote(note.id) },
@@ -2232,6 +2249,7 @@ export function Sidebar({
                       className={`sidebar-archive-item sidebar-archive-item--note${
                         isActiveTrashed ? ' is-active' : ''
                       }`}
+                      data-opens={`note:${note.id}`}
                       onClick={() => onSelectNote(note.id)}
                       onContextMenu={ctx(() => [
                         { label: 'Ver conteúdo', onSelect: () => onSelectNote(note.id) },

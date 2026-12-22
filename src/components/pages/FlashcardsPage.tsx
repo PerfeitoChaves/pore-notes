@@ -557,7 +557,7 @@ export function FlashcardsPage({
               {!readOnly && (
                 <button
                   type="button"
-                  className="spec-ghost-btn"
+                  className="spec-ghost-btn spec-subpage-btn"
                   onClick={onCreateSubpage}
                   title="Criar subpágina"
                 >
@@ -669,6 +669,7 @@ export function FlashcardsPage({
                       <button
                         type="button"
                         className="fc-jump-note-btn"
+                        data-opens={`note:${currentCard.noteId}`}
                         onClick={() => onSelectNote(currentCard.noteId)}
                       >
                         <FileDocIcon size={11} />
@@ -682,7 +683,7 @@ export function FlashcardsPage({
                 </div>
 
                 <div className="fc-card-face fc-card-face--front">
-                  <span className="fc-face-eyebrow">PERGUNTA / FRENTE</span>
+                  <span className="fc-face-eyebrow">Pergunta</span>
                   <FlashcardRichText
                     markdown={currentCard.front}
                     allNotes={allNotes}
@@ -694,7 +695,7 @@ export function FlashcardsPage({
                   <>
                     <div className="fc-card-divider" />
                     <div className="fc-card-face fc-card-face--back">
-                      <span className="fc-face-eyebrow fc-face-eyebrow--accent">RESPOSTA</span>
+                      <span className="fc-face-eyebrow fc-face-eyebrow--accent">Resposta</span>
                       <FlashcardRichText
                         markdown={currentCard.back}
                         allNotes={allNotes}
@@ -873,6 +874,7 @@ export function FlashcardsPage({
                           <button
                             type="button"
                             className="icon-btn"
+                            data-opens={`note:${c.noteId}`}
                             onClick={() => onSelectNote(c.noteId)}
                             title="Abrir nota de origem"
                           >

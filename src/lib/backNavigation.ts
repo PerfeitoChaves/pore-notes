@@ -38,54 +38,27 @@ export const BACK_OVERLAYS = [
 
 export type BackOverlay = (typeof BACK_OVERLAYS)[number];
 
-/** What fills the stage. Gallery and Files ride on Meu Dia's slot. */
-export type BackScreen = 'page' | 'my-day' | 'library' | 'folder';
-
 export interface BackState {
   /** Open overlays. A missing key counts as closed. */
   open: Partial<Record<BackOverlay, boolean>>;
-  screen: BackScreen;
-  /** Gallery or Files was opened from Meu Dia, so closing it returns there. */
-  libraryOverMyDay: boolean;
-  /** A page sits under the screen, so closing the screen shows it. */
-  pageBehind: boolean;
-  /** The page history (the one Alt+← walks) has an earlier page. */
+  /** There is an earlier place to return to (the path the top bar's arrows walk, see placeHistory). */
   historyBack: boolean;
 }
 
 export type BackStep =
   | { kind: 'overlay'; overlay: BackOverlay }
-  | { kind: 'library'; to: 'my-day' | 'page' }
-  | { kind: 'folder' }
-  | { kind: 'my-day' }
   | { kind: 'history' };
 
 /**
  * The one thing back undoes next, or null when the app has nothing left and
  * the system should act (leave the app, with its predictive animation).
  *
- * Overlays close first. Then a full-page screen closes, but only onto
- * something: a page, or Meu Dia under Gallery/Files. A screen with nothing
- * under it is where the user started, so back moves on to the page history,
- * and from there to the system. Leaving a screen never touches the history.
+ * Overlays close first. Then back retraces the user's path, screens included:
+ * a page opened from Meu Dia returns to Meu Dia.
  */
 export function nextBackStep(state: BackState): BackStep | null {
   for (const overlay of BACK_OVERLAYS) {
     if (state.open[overlay]) return { kind: 'overlay', overlay };
-  }
-  switch (state.screen) {
-    case 'library':
-      if (state.libraryOverMyDay) return { kind: 'library', to: 'my-day' };
-      if (state.pageBehind) return { kind: 'library', to: 'page' };
-      break;
-    case 'folder':
-      if (state.pageBehind) return { kind: 'folder' };
-      break;
-    case 'my-day':
-      if (state.pageBehind) return { kind: 'my-day' };
-      break;
-    case 'page':
-      break;
   }
   return state.historyBack ? { kind: 'history' } : null;
 }

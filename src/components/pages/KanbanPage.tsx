@@ -229,7 +229,7 @@ export function KanbanPage({
 
               <button
                 type="button"
-                className="spec-ghost-btn"
+                className="spec-ghost-btn spec-subpage-btn"
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
@@ -239,7 +239,7 @@ export function KanbanPage({
             </div>
           </div>
           <div className="spec-meta-line">
-            {data.columns.length} {data.columns.length === 1 ? 'coluna' : 'colunas'} ·{' '}
+            {data.columns.length} {data.columns.length === 1 ? 'coluna' : 'colunas'},{' '}
             {totalCards} {totalCards === 1 ? 'cartão' : 'cartões'}
           </div>
         </header>
@@ -321,6 +321,7 @@ export function KanbanPage({
                           setDropColId(col.id);
                         }}
                         onDrop={(e) => handleDropOnColumn(e, col.id, card.id)}
+                        data-item={card.id}
                         className={`kanban-card${
                           dragState?.cardId === card.id ? ' kanban-card--dragging' : ''
                         }`}
@@ -490,7 +491,7 @@ export function KanbanPage({
                   <input
                     type="text"
                     className="kanban-add-input"
-                    placeholder="+ Adicionar cartão…"
+                    placeholder="Adicionar cartão"
                     value={drafts[col.id] ?? ''}
                     onChange={(e) =>
                       setDrafts((prev) => ({ ...prev, [col.id]: e.target.value }))

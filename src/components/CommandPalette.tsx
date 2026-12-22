@@ -165,6 +165,7 @@ interface CommandPaletteProps {
   onEmptyTrash?: () => void;
   onToggleLockOnHide?: () => void;
   onToggleTypingAnimation?: () => void;
+  onToggleKeySound?: () => void;
   onOpenPageSettings?: () => void;
   onOpenAppSettings?: () => void;
   onOpenGraph?: () => void;
@@ -307,6 +308,7 @@ export function CommandPalette({
   onEmptyTrash,
   onToggleLockOnHide,
   onToggleTypingAnimation,
+  onToggleKeySound,
   onOpenPageSettings,
   onOpenAppSettings,
   onOpenGraph,
@@ -494,11 +496,23 @@ export function CommandPalette({
               id: 'action-toggle-typing-motion',
               section: 'Ações' as const,
               label: prefs.typingAnimation
-                ? 'Desativar animação rápida de digitação'
-                : 'Ativar animação rápida de digitação',
+                ? 'Desativar animação de digitação'
+                : 'Ativar animação de digitação',
               keywords: 'animacao digitacao cursor fluido rapido hyperos movimento escrita',
               icon: 'zap' as const,
               run: onToggleTypingAnimation,
+            },
+          ]
+        : []),
+      ...(onToggleKeySound
+        ? [
+            {
+              id: 'action-toggle-key-sound',
+              section: 'Ações' as const,
+              label: prefs.keySound ? 'Desligar som das teclas' : 'Ligar som das teclas',
+              keywords: 'som teclado tecla barulho audio digitar mecanico maquina escrever gx',
+              icon: 'zap' as const,
+              run: onToggleKeySound,
             },
           ]
         : []),
@@ -1338,7 +1352,9 @@ export function CommandPalette({
     prefs.viewMode,
     prefs.lockOnHide,
     prefs.typingAnimation,
+    prefs.keySound,
     onToggleTypingAnimation,
+    onToggleKeySound,
     onOpenReviewer,
     onOpenPageSettings,
     focusMode,
@@ -1622,6 +1638,7 @@ export function CommandPalette({
                     type="button"
                     role="option"
                     aria-selected={isSelected}
+                    data-opens="*command"
                     className={`palette-item${isSelected ? ' palette-item--active' : ''}`}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => executeEntry(entry)}

@@ -184,7 +184,7 @@ export function MatrixPage({
 
               <button
                 type="button"
-                className="spec-ghost-btn"
+                className="spec-ghost-btn spec-subpage-btn"
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
@@ -235,6 +235,7 @@ export function MatrixPage({
                         setDragItemId(null);
                         setDropQuadrant(null);
                       }}
+                      data-item={item.id}
                       className={`matrix-item${item.done ? ' matrix-item--done' : ''}`}
                     >
                       <button

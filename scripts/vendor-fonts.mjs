@@ -15,6 +15,7 @@ const out = join(root, 'public', 'fonts');
 // slug: file names and the reader's per-font stylesheet; query: Google Fonts css2 family
 // spec; license: folder in github.com/google/fonts/tree/main/ofl; ui: used by the app shell.
 const FAMILIES = [
+  { slug: 'figtree', query: 'Figtree:ital,wght@0,400..700;1,400', license: 'figtree', ui: true },
   { slug: 'inter', query: 'Inter:wght@400..600', license: 'inter', ui: true },
   { slug: 'ibm-plex-sans', query: 'IBM+Plex+Sans:ital,wght@0,400..600;1,400', license: 'ibmplexsans', ui: true },
   { slug: 'space-grotesk', query: 'Space+Grotesk:wght@400..600', license: 'spacegrotesk', ui: true },

@@ -65,7 +65,7 @@ function formatDateHeading(iso: string, todayIso: string): string {
     month: 'long',
   });
   const cap = label.charAt(0).toUpperCase() + label.slice(1);
-  if (iso === todayIso) return `Hoje · ${cap}`;
+  if (iso === todayIso) return `Hoje, ${label}`;
   return cap;
 }
 
@@ -226,7 +226,7 @@ export function AgendaPage({
               </button>
               <button
                 type="button"
-                className="spec-ghost-btn"
+                className="spec-ghost-btn spec-subpage-btn"
                 onClick={onCreateSubpage}
                 title="Criar subpágina"
               >
@@ -367,7 +367,7 @@ export function AgendaPage({
               <input
                 type="text"
                 className="agenda-title-input"
-                placeholder={`Adicionar compromisso em ${selectedDate.split('-').reverse().join('/')}…`}
+                placeholder="Novo compromisso"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 aria-label="Título do compromisso"

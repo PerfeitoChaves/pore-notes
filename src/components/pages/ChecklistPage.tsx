@@ -16,6 +16,7 @@ import {
   GripIcon,
   PlusIcon,
 } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
 import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
@@ -236,7 +237,7 @@ export function ChecklistPage({
             />
             <button
               type="button"
-              className="spec-ghost-btn"
+              className="spec-ghost-btn spec-subpage-btn"
               onClick={onCreateSubpage}
               title="Criar subpágina"
             >
@@ -246,14 +247,17 @@ export function ChecklistPage({
           </div>
 
           <div className="checklist-progress-wrap">
-            <div className="checklist-progress-track" aria-hidden="true">
-              <div
-                className="checklist-progress-fill"
-                style={{ width: `${stats.pct}%` }}
-              />
-            </div>
-            <span className="checklist-progress-label">
-              {stats.done} de {stats.total} concluídas · {stats.pct}%
+            <PoreMeter
+              done={stats.done}
+              total={stats.total}
+              label={`${stats.done} de ${stats.total} concluídas`}
+            />
+            <span className="checklist-progress-label" aria-hidden="true">
+              {stats.total === 0
+                ? 'Nenhum item ainda'
+                : stats.done === stats.total
+                  ? 'Tudo feito'
+                  : `${stats.done} de ${stats.total}`}
             </span>
           </div>
 
@@ -274,16 +278,6 @@ export function ChecklistPage({
                 <PlusIcon size={13} />
                 <span>Seção</span>
               </button>
-              {stats.done > 0 && (
-                <>
-                  <button type="button" className="spec-ghost-btn" onClick={uncheckAll}>
-                    Desmarcar tudo
-                  </button>
-                  <button type="button" className="spec-ghost-btn" onClick={clearCompleted}>
-                    Limpar concluídas
-                  </button>
-                </>
-              )}
             </div>
           </div>
         </header>
@@ -353,6 +347,7 @@ export function ChecklistPage({
                         onDragEnd={() => setDragInfo(null)}
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => handleDropOnItem(e, section.id, item.id)}
+                        data-item={item.id}
                         className={`checklist-row${item.done ? ' checklist-row--done' : ''}${
                           item.indent === 1 ? ' checklist-row--sub' : ''
                         }`}
@@ -461,7 +456,7 @@ export function ChecklistPage({
                       <input
                         type="text"
                         className="checklist-add-input"
-                        placeholder="+ Adicionar item…"
+                        placeholder="Adicionar item"
                         value={sectionDrafts[section.id] ?? ''}
                         onChange={(e) =>
                           setSectionDrafts((prev) => ({
@@ -478,6 +473,17 @@ export function ChecklistPage({
             );
           })}
         </div>
+
+        {stats.done > 0 && (
+          <div className="checklist-foot">
+            <button type="button" className="spec-subtle-btn" onClick={uncheckAll}>
+              Desmarcar tudo
+            </button>
+            <button type="button" className="spec-subtle-btn" onClick={clearCompleted}>
+              Apagar concluídas
+            </button>
+          </div>
+        )}
 
         <SubpageFooterStrip
           subpages={childSubpages}

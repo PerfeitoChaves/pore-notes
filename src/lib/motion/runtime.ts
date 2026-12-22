@@ -4,6 +4,7 @@
  * position and speed), and where the last tap happened so things can grow
  * out of the spot the user touched.
  */
+import { dialogStartScale } from './expand.ts';
 import {
   SNAPPY_RESPONSE_SCALE,
   SPRINGS,
@@ -170,36 +171,21 @@ export function fade(el: HTMLElement, from: number, to: number, ms: number): Ani
 
 /* ───────────────────────── Page and panel choreography ───────────────────────── */
 
-export type StageEntrance = 'launch' | 'page' | 'forward' | 'back' | 'screen' | 'swap';
+export type StageEntrance = 'launch' | 'screen' | 'swap';
 
 /**
- * Brings a freshly shown page in: history moves sideways (forward from the
- * right, back from the left), other pages rise a little, full-screen places
- * (Meu Dia, Galeria, Arquivos, an unlocked page) also settle up from 98.5%
- * scale, and the same page in another view only cross-fades.
+ * Brings a page in when there is no other page to come from (that is
+ * lib/motion/pages.ts): on launch it rises a little, an unlocked page also
+ * settles up from 98.5% scale, and the same page in another view cross-fades.
  */
 export function animateStageEntrance(el: HTMLElement, kind: StageEntrance): void {
   if (!springsOn() || typeof el.animate !== 'function') return;
-  switch (kind) {
-    case 'forward':
-      springTranslate(el, 'x', 28, 0, 'move');
-      break;
-    case 'back':
-      springTranslate(el, 'x', -28, 0, 'move');
-      break;
-    case 'screen':
-      springTranslate(el, 'y', 14, 0, 'move');
-      el.animate([{ scale: '0.985' }, { scale: '1' }], springTiming('pop'));
-      break;
-    case 'launch':
-      springTranslate(el, 'y', 18, 0, 'move');
-      break;
-    case 'swap':
-      fade(el, 0, 1, 160);
-      return;
-    default:
-      springTranslate(el, 'y', 10, 0, 'move');
+  if (kind === 'swap') {
+    fade(el, 0, 1, 160);
+    return;
   }
+  springTranslate(el, 'y', kind === 'launch' ? 18 : 14, 0, 'move');
+  if (kind === 'screen') el.animate([{ scale: '0.985' }, { scale: '1' }], springTiming('pop'));
   fade(el, 0, 1, kind === 'launch' ? 340 : 220);
 }
 
@@ -228,6 +214,9 @@ export function animatePanelToggle(stage: HTMLElement, open: boolean): void {
   const panel = stage.querySelector<HTMLElement>(':scope > .sidebar');
   const page = stage.querySelector<HTMLElement>(':scope > main');
   if (!panel || !page) return;
+  // A panel that is leaving keeps its width (see .sidebar--closed[data-leaving]). Marked before
+  // measuring, or it would measure as the sliver it has already collapsed to.
+  if (!open) panel.dataset.leaving = 'true';
   const width = panelWidth(panel);
   if (!springsOn() || width <= 0) {
     delete panel.dataset.leaving;
@@ -241,7 +230,6 @@ export function animatePanelToggle(stage: HTMLElement, open: boolean): void {
     springTranslate(panel, 'x', from, 0, 'move', { velocity });
     return;
   }
-  panel.dataset.leaving = 'true';
   const from = offset + width;
   springTranslate(page, 'x', from, 0, 'move', { velocity });
   springTranslate(panel, 'x', from - width, -width, 'move', {
@@ -297,6 +285,7 @@ function clamp(value: number, min: number, max: number): number {
 
 function placeOrigin(el: HTMLElement): void {
   if (!el.matches(ORIGIN_PANELS)) return;
+  el.style.setProperty('--dialog-from', String(dialogStartScale(el.offsetWidth, el.offsetHeight)));
   const tap = springsOn() && window.innerWidth >= 768 ? recentTap() : null;
   if (!tap) {
     el.style.removeProperty('transform-origin');

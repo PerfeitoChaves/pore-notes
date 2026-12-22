@@ -883,14 +883,14 @@ export function CanvasPage({
               >
                 <span className="canvas-node-kind">
                   {item.kind === 'sticky'
-                    ? 'POST-IT'
+                    ? 'Post-it'
                     : item.kind === 'frame'
-                      ? 'FRAME'
+                      ? 'Quadro'
                       : item.kind === 'checklist'
-                        ? 'CHECKLIST'
+                        ? 'Checklist'
                         : item.kind === 'image'
-                          ? 'IMAGEM'
-                          : 'CARTÃO'}
+                          ? 'Imagem'
+                          : 'Cartão'}
                 </span>
                 <button
                   type="button"

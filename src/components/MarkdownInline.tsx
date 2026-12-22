@@ -163,6 +163,7 @@ function renderInlineList(
           <button
             key={key}
             type="button"
+            data-opens={resolved ? `note:${resolved.id}` : undefined}
             className={`md-wikilink${resolved ? '' : ' md-wikilink--missing'}`}
             onClick={(e) => {
               e.stopPropagation();

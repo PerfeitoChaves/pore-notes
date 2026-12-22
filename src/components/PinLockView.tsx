@@ -156,6 +156,7 @@ export function PassphraseInput({
       <input
         ref={inputRef}
         type={visible ? 'text' : 'password'}
+        data-secret
         className="picker-text-input pin-passphrase-input"
         value={value}
         onChange={(e) => onChange(e.target.value)}

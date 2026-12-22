@@ -1,3 +1,4 @@
+import { STAGE_REST, stageMoves } from '../lib/motion/pages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { getTextControlSpanRects, type TextSpanViewportRect } from '../lib/caretCoords';
@@ -278,7 +279,8 @@ export function ProactiveWritingOverlay({
   );
 
   const recomputePositions = useCallback(() => {
-    if (!enabled) {
+    // While pages change nothing is where it will be; STAGE_REST brings the marks back.
+    if (!enabled || stageMoves()) {
       setPositionedIssues([]);
       setControlSummary(null);
       return;
@@ -457,6 +459,7 @@ export function ProactiveWritingOverlay({
     document.addEventListener('click', onPointerOrKey, true);
     window.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener(STAGE_REST, onScrollOrResize);
     window.addEventListener('keydown', onEsc);
 
     return () => {
@@ -467,6 +470,7 @@ export function ProactiveWritingOverlay({
       document.removeEventListener('click', onPointerOrKey, true);
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener(STAGE_REST, onScrollOrResize);
       window.removeEventListener('keydown', onEsc);
       if (grammarDebounceRef.current !== null) window.clearTimeout(grammarDebounceRef.current);
       if (recomputeRafRef.current !== null) window.cancelAnimationFrame(recomputeRafRef.current);

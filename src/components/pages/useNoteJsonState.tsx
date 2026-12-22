@@ -173,6 +173,7 @@ export function SubpageFooterStrip({
             key={child.id}
             type="button"
             className="subpage-card"
+            data-opens={`note:${child.id}`}
             onClick={() => onSelectNote(child.id)}
           >
             <span className="subpage-card-icon">

@@ -1,3 +1,5 @@
+import type { KeySoundPack } from '../lib/keySound/voices.ts';
+
 export type LockSecretMode = 'pin4' | 'pin6' | 'passphrase';
 
 export interface NoteLockPayload {
@@ -98,6 +100,7 @@ export interface Note {
 export type ViewMode = 'blocks' | 'markdown';
 
 export type EditorFont =
+  | 'figtree'
   | 'inter'
   | 'plex'
   | 'space'
@@ -112,6 +115,7 @@ export type ThemeMode = 'light' | 'dark';
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export type SurfaceTone =
+  | 'jabuticaba'
   | 'pure'
   | 'paper'
   | 'oled'
@@ -164,6 +168,7 @@ export type EditorLineHeight = 'compact' | 'relaxed' | 'airy';
  */
 export type MotionLevel = 'fluid' | 'calm' | 'snappy' | 'minimal';
 
+/** comet: letters grow in and the caret leaves a trail; glide: only the caret moves. */
 export type TypingAnimationStyle = 'comet' | 'glide';
 
 export type StartupView = 'last' | 'myday' | 'new';
@@ -255,6 +260,11 @@ export interface UserPrefs {
   motionLevel: MotionLevel;
   typingAnimation: boolean;
   typingAnimationStyle: TypingAnimationStyle;
+  /** A sound for each key typed into a text field. Off unless the person asks for it. */
+  keySound: boolean;
+  keySoundPack: KeySoundPack;
+  /** 0 to 100. */
+  keySoundVolume: number;
   startupView: StartupView;
   autoLockMinutes: number;
   lockOnHide: boolean;
