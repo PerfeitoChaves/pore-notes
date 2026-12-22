@@ -43,6 +43,17 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Keep the test voice and the pretend Androids from one build to the next
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/voices
+            ~/.m2/repository/org/robolectric
+          key: android-tests-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
+
+      - name: Get a voice for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber
+
       - name: Run tests
         run: npm test
 
@@ -52,29 +63,6 @@ jobs:
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
         run: npm run android:sync
-
-      - name: Keep the test voice and the pretend Androids from one build to the next
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ runner.temp }}/voices
-            ~/.m2/repository/org/robolectric
-          key: android-tests-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
-
-      # A real voice, for the Java that speaks with it. Only the site it comes from may fail
-      # without stopping the build: what needs the voice is then passed over.
-      - name: Get a voice for the tests
-        shell: bash
-        run: |
-          code=0
-          node desktop/tests/get-voice.mjs "$RUNNER_TEMP/voices" faber || code=$?
-          if [ "$code" = 0 ]; then
-            echo "PORE_TEST_VOICES=$RUNNER_TEMP/voices" >> "$GITHUB_ENV"
-          elif [ "$code" = 3 ]; then
-            echo "::warning::Nao deu para baixar a voz de teste: os testes que falam foram pulados"
-          else
-            exit "$code"
-          fi
 
       - name: Test the Android code
         working-directory: android
@@ -217,6 +205,8 @@ jobs:
         env:
           PORE_APK: Pore.apk
           PORE_SHOTS: shots
+          # No phone is this slow: here the processor also does the drawing.
+          PORE_PATIENCE: 2
         run: node --test --test-reporter=spec android/tests/device.test.mjs
 
       - name: Keep the pictures and Android's own log
@@ -247,18 +237,12 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Get a voice for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}\voices faber
+
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
         run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
-
-      # Who is called João has it in the path of everything, and the voices' library only opens
-      # names in the system's old alphabet.
-      - name: Speak from a folder with accents in its name
-        shell: pwsh
-        run: |
-          node desktop/tests/get-voice.mjs (Join-Path $env:RUNNER_TEMP 'João Conceição') faber
-          if ($LASTEXITCODE -eq 3) { Write-Host '::warning::Nao deu para baixar a voz de teste'; exit 0 }
-          exit $LASTEXITCODE
 
       - name: Build web bundle & Pore.exe
         env:

@@ -44,6 +44,15 @@ async function until(what, look, seconds = 20) {
   return assert.fail(`${what}: it never was so (${seen instanceof Error ? seen.message : JSON.stringify(seen)})`);
 }
 
+/** The share of its time that the device's processor spends on nothing. */
+const idle = async () => {
+  const look = async () => (await shell('head -n 1 /proc/stat')).split(/\s+/).slice(1).map(Number);
+  const from = await look();
+  await wait(5000);
+  const spent = (await look()).map((n, i) => n - from[i]);
+  return spent[3] / spent.reduce((a, b) => a + b);
+};
+
 /** What Android itself says about the reading. */
 const player = async () => {
   const session = (await shell('dumpsys media_session')).split(/\n(?=\s*\S+ app\.pore\.notes\/)/).find((s) => /^\s*PoreListen /.test(s)) ?? '';
@@ -76,8 +85,9 @@ describe('The app on an Android', () => {
     if (SHOTS) writeFileSync(path.join(SHOTS, `${name}.png`), await adb('exec-out', 'screencap', '-p'));
   };
 
-  /** Opens the app from the launcher, and looks into the page it shows. */
+  /** Opens the app from the launcher, and looks into the page it shows. Tells how long it took. */
   const open = async () => {
+    const began = Date.now();
     const said = await shell(`am start -W -n ${APP}/.MainActivity`);
     assert.match(said, /Status: ok/);
     const view = await until('its WebView can be reached', async () => {
@@ -87,7 +97,8 @@ describe('The app on an Android', () => {
     page = await view.page();
     page.setDefaultTimeout(15000 * PATIENCE);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.locator('.mobile-bottom-nav, .book-page').first().waitFor();
+    await page.locator('.mobile-bottom-nav, .book-page').first().waitFor({ timeout: 45000 * PATIENCE });
+    const took = Date.now() - began;
     await page.evaluate(litSentence);
     // A touch that the app does not get to hear tells where its page lies.
     const told = page.evaluate(() => new Promise((tell) => {
@@ -108,6 +119,7 @@ describe('The app on an Android', () => {
     await shell('input tap 500 900');
     const [x, y, scale] = await told;
     glass = { x: 500 - x * scale, y: 900 - y * scale, scale };
+    return `open in ${(took / 1000).toFixed(1)} s`;
   };
   const onGlass = (x, y) => `${Math.round(glass.x + x * glass.scale)} ${Math.round(glass.y + y * glass.scale)}`;
   /** A finger where the app shows something. Whatever Android had on top would get it instead. */
@@ -169,22 +181,29 @@ describe('The app on an Android', () => {
     await shell('logcat -c || true');
     // With -g, it may show notifications without asking first.
     assert.match(String(await adb('install', '-g', APK)), /Success/);
-  }, { timeout: 180_000 * PATIENCE });
+    // In the minutes after its first start, Android has its own errands, and every app crawls.
+    const began = Date.now();
+    let rest = await idle();
+    while (rest < 0.7 && Date.now() - began < 300_000) rest = await idle();
+    console.log(`After ${Math.round((Date.now() - began) / 1000)} s, the device is ${Math.round(rest * 100)}% idle`);
+  }, { timeout: 600_000 * PATIENCE });
   after(async () => {
     if (SHOTS) {
       writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
       // Nothing was touched since the step that failed.
       if (broken) {
         await shoot('falhou');
-        const words = await Promise.race([page?.evaluate(() => document.body.innerText), wait(5000)]).catch(String);
-        writeFileSync(path.join(SHOTS, 'falhou.txt'), `${broken}\n\n${errors.join('\n')}\n\n${words}`);
+        const words = page?.evaluate(() => `${JSON.stringify(window.told)}\n\n${document.body.innerText}`);
+        const system = `dumpsys activity services ${APP}; dumpsys media_session; dumpsys notification | grep -A 9 pkg=${APP}`;
+        const told = [broken, ...errors, await Promise.race([words, wait(10_000)]).catch(String), await shell(system).catch(String)];
+        writeFileSync(path.join(SHOTS, 'falhou.txt'), told.join('\n\n'));
       }
     }
     await device?.close();
   }, { timeout: 60_000 * PATIENCE });
 
-  step('opens, and takes what is typed', async () => {
-    await open();
+  step('opens, and takes what is typed', async (t) => {
+    t.diagnostic(await open());
     await tap(page.getByRole('button', { name: 'Criar nova página ou usar modelo' }));
     await tap(page.locator('.page-type-card', { hasText: 'Nota' }).first());
     const title = page.locator('.title-input').first();
@@ -196,9 +215,9 @@ describe('The app on an Android', () => {
     await shoot('1-nota');
   });
 
-  step('keeps the note after Android ends the app', async () => {
+  step('keeps the note after Android ends the app', async (t) => {
     await end();
-    await open();
+    t.diagnostic(await open());
     await until('the note is there', async () => (await page.locator('.title-input').first().inputValue()) === 'Escrito no telefone');
   });
 
@@ -343,7 +362,8 @@ describe('The app on an Android', () => {
     await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
   }, 120);
 
-  step('never crashed nor froze', async () => {
+  // Whatever happened before.
+  it('never crashed nor froze', async () => {
     assert.equal(await shell(`logcat -b crash -d | grep -F ${APP} || true`), '');
     assert.equal(await shell(`logcat -d | grep -F 'ANR in ${APP}' || true`), '');
   });

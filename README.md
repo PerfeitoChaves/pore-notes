@@ -41,6 +41,12 @@ Em Configurações, o filtro de mídias órfãs permite selecionar e confirmar a
 
 Execute `npm ci` e `npm test` com Node 22 atualizado. O teste de integração usa um perfil descartável do Chrome, com dados sintéticos e servidor local. Defina `CHROME_BIN` se o executável estiver em outro caminho. Fora do CI, o teste é pulado quando o Chrome não é localizado. Os testes cobrem a migração de 10 mil notas, gravação incremental, conflitos entre duas instâncias com Drive simulado, proteção por PIN, restauração de backup e limpeza seletiva de anexos. O teste de layout no celular compila o app, abre cada tela com 412 px de largura e falha se algo passar da borda direita ou se a página lançar erro. O teste de salvar e sincronizar usa o app compilado em dois perfis separados (celular e PC) ligados a um Drive simulado. Ele confere que uma nota digitada continua lá depois de recarregar e chega no outro aparelho. Também confere que a edição feita no outro aparelho volta e que o texto escrito sem internet é guardado e enviado quando a conexão volta.
 
+Três coisas ficam fora do `npm test` comum e rodam em todo build das branches de trabalho:
+
+- **Vozes de verdade**: `node desktop/tests/get-voice.mjs <pasta> faber` baixa a voz como o app baixa. Com `PORE_TEST_VOICES=<pasta>`, os testes que falam deixam de ser pulados, tanto no `npm test` quanto nos do Java.
+- **O lado Android**: em `android/`, `./gradlew testReleaseUnitTest` testa a leitura em voz alta num Android simulado (Robolectric).
+- **O APK num Android**: `PORE_APK=Pore.apk node --test android/tests/device.test.mjs` instala o APK no emulador que o `adb` achar e usa o app como uma pessoa. O que houver do app naquele aparelho é apagado.
+
 ## Executar como software instalado no Windows (Desktop)
 
 Para só usar, baixe o instalador da release mais recente: [`Pore-Setup.exe`](https://github.com/PerfeitoChaves/pore-notes/releases/latest/download/Pore-Setup.exe). Ele instala para o seu usuário, sem pedir administrador, e já traz o Node.js, então não precisa instalar mais nada. Requer Windows 10 ou 11 de 64 bits com o WebView2, que já vem no Windows 11. Se o pore. já estiver instalado, o instalador mostra a versão de agora e a nova e atualiza no lugar (mesma pasta, sem perguntar de novo pelo atalho).
