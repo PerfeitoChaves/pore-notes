@@ -163,10 +163,10 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
     };
     const reset = getVisualResetPrefs(custom);
     assert.equal(reset.themePreference, 'light');
-    assert.equal(reset.surfaceTone, 'pure');
+    assert.equal(reset.surfaceTone, 'jabuticaba');
     assert.equal(reset.iconAccent, 'theme');
     assert.equal(reset.customAccent, '#7c3aed');
-    assert.equal(reset.uiFont, 'inter');
+    assert.equal(reset.uiFont, 'figtree');
     assert.equal(reset.uiDensity, 'comfortable');
     assert.equal(reset.contrast, 'normal');
     assert.equal(reset.reduceTransparency, false);
@@ -179,6 +179,36 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
     assert.equal(reset.wordGoal, 1000);
     assert.deepEqual(reset.railHidden, ['graph']);
     assert.deepEqual(reset.myDayHidden, ['matrix']);
+  });
+
+  it('moves the old default look to the new one once, in the app and before first paint', () => {
+    for (const layoutRev of [undefined, 1]) {
+      const old = { theme: 'light', surfaceTone: 'pure', uiFont: 'inter', layoutRev };
+      const moved = normalizeUserPrefs(old);
+      assert.equal(moved.surfaceTone, 'jabuticaba');
+      assert.equal(moved.uiFont, 'figtree');
+      assert.equal(moved.layoutRev, 2);
+      const painted = runThemeInit(old).dataset;
+      assert.equal(painted.surface, 'jabuticaba');
+      assert.equal(painted.uiFont, 'figtree');
+    }
+  });
+
+  it('keeps a look the person chose', () => {
+    const chosen = normalizeUserPrefs({ surfaceTone: 'nord', uiFont: 'lora', layoutRev: 1 });
+    assert.equal(chosen.surfaceTone, 'nord');
+    assert.equal(chosen.uiFont, 'lora');
+
+    // Puro and Inter picked after the change are a choice, not the old default.
+    const back = { theme: 'light', surfaceTone: 'pure', uiFont: 'inter', layoutRev: 2 };
+    assert.equal(normalizeUserPrefs(back).surfaceTone, 'pure');
+    assert.equal(normalizeUserPrefs(back).uiFont, 'inter');
+    assert.equal(runThemeInit(back).dataset.surface, 'pure');
+    assert.equal(runThemeInit(back).dataset.uiFont, 'inter');
+
+    const imported = parsePrefsBundle(JSON.stringify({ surfaceTone: 'pure', uiFont: 'inter' }));
+    assert.equal(imported?.prefs.surfaceTone, 'pure');
+    assert.equal(imported?.prefs.uiFont, 'inter');
   });
 
   it('round-trips UserPrefs and ReaderPrefs bundles and preserves explicit toolbar flag on import', () => {

@@ -65,7 +65,6 @@ function ScreenHead({
   return (
     <header className="library-head">
       <div className="library-head-text">
-        <span className="library-eyebrow">Biblioteca</span>
         <h1>{title}</h1>
         <p>{summary}</p>
       </div>

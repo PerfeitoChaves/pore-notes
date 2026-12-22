@@ -76,12 +76,12 @@ test('Fonts and animated emoji load from the app, never from Google', {
   });
   assert.equal(await emoji.evaluate((img) => img.naturalWidth), 96, 'the bundled emoji is the small copy');
 
-  // With text on screen, the interface font is the app's own Inter.
+  // With text on screen, the interface font is the app's own Figtree.
   const uiFonts = await page.evaluate(async () => {
     await document.fonts.ready;
     return [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/["']/g, ''));
   });
-  assert.ok(uiFonts.includes('Inter'), `the interface font loaded from the app (loaded: ${uiFonts.join(', ')})`);
+  assert.ok(uiFonts.includes('Figtree'), `the interface font loaded from the app (loaded: ${uiFonts.join(', ')})`);
 
   // The book reader's chapter frame, under its own policy, gets a reading font from the app.
   const readerFont = await page.evaluate(async (csp) => {

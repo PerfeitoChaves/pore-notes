@@ -31,9 +31,38 @@ export interface SurfaceThemeOption {
 }
 
 /**
- * Eight curated studio palettes applied globally (supporting both Claro and Escuro modes).
+ * Nine curated studio palettes applied globally (supporting both Claro and Escuro modes).
  */
 export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
+  {
+    id: 'jabuticaba',
+    label: 'Jabuticaba',
+    desc: 'Casca escura, polpa clara e o suco no destaque',
+    light: {
+      bg: '#fefdfe',
+      sidebar: '#f7f4f7',
+      ink: '#22122a',
+      muted: '#5b4b62',
+      accent: '#3a1842',
+      border: '#ece5ed',
+      codeBg: '#f5f1f6',
+      deskBg: '#ece6ed',
+      ruleColor: 'rgba(58, 24, 66, 0.09)',
+      marginColor: 'rgba(173, 26, 114, 0.26)',
+    },
+    dark: {
+      bg: '#19111c',
+      sidebar: '#1e1522',
+      ink: '#f5eff6',
+      muted: '#bbaac1',
+      accent: '#ecdcf0',
+      border: '#2d2132',
+      codeBg: '#231928',
+      deskBg: '#0f0912',
+      ruleColor: 'rgba(245, 239, 246, 0.09)',
+      marginColor: 'rgba(243, 126, 186, 0.30)',
+    },
+  },
   {
     id: 'pure',
     label: 'Puro',
@@ -620,6 +649,7 @@ export const VALID_ICON_ACCENTS: ReadonlySet<IconAccent> = new Set<IconAccent>([
 ]);
 
 export const SURFACE_DEFAULT_ICON_ACCENT: Record<SurfaceTone, { light: string; dark: string; lightSoft: string; darkSoft: string }> = {
+  jabuticaba: { light: '#ad1a72', dark: '#f37eba', lightSoft: 'rgba(173, 26, 114, 0.12)', darkSoft: 'rgba(243, 126, 186, 0.20)' },
   pure: { light: '#2563eb', dark: '#60a5fa', lightSoft: 'rgba(37, 99, 235, 0.14)', darkSoft: 'rgba(96, 165, 250, 0.18)' },
   paper: { light: '#d95338', dark: '#f27a63', lightSoft: 'rgba(217, 83, 56, 0.15)', darkSoft: 'rgba(242, 122, 99, 0.20)' },
   sepia: { light: '#b45309', dark: '#f59e0b', lightSoft: 'rgba(180, 83, 9, 0.15)', darkSoft: 'rgba(245, 158, 11, 0.20)' },

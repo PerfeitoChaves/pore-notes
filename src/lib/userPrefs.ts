@@ -31,17 +31,20 @@ export const PREFS_STORAGE_KEY = 'pore.prefs.v1';
  * Bumped when the app's layout defaults change in a way existing users should
  * get once. Rev 1, the calm note page: the fixed formatting toolbar is off
  * (the selection toolbar and the "/" menu cover it); Settings turns it back on.
+ * Rev 2, the jabuticaba look: whoever was on the old default palette (Puro) and
+ * font (Inter) moves to the new defaults once. Any other choice stays, and both
+ * old ones are still in Settings.
  */
-export const LAYOUT_REV = 1;
+export const LAYOUT_REV = 2;
 
 const DEFAULT_PREFS: Readonly<UserPrefs> = {
   theme: 'light',
   themePreference: 'light',
-  surfaceTone: 'pure',
+  surfaceTone: 'jabuticaba',
   iconAccent: 'theme',
-  uiFont: 'inter',
+  uiFont: 'figtree',
   uiDensity: 'comfortable',
-  font: 'inter',
+  font: 'figtree',
   fontSize: 16,
   lineHeight: 'relaxed',
   defaultPageWidth: 'normal',
@@ -90,6 +93,7 @@ export const VISUAL_PREF_KEYS: ReadonlyArray<keyof UserPrefs> = [
 ];
 
 export const VALID_FONTS: ReadonlySet<EditorFont> = new Set<EditorFont>([
+  'figtree',
   'inter',
   'plex',
   'space',
@@ -198,6 +202,14 @@ export function normalizeUserPrefs(
   opts?: { preserveToolbarWithoutRev?: boolean },
 ): UserPrefs {
   const layoutRev = typeof raw.layoutRev === 'number' ? raw.layoutRev : 0;
+  if (layoutRev < 2 && !opts?.preserveToolbarWithoutRev) {
+    raw = {
+      ...raw,
+      ...(raw.surfaceTone === 'pure' && { surfaceTone: DEFAULT_PREFS.surfaceTone }),
+      ...((raw.uiFont ?? raw.font) === 'inter' && { uiFont: DEFAULT_PREFS.uiFont }),
+      ...(raw.font === 'inter' && { font: DEFAULT_PREFS.font }),
+    };
+  }
   const themePref: ThemePreference =
     raw.themePreference === 'system' || raw.themePreference === 'light' || raw.themePreference === 'dark'
       ? raw.themePreference

@@ -1,4 +1,6 @@
 :root {
+  /* Outline of an unticked round mark: a control, so it needs more contrast than a hairline. */
+  --mark-rim: color-mix(in srgb, var(--ink-muted) 72%, transparent);
   --bg-canvas: #ffffff;
   --bg-sidebar: #fafafa;
   --bg-hover: #f3f3f3;
@@ -49,6 +51,7 @@
   --tok-operator: #737373;
 
   /* Font families (100% offline-resilient Windows/macOS/Linux native stacks) */
+  --font-figtree: 'Figtree', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-inter: 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-plex: 'IBM Plex Sans', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-space: 'Space Grotesk', 'Aptos', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
@@ -58,7 +61,7 @@
   --font-lora: 'Lora', 'Palatino Linotype', 'Georgia', 'Times New Roman', serif;
   --font-caveat: 'Caveat', 'Segoe Print', 'Ink Free', cursive, sans-serif;
 
-  --font-sans: var(--font-inter);
+  --font-sans: var(--font-figtree);
   --font-mono: var(--font-jetbrains);
   --font-serif: var(--font-newsreader);
 
@@ -175,6 +178,84 @@
 }
 
 /* Curated studio theme palettes (Global Surface Tones, Light & Dark) */
+
+/* Jabuticaba, the default: the near-black skin is the frame around the app, the
+   pale flesh is the page, and the juice is the one accent (now, here, alive). */
+html[data-surface='jabuticaba'] {
+  --frame: #200c27;
+  --frame-accent: #f37eba;
+  --bg-canvas: #fefdfe;
+  --bg-sidebar: #f7f4f7;
+  --bg-hover: #f1ecf2;
+  --bg-active: #e9e1ea;
+  --bg-code: #f5f1f6;
+  --bg-backdrop: rgba(32, 12, 39, 0.24);
+  --ink-primary: #22122a;
+  --ink-secondary: #5b4b62;
+  --ink-muted: #7b6b82;
+  --ink-faint: #c9bfcd;
+  --border-hairline: #ece5ed;
+  --border-strong: #d5c9d8;
+  --accent-solid: #3a1842;
+  --accent-contrast: #ffffff;
+  --icon-accent: #ad1a72;
+  --icon-accent-soft: rgba(173, 26, 114, 0.12);
+  --tok-keyword: #3a1842;
+  --tok-string: #8a1a5f;
+  --tok-comment: #93849a;
+  --tok-number: #5b4b62;
+  --tok-type: #22122a;
+  --tok-operator: #7b6b82;
+  --surface-glass: rgba(254, 253, 254, 0.86);
+  --surface-glass-elevated: rgba(252, 249, 252, 0.92);
+  --surface-toast: rgba(32, 12, 39, 0.94);
+  --border-specular: rgba(58, 24, 66, 0.12);
+  --shadow-elevated: 0 22px 54px -14px rgba(32, 12, 39, 0.30), 0 3px 10px -2px rgba(32, 12, 39, 0.10);
+  --shadow-floating: 0 12px 30px -8px rgba(32, 12, 39, 0.22), 0 2px 5px rgba(32, 12, 39, 0.07);
+  --sheet-line: rgba(58, 24, 66, 0.085);
+  --sheet-dot: rgba(58, 24, 66, 0.18);
+  --sheet-grid-major: rgba(58, 24, 66, 0.12);
+  --sheet-margin: rgba(173, 26, 114, 0.26);
+  --sheet-desk: #ece6ed;
+}
+
+html[data-theme='dark'][data-surface='jabuticaba'] {
+  --frame: #0d0710;
+  --bg-canvas: #19111c;
+  --bg-sidebar: #1e1522;
+  --bg-hover: #281c2d;
+  --bg-active: #33253a;
+  --bg-code: #231928;
+  --bg-backdrop: rgba(8, 3, 10, 0.62);
+  --ink-primary: #f5eff6;
+  --ink-secondary: #bbaac1;
+  --ink-muted: #927f99;
+  --ink-faint: #54425b;
+  --border-hairline: #2d2132;
+  --border-strong: #483650;
+  --accent-solid: #ecdcf0;
+  --accent-contrast: #22122a;
+  --icon-accent: #f37eba;
+  --icon-accent-soft: rgba(243, 126, 186, 0.20);
+  --tok-keyword: #ecdcf0;
+  --tok-string: #f3a3cd;
+  --tok-comment: #7f6c86;
+  --tok-number: #d5c3da;
+  --tok-type: #f5eff6;
+  --tok-operator: #927f99;
+  --surface-glass: rgba(30, 21, 34, 0.86);
+  --surface-glass-elevated: rgba(37, 26, 42, 0.93);
+  --surface-toast: rgba(245, 239, 246, 0.95);
+  --border-specular: rgba(245, 239, 246, 0.12);
+  --shadow-elevated: 0 24px 58px -12px rgba(6, 2, 8, 0.78), 0 4px 16px rgba(6, 2, 8, 0.46);
+  --shadow-floating: 0 12px 32px -6px rgba(6, 2, 8, 0.62), 0 2px 8px rgba(6, 2, 8, 0.4);
+  --sheet-line: rgba(245, 239, 246, 0.08);
+  --sheet-dot: rgba(245, 239, 246, 0.17);
+  --sheet-grid-major: rgba(245, 239, 246, 0.12);
+  --sheet-margin: rgba(243, 126, 186, 0.30);
+  --sheet-desk: #0f0912;
+}
+
 html[data-surface='paper'] {
   --bg-canvas: #faf9f6;
   --bg-sidebar: #f3f1ec;
@@ -519,6 +600,7 @@ html[data-theme='dark'][data-surface='oled'] {
 }
 
 /* Global UI font families */
+html[data-ui-font='figtree'] { --font-sans: var(--font-figtree); }
 html[data-ui-font='inter'] { --font-sans: var(--font-inter); }
 html[data-ui-font='plex'] { --font-sans: var(--font-plex); }
 html[data-ui-font='space'] { --font-sans: var(--font-space); }
@@ -1551,10 +1633,8 @@ a:focus-visible {
 }
 
 .fmt-popover-title {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--ink-muted);
   padding: 2px 4px 6px;
 }
@@ -1950,6 +2030,12 @@ a:focus-visible {
   transition: background-color var(--dur-fast) ease;
 }
 
+@media (min-width: 768px) {
+  .block-list {
+    margin-left: -40px;
+  }
+}
+
 .block-row--selected {
   background-color: var(--bg-active);
 }
@@ -2211,10 +2297,10 @@ a:focus-visible {
 }
 
 .block-rendered-heading {
-  font-weight: 600;
+  font-weight: 650;
   letter-spacing: -0.02em;
-  line-height: 1.32;
-  margin: 6px 0 2px;
+  line-height: 1.3;
+  margin: 0.9em 0 0.2em;
 }
 
 .block-rendered-h1 {
@@ -2736,14 +2822,14 @@ a:focus-visible {
 
 /* Tables */
 .pore-table-editor {
-  border: 1px solid var(--border-hairline);
-  border-radius: 7px;
-  overflow: hidden;
-  background-color: var(--bg-canvas);
+  margin: 6px 0;
 }
 
 .pore-table-scroll {
   overflow-x: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background-color: var(--bg-canvas);
 }
 
 .pore-table {
@@ -2755,15 +2841,10 @@ a:focus-visible {
 .pore-table th,
 .pore-table td {
   border-bottom: 1px solid var(--border-hairline);
-  border-right: 1px solid var(--border-hairline);
-  padding: 7px 10px;
+  padding: 7px 12px;
   min-width: 100px;
 }
 
-.pore-table th:last-child,
-.pore-table td:last-child {
-  border-right: none;
-}
 
 .pore-table tbody tr:last-child td {
   border-bottom: none;
@@ -2783,6 +2864,10 @@ a:focus-visible {
 
 .pore-table-input {
   width: 100%;
+  /* Grows the column to its longest cell, so nothing is cut mid-word. */
+  field-sizing: content;
+  min-width: 100%;
+  max-width: 34ch;
   border: none;
   outline: none;
   background: transparent;
@@ -2865,9 +2950,7 @@ a:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  background-color: var(--bg-sidebar);
-  border-top: 1px solid var(--border-hairline);
+  padding: 4px 2px;
 }
 
 .pore-table-add-btn {
@@ -3005,23 +3088,12 @@ a:focus-visible {
 /* Post-it cards */
 .pore-postit {
   position: relative;
-  padding: 14px 16px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  margin: 4px 0;
+  padding: 12px 16px 14px;
+  border-radius: 10px;
+  border: none;
+  margin: 8px 0;
 }
 
-.pore-postit::after {
-  content: '';
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 14px;
-  height: 14px;
-  background: linear-gradient(135deg, transparent 50%, rgba(0, 0, 0, 0.12) 50%);
-  border-bottom-right-radius: 6px;
-  pointer-events: none;
-}
 
 .pore-postit--amarelo {
   background-color: #fbf3cb;
@@ -3127,6 +3199,16 @@ a:focus-visible {
   outline-offset: 1px;
 }
 
+.pore-postit:not(:hover, :focus-within) :is(.pore-postit-colors, .pore-block-remove) {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .pore-postit :is(.pore-postit-colors, .pore-block-remove) {
+    opacity: 1 !important;
+  }
+}
+
 .pore-postit-body,
 .pore-postit-body-readonly {
   width: 100%;
@@ -3161,12 +3243,54 @@ a:focus-visible {
 
 /* Callout / Destaque block */
 .pore-callout {
-  padding: 13px 16px;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  border-left: 3px solid var(--ink-primary);
-  background-color: var(--bg-sidebar);
-  margin: 4px 0;
+  --callout-ink: var(--ink-primary);
+  position: relative;
+  padding: 12px 16px 12px 46px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--callout-ink) 7%, var(--bg-canvas));
+  margin: 8px 0;
+}
+
+.pore-callout-mark {
+  position: absolute;
+  left: 15px;
+  top: 14px;
+  display: inline-flex;
+}
+
+/* Type and remove sit over the corner, out of the text, and only while the
+   box is in use: at rest it reads like the page. */
+.pore-callout--editable .pore-callout-head {
+  position: absolute;
+  right: 8px;
+  top: -15px;
+  z-index: 3;
+  margin: 0;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 999px;
+  background-color: var(--bg-canvas);
+  box-shadow: 0 0 0 1px var(--border-hairline), 0 4px 14px rgba(0, 0, 0, 0.1);
+}
+
+.pore-callout--editable:not(:focus-within, :hover) .pore-callout-head {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* An empty title waits for the box to be edited; on hover alone it would push the text down. */
+.pore-callout--editable:not(:focus-within) .pore-callout-title-input:placeholder-shown {
+  position: absolute;
+  width: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (hover: none) {
+  .pore-callout--editable:hover:not(:focus-within) .pore-callout-head {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .pore-callout-head {
@@ -3177,14 +3301,13 @@ a:focus-visible {
 }
 
 .pore-callout-badge {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11px;
+  gap: 13px;
+  margin: 0 0 2px -31px;
+  font-size: 14px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--ink-secondary);
+  color: var(--ink-primary);
 }
 
 .pore-callout-textarea {
@@ -3331,10 +3454,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--ink-muted);
   margin-bottom: 10px;
 }
@@ -3522,18 +3643,21 @@ a:focus-visible {
 .task-checkbox {
   appearance: none;
   -webkit-appearance: none;
-  width: 15px;
-  height: 15px;
-  margin-top: 0.42em;
+  width: 17px;
+  height: 17px;
+  /* Inherits the line height, so 1lh is the text's line and the dot sits on its middle. */
+  font: inherit;
+  margin-top: calc((1lh - 17px) / 2);
   flex-shrink: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 3px;
-  background-color: transparent;
+  border: 1.5px solid var(--mark-rim);
+  border-radius: 50%;
+  /* The dot ripens from the centre: the fill is a disc that grows to the rim. */
+  background: radial-gradient(circle closest-side, var(--accent-solid) 97%, transparent) center / 0 0 no-repeat;
   cursor: pointer;
   position: relative;
   transition:
-    background-color var(--dur-fast) ease,
-    border-color var(--dur-fast) ease;
+  background-size var(--dur-fluid) var(--spring-fluid),
+  border-color var(--dur-fast) ease;
 }
 
 .task-checkbox:hover {
@@ -3541,20 +3665,20 @@ a:focus-visible {
 }
 
 .task-checkbox:checked {
-  background-color: var(--accent-solid);
+  background-size: 150% 150%;
   border-color: var(--accent-solid);
 }
 
 .task-checkbox:checked::after {
   content: '';
   position: absolute;
-  left: 4px;
-  top: 1px;
-  width: 4px;
-  height: 8px;
+  left: 50%;
+  top: 45%;
+  width: 28%;
+  height: 54%;
   border-right: 1.5px solid var(--accent-contrast);
   border-bottom: 1.5px solid var(--accent-contrast);
-  transform: rotate(40deg);
+  transform: translate(-50%, -50%) rotate(40deg);
 }
 
 .task-label--checked {
@@ -3668,10 +3792,8 @@ a:focus-visible {
 }
 
 .picker-section-title {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--ink-muted);
   margin-bottom: 6px;
 }
@@ -4009,10 +4131,8 @@ a:focus-visible {
 }
 
 .palette-section-label {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--ink-muted);
   padding: 8px 10px 4px;
 }
@@ -4732,7 +4852,7 @@ a:focus-visible {
 }
 
 .pore-recorder-time {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12.5px;
   color: var(--ink-primary);
 }
@@ -5496,14 +5616,17 @@ a:focus-visible {
 .spec-check-box {
   width: 17px;
   height: 17px;
-  border-radius: 4px;
-  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  border: 1.5px solid var(--mark-rim);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
   color: var(--accent-contrast);
-  background-color: transparent;
+  background: radial-gradient(circle closest-side, var(--accent-solid) 97%, transparent) center / 0 0 no-repeat;
+  transition:
+  background-size var(--dur-fluid) var(--spring-fluid),
+  border-color var(--dur-fast) ease;
 }
 
 .spec-check-box:hover {
@@ -5511,7 +5634,7 @@ a:focus-visible {
 }
 
 .spec-check-box--on {
-  background-color: var(--accent-solid);
+  background-size: 150% 150%;
   border-color: var(--accent-solid);
 }
 
@@ -5531,16 +5654,13 @@ a:focus-visible {
 /* Agenda */
 .agenda-layout {
   display: grid;
-  grid-template-columns: 284px minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: 262px minmax(0, 1fr);
+  gap: 44px;
   align-items: start;
 }
 
 .agenda-calendar-card {
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-  background-color: var(--bg-sidebar);
-  padding: 14px;
+  min-width: 0;
 }
 
 .agenda-cal-head {
@@ -5551,8 +5671,9 @@ a:focus-visible {
 }
 
 .agenda-cal-month {
-  font-size: 13.5px;
-  font-weight: 600;
+  padding-left: 10px;
+  font-size: 15px;
+  font-weight: 650;
   color: var(--ink-primary);
 }
 
@@ -5580,9 +5701,12 @@ a:focus-visible {
 
 .agenda-cal-day {
   position: relative;
-  height: 32px;
-  border-radius: 6px;
-  font-size: 12px;
+  width: 34px;
+  height: 34px;
+  margin: 0 auto;
+  border-radius: 50%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
   display: flex;
   flex-direction: column;
@@ -5597,12 +5721,11 @@ a:focus-visible {
 
 .agenda-cal-day--outside {
   color: var(--ink-faint);
-  opacity: 0.32;
 }
 
 .agenda-cal-day--today {
-  box-shadow: inset 0 0 0 1px var(--border-strong);
-  font-weight: 600;
+  color: var(--icon-accent);
+  font-weight: 700;
 }
 
 .agenda-cal-day--selected,
@@ -5623,11 +5746,10 @@ a:focus-visible {
 
 .agenda-cal-summary {
   margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-hairline);
+  padding: 0 10px;
   display: flex;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12.5px;
   color: var(--ink-muted);
 }
 
@@ -5639,8 +5761,9 @@ a:focus-visible {
 }
 
 .agenda-day-heading {
-  font-size: 16px;
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
 
@@ -5652,15 +5775,22 @@ a:focus-visible {
 
 .agenda-week-pill {
   padding: 8px 6px;
-  border-radius: 7px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-sidebar);
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--ink-secondary);
+  transition: background-color var(--dur-fast) ease;
+}
+
+.agenda-week-pill:hover {
+  background-color: var(--bg-hover);
+}
+
+.agenda-week-pill > span {
+  text-transform: capitalize;
 }
 
 .agenda-week-pill strong {
@@ -5675,7 +5805,6 @@ a:focus-visible {
 }
 
 .agenda-week-pill--active {
-  border-color: var(--ink-primary);
   background-color: var(--accent-solid);
   color: var(--accent-contrast);
 }
@@ -5689,21 +5818,24 @@ a:focus-visible {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--border-hairline);
+  gap: 4px;
+  padding: 5px;
+  border-radius: 12px;
   background-color: var(--bg-sidebar);
+}
+
+.agenda-add-bar:focus-within {
+  box-shadow: 0 0 0 1.5px var(--icon-accent);
 }
 
 .agenda-time-input,
 .agenda-tag-select {
   height: var(--ctl-h-md);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--ctl-radius-sm);
-  background-color: var(--bg-canvas);
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-primary);
 }
 
@@ -5712,41 +5844,44 @@ a:focus-visible {
 }
 
 .agenda-title-input {
+  order: -1;
   flex: 1;
   min-width: 180px;
   height: var(--ctl-h-md);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--ctl-radius-sm);
-  background-color: var(--bg-canvas);
+  border: none;
+  border-radius: 8px;
+  background-color: transparent;
   padding: 0 10px;
-  font-size: 13px;
+  font-size: 14px;
   outline: none;
 }
 
-.agenda-title-input:focus {
-  border-color: var(--ink-primary);
-}
 
 .agenda-event-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
 
 .agenda-event-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  padding: 10px 12px;
+  min-height: 42px;
+  padding: 6px 8px;
+  margin: 0 -8px;
   border-radius: 8px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
-  transition: border-color var(--dur-fast) ease;
+  transition: background-color var(--dur-fast) ease;
 }
 
 .agenda-event-row:hover {
-  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
+@media (hover: hover) {
+  .agenda-event-row:not(:hover, :focus-within) :is(.spec-subtle-btn, .pore-block-remove) {
+    opacity: 0;
+  }
 }
 
 .agenda-event-row--done .agenda-event-edit-title {
@@ -5757,12 +5892,12 @@ a:focus-visible {
 .agenda-event-time {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 12px;
+  gap: 6px;
+  min-width: 88px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   color: var(--ink-secondary);
   white-space: nowrap;
-  padding-top: 2px;
 }
 
 .agenda-event-date-chip {
@@ -5787,7 +5922,7 @@ a:focus-visible {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 13.5px;
+  font-size: 14.5px;
   font-weight: 500;
   color: var(--ink-primary);
 }
@@ -5804,17 +5939,15 @@ a:focus-visible {
 }
 
 .agenda-event-tag {
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-sidebar);
-  font-size: 11px;
-  color: var(--ink-secondary);
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
   white-space: nowrap;
 }
 
 .agenda-event-tag:hover {
-  border-color: var(--ink-primary);
+  background-color: var(--bg-active);
   color: var(--ink-primary);
 }
 
@@ -5843,54 +5976,53 @@ a:focus-visible {
 .kanban-board {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 26px;
   overflow-x: auto;
-  padding-bottom: 14px;
+  padding: 4px 2px 14px;
 }
 
 .kanban-column {
-  width: 294px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-sidebar);
-  padding: 10px;
+  flex: 1 0 264px;
+  max-width: 380px;
+  min-width: 0;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: border-color var(--dur-fast) ease;
+  transition: box-shadow var(--dur-fast) ease;
 }
 
 .kanban-column--drop {
-  border-color: var(--ink-primary);
-  box-shadow: inset 0 0 0 1px var(--ink-primary);
+  box-shadow: 0 0 0 8px var(--bg-hover);
+  background-color: var(--bg-hover);
 }
 
 .kanban-col-header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 4px;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 2px;
 }
 
 .kanban-col-title {
-  flex: 1;
-  min-width: 0;
+  field-sizing: content;
+  max-width: 80%;
+  min-width: 3ch;
   border: none;
   outline: none;
   background: transparent;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
 
 .kanban-col-count {
-  padding: 1px 7px;
-  border-radius: 999px;
-  background-color: var(--bg-active);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--ink-muted);
+  margin-right: auto;
 }
 
 .kanban-cards {
@@ -5901,21 +6033,26 @@ a:focus-visible {
 }
 
 .kanban-card {
-  border-radius: 7px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
-  padding: 10px;
+  position: relative;
+  border-radius: 10px;
+  background-color: var(--bg-sidebar);
+  box-shadow: inset 0 0 0 1px transparent;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   cursor: grab;
   transition:
-    border-color var(--dur-fast) ease,
-    opacity var(--dur-fast) ease;
+  box-shadow var(--dur-fast) ease,
+  opacity var(--dur-fast) ease;
+}
+
+html[data-theme='dark'] .kanban-card {
+  background-color: var(--bg-hover);
 }
 
 .kanban-card:hover {
-  border-color: var(--border-strong);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
 .kanban-card--dragging {
@@ -5930,20 +6067,25 @@ a:focus-visible {
 }
 
 .kanban-card-title {
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 500;
   color: var(--ink-primary);
-  line-height: 1.35;
+  line-height: 1.4;
   word-break: break-word;
 }
 
 .kanban-card-actions {
+  position: absolute;
+  right: 6px;
+  top: 6px;
   display: flex;
   align-items: center;
   gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background-color: var(--bg-canvas);
   opacity: 0;
   transition: opacity var(--dur-fast) ease;
-  flex-shrink: 0;
 }
 
 .kanban-card:hover .kanban-card-actions,
@@ -5953,40 +6095,52 @@ a:focus-visible {
 
 .kanban-card-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--ink-secondary);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 
 .kanban-card-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px 12px;
 }
 
 .kanban-prio-badge {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  border: 1px solid var(--border-hairline);
+  --prio: transparent;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
   color: var(--ink-secondary);
 }
 
-.kanban-prio-badge--high {
-  background-color: var(--accent-solid);
-  color: var(--accent-contrast);
-  border-color: var(--accent-solid);
+.kanban-prio-badge::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--prio);
+  box-shadow: inset 0 0 0 1.5px var(--prio-rim, var(--prio));
 }
 
-.kanban-prio-badge--medium {
-  background-color: var(--bg-active);
+.kanban-prio-badge--high {
+  --prio: var(--icon-accent);
   color: var(--ink-primary);
 }
 
+.kanban-prio-badge--medium {
+  --prio: var(--ink-muted);
+}
+
+.kanban-prio-badge--low {
+  --prio-rim: var(--ink-muted);
+}
+
 .kanban-chip {
-  font-size: 10.5px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
 
@@ -6029,14 +6183,33 @@ a:focus-visible {
 
 .kanban-add-input {
   width: 100%;
-  height: 32px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
   background-color: transparent;
-  padding: 0 9px;
-  font-size: 12.5px;
+  padding: 0 14px;
+  font-size: 13.5px;
   outline: none;
   color: var(--ink-primary);
+}
+
+@media (hover: none) {
+  .kanban-card-actions {
+    top: auto;
+    bottom: 7px;
+    background: none;
+  }
+}
+
+.kanban-add-input:hover,
+.kanban-add-input:focus {
+  background-color: var(--bg-hover);
+}
+
+@media (hover: hover) {
+  .kanban-col-header:not(:hover, :focus-within) .pore-block-remove {
+    opacity: 0;
+  }
 }
 
 .kanban-add-input:focus {
@@ -6057,7 +6230,7 @@ a:focus-visible {
 }
 
 .matrix-pomo-clock {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink-primary);
@@ -6187,28 +6360,50 @@ a:focus-visible {
 .checklist-progress-wrap {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+  min-height: 20px;
 }
 
-.checklist-progress-track {
+
+
+.checklist-progress-label {
+  font-size: 13px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+/* One dot per item. */
+.pore-meter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pore-meter > span {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--icon-accent) 97%, transparent) center / 0 0 no-repeat var(--bg-active);
+  transition: background-size var(--dur-fluid) var(--spring-fluid);
+}
+
+.pore-meter > span.is-full {
+  background-size: 150% 150%;
+}
+
+.pore-meter--bar {
   flex: 1;
-  height: 6px;
+  height: 8px;
   border-radius: 999px;
   background-color: var(--bg-active);
   overflow: hidden;
 }
 
-.checklist-progress-fill {
+.pore-meter--bar > span {
   height: 100%;
-  background-color: var(--accent-solid);
-  transition: width var(--dur-fast) var(--ease-out-expo);
-}
-
-.checklist-progress-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  white-space: nowrap;
+  border-radius: 999px;
+  background: var(--icon-accent);
+  transition: width var(--dur-fluid) var(--spring-fluid);
 }
 
 .checklist-toolbar {
@@ -6229,20 +6424,24 @@ a:focus-visible {
 .checklist-sections {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 26px;
+  margin-left: -28px;
 }
 
 .checklist-section {
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-  background-color: var(--bg-sidebar);
-  padding: 12px 14px;
+  min-width: 0;
 }
 
 .checklist-section-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  padding-right: 6px;
+}
+
+.checklist-section-head .icon-btn {
+  width: 24px;
+  height: 24px;
 }
 
 .checklist-section-title {
@@ -6251,32 +6450,46 @@ a:focus-visible {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
 
 .checklist-section-count {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
 .checklist-items-body {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 10px;
+  margin-top: 4px;
 }
 
 .checklist-row {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 6px 0 28px;
+  border-radius: 8px;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.checklist-row:hover,
+.checklist-row:focus-within {
+  background-color: var(--bg-hover);
+}
+
+/* Handles wait for the row to be in use; a set flag always shows. */
+@media (hover: hover) {
+  .checklist-row:not(:hover, :focus-within) :is(.checklist-grip, .checklist-flag-btn:not(.checklist-flag-btn--on), .pore-block-remove),
+  .checklist-section-head:not(:hover, :focus-within) .pore-block-remove {
+    opacity: 0;
+  }
 }
 
 .checklist-row--sub {
@@ -6289,6 +6502,8 @@ a:focus-visible {
 }
 
 .checklist-grip {
+  position: absolute;
+  left: 8px;
   display: inline-flex;
   color: var(--ink-faint);
   cursor: grab;
@@ -6304,7 +6519,7 @@ a:focus-visible {
   border: none;
   outline: none;
   background: transparent;
-  font-size: 13.5px;
+  font-size: 14.5px;
 }
 
 .checklist-flag-btn {
@@ -6322,30 +6537,49 @@ a:focus-visible {
 }
 
 .checklist-flag-btn--on {
-  color: var(--ink-primary);
-  background-color: var(--bg-active);
+  color: var(--icon-accent);
 }
 
 .checklist-add-form {
-  margin-top: 4px;
+  margin-left: 28px;
 }
 
 .checklist-add-input {
   width: 100%;
-  height: 32px;
-  border: 1px dashed var(--border-strong);
-  border-radius: 6px;
+  height: 36px;
+  border: none;
   background: transparent;
-  padding: 0 10px;
-  font-size: 13px;
+  padding: 0 0 0 27px;
+  font-size: 14.5px;
   outline: none;
 }
 
-.checklist-add-input:focus {
-  border-style: solid;
-  border-color: var(--ink-primary);
-  background-color: var(--bg-canvas);
+/* The empty dot of the item about to exist. */
+.checklist-add-form {
+  position: relative;
 }
+
+.checklist-add-form::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9.5px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1.5px dashed var(--mark-rim);
+}
+
+.checklist-add-form:focus-within::before {
+  border-color: var(--icon-accent);
+}
+
+.checklist-foot {
+  display: flex;
+  gap: 4px;
+  margin: 22px 0 0 -8px;
+}
+
 
 /* Stream (Discord-style Feed) */
 .stream-shell {
@@ -6574,10 +6808,8 @@ a:focus-visible {
 }
 
 .stream-tree-select--cat {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -6598,7 +6830,7 @@ a:focus-visible {
 }
 
 .stream-tree-badge {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-muted);
   padding: 0 4px;
@@ -6812,7 +7044,7 @@ a:focus-visible {
 .stream-msg-hover-ts {
   display: inline-block;
   margin-left: 10px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   line-height: 1.4;
   color: var(--ink-muted);
@@ -6857,7 +7089,7 @@ a:focus-visible {
 }
 
 .stream-msg-time {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
 }
@@ -7330,7 +7562,7 @@ a:focus-visible {
 
 .canvas-hud-stats,
 .canvas-zoom-pct {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-muted);
 }
@@ -7501,10 +7733,8 @@ a:focus-visible {
 
 .cascade-section-label {
   padding: 4px 8px 3px;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--ink-muted);
   user-select: none;
 }
@@ -7700,10 +7930,8 @@ a:focus-visible {
 }
 
 .ws-tree-select--cat {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -7723,7 +7951,7 @@ a:focus-visible {
 }
 
 .ws-tree-count {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10px;
   color: var(--ink-muted);
   padding: 0 4px;
@@ -7926,10 +8154,8 @@ a:focus-visible {
 
 .breadcrumb-link--cat,
 .breadcrumb-cat {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-muted);
   white-space: nowrap;
 }
@@ -8144,10 +8370,8 @@ a:focus-visible {
   gap: 8px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border-hairline);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -8156,10 +8380,8 @@ a:focus-visible {
   align-items: center;
   gap: 6px;
   color: var(--ink-secondary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 }
 
 .folder-cat-toggle:hover {
@@ -8167,7 +8389,7 @@ a:focus-visible {
 }
 
 .folder-section-count {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-muted);
 }
@@ -8250,7 +8472,7 @@ a:focus-visible {
 }
 
 .folder-sub-card-count {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
   flex-shrink: 0;
@@ -8588,9 +8810,7 @@ a:focus-visible {
 }
 
 .routine-day-short {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   opacity: 0.8;
 }
 
@@ -8820,8 +9040,8 @@ a:focus-visible {
 .routine-check {
   width: 17px;
   height: 17px;
-  border-radius: 4px;
-  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  border: 1.5px solid var(--mark-rim);
   background-color: var(--bg-canvas);
   color: var(--accent-contrast);
   display: inline-flex;
@@ -8854,7 +9074,7 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
   flex-shrink: 0;
@@ -8943,7 +9163,7 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--ink-secondary);
 }
@@ -8971,7 +9191,7 @@ a:focus-visible {
   border-radius: 6px;
   background-color: var(--bg-canvas);
   padding: 0 6px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-secondary);
 }
@@ -8982,7 +9202,7 @@ a:focus-visible {
 }
 
 .routine-timer-clock {
-  font-family: var(--font-mono);
+  
   font-variant-numeric: tabular-nums;
 }
 
@@ -9065,10 +9285,8 @@ a:focus-visible {
 }
 
 .routine-sets-head {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-muted);
   padding: 2px 4px;
 }
@@ -9083,7 +9301,7 @@ a:focus-visible {
 }
 
 .routine-set-num {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-muted);
   padding-left: 4px;
@@ -9097,7 +9315,7 @@ a:focus-visible {
   border-radius: 5px;
   background-color: var(--bg-canvas);
   padding: 0 8px;
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 12px;
   color: var(--ink-primary);
   outline: none;
@@ -9152,7 +9370,7 @@ a:focus-visible {
 }
 
 .routine-kpi-val {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 18px;
   font-weight: 600;
   color: var(--ink-primary);
@@ -9221,7 +9439,7 @@ a:focus-visible {
 }
 
 .routine-balance-val {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-muted);
   text-align: right;
@@ -9244,7 +9462,7 @@ a:focus-visible {
 }
 
 .routine-log-date {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-muted);
   width: 44px;
@@ -9263,7 +9481,7 @@ a:focus-visible {
 }
 
 .routine-log-meta {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-secondary);
   flex-shrink: 0;
@@ -9592,10 +9810,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--ink-muted);
 }
 
@@ -9694,10 +9910,8 @@ a:focus-visible {
 
 .wiki-ac-head {
   padding: 4px 8px;
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--ink-muted);
 }
 
@@ -9879,207 +10093,470 @@ a:focus-visible {
   font-weight: 500;
 }
 
-/* ───────────── Meu Dia Dashboard ───────────── */
+/* ───────────── Meu Dia ───────────── */
 .myday-view {
-  width: min(860px, 100%);
+  width: min(960px, 100%);
   margin: 0 auto;
-  padding: 32px 32px 72px;
+  padding: 44px 36px 80px;
+}
+
+.day-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+
+.day-title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 620;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.day-lead {
+  margin: 8px 0 0;
+  max-width: 62ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.day-head-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 6px;
+}
+
+/* The day in dots: an hour is a bunch of four, read down then across. */
+.day-field {
+  --dot-size: 15px;
+  display: grid;
+  grid-template-columns: repeat(var(--hours), minmax(0, 1fr));
+  margin: 36px 0 44px;
+}
+
+.day-hour {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 8px;
+  min-width: 0;
 }
 
-.myday-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
+.day-hour-dots {
+  display: grid;
+  grid-template: repeat(2, 24px) / repeat(2, 1fr);
+  grid-auto-flow: column;
 }
 
-.myday-title {
-  margin: 4px 0 2px;
-  font-size: 28px;
+.day-dot {
+  display: grid;
+  place-items: center;
+}
+
+.day-dot::before {
+  content: '';
+  width: var(--dot-size);
+  height: var(--dot-size);
+  border-radius: 50%;
+  background-color: var(--ink-faint);
+  transform: scale(0.42);
+  transition:
+    transform 260ms var(--ease-out-expo),
+    background-color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
+}
+
+.day-dot.is-past::before {
+  transform: scale(0.2);
+}
+
+.day-dot.is-busy {
+  cursor: pointer;
+}
+
+.day-dot.is-busy::before {
+  background-color: var(--dot, var(--accent-solid));
+  transform: scale(1);
+}
+
+/* Calendar colours are picked for white pages; lift them off the dark one. */
+html[data-theme='dark'] :is(.day-dot.is-busy, .day-row-dot[style]) {
+  --dot-lit: color-mix(in oklab, var(--dot, var(--accent-solid)) 62%, white);
+}
+
+html[data-theme='dark'] .day-dot.is-busy:not(.is-now)::before,
+html[data-theme='dark'] .day-row-dot[style] {
+  background-color: var(--dot-lit);
+}
+
+.day-dot.is-busy.is-past::before {
+  opacity: 0.38;
+  transform: scale(0.72);
+}
+
+.day-dot.is-now::before {
+  background-color: var(--icon-accent);
+  opacity: 1;
+  transform: scale(1);
+  box-shadow: 0 0 0 5px var(--icon-accent-soft);
+}
+
+.day-field.is-pointing .day-dot.is-busy:not(.is-lit)::before {
+  opacity: 0.28;
+}
+
+.day-field .day-dot.is-lit::before {
+  opacity: 1;
+  transform: scale(1.22);
+}
+
+.day-hour-label {
+  height: 16px;
+  padding-left: calc(25% - 5px);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-hour-label.is-now {
   font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--ink-primary);
+  color: var(--icon-accent);
 }
 
-.myday-subtitle {
-  margin: 0;
+/* The one orchestrated moment: the day fills in from morning to night. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='minimal']) .day-hour-dots {
+    animation: day-ripen 420ms var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--i) * 22ms);
+  }
+}
+
+@keyframes day-ripen {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+.day-locked {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: -20px 0 32px;
   font-size: 13px;
   color: var(--ink-muted);
 }
 
-.myday-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.myday-header-actions .spec-chip {
-  height: var(--ctl-h-lg);
-  padding: 0 12px;
-  border-radius: var(--ctl-radius-md);
-  font-size: 12.5px;
-  gap: 6px;
-}
-
-.myday-kpis {
+.day-columns {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 256px;
+  gap: 40px 64px;
+  align-items: start;
 }
 
-.myday-privacy-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 12px;
-  border-radius: 7px;
-  border: 1px dashed var(--border-hairline);
-  font-size: 12px;
+.day-columns--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.day-main,
+.day-aside {
+  display: grid;
+  gap: 36px;
+  min-width: 0;
+}
+
+.day-section h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  font-size: 16px;
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.day-section--late h2,
+.day-section--late .day-row-time {
+  color: var(--tc-vermelho);
+}
+
+.day-empty {
+  margin: 0;
+  max-width: 52ch;
+  font-size: 14px;
+  line-height: 1.55;
   color: var(--ink-muted);
 }
 
-.myday-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+.day-list {
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
 }
 
-.myday-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-  border-radius: 8px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-sidebar);
-}
-
-.myday-card-head {
+.day-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  transition: background-color var(--dur-fast) ease;
 }
 
-.myday-card-title {
-  display: inline-flex;
+.day-row:hover,
+.day-row.is-pointed {
+  background-color: var(--bg-hover);
+}
+
+.day-row-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  /* Same 17px column as the round check marks. */
+  margin: 0 4.5px;
+  border-radius: 50%;
+  background-color: var(--dot, var(--ink-faint));
+}
+
+.day-row-time {
+  flex-shrink: 0;
+  min-width: 42px;
+  font-size: 14px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-row-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.day-row-detail {
+  margin-left: 8px;
+  font-size: 13px;
+  color: var(--ink-muted);
+}
+
+.day-row.is-done .day-row-text {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-faint);
+}
+
+.day-row-source {
+  flex-shrink: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.day-row-source:hover {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.day-now {
+  display: flex;
   align-items: center;
-  gap: 7px;
+  /* Dot and time sit in the same columns as the rows around it. */
+  gap: 14.5px;
+  padding: 2px 10px 2px 12.5px;
   font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  color: var(--icon-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-now::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--icon-accent-soft);
+  border-radius: 50%;
+  background-color: var(--icon-accent);
+  background-clip: padding-box;
+}
+
+.day-now::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: currentColor;
+  opacity: 0.35;
+}
+
+.day-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 4px 0 12px;
+}
+
+.day-goal span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+.day-goal span.is-full {
+  background-color: var(--accent-solid);
+  box-shadow: none;
+}
+
+.day-goal-text {
+  margin: 0 0 14px;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--ink-secondary);
 }
 
-.myday-empty {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--ink-muted);
+.day-goal-text strong {
+  font-weight: 600;
+  color: var(--ink-primary);
 }
 
-.myday-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.myday-row {
+.day-workout {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 6px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
 }
 
-.myday-row.is-done .myday-row-text {
-  text-decoration: line-through;
+.day-workout-name {
+  min-width: 0;
+  font-size: 15px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.day-workout-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
   color: var(--ink-muted);
 }
 
-.myday-time {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--ink-muted);
-  flex-shrink: 0;
+.day-book {
+  display: flex;
+  gap: 12px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 10px;
+  text-align: left;
 }
 
-.myday-row-text {
+.day-book:hover {
+  background-color: var(--bg-hover);
+}
+
+.day-book-text {
+  display: grid;
+  align-content: center;
+  gap: 3px;
   flex: 1;
   min-width: 0;
   font-size: 13px;
-  color: var(--ink-primary);
+  color: var(--ink-muted);
+}
+
+.day-book-text strong {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.myday-submeta {
-  font-size: 11.5px;
-  color: var(--ink-muted);
-}
-
-.myday-source-chip {
-  flex-shrink: 0;
-  max-width: 120px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--border-hairline);
-  font-size: 11px;
-  color: var(--ink-muted);
-}
-
-.myday-source-chip:hover {
-  border-color: var(--border-strong);
+  font-size: 14px;
+  font-weight: 550;
   color: var(--ink-primary);
 }
 
-.myday-workout-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  border: 1px dashed var(--border-strong);
-  background-color: var(--bg-canvas);
+.day-book-meter {
+  height: 4px;
+  margin: 3px 0 1px;
+  border-radius: 2px;
+  background-color: var(--bg-active);
 }
 
-.myday-workout-label {
-  font-size: 12.5px;
-  color: var(--ink-secondary);
+.day-book-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--accent-solid);
 }
 
-.myday-workout-label strong {
-  color: var(--ink-primary);
-}
-
-.myday-kanban-icon {
-  display: inline-flex;
-  color: var(--ink-muted);
-  flex-shrink: 0;
+@media (max-width: 960px) {
+  .day-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 767px) {
-  .routine-kpi-grid,
-  .myday-kpis {
+  .myday-view {
+    padding: 24px 18px 40px;
+  }
+
+  .day-head {
+    flex-direction: column;
+  }
+
+  .day-title {
+    font-size: 28px;
+  }
+
+  .day-head-actions {
+    display: none;
+  }
+
+  /* Two rows of nine hours, so the dots stay big enough to read. */
+  .day-field {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    row-gap: 14px;
+    margin: 26px 0 34px;
+  }
+
+  .day-hour-dots {
+    grid-template-rows: repeat(2, 20px);
+  }
+
+  .day-row {
+    min-height: 46px;
+  }
+
+  /* The check marks are 22px here. */
+  .day-row-dot {
+    margin: 0 7px;
+  }
+
+  .day-now {
+    gap: 17px;
+    padding-left: 15px;
+  }
+}
+
+@media (max-width: 767px) {
+  .routine-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .myday-view {
-    padding: 24px 16px 64px;
-  }
-
-  .myday-grid,
   .pore-prompt-var-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -10402,7 +10879,7 @@ a:focus-visible {
 .task-checkbox,
 .spec-check-box {
   transition:
-    background-color var(--dur-fast) var(--spring-fluid),
+    background-size var(--dur-fluid) var(--spring-fluid),
     border-color var(--dur-fast) var(--spring-fluid),
     transform var(--dur-fluid) var(--spring-pop);
 }
@@ -10677,10 +11154,8 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--ink-secondary);
 }
 
@@ -10858,7 +11333,7 @@ a:focus-visible {
 }
 
 .note-find-count {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-muted);
   flex-shrink: 0;
@@ -11979,7 +12454,7 @@ a:focus-visible {
 }
 
 .page-settings-value {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-muted);
 }
@@ -13252,8 +13727,7 @@ a:focus-visible {
 }
 
 .sidebar-empty--illustrated,
-.sidebar-section-empty--illustrated,
-.myday-empty--illustrated {
+.sidebar-section-empty--illustrated {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -13264,17 +13738,20 @@ a:focus-visible {
 }
 
 /* Typed Callouts & Collapsible Toggle Blocks */
+.pore-callout--destaque {
+  background-color: var(--bg-hover);
+}
 .pore-callout--info {
-  border-left: 3px solid #3b82f6;
+  --callout-ink: #3b82f6;
 }
 .pore-callout--dica {
-  border-left: 3px solid #10b981;
+  --callout-ink: #10b981;
 }
 .pore-callout--aviso {
-  border-left: 3px solid #f59e0b;
+  --callout-ink: #f59e0b;
 }
 .pore-callout--importante {
-  border-left: 3px solid #ef4444;
+  --callout-ink: #ef4444;
 }
 
 .pore-callout-kinds {
@@ -13422,7 +13899,7 @@ a:focus-visible {
 }
 
 .pomodoro-time {
-  font-family: var(--font-mono);
+  
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -13435,7 +13912,7 @@ a:focus-visible {
 }
 
 .pomodoro-readout {
-  font-family: var(--font-mono);
+  
   font-size: 24px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -13492,7 +13969,7 @@ a:focus-visible {
 }
 
 .footer-goal-text {
-  font-family: var(--font-mono);
+  
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -13879,7 +14356,7 @@ a:focus-visible {
 }
 
 .image-studio-dims {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11.5px;
   color: var(--ink-muted);
 }
@@ -14057,7 +14534,7 @@ a:focus-visible {
 }
 
 .image-studio-slider-val {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
 }
@@ -14147,6 +14624,14 @@ a:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  transition: opacity var(--dur-fast) ease;
+}
+
+@media (hover: hover) {
+  .pore-table tr:not(:hover, :focus-within) .pore-table-row-actions,
+  .pore-table-editor:not(:hover, :focus-within) .pore-table-footer > * {
+    opacity: 0;
+  }
 }
 
 .pore-table-sort-btn.is-active {
@@ -14195,7 +14680,7 @@ a:focus-visible {
 }
 
 .pore-table-summary-tag {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
 }
@@ -14433,7 +14918,7 @@ a:focus-visible {
 }
 
 .workspace-search-count {
-  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink-muted);
 }
@@ -15197,7 +15682,7 @@ a:focus-visible {
   justify-content: center;
   font-size: 10.5px;
   font-weight: 600;
-  background-color: var(--ink-primary);
+  background-color: var(--icon-accent);
   color: var(--bg-canvas);
 }
 
@@ -15687,10 +16172,8 @@ a:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--ink-muted);
   padding: 8px 4px 4px;
   min-height: 30px;
@@ -15833,7 +16316,7 @@ a:focus-visible {
   border-radius: 8px;
 }
 .cal-grid-dayhead:hover { background: var(--bg-hover); }
-.cal-grid-wd { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+.cal-grid-wd { font-size: 12px; text-transform: capitalize; }
 .cal-grid-dnum {
   font-size: 20px;
   width: 36px;
@@ -15992,9 +16475,7 @@ a:focus-visible {
 }
 .cal-month-head span {
   text-align: center;
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--ink-muted);
   padding: 6px 0;
 }
@@ -16063,10 +16544,8 @@ a:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
   color: var(--ink-secondary);
   padding-top: 4px;
 }
@@ -16700,11 +17179,7 @@ button.cal-list-dnum:hover { background: var(--bg-hover); }
 }
 
 /* Meu Dia + calendário */
-.myday-card--overdue { border-color: color-mix(in srgb, #d93025 35%, var(--border-hairline)); }
-.myday-card--overdue .myday-card-title { color: #d93025; }
-.myday-time--late { color: #d93025; }
-.myday-color-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; margin: 0 4px; }
-.myday-row-sub { color: var(--ink-muted); font-size: 12px; }
+
 
 /* Calendário — escopo de evento recorrente */
 .cal-scope-backdrop { z-index: 310; align-items: center; padding-top: 16px; }
@@ -17286,7 +17761,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .mobile-cloud--error, .mobile-cloud--needs-auth { color: #e37400; }
 .mobile-cloud--error::after, .mobile-cloud--needs-auth::after, .mobile-cloud--pending::after { content: ''; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: #e37400; box-shadow: 0 0 0 2px var(--bg-canvas); }
 .mobile-cloud--pending::after { background: var(--ink-muted); }
-.app-settings-subhead { margin: 18px 2px 8px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-muted); }
+.app-settings-subhead { margin: 18px 2px 8px; font-size: 12px; font-weight: 600; color: var(--ink-muted); }
 .app-settings-context-note { margin: 0 0 10px; padding: 8px 12px; font-size: 12px; line-height: 1.4; color: var(--ink-muted); background: var(--bg-sidebar); border: 1px solid var(--border-hairline); border-radius: var(--ctl-radius-md); }
 .app-settings-word-goal-pills { flex-wrap: wrap; justify-content: flex-end; }
 [data-setting-id].is-search-hit { outline: 2px solid var(--icon-accent); outline-offset: -2px; border-radius: var(--ctl-radius-md); }
@@ -18404,9 +18879,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 .fc-forecast-day {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--ink-muted);
-  text-transform: uppercase;
 }
 
 .fc-forecast-col.is-today .fc-forecast-day {
@@ -18950,10 +19424,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 .study-recall-section-title {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--ink-muted);
 }
 
@@ -19179,25 +19651,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 /* My Day Study Card */
-.myday-study-body {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.myday-study-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--ink-secondary);
-}
-
-.myday-study-actions {
-  display: flex;
-  padding-top: 2px;
-}
-
 
 /* ==========================================================================
    Native Mobile App Layout & Touch Ergonomics System (<= 767px)
@@ -19653,6 +20106,17 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     margin-bottom: 12px;
   }
 
+  /* Icon, cover and subpage are in the page's "…" menu: with no hover to reveal
+     them here, the row was only an empty gap above the title. */
+  .note-head-controls {
+    opacity: 1;
+  }
+
+  .note-head-controls:not(:has(.note-icon-btn--has-icon)),
+  .note-head-controls > :not(.note-icon-btn--has-icon) {
+    display: none !important;
+  }
+
   .note-head-controls {
     gap: 8px !important;
     margin-bottom: 12px !important;
@@ -19677,7 +20141,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   .routine-check {
     width: 22px !important;
     height: 22px !important;
-    border-radius: 7px !important;
+  }
+
+  .task-checkbox {
+    margin-top: calc((1lh - 22px) / 2);
   }
 
   .slash-menu {
@@ -19834,26 +20301,60 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
   /* 6. Structured Pages, Study Views & Touch Buttons */
   .spec-page-container,
-  .myday-view,
   .folder-overview-inner {
     padding: 16px 14px 44px !important;
   }
 
-  .spec-page-title-row,
-  .myday-header {
+  .spec-page-title-row {
     flex-direction: column !important;
     align-items: stretch !important;
     gap: 12px !important;
   }
 
   .spec-title-input,
-  .myday-title,
   .folder-overview-title {
     font-size: 26px !important;
   }
 
-  .spec-header-actions,
-  .myday-header-actions {
+  /* "Subpágina" is in the page's "…" menu; here it only pushed the content down. */
+  .spec-subpage-btn {
+    display: none;
+  }
+
+  .checklist-sections {
+    margin-left: -10px;
+  }
+
+  .checklist-row {
+    min-height: 44px;
+  }
+
+  .checklist-section-head .icon-btn {
+    min-width: 24px;
+  }
+
+  .agenda-layout {
+    gap: 24px;
+  }
+
+  .agenda-title-input {
+    flex-basis: 100%;
+  }
+
+  .agenda-add-bar .spec-primary-btn {
+    margin-left: auto;
+  }
+
+  /* Title gets the first line to itself, details go under it. */
+  .agenda-event-main {
+    flex-basis: calc(100% - 140px);
+  }
+
+  .agenda-event-tag {
+    margin-left: 21px;
+  }
+
+  .spec-header-actions {
     width: 100%;
     flex-wrap: wrap;
     gap: 8px !important;
@@ -19912,21 +20413,10 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     border-radius: 8px;
   }
 
-  .myday-kpis {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
-    gap: 8px !important;
-  }
-
-  .myday-grid,
   .folder-card-grid {
     /* minmax(0, …): a bare 1fr grows to the widest line inside and pushes cards off screen. */
     grid-template-columns: minmax(0, 1fr) !important;
     gap: 10px !important;
-  }
-
-  .myday-row {
-    min-height: 42px;
-    font-size: 14.5px !important;
   }
 
   /* Horizontal snap carousel for Kanban & Database Board on phones */
@@ -20138,9 +20628,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
 .galaxy-legend-title {
   padding: 2px 8px 4px;
-  font-size: 10px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
+  font-size: 12px;
   color: rgba(214, 222, 255, 0.45);
 }
 
@@ -20400,20 +20888,20 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 .app-shell--rail {
-  --rail-bg: #0c0c0d;
+  --rail-bg: var(--frame, #0c0c0d);
   --rail-ink: rgba(255, 255, 255, 0.56);
   --rail-ink-strong: #ffffff;
   --rail-hover: rgba(255, 255, 255, 0.07);
   --rail-active: rgba(255, 255, 255, 0.13);
   /* The active pip, badge and logo dot follow the user's chosen icon
      accent. */
-  --rail-accent: var(--icon-accent);
+  --rail-accent: var(--frame-accent, var(--icon-accent));
   background-color: var(--rail-bg);
   padding: 8px 8px 8px 0;
 }
 
 [data-theme='dark'] .app-shell--rail {
-  --rail-bg: #000000;
+  --rail-bg: var(--frame, #000000);
 }
 
 .app-shell--rail > .app-stage {
@@ -22749,41 +23237,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 /* My Day: books in progress */
-.myday-reading-row {
-  width: 100%;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  color: var(--ink-muted);
-  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
-}
-.myday-reading-row:hover {
-  border-color: var(--border-strong, var(--border-hairline));
-  background-color: var(--bg-hover, var(--bg-canvas));
-}
-.myday-reading-meter {
-  flex: 0 1 56px;
-  min-width: 16px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--border-hairline);
-  overflow: hidden;
-}
-.myday-reading-meter > span {
-  display: block;
-  height: 100%;
-  background: var(--accent-solid, var(--ink-primary));
-}
-.myday-reading-meta {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-muted);
-}
+
 @media (max-width: 767px) {
-  .myday-reading-meter {
-    display: none;
-  }
 }
 
 /* ==========================================================================
@@ -23502,23 +23957,13 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: var(--ink-muted);
 }
 
-.library-eyebrow {
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-}
-
 .folder-eyebrow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-bottom: 4px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -24245,10 +24690,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 .book-overview-eyebrow {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   color: var(--ink-muted);
 }
 
@@ -25205,27 +25648,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 /* Workspace alignment for covers on MyDay, FolderOverview, Sidebar, Search, Palette */
-.myday-reading-head-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
 
-.myday-head-link {
-  padding: 2px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border-hairline);
-  background: transparent;
-  color: var(--ink-secondary);
-  font: inherit;
-  font-size: 11.5px;
-  cursor: pointer;
-}
-
-.myday-head-link:hover {
-  border-color: var(--border-strong);
-  color: var(--ink-primary);
-}
 
 .folder-page-card-book-body {
   display: flex;
@@ -25702,53 +26125,53 @@ html[data-springs='on'] .stage-motion-wrap {
 
 /* 7. Lists cascade in when a screen opens: each item rises a few pixels,
    24ms after the one before it (capped, so long lists still feel quick). */
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > * {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > * {
   animation:
     motion-rise-in var(--motion-move-dur) var(--motion-move) both,
     motion-fade-in var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1) both;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(2) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(2) {
   animation-delay: 24ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(3) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(3) {
   animation-delay: 48ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(4) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(4) {
   animation-delay: 72ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(5) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(5) {
   animation-delay: 96ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(6) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(6) {
   animation-delay: 120ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(7) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(7) {
   animation-delay: 144ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(8) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(8) {
   animation-delay: 168ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(9) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(9) {
   animation-delay: 192ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(10) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(10) {
   animation-delay: 216ms;
 }
 
-html[data-springs='on'] :is(.myday-kpis, .myday-grid, .library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(n + 11) {
+html[data-springs='on'] :is(.library-masonry, .library-type-cards, .side-gallery-grid, .books-reading-cards, .books-grid, .books-list, .side-books-list, .page-type-grid, .library-table tbody) > :nth-child(n + 11) {
   animation-delay: 240ms;
 }
 
-html[data-springs='on'] :is(.myday-header, .library-head) {
+html[data-springs='on'] .library-head {
   animation:
     motion-rise-in var(--motion-move-dur) var(--motion-move) both,
     motion-fade-in var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1) both;
@@ -25879,6 +26302,12 @@ html.vt-reveal::view-transition-old(root),
 html.vt-reveal::view-transition-new(root) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* "Now" speaks the palette's accent here, like in Meu Dia. */
+html[data-surface='jabuticaba'] .cal-now,
+html[data-surface='jabuticaba'] .cal-now::before {
+  background-color: var(--icon-accent);
 }
 
 /* ─────────────────────────── Settings → Diagnóstico ─────────────────────────── */

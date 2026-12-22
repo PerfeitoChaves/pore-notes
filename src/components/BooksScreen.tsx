@@ -151,7 +151,6 @@ export function BooksScreen({
       <div className="library-screen books-screen">
         <header className="library-head books-screen-head">
           <div className="library-head-text">
-            <span className="library-eyebrow">Biblioteca</span>
             <h1>Livros</h1>
             <p>{summary}</p>
           </div>

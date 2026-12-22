@@ -3358,6 +3358,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
                   {block.type === 'callout' && (
                     <div className={`pore-callout pore-callout--${block.kind} pore-callout--editable`}>
+                      <span className="pore-callout-mark" aria-hidden="true">
+                        <NoteIcon
+                          value={(CALLOUT_KIND_OPTIONS.find((k) => k.id === block.kind) ?? CALLOUT_KIND_OPTIONS[0]).icon}
+                          size={17}
+                        />
+                      </span>
                       <div className="pore-callout-head">
                         <div className="pore-callout-kinds" role="group" aria-label="Tipo de caixa">
                           {CALLOUT_KIND_OPTIONS.map((k) => (
@@ -3396,7 +3402,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         type="text"
                         className="pore-callout-title-input"
                         value={block.title}
-                        placeholder="Título opcional da caixa…"
+                        placeholder="Título (opcional)"
                         onChange={(e) =>
                           commitBlocks(
                             blocks.map((b) =>

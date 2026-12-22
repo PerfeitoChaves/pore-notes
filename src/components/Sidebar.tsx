@@ -967,7 +967,12 @@ export function Sidebar({
   const renderNoteRow = (
     note: Note,
     depth: number,
-    options: { treeDensity: boolean; showLocationHint?: boolean; flat?: boolean },
+    options: {
+      treeDensity: boolean;
+      showLocationHint?: boolean;
+      flat?: boolean;
+      shortcut?: boolean;
+    },
     seen: Set<string>,
   ): ReactNode => {
     if (seen.has(note.id)) return null;
@@ -976,7 +981,10 @@ export function Sidebar({
     const children =
       !isFiltered && !options.flat ? treeModel.childrenByNoteId.get(note.id) ?? [] : [];
     const hasChildren = children.length > 0;
-    const isActive = note.id === activeNoteId && !activeFolderId && !myDayOpen;
+    // A pinned row is a shortcut to a page that also sits in the tree: only the
+    // tree row is marked, so the panel never shows two current pages.
+    const isActive =
+      !options.shortcut && note.id === activeNoteId && !activeFolderId && !myDayOpen;
     const isChecked = selectedNoteIds.includes(note.id);
     const isCollapsed = collapsedNoteIds.has(note.id);
     const hasTitle = note.title.trim().length > 0;
@@ -1934,7 +1942,7 @@ export function Sidebar({
                       <span className="sidebar-section-title">Fixadas</span>
                     </div>
                     {pinnedNotes.map((note) =>
-                      renderNoteRow(note, 0, { treeDensity: true, flat: true }, new Set()),
+                      renderNoteRow(note, 0, { treeDensity: true, flat: true, shortcut: true }, new Set()),
                     )}
                   </section>
                 )}

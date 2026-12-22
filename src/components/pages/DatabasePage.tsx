@@ -643,7 +643,7 @@ export function DatabasePage({
               {!readOnly && (
                 <button
                   type="button"
-                  className="spec-ghost-btn"
+                  className="spec-ghost-btn spec-subpage-btn"
                   onClick={onCreateSubpage}
                   title="Criar subpágina"
                 >

@@ -4159,7 +4159,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onSelectNote={handleSelectNote}
                 onUpdateNoteContent={(id, content) => updateNote(id, { content })}
                 onCreateQuickNote={handleCreateNote}
-                onOpenPalette={() => setPaletteOpen(true)}
                 onOpenCalendar={handleOpenCalendar}
                 onOpenBooks={() => handleOpenLibrary('books')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}

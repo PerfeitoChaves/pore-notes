@@ -108,6 +108,7 @@ export function TypingMotionOverlay({
     }
 
     let rafToken: number | null = null;
+    let followToken: number | null = null;
 
     const schedulePostCommitSync = (instant = false) => {
       if (rafToken !== null) window.cancelAnimationFrame(rafToken);
@@ -263,9 +264,31 @@ export function TypingMotionOverlay({
       };
     };
 
+    /* A field focused while its panel is still opening keeps moving after the first
+       measure, so the caret stays with it until it has had time to settle. */
+    const followFocusedField = () => {
+      if (followToken !== null) window.cancelAnimationFrame(followToken);
+      const field = document.activeElement;
+      if (!isSupportedTextEntry(field)) return;
+      const until = performance.now() + 900;
+      let { left, top } = field.getBoundingClientRect();
+      const step = () => {
+        followToken = null;
+        if (document.activeElement !== field || performance.now() > until) return;
+        const next = field.getBoundingClientRect();
+        if (next.left !== left || next.top !== top) {
+          ({ left, top } = next);
+          syncCaret({ instant: true });
+        }
+        followToken = window.requestAnimationFrame(step);
+      };
+      followToken = window.requestAnimationFrame(step);
+    };
+
     const handleFocusIn = () => {
       syncCaret({ instant: true });
       schedulePostCommitSync(true);
+      followFocusedField();
     };
 
     const handleFocusOut = () => {
@@ -344,6 +367,7 @@ export function TypingMotionOverlay({
       document.removeEventListener('scroll', handleScroll, true);
       window.removeEventListener('resize', handleResize);
       if (rafToken !== null) window.cancelAnimationFrame(rafToken);
+      if (followToken !== null) window.cancelAnimationFrame(followToken);
       clearIdleTimer();
       clearStyledInput();
     };

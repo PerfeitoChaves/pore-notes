@@ -98,6 +98,7 @@ export interface Note {
 export type ViewMode = 'blocks' | 'markdown';
 
 export type EditorFont =
+  | 'figtree'
   | 'inter'
   | 'plex'
   | 'space'
@@ -112,6 +113,7 @@ export type ThemeMode = 'light' | 'dark';
 export type ThemePreference = 'light' | 'dark' | 'system';
 
 export type SurfaceTone =
+  | 'jabuticaba'
   | 'pure'
   | 'paper'
   | 'oled'
