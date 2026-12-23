@@ -584,6 +584,40 @@ describe('The app on an Android', () => {
     await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
   }, { seconds: 120 });
 
+  // This Android has no Google account, and Google may not know the APK: it opens its window, or says no.
+  step('asks Google to sign in, and goes on when nothing comes of it', async (t) => {
+    await airplane('disable');
+    // The app opens in the book, with nothing before it for Android's back to go to.
+    await page.locator('.book-frame-wrap.is-ready, .mobile-bottom-nav').first().waitFor();
+    if (await page.locator('.book-page').count()) {
+      await bars(true);
+      await tap(page.locator('.book-bar').getByRole('button', { name: 'Voltar', exact: true }));
+    }
+    await command('entrar com o google', 'Entrar com o Google');
+    const drive = page.locator('.drive-panel');
+    const button = drive.getByRole('button', { name: 'Entrar com o Google' });
+    const why = drive.locator('[role=alert], .google-registration > strong').first();
+    const theirs = async () => /com\.google\.[^\s}]+/.exec(await front())?.[0];
+    await tap(button);
+    const answer = await until('Google answers', async () => (await theirs()) || ((await why.count()) && 'no window'), 90);
+    if (answer !== 'no window') {
+      await wait(4000 * PATIENCE);
+      await shoot('9-janela-do-google');
+    }
+    await until('the app tells what came of it', async () => {
+      // Once for each page of that window.
+      if (await theirs()) await press('BACK');
+      await wait(1000 * PATIENCE);
+      return why.count();
+    }, 60);
+    t.diagnostic(`${answer}: ${await why.innerText()}`);
+    await shoot('9-sem-conta-do-google');
+    await button.and(drive.locator(':enabled')).waitFor();
+    await until('the app is in front', isInFront);
+    await press('BACK');
+    await drive.waitFor({ state: 'detached' });
+  }, { seconds: 240, anew: true });
+
   // Whatever happened before.
   it('never crashed nor froze', async () => {
     assert.equal(await shell(`logcat -b crash -d | grep -F ${APP} || true`), '');

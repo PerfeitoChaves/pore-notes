@@ -39,6 +39,10 @@ Pore-Setup.exe
 /node/
 desktop/installer/art-build/
 
+# The app's registration at Google: it goes into the installer, never in here
+/desktop/google-client.json
+client_secret_*.json
+
 # Local notes and machine-specific launcher
 /.claude/launch.json
 /reports/
