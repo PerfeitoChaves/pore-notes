@@ -1,7 +1,7 @@
 // Phone layout check: opens the real app in Chrome at a phone's size and walks
 // every screen a person reaches from the bottom bar, the drawer and settings. It fails when
 // anything sticks out past the right edge of the screen (the bug that hid half of Meu Dia's
-// cards) or when the page throws.
+// cards), when a finger that rests on a control would select its label, or when the page throws.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
@@ -51,6 +51,15 @@ function findOverflow() {
   return [...new Set(found)].slice(0, 8);
 }
 
+/** Controls whose label is text to select: on a phone, a long press brings Android's menu to copy it. */
+function findLabelsToSelect() {
+  const controls = ['button', 'label', ...['button', 'option', 'tab', 'radio', 'switch', 'checkbox', 'treeitem'].map((role) => `[role=${role}]`), '[role^=menuitem]'];
+  const found = [...document.querySelectorAll(controls.join())].filter(
+    (el) => el.offsetWidth && el.textContent.trim() && getComputedStyle(el).userSelect !== 'none',
+  );
+  return [...new Set(found.map((el) => `${el.tagName.toLowerCase()}.${el.className} has a label to select`))].slice(0, 8);
+}
+
 test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 }, async (t) => {
   const { browser, url } = await openApp(t);
 
@@ -75,7 +84,9 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
   const settle = () => page.waitForTimeout(700);
   const check = async (screen) => {
     await settle();
-    for (const line of await page.evaluate(findOverflow)) problems.push(`${screen}: ${line}`);
+    for (const find of [findOverflow, findLabelsToSelect]) {
+      for (const line of await page.evaluate(find)) problems.push(`${screen}: ${line}`);
+    }
   };
   const bottomNav = (label) => page.locator('.mobile-bottom-nav button', { hasText: label }).click();
   const openDrawer = async () => {

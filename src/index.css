@@ -761,6 +761,14 @@ button {
   cursor: pointer;
 }
 
+/* On a phone, a finger that rests on a control would select its label, and bring Android's menu to copy it. */
+button,
+label,
+[role='button'],
+[role='option'] {
+  user-select: none;
+}
+
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible,
