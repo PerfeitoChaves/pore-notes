@@ -1025,22 +1025,37 @@ export interface DriveSetupInfo {
 
 /** Looks at what the Drive folder holds, to decide which setup screen to show. */
 export async function inspectDrive(): Promise<DriveSetupInfo> {
-  const files = await listFiles();
+  const files = (await listFiles()).filter((f) => !f.trashed);
   const found = await readRemoteMeta(files);
   return {
-    existing: Boolean(found),
-    encrypted: Boolean(found?.meta.encrypted),
-    noteCount: files.filter((f) => !f.trashed && f.appProperties?.k === 'note').length,
+    // Files without the settings are what was left of starting over halfway: nothing opens them.
+    existing: files.length > 0,
+    encrypted: found ? found.meta.encrypted : files.length > 0,
+    noteCount: files.filter((f) => f.appProperties?.k === 'note').length,
   };
 }
 
 /**
- * Turns sync on. On the first device it creates the folder settings (with or without a passphrase);
- * on later devices it checks the passphrase against the stored verifier.
+ * The settings go first. Without them the other devices stop, and keep what they have; the other
+ * way round, they would take each file that is gone for a page deleted here.
  */
-export async function enableDriveSync(passphrase: string | null): Promise<void> {
-  const files = await listFiles();
-  const found = await readRemoteMeta(files);
+async function eraseFolder(files: DriveFile[]): Promise<void> {
+  for (const f of files.filter((x) => x.name === META_NAME)) await deleteFile(f.id);
+  await pool(files.filter((x) => x.name !== META_NAME), 6, (f) => deleteFile(f.id));
+}
+
+/**
+ * Turns sync on. On the first device it creates the folder settings (with or without a passphrase);
+ * on later devices it checks the passphrase against the stored verifier. `startOver` erases what the
+ * folder holds first, for whoever lost its passphrase: from here on it has the pages of this device.
+ */
+export async function enableDriveSync(passphrase: string | null, startOver = false): Promise<void> {
+  const files = (await listFiles()).filter((f) => !f.trashed);
+  if (startOver) await eraseFolder(files);
+  const found = startOver ? null : await readRemoteMeta(files);
+  if (!found && files.length && !startOver) {
+    throw new Error('O que está no Drive ficou pela metade e não abre mais. Use "Esqueci a frase-senha" para recomeçar.');
+  }
   let meta = found?.meta ?? null;
   let metaFileId = found?.file.id;
   let key: CryptoKey | null = null;

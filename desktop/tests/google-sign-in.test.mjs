@@ -20,7 +20,7 @@ function drives() {
     const req = route.request();
     const who = (await req.headerValue('authorization')).replace('Bearer de ', '');
     const { pathname, search } = new URL(req.url());
-    asked.push({ who, sent: req.postData() ?? '' });
+    asked.push({ who, method: req.method(), sent: req.postData() ?? '' });
     if (answer.off) return route.fulfill({ status: 403, json: answer.off });
     const body = req.postDataBuffer();
     const incoming = Object.assign((async function* () { if (body) yield body; })(), { method: req.method(), url: pathname + search });
@@ -49,6 +49,15 @@ async function openPanel(context, url, errors) {
   return page;
 }
 
+/** Where something is once the window that brings it stopped moving. */
+async function atRest(locator) {
+  for (let last = ''; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    const box = await locator.boundingBox();
+    if (JSON.stringify(box) === last) return box;
+    last = JSON.stringify(box);
+  }
+}
+
 /** Nothing of the panel may be cut off, or push the window sideways. */
 const spills = (page) => page.evaluate(() => {
   const panel = document.querySelector('.drive-panel').getBoundingClientRect();
@@ -63,11 +72,10 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
   const errors = [];
 
   /** A phone whose Google answers what `google` says: each `connect` takes the next of `answers`. */
-  async function openPhone(google) {
+  async function openPhone(google, drive = drives()) {
     const { devices } = await import('playwright-core');
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const context = await browser.newContext({ ...pixel, permissions: ['clipboard-read', 'clipboard-write'] });
-    const drive = drives();
     await context.route('https://www.googleapis.com/**', drive);
     await context.exposeFunction('askGoogle', (method, options) => {
       if (method === 'getAppInfo') {
@@ -132,7 +140,7 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     const { context, drive, page } = await openPhone(google);
 
     const button = signIn(page);
-    const box = await button.boundingBox();
+    const box = await atRest(button);
     assert.ok(box.height >= 48, `too small for a finger: ${box.height}`);
     assert.ok(box.y + box.height < page.viewportSize().height, 'the button is out of sight');
     assert.doesNotMatch(await page.locator('.drive-panel').innerText(), TECHNICAL);
@@ -145,8 +153,9 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     assert.deepEqual(google.asked, [{ chooseAccount: true }, { chooseAccount: true }]);
     assert.deepEqual(await spills(page), []);
 
-    await page.getByText('Criptografar antes de enviar').tap();
-    await panelSays(page, 'protegidas só pela senha dela');
+    // The Google account is enough: a passphrase is for who asks for one.
+    await panelSays(page, 'protegidas pela senha dela');
+    assert.equal(await page.locator('.drive-panel input[type=password]').count(), 0);
     await page.getByRole('button', { name: 'Ativar sincronização' }).tap();
     await panelSays(page, 'Sincronizado');
     await panelSays(page, BIA);
@@ -159,6 +168,41 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     await page.getByRole('button', { name: /Dados/ }).first().tap();
     const name = page.getByRole('button', { name: BIA }).getByText('Google Drive');
     assert.ok(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long account hides what the row is');
+    await context.close();
+  });
+
+  await t.test('who forgot the passphrase is told what it is, and can start over', async () => {
+    const drive = drives();
+    const first = await openPhone({ asked: [], answers: [ANA] }, drive);
+    await signIn(first.page).tap();
+    await first.page.getByLabel(/Criptografar com uma frase-senha/).check();
+    for (const field of ['Frase-senha da sincronização', 'Repita a frase-senha']) await first.page.getByLabel(field).fill('frase antiga');
+    await first.page.getByRole('button', { name: 'Ativar sincronização' }).tap();
+    await panelSays(first.page, 'Sincronizado');
+    await first.context.close();
+
+    const { context, page } = await openPhone({ asked: [], answers: [ANA] }, drive);
+    const panel = page.locator('.drive-panel');
+    await signIn(page).tap();
+    await panelSays(page, 'Não é a senha do Google');
+    await panel.getByLabel(/Frase-senha/).fill('não lembro');
+    await panel.getByRole('button', { name: 'Ativar sincronização' }).tap();
+    await panelSays(page, 'Frase-senha incorreta.');
+
+    const forgot = panel.getByRole('button', { name: 'Esqueci a frase-senha' });
+    await forgot.tap();
+    await panelSays(page, 'se perdem de vez');
+    assert.equal(await panel.getByText('Frase-senha incorreta.').count(), 0);
+    assert.deepEqual(await spills(page), []);
+    await panel.getByRole('button', { name: 'Voltar' }).tap();
+    const erased = () => drive.asked.filter((a) => a.method === 'DELETE').length;
+    assert.equal(erased(), 0, 'it erased without being told to');
+
+    await forgot.tap();
+    await panel.getByRole('button', { name: 'Apagar do Drive e recomeçar' }).tap();
+    await panelSays(page, 'Sincronizado');
+    assert.ok(erased() > 1);
+    assert.doesNotMatch(await panel.innerText(), /Criptografado/);
     await context.close();
   });
 
@@ -226,7 +270,6 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     const asked = await pc.google.sayYes(await googlePage());
     assert.match(asked.prompt, /select_account/);
     await panelSays(page, BIA);
-    await page.getByText('Criptografar antes de enviar').click();
     await page.getByRole('button', { name: 'Ativar sincronização' }).click();
     await panelSays(page, 'Sincronizado');
     assert.ok(drive.pagesOf(BIA) > 0, 'nothing went to the Drive');

@@ -1,10 +1,10 @@
 // Sync cases that cost data: two Drive files for one page, reconnecting with newer local
-// edits, folders edited during a merge, a new workspace on a device that was synced, and
-// reconnecting with another account.
+// edits, folders edited during a merge, a new workspace on a device that was synced,
+// reconnecting with another account, and starting the Drive over without its passphrase.
 import type { Note, WorkspaceStructure } from '../../src/types/note';
 import { createSeedNotes } from '../../src/data/seedNotes';
 import { createNote, normalizeNote, normalizeWorkspaceStructure } from '../../src/lib/storage';
-import { enableDriveSync, forgetDriveBaseline, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
+import { enableDriveSync, forgetDriveBaseline, inspectDrive, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
 
 const STATE = 'pore.drive.state.v1';
 const check = (ok: unknown, message: string) => {
@@ -13,6 +13,8 @@ const check = (ok: unknown, message: string) => {
 
 const request = window.fetch.bind(window);
 let throttle = 0;
+/** How many files may still be erased before the internet drops. */
+let erases = Infinity;
 /** Whose Drive answers: each Google account has a folder of its own. */
 let account = 'mock';
 window.fetch = async (url, init) => {
@@ -22,6 +24,7 @@ window.fetch = async (url, init) => {
     throttle -= 1;
     return new Response('{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}', { status: 403 });
   }
+  if (init?.method === 'DELETE' && erases-- <= 0) throw new TypeError('Failed to fetch');
   return request('/' + account + endpoint.pathname + endpoint.search, { method: init?.method, body: init?.body });
 };
 
@@ -47,7 +50,7 @@ function device(start: Note[] = []) {
       await fn();
       state = localStorage.getItem(STATE);
     },
-    connect: () => d.use(() => enableDriveSync(null)),
+    connect: (passphrase: string | null = null, startOver = false) => d.use(() => enableDriveSync(passphrase, startOver)),
     sync: (forceFull = false) => {
       let snapshots = 0;
       const adapter: SyncAdapter = {
@@ -176,6 +179,34 @@ async function run() {
   await b.connect();
   await b.sync();
   check(b.text('theirs') === 'from the other account' && b.text('trip') === 'after throttle', 'The two were not joined');
+
+  // Nobody remembers the passphrase: the Drive starts over from the phone, and the PC keeps its pages.
+  account = 'locked';
+  const refused = (what: Promise<unknown>) => what.then(() => '', (error: Error) => error.message);
+  const pc = device([note('diary', 'only on the PC', 5000)]);
+  await pc.connect('frase antiga');
+  await pc.sync();
+  const phone = device([note('list', 'only on the phone', 6000)]);
+  check(/incorreta/.test(await refused(phone.connect('errada'))), 'Joined with another passphrase');
+
+  // Halfway through, the internet drops: neither side takes what is left for a folder in order.
+  erases = 1;
+  check(await refused(phone.connect('frase nova', true)), 'Went on with half the folder erased');
+  erases = Infinity;
+  check(/apagada/.test(await refused(pc.sync())), 'The PC did not notice that the folder is gone');
+  const half = await inspectDrive();
+  check(half.existing && half.encrypted, 'What was left passed for a new folder');
+  check(await refused(phone.connect()), 'Joined what nobody can read');
+
+  await phone.connect('frase nova', true);
+  await phone.sync();
+  check(phone.notes.length === 1 && phone.text('list'), 'Starting over changed the pages of the phone');
+  check(/outra pasta/.test(await refused(pc.sync())), 'The PC went on with the folder of before');
+  check(pc.text('diary') === 'only on the PC', 'Starting over erased the pages of the PC');
+  await pc.connect('frase nova');
+  await pc.sync();
+  await phone.sync();
+  for (const d of [pc, phone]) check(d.notes.map((n) => n.id).sort().join() === 'diary,list', 'The two were not joined');
 }
 
 run().then(
