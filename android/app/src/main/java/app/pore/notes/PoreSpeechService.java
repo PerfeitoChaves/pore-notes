@@ -292,6 +292,8 @@ public class PoreSpeechService extends Service {
     private final Map<Integer, Clip> clips = new HashMap<>();
     private JSONObject cast = new JSONObject();
     private int at = 0;
+    /** The line on the page: the last one heard, or jumped to. In the silence after one, `at` is already on the next. */
+    private int shown = 0;
     /** Somebody wants sound now, whether or not there is any yet. */
     private boolean playing = false;
     /** Set while the line at `at` has a player, sounding or paused, and the clip it plays. */
@@ -481,6 +483,7 @@ public class PoreSpeechService extends Service {
         cues.addAll(r.cues);
         cast = r.cast;
         at = Math.max(0, indexOf(r.from));
+        shown = at;
         title = r.about.optString("title", "");
         author = r.about.optString("author", "");
         cover = picture(r.about.optString("cover", ""));
@@ -543,12 +546,14 @@ public class PoreSpeechService extends Service {
         keepClips();
         if (playing) startLine();
         else tellLine();
+        // It may take a while to be heard: the page goes there all the same.
+        if (waiting) tellLine();
     }
 
     /** A paragraph on, or back: first to where this one starts, as music players do. */
     private void step(int way) {
         if (cues.isEmpty()) return;
-        int here = Math.min(at, cues.size() - 1);
+        int here = Math.min(shown, cues.size() - 1);
         int to = here;
         if (way > 0) {
             while (to < cues.size() && cues.get(to).paragraph == cues.get(here).paragraph) to++;
@@ -673,6 +678,7 @@ public class PoreSpeechService extends Service {
     }
 
     private void tellLine() {
+        shown = at;
         JSObject event = new JSObject();
         event.put("type", "line");
         event.put("id", cues.get(at).id);

@@ -3,7 +3,7 @@ import type { BookListening } from '../../hooks/useBookListening';
 import { openVoiceSettings } from '../../lib/listen/nativeSpeaker';
 import { isArriving, keepsUp, packLine, type VoicePack } from '../../lib/listen/packs';
 import type { SpeechVoice } from '../../lib/listen/speaker';
-import { RATE } from '../../lib/listen/voices';
+import { firstVoices, RATE } from '../../lib/listen/voices';
 import { isNativeAndroid } from '../../lib/poreNative';
 import { ChevronDownIcon, CloseIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '../Icons';
 
@@ -122,7 +122,7 @@ function VoiceChips({
   onChoose: (id: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? voices : voices.filter((v, i) => i < few || v.id === value);
+  const shown = all ? voices : firstVoices(voices, few, value);
   const usual = voices[0]?.lang;
   return (
     <div className="book-voice-grid" role="radiogroup" aria-label={label}>

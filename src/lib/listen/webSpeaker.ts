@@ -21,6 +21,8 @@ export class WebSpeaker implements Speaker {
   private events: SpeakerEvents;
   private cues: Cue[] = [];
   private at = 0;
+  /** The line on the page: the last one heard, or jumped to. In the silence after one, `at` is already on the next. */
+  private shown = 0;
   private cast: Cast | null = null;
   private speaking = false;
   private timer = 0;
@@ -85,6 +87,7 @@ export class WebSpeaker implements Speaker {
     this.broken = '';
     this.lines.forgive();
     this.at = Math.max(0, this.cues.findIndex((c) => c.id === from));
+    this.shown = from;
     this.speaking = true;
     this.events.playing();
     this.say();
@@ -110,8 +113,9 @@ export class WebSpeaker implements Speaker {
     const i = this.cues.findIndex((c) => c.id === id);
     if (i < 0) return;
     this.at = i;
+    // The app's own voice may take a while to say it: the page goes there all the same.
+    this.tell(id);
     if (this.speaking) this.say();
-    else this.events.line(id);
   }
 
   recast(cast: Cast): void {
@@ -155,6 +159,11 @@ export class WebSpeaker implements Speaker {
     void this.lines.get(line).then((audio) => {
       if (audio && mine === this.turn) void this.sound(audio, cast.rate, pitch).catch(() => {});
     });
+  }
+
+  private tell(id: number): void {
+    this.shown = id;
+    this.events.line(id);
   }
 
   private hush(): void {
@@ -213,7 +222,7 @@ export class WebSpeaker implements Speaker {
       if (!mine() || e.error === 'canceled' || e.error === 'interrupted') return;
       this.quiet('error', e.error === 'network' ? 'network' : '');
     };
-    this.events.line(cue.id);
+    this.tell(cue.id);
     window.speechSynthesis.speak(u);
   }
   /** The line ended; the next one comes after its pause. */
@@ -253,7 +262,7 @@ export class WebSpeaker implements Speaker {
         if (mine === this.turn) this.said(cue);
       });
       if (mine !== this.turn) return;
-      this.events.line(cue.id);
+      this.tell(cue.id);
       this.answerMediaKeys(cue);
       const duration = (player.duration * 1000) / player.playbackRate;
       this.words.follow(cue.text, [], duration, (from, to) => this.events.word(cue.id, from, to));
@@ -289,7 +298,7 @@ export class WebSpeaker implements Speaker {
       artist: [title, author].filter(Boolean).join(' · '),
       artwork: cover ? [{ src: cover }] : [],
     });
-    const jump = (way: 1 | -1) => this.cues[this.at] && this.seek(paragraphStep(this.cues, this.cues[this.at].id, way));
+    const jump = (way: 1 | -1) => this.seek(paragraphStep(this.cues, this.shown, way));
     session.setActionHandler('play', () => this.resume());
     session.setActionHandler('pause', () => this.pause());
     session.setActionHandler('previoustrack', () => jump(-1));

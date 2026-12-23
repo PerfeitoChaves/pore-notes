@@ -6,16 +6,19 @@ import { openApp, skip } from './app.mjs';
 import { epub, litSentence } from './book.mjs';
 
 /** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
-    unless it is not `installed`. */
+    unless it is not `installed`, and as many better ones as there are of `google`. */
 function pretendVoice() {
   const said = [];
-  const voice = { cps: 30, installed: true };
+  const voice = { cps: 30, installed: true, google: 0 };
   let timers = [];
   class Utterance {
     constructor(text) { this.text = text; this.rate = 1; this.pitch = 1; }
   }
   const synth = Object.assign(new EventTarget(), {
-    getVoices: () => (voice.installed ? [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }] : []),
+    getVoices: () => [
+      ...(voice.installed ? [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }] : []),
+      ...Array.from({ length: voice.google }, (_, i) => ({ name: `Google ${i}`, lang: 'pt-BR', voiceURI: `google${i}`, localService: false, default: false })),
+    ],
     speak(u) {
       said.push(u.text);
       const at = (letters) => (letters / voice.cps) * 1000;
@@ -37,7 +40,7 @@ function pretendVoice() {
 function pretendServer() {
   const voice = { id: 'pore|faber/faber', name: 'Faber', lang: 'pt-BR', engine: 'Faber', online: false, quality: 85 };
   const pack = { id: 'faber', name: 'Faber', about: 'A mais leve', license: '', voice: voice.id, bytes: 63e6, done: 0, fits: true, speed: 0, error: '', state: 'absent' };
-  const server = { said: [], atOnce: 0, broken: false, looks: 0, speed: 0.5 };
+  const server = { said: [], atOnce: 0, broken: false, looks: 0, speed: 0.5, takes: 60 };
   // A second of a low hum: 16-bit mono at 22050 Hz.
   const sound = Buffer.alloc(44 + 44100);
   sound.write('RIFF', 0);
@@ -53,7 +56,7 @@ function pretendServer() {
     if (what === 'say') {
       server.said.push(request.postDataJSON().text);
       server.atOnce = Math.max(server.atOnce, ++saying);
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      await new Promise((resolve) => setTimeout(resolve, server.takes));
       saying--;
       return route.fulfill(server.broken ? { status: 503, json: { ok: false } } : { contentType: 'audio/wav', body: sound });
     }
@@ -64,7 +67,8 @@ function pretendServer() {
       pack.done += 25e6;
       if (pack.done > pack.bytes) Object.assign(pack, { state: 'ready', done: 0, speed: server.speed });
     }
-    return route.fulfill({ json: { ok: true, packs: [pack], voices: pack.state === 'ready' ? [voice] : [] } });
+    // As the server does: one that is too slow counts for less than the better ones of others.
+    return route.fulfill({ json: { ok: true, packs: [pack], voices: pack.state === 'ready' ? [{ ...voice, quality: pack.speed < 1.3 ? 45 : 85 }] : [] } });
   };
   return server;
 }
@@ -298,6 +302,10 @@ test('Reading a book', { skip, timeout: 180000 }, async (t) => {
       const there = await rested(page);
       assert.equal(there.square, true);
       await onThePage();
+      await until('and so is the word', () => {
+        const { text, word } = window.lit();
+        return word && text.split(' ').includes(word);
+      });
 
       // Whoever turns back is left alone there, until they ask for the voice.
       await page.keyboard.press('Home');
@@ -346,8 +354,11 @@ test('Reading a book', { skip, timeout: 180000 }, async (t) => {
         window.speeds = [];
         HTMLMediaElement.prototype.play = function () {
           window.speeds.push(this.playbackRate);
+          window.player = this;
           return play.call(this);
         };
+        window.mediaKeys = {};
+        MediaSession.prototype.setActionHandler = (key, act) => { window.mediaKeys[key] = act; };
       });
       const server = pretendServer();
       await page.route('**/__pore_voice/*', server.answer);
@@ -364,10 +375,14 @@ test('Reading a book', { skip, timeout: 180000 }, async (t) => {
         await panel.getByRole('button', { name: 'Baixar: Faber' }).click();
         await panel.getByRole('progressbar', { name: 'Baixando Faber' }).waitFor();
       };
+      // One too slow for this device is not chosen, and it says why. It is there to be chosen
+      // all the same, however many others there are.
+      await page.evaluate(() => { window.pretend.voice.google = 9; });
       await download();
-      // One too slow for this device is not chosen, and it says why.
       await panel.getByText('Lenta neste aparelho').waitFor();
+      await panel.getByRole('radiogroup', { name: 'Voz do narrador' }).getByRole('radio', { name: 'Faber', checked: false }).waitFor();
       assert.equal(await page.evaluate(() => window.speeds.length), 0);
+      await page.evaluate(() => { window.pretend.voice.google = 0; });
       await panel.getByRole('button', { name: 'Remover: Faber' }).click();
       await panel.getByRole('button', { name: 'Remover mesmo?: Faber' }).click();
       // Any other is chosen as it arrives, and lets itself be heard.
@@ -394,11 +409,32 @@ test('Reading a book', { skip, timeout: 180000 }, async (t) => {
       assert.equal(new Set(server.said).size, server.said.length, 'every line is made once');
       await panel.getByRole('button', { name: 'Fechar' }).click();
 
+      // A media key in the silence after a paragraph goes to the very next one.
+      const nth = (paragraph) => Number(/^Trecho 1\.(\d+) /.exec(paragraph)[1]);
+      const before = await page.evaluate(() => new Promise((resolve) => {
+        window.player.addEventListener('ended', function press() {
+          const { text, paragraph } = window.lit();
+          if (!paragraph.endsWith(text)) return;
+          window.player.removeEventListener('ended', press);
+          resolve(paragraph);
+          window.mediaKeys.nexttrack();
+        });
+      }));
+      const after = await page.waitForFunction((was) => window.lit().paragraph !== was && window.lit().paragraph, before);
+      assert.equal(nth(await after.jsonValue()), nth(before) + 1);
+
+      // Each press goes a paragraph on, and the page along, even while a line is still being made.
+      server.takes = 4000;
+      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
+      const from = nth(await page.evaluate(() => window.lit().paragraph));
+      for (let i = 0; i < 9; i++) await on.click();
+      await until('nine paragraphs on', (n) => Number(/^Trecho 1\.(\d+) /.exec(window.lit().paragraph)[1]) >= n && window.lit().seen, from + 9);
+      server.takes = 60;
+
       // When it fails, the browser's goes on from the same place, and the reader is told.
       await page.evaluate(() => { window.pretend.voice.installed = true; });
       server.broken = true;
       const told = page.getByText('A voz falhou: usando a do aparelho').waitFor({ timeout: 30000 });
-      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
       for (let i = 0; i < 12 && !(await page.evaluate(() => window.pretend.said.length)); i++) await on.click();
       await told;
       await until('the browser says the line on the page', () => {

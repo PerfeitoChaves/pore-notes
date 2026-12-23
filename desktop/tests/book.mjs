@@ -23,12 +23,12 @@ export function epub(length = 60, first = 16) {
   }));
 }
 
-/** The sentence lit on the page: its words, and whether they are in view. Runs in the page. */
+/** The sentence lit on the page, its paragraph, the word of it being said, and whether it is in view. Runs in the page. */
 export function litSentence() {
   window.lit = () => {
     const frame = document.querySelector('.book-sheet.is-current iframe');
-    const range = [...(frame?.contentWindow.CSS.highlights.get('pore-voice') ?? [])][0];
-    const seen = [...(range?.getClientRects() ?? [])].some((box) => box.left >= 0 && box.left < frame.clientWidth);
-    return { text: range?.toString() ?? '', seen };
+    const [line, word] = ['pore-voice', 'pore-voice-word'].map((name) => [...(frame?.contentWindow.CSS.highlights.get(name) ?? [])][0]);
+    const seen = [...(line?.getClientRects() ?? [])].some((box) => box.left >= 0 && box.left < frame.clientWidth);
+    return { text: line?.toString() ?? '', paragraph: line?.startContainer.parentElement.textContent ?? '', word: word?.toString() ?? '', seen };
   };
 }

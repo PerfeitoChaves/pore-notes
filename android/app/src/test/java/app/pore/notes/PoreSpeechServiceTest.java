@@ -160,14 +160,17 @@ public class PoreSpeechServiceTest {
         play(6, 0, "g|local-b");
         pass(100);
         PoreSpeechService.seek(4);
-        pass(100);
         assertEquals("playing L0 L4", told());
+        pass(100);
+        // It was not made yet: told once more when it is heard, with how long it takes.
+        assertEquals("playing L0 L4 L4", told());
+        assertEquals(1000, PretendPhone.events.get(3).optInt("duration"));
         press("PREVIOUS");
         pass(100);
-        assertEquals("a paragraph back", "playing L0 L4 L2", told());
+        assertEquals("a paragraph back", "playing L0 L4 L4 L2 L2", told());
         press("NEXT");
         pass(100);
-        assertEquals("playing L0 L4 L2 L4", told());
+        assertEquals("and on, to one that was already made", "playing L0 L4 L4 L2 L2 L4", told());
         press("TOGGLE");
         assertEndsWith("Q:paused");
         Notification shown = shadowOf(service).getLastForegroundNotification();
@@ -179,6 +182,29 @@ public class PoreSpeechServiceTest {
         press("CLOSE");
         assertEndsWith("Q:closed");
         assertTrue(stopped());
+    }
+
+    @Test
+    public void inTheSilenceAfterALineTheNextParagraphIsNotSkipped() throws Exception {
+        play(6, 1, "g|local-b");
+        pass(1200);
+        assertEquals("the pause after a paragraph", "playing L1", told());
+        press("NEXT");
+        pass(100);
+        assertEquals("playing L1 L2", told());
+    }
+
+    @Test
+    public void thePageGoesAlongWithAJumpToALineThatIsNotReady() throws Exception {
+        PretendPhone.Engine.delay = 3000;
+        play(6, 0, "s|");
+        pass(700);
+        press("NEXT");
+        assertEquals("playing waiting L2", told());
+        PoreSpeechService.seek(4);
+        assertEquals("playing waiting L2 L4", told());
+        pass(10_000);
+        assertTrue(told(), told().startsWith("playing waiting L2 L4 waiting L4"));
     }
 
     @Test

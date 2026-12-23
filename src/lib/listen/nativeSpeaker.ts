@@ -1,7 +1,7 @@
 /** Android's voices, through PoreSpeechService: it goes on with the screen off. */
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { About, Cast, Cue, Quiet, Sleep, Speaker, SpeakerEvents, SpeechVoice } from './speaker.ts';
-import { isUnnamed, langTag, voiceLabel } from './voices.ts';
+import { langTag, namedVoices } from './voices.ts';
 import type { PackHost, VoicePack } from './packs.ts';
 import { WordFollower } from './words.ts';
 
@@ -74,17 +74,7 @@ export class NativeSpeaker implements Speaker {
 
   async voices(): Promise<SpeechVoice[]> {
     const { voices } = await PoreSpeech.voices();
-    // The app's own voices always say which they are; the phone's, only when it has more than one engine.
-    const own = (v: NativeVoice) => v.id.startsWith('pore|');
-    const engines = new Set(voices.filter((v) => !own(v)).map((v) => v.engine));
-    return voices.map((v) => ({
-      id: v.id,
-      label: isUnnamed(v.name) ? v.engine : voiceLabel(v.name),
-      lang: langTag(v.lang),
-      engine: (own(v) || engines.size > 1) && !isUnnamed(v.name) ? v.engine : '',
-      online: v.online,
-      quality: v.quality,
-    }));
+    return namedVoices(voices).map((v) => ({ ...v, lang: langTag(v.lang) }));
   }
 
   play(cues: Cue[], from: number, cast: Cast, about: About): void {

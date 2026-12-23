@@ -6,7 +6,7 @@ import { linesOf, type Block } from '../src/lib/listen/script.ts';
 import { ListenSession, type ListenHost, type ListenState } from '../src/lib/listen/session.ts';
 import { paragraphStep, type Cue, type Speaker, type SpeakerEvents, type SpeechVoice } from '../src/lib/listen/speaker.ts';
 import { romanToNumber, sentences, sourceRange, speak, speechLang } from '../src/lib/listen/spoken.ts';
-import { castFor, clampRate, DEFAULT_LISTEN_PREFS, isUnnamed, langTag, voiceLabel, voicesFor } from '../src/lib/listen/voices.ts';
+import { castFor, clampRate, DEFAULT_LISTEN_PREFS, firstVoices, langTag, namedVoices, voiceLabel, voicesFor } from '../src/lib/listen/voices.ts';
 
 const block = (from: number, to: number, more: Partial<Block> = {}): Block => ({
   from, to, heading: false, message: false, apartBefore: false, apartAfter: false, cuts: [], gaps: [], ...more,
@@ -62,6 +62,10 @@ describe('what the voice says', () => {
     const doctor = sourceRange(spoken, spoken.text.toLowerCase().indexOf('doutor'), spoken.text.toLowerCase().indexOf('doutor') + 6);
     assert.ok(doctor);
     assert.match(text.slice(...doctor), /^Dr/);
+    // Some engines also tell when they get to the end, where there is no word.
+    const end = spoken.text.length;
+    assert.equal(sourceRange(spoken, end, end + 1), null);
+    assert.equal(sourceRange(spoken, end, end), null);
   });
 
   it('counts in Roman, and only in Roman', () => {
@@ -120,6 +124,26 @@ describe('voices', () => {
     assert.deepEqual(voicesFor(all, 'en').map((v) => v.id), ['zira']);
   });
 
+  it('never leaves one that was downloaded for the app behind those of the phone, however slow it is', () => {
+    const phone = ['a', 'b', 'c', 'd', 'e'].map((id) => voice(id, 'pt-BR', { quality: 80 }));
+    const mine = voice('pore|faber/faber', 'pt-BR', { quality: 45 });
+    const fitting = voicesFor([mine, ...phone], 'pt-BR');
+    assert.deepEqual(firstVoices(fitting, 2, 'd').map((v) => v.id), ['a', 'b', 'd', mine.id]);
+  });
+
+  it('calls each voice of Android by a name', () => {
+    const names = (...voices: Array<[engine: string, name: string]>) =>
+      namedVoices(voices.map(([engine, name]) => ({ id: `${engine}|${name}`, name, engine }))).map((v) => [v.label, v.engine]);
+    // One an engine has no name for is the only one it has, or the one set in Android's settings.
+    assert.deepEqual(names(['RHVoice', 'pt']), [['RHVoice', '']]);
+    assert.deepEqual(names(['Google', 'pt-br-x-afs-local'], ['Google', 'pt-BR-language']), [['Feminina 1', ''], ['Padrão', '']]);
+    // With more than one engine, each says whose it is.
+    assert.deepEqual(names(['Google', 'Ana'], ['Google', 'pt-BR-language'], ['RHVoice', 'pt']), [['Ana', 'Google'], ['Padrão', 'Google'], ['RHVoice', '']]);
+    assert.deepEqual(names(['pore', 'Faber'], ['Google', 'Ana']), [['Faber', 'pore'], ['Ana', '']]);
+    // Google's own name for its engine is longer than a phone is wide.
+    assert.deepEqual(names(['Speech Recognition and Synthesis from Google', 'Ana'], ['RHVoice', 'pt']), [['Ana', 'Google'], ['RHVoice', '']]);
+  });
+
   it('casts the chosen voice, and lets characters differ by tone when they have none of their own', () => {
     const prefs = { ...DEFAULT_LISTEN_PREFS, narrator: { pt: 'maria' }, rate: 1.4 };
     const cast = castFor(prefs, all, 'pt-BR');
@@ -133,7 +157,7 @@ describe('voices', () => {
   it('tidies names, languages and speeds', () => {
     assert.equal(voiceLabel('Microsoft Francisca Online (Natural) - Portuguese (Brazil)'), 'Francisca');
     assert.deepEqual(['pt-supertonic-F3', 'pt-br-x-ptd-local', 'Luciana'].map(voiceLabel), ['Supertonic F3', 'Masculina', 'Luciana']);
-    assert.deepEqual(['pt', 'por', 'pt-BR', 'pt-BR-language', 'Ana', 'faber-medium'].map(isUnnamed), [true, true, true, true, false, false]);
+    assert.deepEqual(['pt', 'por', 'pt-BR', 'pt-BR-language', 'Ana', 'faber-medium'].map((name) => namedVoices([{ id: name, name, engine: 'E' }])[0].label), ['E', 'E', 'E', 'E', 'Ana', 'faber-medium']);
     assert.equal(langTag('pt_BR'), 'pt-BR');
     assert.deepEqual([0.1, 1.04, 9].map(clampRate), [0.6, 1, 2.4]);
   });
