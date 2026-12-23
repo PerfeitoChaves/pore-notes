@@ -81,6 +81,8 @@ interface PoreNativePluginContract {
   setBackHandler(options: { enabled: boolean }): Promise<void>;
   // Field names must match PoreNativePlugin.setReading (checked by tests/nativeBridge.test.ts).
   setReading(options: { keepAwake: boolean; fullScreen: boolean }): Promise<void>;
+  // Field names must match PoreNativePlugin.setFrame (checked by tests/nativeBridge.test.ts).
+  setFrame(options: { color: string; dark: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -115,6 +117,14 @@ export function setNativeReading(options: { keepAwake: boolean; fullScreen: bool
   if (!isNativeAndroid()) return;
   PoreNative.setReading({ keepAwake: options.keepAwake, fullScreen: options.fullScreen }).catch(() => {
     // The book reads the same; the screen just sleeps when it always did.
+  });
+}
+
+/** Paints what Android draws around the page: `color` beside it, and a clock that shows on it. */
+export function setNativeFrame(options: { color: string; dark: boolean }): void {
+  if (!isNativeAndroid()) return;
+  PoreNative.setFrame({ color: options.color, dark: options.dark }).catch(() => {
+    // The page is the same; around it stay the phone's own colours.
   });
 }
 

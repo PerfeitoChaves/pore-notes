@@ -1,0 +1,2 @@
+# The voices' library reads these byte by byte: Windows line endings leave it mute.
+public/voice/** -text

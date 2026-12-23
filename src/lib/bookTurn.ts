@@ -21,6 +21,9 @@ export interface Sheet {
   dir: 1 | -1;
 }
 
+/** Who asked for a turn: the reader, or the voice that reads aloud to them. */
+export type TurnedBy = 'reader' | 'voice';
+
 export interface TurnHost {
   sheet: () => Sheet | null;
   /** The file before or after this one, once it is laid out and waiting. */
@@ -33,7 +36,7 @@ export interface TurnHost {
   /** Moves what is drawn over the page (pins, the ribbon) along with it. */
   shift: (px: number) => void;
   /** The page `way` of this one is now the page being read. */
-  landed: (way: 1 | -1, crossed: boolean) => void;
+  landed: (way: 1 | -1, crossed: boolean, by: TurnedBy) => void;
   /** Everything is still again. */
   settled: () => void;
 }
@@ -52,6 +55,8 @@ export class PageTurner {
   private goal = 0;
   private running = false;
   private held = false;
+  /** Whose the turn in progress is: it may land only once the other has moved on. */
+  private by: TurnedBy = 'reader';
   private shown: Sheet | null = null;
 
   constructor(host: TurnHost) {
@@ -115,7 +120,7 @@ export class PageTurner {
         this.shown = null;
       }
     }
-    this.host.landed(way, crossed);
+    this.host.landed(way, crossed, this.by);
     this.offset = left;
   }
 
@@ -129,6 +134,13 @@ export class PageTurner {
     this.stop();
     this.held = false;
     if (this.offset !== 0) this.paint(0);
+  }
+
+  /** Ends a turn still in flight at once, on the page it was going to. */
+  arrive(): void {
+    if (!this.running) return;
+    this.stop();
+    this.finish(this.goal === 0 ? 0 : this.goal > 0 ? 1 : -1);
   }
 
   /** Lands a turn still in flight, keeping the page where it is on screen. */
@@ -162,6 +174,7 @@ export class PageTurner {
    */
   release(moved: number, speed: number): { turned: 1 | -1 | 0; wanted: 1 | -1 | 0 } {
     this.held = false;
+    this.by = 'reader';
     const width = this.host.width();
     const thrown = this.offset + speed * THROW;
     let way: 1 | -1 | 0 = 0;
@@ -181,13 +194,16 @@ export class PageTurner {
   }
 
   /** Turns one page; false when there is no page that way (yet). */
-  turn(way: 1 | -1, animate: boolean): boolean {
+  turn(way: 1 | -1, animate: boolean, by: TurnedBy = 'reader'): boolean {
+    const overtaken = this.running;
     this.rebase();
     const width = this.host.width();
     if (!this.canMove(way)) {
       this.paint(0);
+      if (overtaken) this.host.settled();
       return false;
     }
+    this.by = by;
     // Tapping faster than pages can turn: only the last one is still seen moving.
     if (Math.abs(this.offset) > width) this.offset = -way * width * 0.35;
     if (!animate) {

@@ -94,7 +94,8 @@ function onMove(e: TouchEvent): void {
       return;
     }
     d.active = true;
-    d.startY = touch.clientY;
+    // A busy phone may tell of a whole pull in this one move: all of it counts.
+    d.startY += AXIS_LOCK;
     d.sheet.style.transition = 'none';
     if (d.backdrop) d.backdrop.dataset.pulled = 'true';
   }
@@ -110,7 +111,9 @@ function onEnd(): void {
   stop();
   if (!d?.active) return;
   const last = d.samples[d.samples.length - 1];
-  const first = d.samples.find((s) => last.t - s.t <= 90) ?? last;
+  const before = d.samples.slice(0, -1);
+  // The last 90 ms, or further back when the finger was only heard of once in them.
+  const first = before.find((s) => last.t - s.t <= 90) ?? before[before.length - 1];
   const velocity = last.t > first.t ? ((last.y - first.y) / (last.t - first.t)) * 1000 : 0;
   const leaves = d.y + velocity * PROJECTION > d.height * LEAVE_AT;
   const target = leaves ? d.height : 0;

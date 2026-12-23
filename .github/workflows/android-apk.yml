@@ -9,10 +9,19 @@ on:
       # Fix branches touch the Java too; the release step below still runs only for main.
       - 'fix/**'
       - 'claude/**'
+      # Built and tried on both systems before the merge; only main publishes.
+      - 'main-*'
+
+# A newer push to a work branch leaves the older build with nothing to say. On main, every
+# build is a release of its own.
+concurrency:
+  group: ${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     permissions:
       contents: write
     steps:
@@ -34,6 +43,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Keep the test voices and the pretend Androids from one build to the next
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/voices
+            ~/.m2/repository/org/robolectric
+          key: voices-and-androids-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
+
+      # The lightest and the best, which are made in different ways.
+      - name: Get the voices for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber kokoro
+
       - name: Run tests
         run: npm test
 
@@ -43,6 +64,12 @@ jobs:
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
         run: npm run android:sync
+
+      - name: Test the Android code
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest
 
       - name: Restore personal Android keystore (if configured)
         shell: bash
@@ -63,9 +90,7 @@ jobs:
 
       - name: Build signed APK
         working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease
+        run: ./gradlew assembleRelease
 
       - name: Package Pore.apk & print SHA-1
         shell: bash
@@ -101,7 +126,8 @@ jobs:
         with:
           name: Pore-Android-APK
           path: Pore.apk
-          retention-days: 30
+          # The release keeps it for good. This copy takes room from the account's allowance.
+          retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 3 }}
 
       - name: Publish Pore.apk as a GitHub Release
         if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -121,8 +147,13 @@ jobs:
             --notes "$NOTES" \
             --latest
 
-  build-windows:
-    runs-on: windows-latest
+  # The same signed APK, on a real Android: installed, used, and left reading with the screen
+  # off. Not on main, which only gets what went through here.
+  try-android:
+    needs: build-apk
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -137,6 +168,83 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Download Pore.apk
+        uses: actions/download-artifact@v4
+        with:
+          name: Pore-Android-APK
+
+      - name: Start an Android
+        shell: bash
+        env:
+          # Left to themselves, who makes the device and who starts it look in different folders.
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          # Without the processor's help, the system would take an hour to start.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          TOOLS="$ANDROID_HOME/cmdline-tools/latest/bin"
+          # google_apis, not google_play: only there a WebView can be looked into. It also runs
+          # the APK's ARM code, as a phone does.
+          IMAGE='system-images;android-36;google_apis;x86_64'
+          (yes || true) | "$TOOLS/sdkmanager" --licenses > /dev/null
+          "$TOOLS/sdkmanager" --install emulator platform-tools "$IMAGE" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$TOOLS/avdmanager" create avd -n pore -k "$IMAGE" -d pixel_7
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
+            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
+          until [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
+            kill -0 $! && [ $SECONDS -lt 600 ] || { cat emulator.log; exit 1; }
+            sleep 2
+          done
+          echo "Android $(adb shell getprop ro.build.version.release), $(adb shell getprop ro.product.cpu.abilist), pronto em ${SECONDS} s"
+
+      - name: Use the app on it
+        env:
+          PORE_APK: Pore.apk
+          PORE_SHOTS: shots
+          # No phone is this slow: here the processor also does the drawing.
+          PORE_PATIENCE: 2
+        run: node --test --test-reporter=spec android/tests/device.test.mjs
+
+      - name: Keep the pictures and Android's own log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pore-Android-Shots
+          path: |
+            shots
+            emulator.log
+          retention-days: 3
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Get the voices for the tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}\voices faber kokoro
+
+      # What talks to the system itself: files, processes, the voices' library.
+      - name: Test what depends on Windows
+        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
 
       - name: Build web bundle & Pore.exe
         env:
@@ -172,7 +280,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = Join-Path $env:LOCALAPPDATA 'Programs\pore'
           Start-Process .\Pore-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          foreach ($f in 'Pore.exe','dist\index.html','desktop\pore-server.mjs','desktop\lib\WebView2Loader.dll','node\node.exe','unins000.exe') {
+          foreach ($f in 'Pore.exe','dist\index.html','desktop\pore-server.mjs','desktop\lib\WebView2Loader.dll','node\node.exe','desktop\neural-voice.mjs','dist\voice\packs.json','node_modules\sherpa-onnx-win-x64\sherpa-onnx.node','unins000.exe') {
             if (-not (Test-Path (Join-Path $app $f))) { throw "Faltou no instalado: $f" }
           }
 
@@ -189,6 +297,27 @@ jobs:
           $server = Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
+
+          # The app's own voices: the lightest is downloaded and says a sentence. Only the
+          # download may fail without stopping the release: that is another site's trouble.
+          $voice = 'http://127.0.0.1:45771/__pore_voice'
+          $h = @{ 'x-pore-client' = '1' }
+          Invoke-RestMethod "$voice/install" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"faber"}' | Out-Null
+          $pack = $null
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 1
+            $pack = (Invoke-RestMethod "$voice/packs" -Headers $h).packs | Where-Object { $_.id -eq 'faber' }
+            if (-not $pack) { throw 'O app instalado nao tem a biblioteca de vozes' }
+            if ($pack.state -in 'ready','failed') { break }
+          }
+          if ($pack.state -eq 'ready') {
+            $wav = Join-Path $env:RUNNER_TEMP 'pore-voice.wav'
+            Invoke-WebRequest "$voice/say" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"pore|faber/faber","text":"Clara fechou o livro devagar."}' -OutFile $wav
+            if ((Get-Item $wav).Length -lt 30000) { throw 'A voz do app falou curto demais' }
+            Write-Host "Voz do app: ok, $([math]::Round($pack.speed, 1))x o tempo da fala"
+          } elseif ($pack.error -in 'network','' ) {
+            Write-Host "::warning::Nao deu para baixar a voz de teste ($($pack.state) $($pack.error))"
+          } else { throw "A voz do app nao funcionou: $($pack.error)" }
 
           # Clipboard history: every copy is kept, encrypted on disk; copies a
           # password manager marks as private are left out.
@@ -289,6 +418,7 @@ jobs:
           foreach ($f in 'Pore.exe','node\node.exe','dist\index.html') {
             if (Test-Path (Join-Path $app $f)) { throw "A desinstalacao deixou $f" }
           }
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'PoreNotes\voices')) { throw 'A desinstalacao deixou as vozes baixadas' }
           if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$app\node\*" }) { throw 'O servidor continuou rodando depois de desinstalar' }
           Write-Host 'Instalar, abrir e desinstalar: ok'
 
@@ -297,7 +427,7 @@ jobs:
         with:
           name: Pore-Windows-Setup
           path: Pore-Setup.exe
-          retention-days: 30
+          retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 3 }}
 
   publish-windows:
     needs: [build-apk, build-windows]

@@ -125,10 +125,10 @@ export function useEdgeSwipe({
     };
 
     const speed = (g: Gesture): number => {
-      const recent = g.samples.filter((s) => g.samples[g.samples.length - 1].t - s.t <= 90);
-      if (recent.length < 2) return 0;
-      const first = recent[0];
-      const last = recent[recent.length - 1];
+      const last = g.samples[g.samples.length - 1];
+      const before = g.samples.slice(0, -1);
+      // The last 90 ms, or further back when the finger was only heard of once in them.
+      const first = before.find((s) => last.t - s.t <= 90) ?? before[before.length - 1];
       const dt = last.t - first.t;
       return dt > 0 ? ((last.x - first.x) / dt) * 1000 : 0;
     };

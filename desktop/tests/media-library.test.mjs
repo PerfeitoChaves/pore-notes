@@ -2,21 +2,9 @@
 // button, open, zoom, slide and close, on a computer and on a phone's touch screen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { build } from 'vite';
-import { createServer } from 'node:http';
-import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join, normalize } from 'node:path';
 import { crc32, deflateSync } from 'node:zlib';
 import { strToU8, zipSync } from 'fflate';
-
-const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-  join(process.env.PROGRAMFILES || '', 'Google/Chrome/Application/chrome.exe')].find(existsSync);
-
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+import { openApp, skip } from './app.mjs';
 
 /** A plain picture of the given size, as a file to upload. */
 function png(name, width, height, [r, g, b]) {
@@ -94,30 +82,9 @@ async function add(page, what, files) {
   await (await chooser).setFiles(files);
 }
 
-test('Gallery and files', {
-  skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 180000,
-}, async (t) => {
-  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
-  const { chromium, devices } = await import('playwright-core');
-  const outDir = mkdtempSync(join(tmpdir(), 'pore-media-'));
-  await build({ logLevel: 'error', build: { outDir, emptyOutDir: true } });
-  const server = createServer((req, res) => {
-    const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
-    let file = join(outDir, path);
-    if (!file.startsWith(outDir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(outDir, 'index.html');
-    res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
-    res.end(readFileSync(file));
-  });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const url = `http://127.0.0.1:${server.address().port}/`;
-  const browser = await chromium.launch({ executablePath: chrome, headless: true });
-  t.after(async () => {
-    await browser.close();
-    server.close();
-    server.closeAllConnections();
-    await rm(outDir, { recursive: true, force: true });
-  });
+test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
+  const { devices } = await import('playwright-core');
+  const { browser, url } = await openApp(t);
 
   const start = async (options, clock) => {
     const page = await (await browser.newContext({ locale: 'pt-BR', ...options })).newPage();
@@ -250,6 +217,23 @@ test('Gallery and files', {
     await onPage.press('Enter');
     await page.getByRole('button', { name: 'Aumentar' }).click();
     assert.equal(await onPage.inputValue(), '2', 'zooming stays on the page');
+    await close();
+
+    // Zooming right when a page begins to be drawn leaves it undone, which is no error.
+    await page.evaluate(() => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function begin(...args) {
+        HTMLCanvasElement.prototype.getContext = getContext;
+        queueMicrotask(() => {
+          window.undone = !document.querySelector('.pdf-sheet canvas');
+          document.querySelector('.reader [aria-label="Aumentar"]').click();
+        });
+        return getContext.apply(this, args);
+      };
+    });
+    await page.getByRole('button', { name: 'Ver manual.pdf' }).click();
+    await page.locator('.pdf-sheet[data-page="1"] canvas').waitFor();
+    assert.ok(await page.evaluate(() => window.undone));
     await close();
 
     // Cards show the beginning of each file.

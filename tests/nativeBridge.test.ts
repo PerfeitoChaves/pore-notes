@@ -4,15 +4,11 @@ import { describe, it } from 'node:test';
 
 // The Capacitor bridge is untyped across the language boundary: a field renamed on one side
 // compiles fine on both and only fails on a phone. These checks read both sources instead.
-const java = readFileSync(
-  new URL('../android/app/src/main/java/app/pore/notes/PoreNativePlugin.java', import.meta.url),
-  'utf8',
-);
-const ts = readFileSync(new URL('../src/lib/poreNative.ts', import.meta.url), 'utf8');
-const activity = readFileSync(
-  new URL('../android/app/src/main/java/app/pore/notes/MainActivity.java', import.meta.url),
-  'utf8',
-);
+// On Windows, git writes them with CRLF.
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const java = read('../android/app/src/main/java/app/pore/notes/PoreNativePlugin.java');
+const ts = read('../src/lib/poreNative.ts');
+const activity = read('../android/app/src/main/java/app/pore/notes/MainActivity.java');
 
 function javaMethod(name: string): string {
   const start = java.indexOf(`public void ${name}(PluginCall call)`);
@@ -108,8 +104,24 @@ describe('Android reading-screen bridge', () => {
   });
 });
 
+describe('Android window-colour bridge', () => {
+  const body = javaMethod('setFrame');
+
+  it('sends exactly what the plugin reads', () => {
+    const reads = [...body.matchAll(/call\.get(?:String|Boolean)\("([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(reads, ['color', 'dark']);
+    const call = ts.slice(ts.indexOf('PoreNative.setFrame({'));
+    const sent = call.slice(0, call.indexOf('})'));
+    for (const field of reads) assert.match(sent, new RegExp(`\\b${field}\\b`), `TS does not send ${field}`);
+  });
+
+  it('paints on the main thread, and again after Android changes the look of the window', () => {
+    assert.match(body, /runOnUiThread\(this::paintFrame\)/);
+    assert.match(java, /handleOnConfigurationChanged[\s\S]*?post\(this::paintFrame\)/);
+  });
+});
+
 describe('Android reading-aloud bridge', () => {
-  const read = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
   const plugin = read('../android/app/src/main/java/app/pore/notes/PoreSpeechPlugin.java');
   const service = read('../android/app/src/main/java/app/pore/notes/PoreSpeechService.java');
   const speaker = read('../src/lib/listen/nativeSpeaker.ts');
@@ -126,7 +138,7 @@ describe('Android reading-aloud bridge', () => {
     assert.match(plugin, /@CapacitorPlugin\(name = "PoreSpeech"\)/);
     assert.match(activity, /registerPlugin\(PoreSpeechPlugin\.class\)/);
     const methods = [...contract.matchAll(/^  (\w+)\((?:options: \{([^}]*)\})?\): Promise/gm)];
-    assert.equal(methods.length, 11);
+    assert.equal(methods.length, 15);
     for (const [, name, options = ''] of methods) {
       const at = plugin.indexOf(`public void ${name}(PluginCall call)`);
       assert.ok(at >= 0, `PoreSpeechPlugin.${name} not found`);

@@ -3783,10 +3783,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
-  // Without the rail the top of the window changes colour: the Windows title bar follows.
+  // Without the rail, or on a page with a theme of its own, the top of the window changes
+  // colour: what the system draws around it follows.
   useEffect(() => {
     syncWindowFrame();
-  }, [showRail]);
+  }, [showRail, effectivePageThemeOverride]);
   // With the rail, the galaxy fills the stage card like any other view, so
   // going anywhere else from the rail closes it first.
   const leaveGalaxy = (go: () => void) => () => {

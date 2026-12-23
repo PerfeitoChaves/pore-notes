@@ -13,10 +13,22 @@ android {
         versionCode Math.max(1, ciBuild)
         versionName ciBuild > 0 ? "1.0.${ciBuild}" : "1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        // The voices' library comes for four processors; phones use these two.
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+    packaging {
+        jniLibs {
+            // Compressed in the APK: it is downloaded by hand, and half the size.
+            useLegacyPackaging = true
+            // Doors into the voices' library for other languages than Java.
+            excludes += ['**/libsherpa-onnx-c-api.so', '**/libsherpa-onnx-cxx-api.so']
         }
     }
     signingConfigs {
@@ -40,12 +52,36 @@ android {
             }
         }
     }
+    testOptions {
+        // The tests run the app's own code on a made-up phone, with the resources it really has.
+        unitTests.includeAndroidResources = true
+    }
 }
 
 repositories {
     flatDir{
         dirs '../capacitor-cordova-android-plugins/src/main/libs', 'libs'
     }
+    // The voices' library is only published as a file of its GitHub releases.
+    exclusiveContent {
+        forRepository {
+            ivy {
+                url = 'https://github.com/k2-fsa/sherpa-onnx/releases/download'
+                patternLayout { artifact 'v[revision]/[module]-[revision].[ext]' }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeGroup('com.k2fsa') }
+    }
+}
+
+// Runs inside the app: the build stops if the file is not the one that was looked at.
+def sherpaVersion = '1.13.8'
+def sherpa = { String module, String sha256 ->
+    def file = configurations.detachedConfiguration(dependencies.create("com.k2fsa:$module".toString())).singleFile
+    def digest = java.security.MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+    if (digest != sha256) throw new GradleException("${file.name} mudou: SHA-256 $digest")
+    return file
 }
 
 dependencies {
@@ -56,13 +92,45 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.google.android.gms:play-services-auth:21.5.0"
+    // The 1.x line is the last that spells Portuguese by itself (2.0 took espeak-ng out).
+    implementation "com.k2fsa:sherpa-onnx:$sherpaVersion@aar"
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.robolectric:robolectric:4.18.1"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
 }
 
 apply from: 'capacitor.build.gradle'
+
+tasks.register('checkSherpa') {
+    doLast { sherpa("sherpa-onnx:$sherpaVersion@aar", '633c24321e06b1fe79feafa03ea16cbc0f8a286641e2da3559bac91bdb13bd96') }
+}
+preBuild.dependsOn 'checkSherpa'
+
+// The same library made for Linux: with PORE_TEST_VOICES, the tests have a voice speak for real.
+tasks.register('unpackSherpaForTests', Copy) {
+    from { zipTree(sherpa("sherpa-onnx-native-lib-linux-x64:$sherpaVersion@jar", '30c93b59381113f9c20aedbbf9fc1ad399158f6bc03dddc0f8934a6e28e069ba')) }
+    include '**/*.so'
+    eachFile { path = name }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('sherpa-linux')
+}
+tasks.withType(Test).configureEach {
+    maxHeapSize = '2g'
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+        exceptionFormat 'full'
+    }
+    def voices = System.getenv('PORE_TEST_VOICES') ?: ''
+    inputs.property('voices', voices)
+    if (voices) {
+        dependsOn 'unpackSherpaForTests'
+        def library = layout.buildDirectory.dir('sherpa-linux').get().asFile.path
+        systemProperty 'java.library.path', library
+        environment 'LD_LIBRARY_PATH', library
+    }
+}
 
 try {
     def servicesJSON = file('google-services.json')

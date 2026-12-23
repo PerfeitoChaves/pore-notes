@@ -1,7 +1,9 @@
 /** Android's voices, through PoreSpeechService: it goes on with the screen off. */
 import { registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import type { About, Cast, Cue, Quiet, Sleep, Speaker, SpeakerEvents, SpeechVoice } from './speaker.ts';
-import { isUnnamed, langTag, voiceLabel } from './voices.ts';
+import { langTag, namedVoices } from './voices.ts';
+import type { PackHost, VoicePack } from './packs.ts';
+import { WordFollower } from './words.ts';
 
 interface NativeVoice {
   id: string;
@@ -32,32 +34,23 @@ interface PoreSpeechContract {
   stop(): Promise<void>;
   sample(options: { text: string; cast: Cast }): Promise<void>;
   openSettings(): Promise<{ opened: boolean }>;
+  packs(): Promise<{ packs: VoicePack[] }>;
+  installPack(options: { id: string; metered: boolean }): Promise<void>;
+  cancelPack(options: { id: string }): Promise<void>;
+  removePack(options: { id: string }): Promise<void>;
   addListener(eventName: 'speech', listenerFunc: (event: NativeEvent) => void): Promise<PluginListenerHandle>;
 }
 
 const PoreSpeech = registerPlugin<PoreSpeechContract>('PoreSpeech');
 
-export const openVoiceSettings = () => PoreSpeech.openSettings().then((r) => r.opened, () => false);
+export const nativePacks: PackHost = {
+  list: () => PoreSpeech.packs().then((r) => r.packs),
+  install: (id, metered) => PoreSpeech.installPack({ id, metered }),
+  cancel: (id) => PoreSpeech.cancelPack({ id }),
+  remove: (id) => PoreSpeech.removePack({ id }),
+};
 
-/**
- * When each word is said: `[from, to, ms, ...]`. Engines that do not tell are
- * guessed by the length of the words, which is close enough to follow along.
- */
-export function wordTimes(text: string, words: readonly number[], duration: number): Array<[number, number, number]> {
-  const out: Array<[number, number, number]> = [];
-  for (let i = 0; i + 2 < words.length; i += 3) out.push([words[i], words[i + 1], words[i + 2]]);
-  if (out.length > 0 || duration <= 0) return out;
-  const found = [...text.matchAll(/\S+/g)].map((m) => ({ from: m.index, word: m[0] }));
-  // A word costs its letters, a little to begin, and the pause its punctuation asks for.
-  const cost = (w: string) => w.length + 2 + (/[.!?…]$/.test(w) ? 7 : /[,;:]$/.test(w) ? 4 : 0);
-  const total = found.reduce((sum, f) => sum + cost(f.word), 0);
-  let spent = 0;
-  for (const { from, word } of found) {
-    out.push([from, from + word.length, (spent / total) * duration]);
-    spent += cost(word);
-  }
-  return out;
-}
+export const openVoiceSettings = () => PoreSpeech.openSettings().then((r) => r.opened, () => false);
 
 /** Numbers every reading of the app, so that none takes another's events for its own. */
 let readings = 0;
@@ -72,7 +65,7 @@ export class NativeSpeaker implements Speaker {
   private at = 0;
   /** The service has the lines. It lets go of them after a long pause. */
   private held = false;
-  private wordTimer = 0;
+  private words = new WordFollower();
 
   constructor(events: SpeakerEvents) {
     this.events = events;
@@ -81,19 +74,11 @@ export class NativeSpeaker implements Speaker {
 
   async voices(): Promise<SpeechVoice[]> {
     const { voices } = await PoreSpeech.voices();
-    const engines = new Set(voices.map((v) => v.engine));
-    return voices.map((v) => ({
-      id: v.id,
-      label: isUnnamed(v.name) ? v.engine : voiceLabel(v.name),
-      lang: langTag(v.lang),
-      engine: engines.size > 1 && !isUnnamed(v.name) ? v.engine : '',
-      online: v.online,
-      quality: v.quality,
-    }));
+    return namedVoices(voices).map((v) => ({ ...v, lang: langTag(v.lang) }));
   }
 
   play(cues: Cue[], from: number, cast: Cast, about: About): void {
-    this.hushWords();
+    this.words.stop();
     this.cues = [...cues];
     this.cast = cast;
     this.about = about;
@@ -144,7 +129,7 @@ export class NativeSpeaker implements Speaker {
   }
 
   stop(): void {
-    this.hushWords();
+    this.words.stop();
     this.reading = ++readings;
     this.held = false;
     this.cues = [];
@@ -167,7 +152,9 @@ export class NativeSpeaker implements Speaker {
       case 'line':
         this.at = e.id;
         this.events.line(e.id);
-        this.followWords(e.id, e.words, e.duration);
+        this.words.follow(this.cues.find((c) => c.id === e.id)?.text ?? '', e.words, e.duration, (from, to) =>
+          this.events.word(e.id, from, to),
+        );
         break;
       case 'playing':
         this.events.playing();
@@ -180,38 +167,13 @@ export class NativeSpeaker implements Speaker {
         break;
       case 'released':
         this.held = false;
-        this.hushWords();
+        this.words.stop();
         break;
       case 'quiet':
-        this.hushWords();
+        this.words.stop();
         if (e.why === 'closed' || e.why === 'finished') this.held = false;
         this.events.quiet(e.why, e.message);
         break;
     }
-  }
-
-  private hushWords(): void {
-    window.clearTimeout(this.wordTimer);
-  }
-
-  /** The service tells a line's words at once; here they come one by one, in time. */
-  private followWords(id: number, words: number[], duration: number): void {
-    this.hushWords();
-    // Nobody is watching, and a sleeping page would only wake up for it.
-    if (document.hidden) return;
-    const times = wordTimes(this.cues.find((c) => c.id === id)?.text ?? '', words, duration);
-    const start = performance.now();
-    const step = (i: number) => {
-      const next = times[i];
-      if (!next) return;
-      this.wordTimer = window.setTimeout(
-        () => {
-          this.events.word(id, next[0], next[1]);
-          step(i + 1);
-        },
-        Math.max(0, next[2] - (performance.now() - start)),
-      );
-    };
-    step(0);
   }
 }

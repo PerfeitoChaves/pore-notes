@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import type { BookListening } from '../../hooks/useBookListening';
 import { openVoiceSettings } from '../../lib/listen/nativeSpeaker';
+import { isArriving, keepsUp, packLine, type VoicePack } from '../../lib/listen/packs';
 import type { SpeechVoice } from '../../lib/listen/speaker';
-import { RATE } from '../../lib/listen/voices';
+import { firstVoices, RATE } from '../../lib/listen/voices';
 import { isNativeAndroid } from '../../lib/poreNative';
-import { CloseIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '../Icons';
+import { ChevronDownIcon, CloseIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon } from '../Icons';
 
 export const rateLabel = (rate: number) => `${rate.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}×`;
 
@@ -121,7 +122,7 @@ function VoiceChips({
   onChoose: (id: string) => void;
 }) {
   const [all, setAll] = useState(false);
-  const shown = all ? voices : voices.filter((v, i) => i < few || v.id === value);
+  const shown = all ? voices : firstVoices(voices, few, value);
   const usual = voices[0]?.lang;
   return (
     <div className="book-voice-grid" role="radiogroup" aria-label={label}>
@@ -137,7 +138,7 @@ function VoiceChips({
         </button>
       )}
       {shown.map((v) => {
-        const about = [v.lang !== usual ? (LAND[v.lang.split('-')[1]] ?? (v.lang.includes('-') ? v.lang : '')) : '', v.engine, v.online ? 'online' : '']
+        const about = [v.lang !== usual ? (LAND[v.lang.split('-')[1]] ?? (v.lang.includes('-') ? v.lang : '')) : '', v.engine === v.label ? '' : v.engine, v.online ? 'online' : '']
           .filter(Boolean)
           .join(' · ');
         return (
@@ -163,13 +164,87 @@ function VoiceChips({
   );
 }
 
+/** One of the voices that can live in the app: get it, watch it arrive, or let it go. */
+function PackRow({ pack, rate, onChange }: { pack: VoicePack; rate: number; onChange: BookListening['changePack'] }) {
+  const [leaving, setLeaving] = useState(false);
+  const { id, state } = pack;
+  const button = (label: string, act: () => void, look = '') => (
+    <button type="button" className={`book-text-btn${look}`} aria-label={`${label}: ${pack.name}`} onClick={act}>
+      {label}
+    </button>
+  );
+  return (
+    <li className="book-pack">
+      <div className="book-pack-text">
+        <span className="book-pack-name">{pack.name}</span>
+        {state !== 'ready' && <span className="book-pack-about">{pack.about}</span>}
+        <span className={`book-pack-state${state === 'failed' || (state === 'ready' && !keepsUp(pack, rate)) ? ' is-bad' : ''}`}>
+          {packLine(pack, rate)}
+        </span>
+      </div>
+      <div className="book-pack-acts">
+        {state === 'absent' && button('Baixar', () => void onChange(id, 'install'), ' is-primary')}
+        {state === 'failed' && button('Tentar de novo', () => void onChange(id, 'install'), ' is-primary')}
+        {state === 'wifi' && button('Usar dados móveis', () => void onChange(id, 'install', true))}
+        {(state === 'downloading' || state === 'wifi') && button('Cancelar', () => void onChange(id, 'cancel'))}
+        {state === 'ready' &&
+          (leaving
+            ? button('Remover mesmo?', () => void onChange(id, 'remove').then(() => setLeaving(false)), ' is-danger')
+            : button('Remover', () => setLeaving(true)))}
+      </div>
+      {(state === 'downloading' || state === 'checking') && (
+        <div
+          className="book-pack-bar"
+          role="progressbar"
+          aria-label={`Baixando ${pack.name}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round((pack.done / pack.bytes) * 100)}
+        >
+          <span style={{ transform: `scaleX(${Math.min(1, pack.done / pack.bytes)})` }} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+/** Open while there is none that reads well here, and says why; then the voices themselves are what matters. */
+function Packs({ packs, rate, onChange }: { packs: VoicePack[]; rate: number; onChange: BookListening['changePack'] }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? (packs.some(isArriving) || !packs.some((p) => p.state === 'ready' && keepsUp(p, rate)));
+  return (
+    <>
+      <button
+        type="button"
+        className={`book-set-collapse${open ? ' is-open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setChosen(!open)}
+      >
+        <span>Vozes naturais</span>
+        <ChevronDownIcon size={14} />
+      </button>
+      {open && (
+        <div className="book-set-block">
+          <p className="book-listen-hint">Ficam dentro do pore. e leem sem internet.</p>
+          <ul className="book-packs">
+            {packs.map((pack) => (
+              <PackRow key={pack.id} pack={pack} rate={rate} onChange={onChange} />
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** Voice, speed and when to stop. */
 export function ListenPanel({ listening, onClose }: { listening: BookListening; onClose: () => void }) {
-  const { state, prefs, setPrefs, voices, cast, loadVoices } = listening;
+  const { state, prefs, setPrefs, voices, cast, loadVoices, packs, loadPacks } = listening;
   // A voice may have been installed since the last look.
   useEffect(() => {
     void loadVoices();
-  }, [loadVoices]);
+    void loadPacks();
+  }, [loadVoices, loadPacks]);
   const android = isNativeAndroid();
   const sleep = state.sleep;
   const [chosenSleep, setChosenSleep] = useState('');
@@ -215,9 +290,12 @@ export function ListenPanel({ listening, onClose }: { listening: BookListening; 
           <p className="book-listen-hint">Procurando as vozes deste aparelho…</p>
         ) : voices.length === 0 ? (
           <p className="book-listen-hint">
-            {android
-              ? 'Nenhuma voz no idioma deste livro. Baixe uma nos ajustes de voz do Android.'
-              : 'Nenhuma voz no idioma deste livro. No Windows, adicione uma em Configurações > Hora e idioma > Fala.'}
+            Nenhuma voz no idioma deste livro.{' '}
+            {packs.length > 0
+              ? 'Veja as naturais, aqui embaixo.'
+              : android
+                ? 'Baixe uma nos ajustes de voz do Android.'
+                : 'No Windows, adicione uma em Configurações > Hora e idioma > Fala.'}
           </p>
         ) : (
           <VoiceChips
@@ -229,6 +307,8 @@ export function ListenPanel({ listening, onClose }: { listening: BookListening; 
           />
         )}
       </div>
+
+      {packs.length > 0 && <Packs packs={packs} rate={prefs.rate} onChange={listening.changePack} />}
 
       <label className="book-set-check">
         <input type="checkbox" checked={prefs.contrast} onChange={(e) => setPrefs({ contrast: e.target.checked })} />

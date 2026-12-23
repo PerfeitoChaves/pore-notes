@@ -1,6 +1,7 @@
 /** Names, order and choice of voices. Engines describe theirs in very different ways. */
 import type { Cast, SpeechVoice } from './speaker.ts';
 import type { Part } from './script.ts';
+import { isLocalVoice } from './localVoice.ts';
 
 export interface ListenPrefs {
   /** Chosen voice of the narrator and of the characters, by language ('pt'). */
@@ -63,7 +64,7 @@ const GOOGLE_ANDROID: Record<string, string> = {
 };
 
 /** Engines with a single voice name it after its language: 'pt', 'por'. That says nothing to anybody. */
-export const isUnnamed = (name: string) => /^[a-z]{2,3}(?:[-_][a-zA-Z]{2,3})?(?:-language)?$/.test(name.trim());
+const isUnnamed = (name: string) => /^[a-z]{2,3}(?:[-_][a-zA-Z]{2,3})?(?:-language)?$/.test(name.trim());
 
 export function voiceLabel(name: string): string {
   const code = /^([a-z]{2,3}-[a-z]{2,3}-x-[a-z]+)/i.exec(name)?.[1].toLowerCase();
@@ -78,6 +79,20 @@ export function voiceLabel(name: string): string {
     .replace(/^[a-z]{2,3}(?:[-_][A-Z]{2})?[-_](?![A-Z]{2}$)(\p{L})(.*)$/u, (_, first: string, rest: string) => first.toUpperCase() + rest.replace(/[-_]+/g, ' '))
     .trim();
   return /^portugu[eê]s do brasil$/i.test(bare) ? 'Google' : bare || name;
+}
+
+/** Android's voices by the name to show, and by engine where that tells one from another. */
+export function namedVoices<V extends { id: string; name: string; engine: string }>(voices: readonly V[]): Array<V & { label: string }> {
+  const engineOf = (v: V) => (/\bGoogle\b/.test(v.engine) ? 'Google' : v.engine);
+  // The app's own always say which they are; the phone's, only when it has more than one engine.
+  const engines = new Set(voices.filter((v) => !isLocalVoice(v.id)).map(engineOf));
+  const naming = new Set(voices.filter((v) => !isUnnamed(v.name)).map(engineOf));
+  return voices.map((v) => {
+    const engine = engineOf(v);
+    // Next to others with a name, the one without is whichever was set in Android's settings.
+    const label = !isUnnamed(v.name) ? voiceLabel(v.name) : naming.has(engine) ? 'Padrão' : engine;
+    return { ...v, label, engine: label !== engine && (isLocalVoice(v.id) || engines.size > 1) ? engine : '' };
+  });
 }
 
 /** The book's language first, then its region, then how good the voice is. */
@@ -96,6 +111,10 @@ export function voicesFor(voices: readonly SpeechVoice[], bookLang: string): Spe
         a.label.localeCompare(b.label),
     );
 }
+
+/** What shows of the voices before the rest is asked for. One that was downloaded for the app always does, however slow it is here. */
+export const firstVoices = (voices: readonly SpeechVoice[], few: number, chosen: string) =>
+  voices.filter((v, i) => i < few || v.id === chosen || isLocalVoice(v.id));
 
 /** Pitches that set the parts apart when one voice plays them all. */
 const PITCH: Record<Part, number> = { narrator: 1, dialogue: 1.09, message: 0.92 };

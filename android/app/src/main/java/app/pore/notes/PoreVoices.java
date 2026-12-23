@@ -10,7 +10,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -111,18 +110,18 @@ final class PoreVoices {
         for (Connected c : waiting) c.done(reached ? entry.engine : null);
     }
 
-    /** Every voice of every engine; the preferred engine's come first. */
+    /** The app's own voices, and then every voice of every engine; the preferred engine's come first. */
     static void list(Context context, Listed listed) {
+        List<Option> options = PoreNeural.voices(context);
         connect(context, "", (preferred) -> {
             if (preferred == null) {
-                listed.done(Collections.emptyList());
+                listed.done(options);
                 return;
             }
             Map<String, String> names = new LinkedHashMap<>();
             String main = preferred.getDefaultEngine();
             for (TextToSpeech.EngineInfo info : preferred.getEngines()) names.put(info.name, info.label);
             if (names.isEmpty() && main != null) names.put(main, main);
-            List<Option> options = new ArrayList<>();
             List<String> left = new ArrayList<>(names.keySet());
             if (main != null && left.remove(main)) left.add(0, main);
             listNext(context, left, names, options, listed);

@@ -72,8 +72,16 @@ Source: "dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs cre
 Source: "desktop\pore-server.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\web-bridge.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\google-auth.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "desktop\neural-voice.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "desktop\neural-worker.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "node_modules\sherpa-onnx-node\*"; DestDir: "{app}\node_modules\sherpa-onnx-node"; Flags: ignoreversion recursesubdirs
+Source: "node_modules\sherpa-onnx-win-x64\*"; DestDir: "{app}\node_modules\sherpa-onnx-win-x64"; Flags: ignoreversion recursesubdirs
 Source: "desktop\lib\*.dll"; DestDir: "{app}\desktop\lib"; Flags: ignoreversion
 Source: "node\node.exe"; DestDir: "{app}\node"; Flags: ignoreversion
+
+[UninstallDelete]
+; Voices the app downloaded: hundreds of megabytes that are nobody's notes.
+Type: filesandordirs; Name: "{localappdata}\PoreNotes\voices"
 
 [InstallDelete]
 ; Old build files whose names changed would otherwise pile up in dist.
