@@ -52,7 +52,7 @@ async function device() {
     },
   };
   return async (action: string) => {
-    if (action === 'connect') await enableDriveSync('fixture passphrase');
+    if (action === 'connect') await enableDriveSync();
     if (action === 'edit') {
       flushSync(() => app.updateNote(note.id, { content: (isPeer ? 'peer' : 'local') + ' media:media_photo' }));
     }

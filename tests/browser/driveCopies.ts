@@ -1,10 +1,11 @@
 // Sync cases that cost data: two Drive files for one page, reconnecting with newer local
 // edits, folders edited during a merge, a new workspace on a device that was synced,
-// reconnecting with another account, and starting the Drive over without its passphrase.
+// reconnecting with another account, and a folder that an older version locked.
+import { lockedFiles, lockFolder, type Send } from './oldLock';
 import type { Note, WorkspaceStructure } from '../../src/types/note';
 import { createSeedNotes } from '../../src/data/seedNotes';
 import { createNote, normalizeNote, normalizeWorkspaceStructure } from '../../src/lib/storage';
-import { enableDriveSync, forgetDriveBaseline, inspectDrive, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
+import { disableDriveSync, enableDriveSync, forgetDriveBaseline, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
 
 const STATE = 'pore.drive.state.v1';
 const check = (ok: unknown, message: string) => {
@@ -13,8 +14,9 @@ const check = (ok: unknown, message: string) => {
 
 const request = window.fetch.bind(window);
 let throttle = 0;
-/** How many files may still be erased before the internet drops. */
+/** How many files may still be erased, or written, before the internet drops. */
 let erases = Infinity;
+let uploads = Infinity;
 /** Whose Drive answers: each Google account has a folder of its own. */
 let account = 'mock';
 window.fetch = async (url, init) => {
@@ -24,9 +26,22 @@ window.fetch = async (url, init) => {
     throttle -= 1;
     return new Response('{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}', { status: 403 });
   }
-  if (init?.method === 'DELETE' && erases-- <= 0) throw new TypeError('Failed to fetch');
+  const out = (init?.method === 'DELETE' && erases-- <= 0) || (endpoint.pathname.startsWith('/upload/') && uploads-- <= 0);
+  if (out) throw new TypeError('Failed to fetch');
   return request('/' + account + endpoint.pathname + endpoint.search, { method: init?.method, body: init?.body });
 };
+
+/** Where versions up to 1.0.101 keep the key of a locked folder. */
+const keepKey = (key: CryptoKey) => new Promise<void>((resolve, reject) => {
+  const opening = indexedDB.open('pore-drive-key', 1);
+  opening.onupgradeneeded = () => opening.result.createObjectStore('kv');
+  opening.onerror = () => reject(opening.error);
+  opening.onsuccess = () => {
+    const tx = opening.result.transaction('kv', 'readwrite');
+    tx.objectStore('kv').put(key, 'key');
+    tx.oncomplete = () => { opening.result.close(); resolve(); };
+  };
+});
 
 /** A device: its own notes, folders and sync record, swapped in while it syncs. */
 function device(start: Note[] = []) {
@@ -50,7 +65,7 @@ function device(start: Note[] = []) {
       await fn();
       state = localStorage.getItem(STATE);
     },
-    connect: (passphrase: string | null = null, startOver = false) => d.use(() => enableDriveSync(passphrase, startOver)),
+    connect: (how?: Parameters<typeof enableDriveSync>[0]) => d.use(() => enableDriveSync(how)),
     sync: (forceFull = false) => {
       let snapshots = 0;
       const adapter: SyncAdapter = {
@@ -180,33 +195,82 @@ async function run() {
   await b.sync();
   check(b.text('theirs') === 'from the other account' && b.text('trip') === 'after throttle', 'The two were not joined');
 
-  // Nobody remembers the passphrase: the Drive starts over from the phone, and the PC keeps its pages.
+  // An older version locked the folder. The device that kept the key opens it, with nothing to type,
+  // and what it could not finish is no loss: each file is readable all along.
   account = 'locked';
   const refused = (what: Promise<unknown>) => what.then(() => '', (error: Error) => error.message);
-  const pc = device([note('diary', 'only on the PC', 5000)]);
-  await pc.connect('frase antiga');
+  const send: Send = async (method, path, body) =>
+    new Uint8Array(await (await request('/locked' + path, { method, body })).arrayBuffer());
+  const pc = device([note('diary', 'only on the PC', 5000), note('trip', 'on the PC too', 5000)]);
+  pc.folder('fpc');
+  await pc.connect();
   await pc.sync();
+  /** The PC as an older version leaves it: the folder locked, and the key at hand. */
+  const lock = async () => {
+    await keepKey(await lockFolder(send, 'frase antiga'));
+    await pc.use(async () => localStorage.setItem(STATE, JSON.stringify({ ...JSON.parse(localStorage.getItem(STATE)!), encrypted: true })));
+  };
+  await lock();
+  check((await lockedFiles(send)).length > 2, 'The folder was not locked to begin with');
+
+  uploads = 1;
+  check(await refused(pc.sync()), 'Went on without internet');
+  uploads = Infinity;
+  check((await lockedFiles(send)).length, 'It did not stop halfway');
+  check(/incorreta/.test(await refused(device().connect({ passphrase: 'errada' }))), 'Joined a folder that is still being opened');
+  pc.edit('diary', 'written while it was locked', 7000);
+  await pc.sync();
+  check(!(await lockedFiles(send)).length, 'Still locked: ' + (await lockedFiles(send)));
+  check(pc.notes.length === 2 && pc.text('diary') === 'written while it was locked', 'Opening it changed the pages');
+
   const phone = device([note('list', 'only on the phone', 6000)]);
-  check(/incorreta/.test(await refused(phone.connect('errada'))), 'Joined with another passphrase');
-
-  // Halfway through, the internet drops: neither side takes what is left for a folder in order.
-  erases = 1;
-  check(await refused(phone.connect('frase nova', true)), 'Went on with half the folder erased');
-  erases = Infinity;
-  check(/apagada/.test(await refused(pc.sync())), 'The PC did not notice that the folder is gone');
-  const half = await inspectDrive();
-  check(half.existing && half.encrypted, 'What was left passed for a new folder');
-  check(await refused(phone.connect()), 'Joined what nobody can read');
-
-  await phone.connect('frase nova', true);
+  await phone.connect();
   await phone.sync();
-  check(phone.notes.length === 1 && phone.text('list'), 'Starting over changed the pages of the phone');
-  check(/outra pasta/.test(await refused(pc.sync())), 'The PC went on with the folder of before');
-  check(pc.text('diary') === 'only on the PC', 'Starting over erased the pages of the PC');
-  await pc.connect('frase nova');
   await pc.sync();
+  const ids = (d: { notes: Note[] }) => d.notes.map((n) => n.id).sort().join();
+  for (const d of [pc, phone]) check(ids(d) === 'diary,list,trip' && d.folders() === 'fpc', 'Not the same on both: ' + ids(d));
+  check(phone.text('diary') === 'written while it was locked', 'The phone got an older page');
+
+  // Signed in to another account meanwhile: that folder is not this key's to open. And turning the
+  // sync off, before it had the time to, does not throw the key away.
+  await lock();
+  account = 'other';
+  check(/outra pasta/.test(await refused(pc.sync())), 'Took the folder of another account for its own');
+  account = 'locked';
+  const token = localStorage.getItem('pore.drive.token.v1')!;
+  await pc.use(disableDriveSync);
+  localStorage.setItem('pore.drive.token.v1', token);
+  await pc.connect();
+  await pc.sync();
+  check(!(await lockedFiles(send)).length && ids(pc) === 'diary,list,trip', 'Turning it off threw the key away');
+
+  // With no device that has the key, the passphrase opens it for good.
+  await lockFolder(send, 'frase antiga');
+  const tablet = device();
+  check(/frase-senha/.test(await refused(tablet.connect())), 'Joined a locked folder');
+  check(/incorreta/.test(await refused(tablet.connect({ passphrase: 'errada' }))), 'Joined with another passphrase');
+  await tablet.connect({ passphrase: 'frase antiga' });
+  await tablet.sync();
+  check(ids(tablet) === 'diary,list,trip' && !(await lockedFiles(send)).length, 'The passphrase did not open it');
+
+  // Nobody remembers it either: the Drive starts over from the phone, and no other device loses pages,
+  // not even when the internet drops halfway.
+  await lockFolder(send, 'frase esquecida');
+  phone.notes = [note('list', 'only on the phone', 6000)];
+  erases = 1;
+  check(await refused(phone.connect({ startOver: true })), 'Went on with half the folder erased');
+  erases = Infinity;
+  check(/apagada/.test(await refused(tablet.sync())), 'The tablet did not notice that the folder is gone');
+  check(/pela metade/.test(await refused(phone.connect())), 'What was left passed for a new folder');
+  await phone.connect({ startOver: true });
   await phone.sync();
-  for (const d of [pc, phone]) check(d.notes.map((n) => n.id).sort().join() === 'diary,list', 'The two were not joined');
+  check(ids(phone) === 'list', 'Starting over changed the pages of the phone');
+  check(/outra pasta/.test(await refused(tablet.sync())), 'The tablet went on with the folder of before');
+  check(ids(tablet) === 'diary,list,trip', 'Starting over erased the pages of the tablet');
+  await tablet.connect();
+  await tablet.sync();
+  await phone.sync();
+  for (const d of [tablet, phone]) check(ids(d) === 'diary,list,trip', 'The two were not joined');
 }
 
 run().then(

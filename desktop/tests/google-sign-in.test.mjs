@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { openApp, skip } from './app.mjs';
 import { makeDriveFixture } from './drive-fixture.mjs';
 import { APP, download, MINE, startPc } from './google-fixture.mjs';
+import { lockFolder } from '../../tests/browser/oldLock.ts';
 
 const ANA = 'ana@exemplo.com';
 const BIA = 'beatriz.de.nome.bem.comprido@exemplo.com.br';
@@ -16,22 +17,31 @@ const TECHNICAL = /SHA-1|JSON|app\.pore\.notes|chave secreta|ID do cliente|Googl
 function drives() {
   const all = { [ANA]: makeDriveFixture('ana'), [BIA]: makeDriveFixture('bia') };
   const asked = [];
+  /** What the Drive of `who` answers to one request. */
+  const call = async (who, method, url, body) => {
+    const incoming = Object.assign((async function* () { if (body) yield body; })(), { method, url });
+    const res = { status: 200, writeHead: (status, headers) => Object.assign(res, { status, headers }) };
+    await new Promise((resolve) => {
+      res.end = (sent) => resolve(Object.assign(res, { body: sent }));
+      void all[who](incoming, res);
+    });
+    return res;
+  };
   const answer = async (route) => {
     const req = route.request();
     const who = (await req.headerValue('authorization')).replace('Bearer de ', '');
     const { pathname, search } = new URL(req.url());
     asked.push({ who, method: req.method(), sent: req.postData() ?? '' });
     if (answer.off) return route.fulfill({ status: 403, json: answer.off });
-    const body = req.postDataBuffer();
-    const incoming = Object.assign((async function* () { if (body) yield body; })(), { method: req.method(), url: pathname + search });
-    const res = { status: 200, writeHead: (status, headers) => Object.assign(res, { status, headers }) };
-    await new Promise((resolve) => {
-      res.end = (sent) => resolve(Object.assign(res, { body: sent }));
-      void all[who](incoming, res);
-    });
+    const res = await call(who, req.method(), pathname + search, req.postDataBuffer());
     await route.fulfill({ status: res.status, headers: res.headers, body: res.body && Buffer.from(res.body) });
   };
-  return Object.assign(answer, { asked, pagesOf: (who) => asked.filter((a) => a.who === who && a.sent.includes('"k":"note"')).length });
+  /** Leaves the folder as versions up to 1.0.101 did, with a passphrase. */
+  const lock = (who, passphrase) => lockFolder(
+    async (method, path, body) => new Uint8Array(Buffer.from((await call(who, method, path, body && Buffer.from(body))).body ?? '')),
+    passphrase,
+  );
+  return Object.assign(answer, { asked, lock, pagesOf: (who) => asked.filter((a) => a.who === who && a.sent.includes('"k":"note"')).length });
 }
 
 const signIn = (page) => page.locator('.drive-panel').getByRole('button', { name: 'Entrar com o Google' });
@@ -146,21 +156,23 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     assert.doesNotMatch(await page.locator('.drive-panel').innerText(), TECHNICAL);
     assert.deepEqual(await spills(page), []);
 
+    // One tap here and the account there, and it is on: nothing else to choose or to type.
     await button.tap();
+    await panelSays(page, 'Sincronizado');
     await panelSays(page, ANA);
-    await page.getByRole('button', { name: 'Usar outra conta' }).tap();
+    assert.ok(drive.pagesOf(ANA) > 0, 'nothing went to the Drive');
+
+    // Another account is a matter of leaving this one.
+    const sent = drive.pagesOf(ANA);
+    await page.getByRole('button', { name: 'Desligar' }).tap();
+    await page.getByRole('button', { name: 'Desligar' }).tap();
+    await button.tap();
+    await panelSays(page, 'Sincronizado');
     await panelSays(page, BIA);
     assert.deepEqual(google.asked, [{ chooseAccount: true }, { chooseAccount: true }]);
     assert.deepEqual(await spills(page), []);
-
-    // The Google account is enough: a passphrase is for who asks for one.
-    await panelSays(page, 'protegidas pela senha dela');
-    assert.equal(await page.locator('.drive-panel input[type=password]').count(), 0);
-    await page.getByRole('button', { name: 'Ativar sincronização' }).tap();
-    await panelSays(page, 'Sincronizado');
-    await panelSays(page, BIA);
-    assert.ok(drive.pagesOf(BIA) > 0, 'nothing went to the Drive');
-    assert.equal(drive.pagesOf(ANA), 0);
+    assert.ok(drive.pagesOf(BIA) > 0);
+    assert.equal(drive.pagesOf(ANA), sent, 'pages went to the account that was left');
 
     await page.keyboard.press('Control+Shift+S');
     await page.locator('.drive-panel').waitFor({ state: 'detached' });
@@ -171,39 +183,56 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     await context.close();
   });
 
-  await t.test('who forgot the passphrase is told what it is, and can start over', async () => {
+  await t.test('a Drive locked by an older version opens on the other device, or here', async () => {
     const drive = drives();
-    const first = await openPhone({ asked: [], answers: [ANA] }, drive);
+    const phone = () => openPhone({ asked: [], answers: [ANA] }, drive);
+    const erased = () => drive.asked.filter((a) => a.method === 'DELETE').length;
+    const first = await phone();
     await signIn(first.page).tap();
-    await first.page.getByLabel(/Criptografar com uma frase-senha/).check();
-    for (const field of ['Frase-senha da sincronização', 'Repita a frase-senha']) await first.page.getByLabel(field).fill('frase antiga');
-    await first.page.getByRole('button', { name: 'Ativar sincronização' }).tap();
     await panelSays(first.page, 'Sincronizado');
     await first.context.close();
+    await drive.lock(ANA, 'frase antiga');
 
-    const { context, page } = await openPhone({ asked: [], answers: [ANA] }, drive);
-    const panel = page.locator('.drive-panel');
-    await signIn(page).tap();
-    await panelSays(page, 'Não é a senha do Google');
-    await panel.getByLabel(/Frase-senha/).fill('não lembro');
-    await panel.getByRole('button', { name: 'Ativar sincronização' }).tap();
-    await panelSays(page, 'Frase-senha incorreta.');
+    const waiting = await phone();
+    const again = waiting.page.locator('.drive-panel').getByRole('button', { name: 'Tentar de novo' });
+    await signIn(waiting.page).tap();
+    await panelSays(waiting.page, 'Abra o pore. atualizado no outro aparelho');
+    assert.equal(await waiting.page.locator('.drive-panel input').count(), 0, 'it asks for what the other device has');
+    assert.deepEqual(await spills(waiting.page), []);
+    await again.tap();
+    await again.and(waiting.page.locator(':enabled')).waitFor();
 
-    const forgot = panel.getByRole('button', { name: 'Esqueci a frase-senha' });
-    await forgot.tap();
-    await panelSays(page, 'se perdem de vez');
-    assert.equal(await panel.getByText('Frase-senha incorreta.').count(), 0);
-    assert.deepEqual(await spills(page), []);
+    const alone = await phone();
+    const panel = alone.page.locator('.drive-panel');
+    const noOther = panel.getByRole('button', { name: 'Não tenho mais o outro aparelho' });
+    await signIn(alone.page).tap();
+    await noOther.tap();
+    assert.deepEqual(await spills(alone.page), []);
     await panel.getByRole('button', { name: 'Voltar' }).tap();
-    const erased = () => drive.asked.filter((a) => a.method === 'DELETE').length;
+    await noOther.tap();
+    await panel.getByLabel(/Frase-senha/).fill('errada');
+    await panel.getByRole('button', { name: 'Destrancar' }).tap();
+    await panelSays(alone.page, 'Frase-senha incorreta.');
+    await panel.getByLabel(/Frase-senha/).fill('frase antiga');
+    await panel.getByRole('button', { name: 'Destrancar' }).tap();
+    await panelSays(alone.page, 'Sincronizado');
+    await alone.context.close();
+
+    // Opened there, all that is left here is to try again.
+    await again.tap();
+    await panelSays(waiting.page, 'Sincronizado');
+    await waiting.context.close();
     assert.equal(erased(), 0, 'it erased without being told to');
 
-    await forgot.tap();
-    await panel.getByRole('button', { name: 'Apagar do Drive e recomeçar' }).tap();
-    await panelSays(page, 'Sincronizado');
+    await drive.lock(ANA, 'frase esquecida');
+    const last = await phone();
+    await signIn(last.page).tap();
+    await last.page.getByRole('button', { name: 'Não tenho mais o outro aparelho' }).tap();
+    await panelSays(last.page, 'se perdem de vez');
+    await last.page.getByRole('button', { name: 'Apagar do Drive e recomeçar' }).tap();
+    await panelSays(last.page, 'Sincronizado');
     assert.ok(erased() > 1);
-    assert.doesNotMatch(await panel.innerText(), /Criptografado/);
-    await context.close();
+    await last.context.close();
   });
 
   await t.test('on the phone the codes only show when Google does not know the app', async () => {
@@ -251,7 +280,7 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     const google = { asked: [], answers: [], in: ANA };
     const { context, page } = await openPhone(google);
     await signIn(page).tap();
-    await panelSays(page, 'Primeira vez neste Drive');
+    await panelSays(page, 'Sincronizado');
     assert.deepEqual(google.asked, []);
     await context.close();
   });
@@ -262,18 +291,13 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     assert.deepEqual(await spills(page), []);
 
     await signIn(page).click();
-    await pc.google.sayYes(await googlePage());
-    await panelSays(page, ANA);
-
     pc.google.email = BIA;
-    await page.getByRole('button', { name: 'Usar outra conta' }).click();
     const asked = await pc.google.sayYes(await googlePage());
     assert.match(asked.prompt, /select_account/);
-    await panelSays(page, BIA);
-    await page.getByRole('button', { name: 'Ativar sincronização' }).click();
     await panelSays(page, 'Sincronizado');
+    await panelSays(page, BIA);
     assert.ok(drive.pagesOf(BIA) > 0, 'nothing went to the Drive');
-    assert.equal(drive.pagesOf(ANA), 0, 'the pages went to the account that was left');
+    assert.equal(drive.pagesOf(ANA), 0, 'the pages went to another account');
     await context.close();
   });
 

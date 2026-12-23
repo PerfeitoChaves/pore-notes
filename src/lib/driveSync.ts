@@ -10,7 +10,7 @@
  *  - Pure browser GIS Token Model fallback when hosted without a local Node backend.
  *
  * Sync uses Google Drive's incremental Changes API (`changes.list?spaces=appDataFolder`)
- * for near-real-time updates, with periodic full reconciliation and optional E2EE (PBKDF2 + AES-GCM).
+ * for near-real-time updates, with periodic full reconciliation.
  */
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
@@ -63,6 +63,7 @@ export function isValidClientId(id: string): boolean {
 
 export interface DriveSyncState {
   enabled: boolean;
+  /** The folder was locked by a version up to 1.0.101, and this device has the key: the next sync opens it. */
   encrypted: boolean;
   authMode?: 'android' | 'backend' | 'gis';
   accountEmail?: string;
@@ -898,21 +899,28 @@ async function uploadFile(
   return ((await res.json()) as { id: string }).id;
 }
 
+/** New content for a file, and nothing else about it: a file erased meanwhile stays erased. */
+async function replaceContent(fileId: string, bytes: Bytes): Promise<void> {
+  await driveFetch(`${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: bytes,
+  });
+}
+
 async function deleteFile(fileId: string): Promise<void> {
   await driveFetch(`${API}/files/${encodeURIComponent(fileId)}`, { method: 'DELETE' });
 }
 
-/* ───────────────────────── encryption ───────────────────────── */
+/* ───────────────────────── folders locked by older versions ───────────────────────── */
+
+// Up to 1.0.101 the folder could have a passphrase: every file in it, but the settings, was "PEK1"
+// followed by the iv and the AES-GCM content. Nothing is locked any more, and this opens those.
 
 type Bytes = Uint8Array<ArrayBuffer>;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-function b64(bytes: Uint8Array): string {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
 function unb64(s: string): Bytes {
   const bin = atob(s);
   const out = new Uint8Array(bin.length);
@@ -939,20 +947,10 @@ async function keyStore(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDB
   });
 }
 
-let cachedKey: CryptoKey | null | undefined;
-async function getStoredKey(): Promise<CryptoKey | null> {
-  if (cachedKey !== undefined) return cachedKey;
-  try {
-    cachedKey = ((await keyStore('readonly', (s) => s.get('key'))) as CryptoKey | undefined) ?? null;
-  } catch {
-    cachedKey = null;
-  }
-  return cachedKey;
-}
-async function storeKey(key: CryptoKey | null): Promise<void> {
-  cachedKey = key;
-  await keyStore('readwrite', (s) => (key ? s.put(key, 'key') : s.delete('key')));
-}
+const getStoredKey = () =>
+  keyStore('readonly', (s) => s.get('key')).then((key) => (key as CryptoKey | undefined) ?? null, () => null);
+const storeKey = (key: CryptoKey | null) =>
+  keyStore('readwrite', (s) => (key ? s.put(key, 'key') : s.delete('key')));
 
 async function deriveKey(passphrase: string, salt: Bytes): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey('raw', enc.encode(passphrase.normalize('NFKC')), 'PBKDF2', false, [
@@ -967,25 +965,21 @@ async function deriveKey(passphrase: string, salt: Bytes): Promise<CryptoKey> {
   );
 }
 
-async function seal(key: CryptoKey, plain: Bytes): Promise<Bytes> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
-  const out = new Uint8Array(4 + 12 + ct.length);
-  out.set(enc.encode('PEK1'), 0);
-  out.set(iv, 4);
-  out.set(ct, 16);
-  return out;
+const isLocked = (data: Bytes) => dec.decode(data.subarray(0, 4)) === 'PEK1';
+
+async function unlock(key: CryptoKey, data: Bytes): Promise<Bytes> {
+  return new Uint8Array(
+    await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(4, 16) }, key, data.subarray(16)),
+  );
 }
-async function open(key: CryptoKey | null, data: Bytes): Promise<Bytes> {
-  if (dec.decode(data.subarray(0, 4)) !== 'PEK1') return data;
-  if (!key) throw new Error('Os dados no Drive estão criptografados: digite a frase-senha da sincronização.');
-  try {
-    return new Uint8Array(
-      await crypto.subtle.decrypt({ name: 'AES-GCM', iv: data.subarray(4, 16) }, key, data.subarray(16)),
-    );
-  } catch {
-    throw new Error('Frase-senha incorreta para os dados do Drive.');
+
+/** What a file says. A locked one, by now, only comes from a device that was not updated. */
+function readable(bytes: ArrayBuffer): Bytes {
+  const data = new Uint8Array(bytes);
+  if (isLocked(data)) {
+    throw new Error('Outro aparelho, com uma versão antiga do pore., enviou notas trancadas. Atualize o pore. nele.');
   }
+  return data;
 }
 
 /* ───────────────────────── setup (first device vs. joining) ───────────────────────── */
@@ -1016,23 +1010,61 @@ async function readRemoteMeta(files: DriveFile[]): Promise<{ file: DriveFile; me
   }
 }
 
-export interface DriveSetupInfo {
-  /** Drive already has pore. data (another device set it up). */
-  existing: boolean;
-  encrypted: boolean;
-  noteCount: number;
+/** The folder has the passphrase of an older version, and this device does not have the key. */
+export class DriveLockedError extends Error {
+  /** Its erasing stopped midway: no passphrase opens what was left. */
+  readonly half: boolean;
+  constructor(half = false) {
+    super(
+      half
+        ? 'O que está no Drive ficou pela metade e não abre mais. Apague para recomeçar.'
+        : 'Uma versão antiga do pore. trancou este Drive com uma frase-senha.',
+    );
+    this.half = half;
+  }
 }
 
-/** Looks at what the Drive folder holds, to decide which setup screen to show. */
-export async function inspectDrive(): Promise<DriveSetupInfo> {
+/**
+ * The settings file of the folder this device is in. Another account, or another registration of the
+ * app at Google, has a folder of its own: what was agreed with this one would read there as nearly
+ * every page having been deleted.
+ */
+function settingsOf(state: DriveSyncState, files: DriveFile[]): DriveFile {
+  const folders = files.filter((f) => f.name === META_NAME && !f.trashed);
+  const mine = state.metaFileId ? folders.find((f) => f.id === state.metaFileId) : folders[0];
+  if (mine) return mine;
+  throw new Error(
+    folders.length
+      ? 'Esta conta do Google tem outra pasta do pore., com outras notas. Para juntar as duas, desligue e ligue a sincronização de novo.'
+      : 'A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.',
+  );
+}
+
+/**
+ * Opens the folder for every device, with the key that this one kept. The files are opened one by
+ * one, where they are, and the settings last: until then the others wait outside, and a sync cut
+ * short is picked up by the next one.
+ */
+async function openLockedFolder(state: DriveSyncState): Promise<void> {
   const files = (await listFiles()).filter((f) => !f.trashed);
-  const found = await readRemoteMeta(files);
-  return {
-    // Files without the settings are what was left of starting over halfway: nothing opens them.
-    existing: files.length > 0,
-    encrypted: found ? found.meta.encrypted : files.length > 0,
-    noteCount: files.filter((f) => f.appProperties?.k === 'note').length,
-  };
+  const { file, meta } = (await readRemoteMeta([settingsOf(state, files)]))!;
+  const key = await getStoredKey();
+  if (!key && meta.encrypted) {
+    throw new Error('Este aparelho perdeu a chave das notas do Drive. Desligue e ligue a sincronização de novo.');
+  }
+  if (key) {
+    await pool(files.filter((f) => f.name !== META_NAME), 4, async (f) => {
+      const data = new Uint8Array((await downloadFile(f.id)) ?? []);
+      if (isLocked(data)) await replaceContent(f.id, await unlock(key, data));
+    });
+  }
+  if (meta.encrypted) {
+    const open: RemoteMeta = { v: 1, encrypted: false, createdAt: meta.createdAt };
+    await replaceContent(file.id, enc.encode(JSON.stringify(open)));
+  }
+  state.encrypted = false;
+  saveDriveState({ ...loadDriveState(), encrypted: false });
+  await storeKey(null);
 }
 
 /**
@@ -1045,40 +1077,27 @@ async function eraseFolder(files: DriveFile[]): Promise<void> {
 }
 
 /**
- * Turns sync on. On the first device it creates the folder settings (with or without a passphrase);
- * on later devices it checks the passphrase against the stored verifier. `startOver` erases what the
- * folder holds first, for whoever lost its passphrase: from here on it has the pages of this device.
+ * Turns sync on: makes the folder on the first device, joins it on the others. A folder that an older
+ * version locked takes the key that this device kept, or the `passphrase`; `startOver` erases it
+ * first, for whoever has neither, and from here on it has the pages of this device.
  */
-export async function enableDriveSync(passphrase: string | null, startOver = false): Promise<void> {
+export async function enableDriveSync(
+  { passphrase = '', startOver = false }: { passphrase?: string; startOver?: boolean } = {},
+): Promise<void> {
   const files = (await listFiles()).filter((f) => !f.trashed);
   if (startOver) await eraseFolder(files);
   const found = startOver ? null : await readRemoteMeta(files);
-  if (!found && files.length && !startOver) {
-    throw new Error('O que está no Drive ficou pela metade e não abre mais. Use "Esqueci a frase-senha" para recomeçar.');
-  }
-  let meta = found?.meta ?? null;
-  let metaFileId = found?.file.id;
-  let key: CryptoKey | null = null;
+  if (!found && files.length && !startOver) throw new DriveLockedError(true);
 
-  if (!meta) {
-    meta = { v: 1, encrypted: Boolean(passphrase), createdAt: Date.now() };
-    if (passphrase) {
-      const salt = crypto.getRandomValues(new Uint8Array(16));
-      key = await deriveKey(passphrase, salt);
-      meta.salt = b64(salt);
-      meta.check = b64(await seal(key, enc.encode('pore-ok')));
-    }
-    metaFileId = await uploadFile(META_NAME, { k: 'meta' }, enc.encode(JSON.stringify(meta)));
-  } else if (meta.encrypted) {
-    if (!passphrase || !meta.salt || !meta.check) throw new Error('Digite a frase-senha usada no outro aparelho.');
-    key = await deriveKey(passphrase, unb64(meta.salt));
-    const ok = await open(key, unb64(meta.check))
-      .then((b) => dec.decode(b) === 'pore-ok')
-      .catch(() => false);
-    if (!ok) throw new Error('Frase-senha incorreta.');
+  const meta: RemoteMeta = found?.meta ?? { v: 1, encrypted: false, createdAt: Date.now() };
+  if (meta.encrypted) {
+    const key = passphrase ? await deriveKey(passphrase, unb64(meta.salt ?? '')) : await getStoredKey();
+    const opens = key && (await unlock(key, unb64(meta.check ?? '')).then(() => true, () => false));
+    if (!opens) throw passphrase ? new Error('Frase-senha incorreta.') : new DriveLockedError();
+    await storeKey(key);
   }
+  const metaFileId = found?.file.id ?? (await uploadFile(META_NAME, { k: 'meta' }, enc.encode(JSON.stringify(meta))));
 
-  await storeKey(key);
   const prev = loadDriveState();
   saveDriveState({
     ...prev,
@@ -1099,7 +1118,6 @@ export async function enableDriveSync(passphrase: string | null, startOver = fal
 }
 
 export async function disableDriveSync(): Promise<void> {
-  await storeKey(null);
   forgetDriveToken();
   if (isAndroidDriveRuntime()) {
     try {
@@ -1339,13 +1357,12 @@ export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise
 async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<InternalSyncOutcome> {
   const state = loadDriveState();
   if (!state.enabled) throw new Error('Sincronização desligada.');
-  const key = state.encrypted ? await getStoredKey() : null;
-  if (state.encrypted && !key) throw new Error('Digite a frase-senha da sincronização de novo.');
 
   const result: SyncResult = { uploaded: 0, downloaded: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0 };
   let needsFollowUp = false;
 
   try {
+    if (state.encrypted) await openLockedFolder(state);
     let useFull =
       Boolean(opts?.forceFull) ||
       !state.changePageToken ||
@@ -1461,18 +1478,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       // Capture startPageToken before listFiles so changes happening during listing are replayed next pass.
       nextPageToken = await getStartPageToken();
       const files = await listFiles();
-      const folders = files.filter((f) => f.name === META_NAME && !f.trashed);
-      // Another account, or another registration of the app at Google, has a folder of its own. What
-      // was agreed with this one would read there as nearly every page having been deleted.
-      const metaFile = state.metaFileId ? folders.find((f) => f.id === state.metaFileId) : folders[0];
-      if (!metaFile) {
-        throw new Error(
-          folders.length
-            ? 'Esta conta do Google tem outra pasta do pore., com outras notas. Para juntar as duas, desligue e ligue a sincronização de novo.'
-            : 'A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.',
-        );
-      }
-      state.metaFileId = metaFile.id;
+      state.metaFileId = settingsOf(state, files).id;
       remoteMediaMap = new Map<string, string>();
       mediaVersions = {};
       const noteFiles = new Map<string, DriveFile[]>();
@@ -1521,15 +1527,10 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     const pendingUpserts: Array<{ note: Note; rh: string; fileId: string }> = [];
     const pendingDeletes: string[] = [];
 
-    const encodeNote = async (n: Note) => {
-      const plain = enc.encode(JSON.stringify(n));
-      return key ? seal(key, plain) : plain;
-    };
     const fetchNote = async (f: DriveFile): Promise<Note> => {
       const bytes = await downloadFile(f.id);
       if (!bytes) throw new Error('Página indisponível no Drive. Tente novamente.');
-      const plain = await open(key, new Uint8Array(bytes));
-      const raw = JSON.parse(dec.decode(plain));
+      const raw = JSON.parse(dec.decode(readable(bytes)));
       const note = adapter.normalize(raw);
       if (!note || note.id !== f.appProperties?.id || (raw.lock && !note.lock)) {
         throw new Error('Página inválida no Drive. A cópia local foi mantida.');
@@ -1540,7 +1541,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       const f = await uploadFile(
         `note-${n.id}.json`,
         { k: 'note', id: n.id, h, u: String(n.updatedAt) },
-        await encodeNote(n),
+        enc.encode(JSON.stringify(n)),
         fileId,
       );
       state.notes[n.id] = { h, f, u: n.updatedAt };
@@ -1630,11 +1631,10 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     const agreedStructure = state.structure;
     const pushStructure = async (s: WorkspaceStructure, h: string) => {
       const u = Date.now();
-      const plain = enc.encode(JSON.stringify(s));
       const f = await uploadFile(
         'workspace.json',
         { k: 'ws', h, u: String(u) },
-        key ? await seal(key, plain) : plain,
+        enc.encode(JSON.stringify(s)),
         remoteStructure?.id,
       );
       state.structure = { h, f, u };
@@ -1643,7 +1643,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       if (!remoteStructure) return null;
       const bytes = await downloadFile(remoteStructure.id);
       if (!bytes) return null;
-      return adapter.normalizeStructure(JSON.parse(dec.decode(await open(key, new Uint8Array(bytes)))));
+      return adapter.normalizeStructure(JSON.parse(dec.decode(readable(bytes))));
     };
 
     if (!remoteStructure) {
@@ -1696,8 +1696,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           ? { id: state.study.f, name: STUDY_NAME, appProperties: { k: 'study', h: state.study.h } }
           : undefined;
     const pushStudy = async (data: StudySyncData, h: string, fileId?: string) => {
-      const plain = enc.encode(JSON.stringify(data));
-      const f = await uploadFile(STUDY_NAME, { k: 'study', h }, key ? await seal(key, plain) : plain, fileId);
+      const f = await uploadFile(STUDY_NAME, { k: 'study', h }, enc.encode(JSON.stringify(data)), fileId);
       state.study = { h, f };
     };
     const localStudy = readStudySyncData();
@@ -1714,7 +1713,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       } else {
         const bytes = await downloadFile(remoteStudy.id);
         const remote = bytes
-          ? normalizeStudySyncData(JSON.parse(dec.decode(await open(key, new Uint8Array(bytes)))))
+          ? normalizeStudySyncData(JSON.parse(dec.decode(readable(bytes))))
           : null;
         if (remote) {
           // Read again: reviews graded while Drive calls were in flight must be kept.
@@ -1823,7 +1822,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         const rev = revision(r);
         const fid = await uploadFile('media-' + r.id + '.bin',
           { k: 'media', id: r.id, rev, ...(oid ? { owner: oid } : {}) },
-          key ? await seal(key, packed) : packed, remoteMediaMap.get(r.id));
+          packed, remoteMediaMap.get(r.id));
         mediaVersions[r.id] = { owner: oid, rev };
         remoteMediaMap.set(r.id, fid);
         state.media[r.id] = fid;
@@ -1841,7 +1840,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         const fileId = remoteMediaMap.get(id)!;
         const bytes = await downloadFile(fileId);
         if (!bytes) throw new Error('Anexo ausente no Drive. Tente sincronizar novamente.');
-        const rec = await unpackMedia(await open(key, new Uint8Array(bytes)));
+        const rec = await unpackMedia(readable(bytes));
         if (rec.id !== id || (finalNotes.get(owner(rec))?.lock && !rec.encrypted)) {
           throw new Error('Anexo incompatível com a página. Sincronização interrompida.');
         }

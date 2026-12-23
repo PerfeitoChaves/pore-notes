@@ -16,8 +16,8 @@ const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/ch
 
 for (const [entry, title] of [
   ['storage', 'migration, 10k note delta, rollback, backup and PIN rotation'],
-  ['drive', 'two clients, encrypted Drive, offline conflicts and rotated media'],
-  ['driveCopies', 'duplicate Drive files, reconnecting, merged folders, a new workspace, another account and a lost passphrase'],
+  ['drive', 'two clients, offline conflicts and rotated media'],
+  ['driveCopies', 'duplicate Drive files, reconnecting, merged folders, a new workspace, another account and the lock of older versions'],
 ]) test('Chrome: ' + title, {
   skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 60000,
 }, async t => {

@@ -2,11 +2,10 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   checkDriveAuthReady,
   disableDriveSync,
+  DriveLockedError,
   enableDriveSync,
-  inspectDrive,
   loadDriveState,
   signInWithGoogle,
-  type DriveSetupInfo,
 } from '../lib/driveSync';
 import { formatRelativeTime } from '../lib/storage';
 import type { DriveStatus } from '../hooks/useDriveSync';
@@ -41,13 +40,12 @@ export function DriveSyncPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
-  /** What the account's Drive has. With it, the person is in and only has to turn the sync on. */
-  const [info, setInfo] = useState<DriveSetupInfo | null>(null);
-  const [encrypt, setEncrypt] = useState(false);
-  /** Nobody has the passphrase of what is in the Drive: it is erased, and starts over from here. */
-  const [startOver, setStartOver] = useState(false);
+  /**
+   * An older version locked this Drive with a passphrase. `other`: the device that has the key can
+   * open it. `alone`: there is no such device, and what is left is the passphrase, or starting over.
+   */
+  const [locked, setLocked] = useState<'other' | 'alone' | null>(null);
   const [pass, setPass] = useState('');
-  const [pass2, setPass2] = useState('');
   const [confirmOff, setConfirmOff] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -72,13 +70,34 @@ export function DriveSyncPanel({
     setAuthUrl(null);
   };
 
-  /** `another`: picks the account again, even when there is one in already. */
+  const showLocked = (view: typeof locked) => {
+    setLocked(view);
+    setPass('');
+    setError(null);
+  };
+
+  const turnOn = async (how?: { passphrase?: string; startOver?: boolean }) => {
+    try {
+      await enableDriveSync(how);
+    } catch (err) {
+      if (!(err instanceof DriveLockedError)) throw err;
+      showLocked(err.half ? 'alone' : 'other');
+      if (err.half) throw err;
+      return;
+    }
+    showLocked(null);
+    onChanged();
+    await onSyncNow({ interactive: true, forceFull: true });
+  };
+
+  /** In and synced, with one tap. `another`: picks the account again, even with one in already. */
   const enter = (another = false) =>
     void guard(async () => {
-      setInfo(null);
-      setStartOver(false);
-      if (another || !(await checkDriveAuthReady()).ready) await signIn(true);
-      setInfo(await inspectDrive());
+      if (another || !(await checkDriveAuthReady()).ready) {
+        await signIn(true);
+        showLocked(null);
+      }
+      await turnOn();
     });
 
   /** The session ended with the sync on: the notes here are of that account, and no other will do. */
@@ -89,33 +108,11 @@ export function DriveSyncPanel({
       await onSyncNow({ forceFull: true });
     });
 
-  /** To a folder that another device made, and not to one that starts here. */
-  const joining = Boolean(info?.existing) && !startOver;
-
-  const forget = (on: boolean) => {
-    setStartOver(on);
-    setError(null);
-    setPass('');
-    setPass2('');
-  };
-
-  const activate = (e: FormEvent) => {
+  const openWithPass = (e: FormEvent) => {
     e.preventDefault();
     void guard(async () => {
-      let secret: string | null = null;
-      if (joining ? info?.encrypted : encrypt) {
-        secret = pass;
-        if (!joining) {
-          if (pass.length < 8) throw new Error('Use pelo menos 8 caracteres na frase-senha.');
-          if (pass !== pass2) throw new Error('As duas frases-senha não são iguais.');
-        }
-      }
-      await enableDriveSync(secret, startOver);
-      setStartOver(false);
-      setPass('');
-      setPass2('');
-      onChanged();
-      await onSyncNow({ interactive: true, forceFull: true });
+      if (!pass) throw new Error('Digite a frase-senha.');
+      await turnOn({ passphrase: pass });
     });
   };
 
@@ -123,7 +120,6 @@ export function DriveSyncPanel({
     void guard(async () => {
       await disableDriveSync();
       setConfirmOff(false);
-      setInfo(null);
       onChanged();
     });
 
@@ -135,12 +131,10 @@ export function DriveSyncPanel({
       <div className="drive-panel-head">
         <span className={`drive-dot drive-dot--${status.phase}`} aria-hidden="true" />
         <h3>Google Drive</h3>
-        {enabled && (
-          <span className="drive-badge">{state.encrypted ? 'Criptografado · Tempo real' : 'Tempo real'}</span>
-        )}
+        {enabled && <span className="drive-badge">Tempo real</span>}
       </div>
 
-      {!enabled && !info && (
+      {!enabled && !locked && (
         <div className="drive-form">
           <p className="drive-text">Entre com a sua conta e as notas ficam iguais no PC e no celular.</p>
           <GoogleSignIn
@@ -150,12 +144,15 @@ export function DriveSyncPanel({
             onEnter={() => enter()}
             onCancel={() => abortRef.current?.abort()}
           />
-          <p className="drive-hint">O pore. só enxerga a pasta dele no seu Drive, nada do resto.</p>
+          <p className="drive-hint">
+            As daqui e as que já estão lá são juntadas, nada é apagado. O pore. só enxerga a pasta dele no seu
+            Drive, nada do resto.
+          </p>
         </div>
       )}
 
-      {!enabled && info && (
-        <form onSubmit={activate} className="drive-form">
+      {!enabled && locked && (
+        <div className="drive-form">
           <div className="drive-row">
             <span className="drive-account-pill">
               <CheckIcon size={12} />
@@ -165,92 +162,39 @@ export function DriveSyncPanel({
               Usar outra conta
             </button>
           </div>
-          {startOver ? (
+          {locked === 'other' ? (
             <>
               <p className="drive-text">
-                Sem a frase, ninguém abre o que está no Drive, nem o Google. Dá para apagar só o que está lá e
-                recomeçar com as notas <strong>deste aparelho</strong>.
+                As notas deste Drive foram trancadas por uma versão antiga.{' '}
+                <strong>Abra o pore. atualizado no outro aparelho</strong>, com a sincronização ligada, e ele destranca
+                sozinho. Depois é só tentar de novo aqui.
               </p>
-              <p className="drive-warn">
-                <strong>Antes, atualize o pore. no outro aparelho.</strong> As notas dele continuam lá, e entram aqui
-                quando você desligar e ligar a sincronização nele. Se ele não existe mais, elas se perdem de vez.
-              </p>
+              <button type="button" className="drive-link" onClick={() => showLocked('alone')} disabled={busy}>
+                Não tenho mais o outro aparelho
+              </button>
             </>
-          ) : joining ? (
-            <p className="drive-text">
-              Este Drive já tem {info.noteCount} {info.noteCount === 1 ? 'nota' : 'notas'} do pore. de outro aparelho.
-              Elas serão <strong>juntadas</strong> com as deste aparelho; nada é apagado.
-            </p>
           ) : (
-            <p className="drive-text">Primeira vez neste Drive: as notas deste aparelho serão enviadas.</p>
-          )}
-
-          {joining ? (
-            info.encrypted && (
-              <>
+            <>
+              <form className="drive-form" onSubmit={openWithPass}>
                 <label className="drive-field">
-                  <span>Frase-senha usada no outro aparelho</span>
+                  <span>Frase-senha que você criou no outro aparelho (não é a senha do Google)</span>
                   <input
                     className="drive-input"
                     type="password"
                     value={pass}
                     onChange={(e) => setPass(e.target.value)}
                     autoComplete="current-password"
-                    autoFocus
                   />
                 </label>
-                <p className="drive-hint">
-                  É a que você criou ao ligar a sincronização lá, para embaralhar as notas. Não é a senha do Google.
-                </p>
-                <button type="button" className="drive-link" onClick={() => forget(true)} disabled={busy}>
-                  Esqueci a frase-senha
+                <button type="submit" className="drive-btn drive-btn--primary drive-btn--end" disabled={busy}>
+                  Destrancar
                 </button>
-              </>
-            )
-          ) : (
-            <>
-              <label className="drive-check">
-                <input type="checkbox" checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} />
-                <span>
-                  <strong>Criptografar com uma frase-senha</strong>. Nem o Google consegue ler suas notas, e cada
-                  aparelho novo vai pedir a frase.
-                </span>
-              </label>
-              {!encrypt && (
-                <p className="drive-hint">
-                  Sem isso, as notas ficam na sua conta do Google, protegidas pela senha dela.
-                </p>
-              )}
-              {encrypt && (
-                <>
-                  <label className="drive-field">
-                    <span>Frase-senha da sincronização</span>
-                    <input
-                      className="drive-input"
-                      type="password"
-                      value={pass}
-                      onChange={(e) => setPass(e.target.value)}
-                      autoComplete="new-password"
-                      autoFocus
-                    />
-                  </label>
-                  <label className="drive-field">
-                    <span>Repita a frase-senha</span>
-                    <input
-                      className="drive-input"
-                      type="password"
-                      value={pass2}
-                      onChange={(e) => setPass2(e.target.value)}
-                      autoComplete="new-password"
-                    />
-                  </label>
-                  <p className="drive-warn">
-                    Você digita esta frase uma vez em cada aparelho.{' '}
-                    <strong>Se esquecê-la, os dados do Drive não podem ser recuperados</strong> (as notas continuam
-                    neste aparelho).
-                  </p>
-                </>
-              )}
+              </form>
+              <p className="drive-warn">
+                Não lembra? Dá para apagar o que está no Drive e recomeçar com as notas deste aparelho.{' '}
+                <strong>As que só existem lá se perdem de vez.</strong> Se ainda usa o pore. em outro aparelho,
+                atualize-o antes.
+              </p>
             </>
           )}
           {error && (
@@ -259,20 +203,27 @@ export function DriveSyncPanel({
             </p>
           )}
           <div className="drive-actions">
-            {startOver && (
-              <button type="button" className="drive-btn" onClick={() => forget(false)} disabled={busy}>
-                Voltar
+            {locked === 'other' ? (
+              <button type="button" className="drive-btn drive-btn--primary" onClick={() => enter()} disabled={busy}>
+                {busy ? 'Conferindo…' : 'Tentar de novo'}
               </button>
+            ) : (
+              <>
+                <button type="button" className="drive-btn" onClick={() => showLocked('other')} disabled={busy}>
+                  Voltar
+                </button>
+                <button
+                  type="button"
+                  className="drive-btn drive-btn--danger"
+                  onClick={() => void guard(() => turnOn({ startOver: true }))}
+                  disabled={busy}
+                >
+                  Apagar do Drive e recomeçar
+                </button>
+              </>
             )}
-            <button
-              type="submit"
-              className={`drive-btn ${startOver ? 'drive-btn--danger' : 'drive-btn--primary'}`}
-              disabled={busy}
-            >
-              {busy ? 'Preparando… (alguns segundos)' : startOver ? 'Apagar do Drive e recomeçar' : 'Ativar sincronização'}
-            </button>
           </div>
-        </form>
+        </div>
       )}
 
       {enabled && (
