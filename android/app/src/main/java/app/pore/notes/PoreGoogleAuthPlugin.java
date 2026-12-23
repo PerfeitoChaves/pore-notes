@@ -109,13 +109,14 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     static Refusal refusal(Exception e, boolean windowOpened) {
         int code = codeOf(e);
-        // "13: some words", or "13: " alone.
-        String said = String.valueOf(e.getMessage()).replaceAll("[:\\s]+$", "");
+        // "13: some words.", or "13: " alone.
+        String said = String.valueOf(e.getMessage()).replaceAll("[:.\\s]+$", "");
         // It also comes as "cancelled", before there was any window to cancel.
         if (isUnregistered(e) || (code == CommonStatusCodes.CANCELED && !windowOpened)) {
             return new Refusal("unregistered", "O Google não reconheceu este app (" + said + ").");
         }
-        if (code == CommonStatusCodes.CANCELED) {
+        // Google closes its window under this number for reasons of its own too, and then tells them.
+        if (code == CommonStatusCodes.CANCELED && said.matches("16|(?i).*cancel.*")) {
             return new Refusal("cancelled", "Você saiu da janela do Google antes de entrar.");
         }
         if (code == CommonStatusCodes.NETWORK_ERROR || code == CommonStatusCodes.TIMEOUT) {

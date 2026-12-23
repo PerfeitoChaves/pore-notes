@@ -74,6 +74,15 @@ public class PoreGoogleAuthTest {
         assertEquals("cancelled", refused(answer(Status.RESULT_CANCELED)).code);
     }
 
+    /** Google closes its window for reasons of its own too, under the same number. */
+    @Test
+    public void doesNotBlameThePersonForWhatGoogleRefused() {
+        assertEquals("cancelled", refused(answer(new Status(CommonStatusCodes.CANCELED, "Cancelled by user."))).code);
+        PoreGoogleAuthPlugin.Refusal no = refused(answer(new Status(CommonStatusCodes.CANCELED, "Account reauth failed.")));
+        assertNull(no.code);
+        assertEquals("O Google respondeu com o erro 16: Account reauth failed.", no.getMessage());
+    }
+
     /** Google closes the window just as the person would, and leaves the reason inside. */
     @Test
     public void tellsWhenGoogleDoesNotKnowTheApp() {
