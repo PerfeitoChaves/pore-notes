@@ -605,13 +605,15 @@ describe('The app on an Android', () => {
       await shoot('9-janela-do-google');
     }
     await until('the app tells what came of it', async () => {
-      // Once for each page of that window.
+      // Leaving one page of that window may end it all, seconds later. A back in the meantime would be the app's.
       if (await theirs()) await press('BACK');
-      await wait(1000 * PATIENCE);
-      return why.count();
+      await why.waitFor({ timeout: 15_000 * PATIENCE });
+      return true;
     }, 60);
-    t.diagnostic(`${answer}: ${await why.innerText()}`);
+    const said = await why.innerText();
+    t.diagnostic(`${answer}: ${said}`);
     await shoot('9-sem-conta-do-google');
+    if (answer !== 'no window') assert.equal(said, 'Você saiu da janela do Google antes de entrar.');
     await button.and(drive.locator(':enabled')).waitFor();
     await until('the app is in front', isInFront);
     await press('BACK');
