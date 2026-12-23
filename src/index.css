@@ -682,12 +682,11 @@ html[data-motion='calm'] .toast[data-motion='enter'] {
 }
 
 /* UI Density presets */
+/* The bar takes its side space from here: a rule of its own for each density would beat the one that
+   keeps the phone's bar below the clock. */
 html[data-density='compact'] {
   --chrome-header-h: 40px;
-}
-
-html[data-density='compact'] .topbar {
-  padding: 0 16px;
+  --topbar-pad: 16px;
 }
 
 html[data-density='compact'] .note-item {
@@ -701,10 +700,7 @@ html[data-density='compact'] .sidebar-header {
 
 html[data-density='spacious'] {
   --chrome-header-h: 52px;
-}
-
-html[data-density='spacious'] .topbar {
-  padding: 0 28px;
+  --topbar-pad: 28px;
 }
 
 html[data-density='spacious'] .note-item {
@@ -1288,7 +1284,7 @@ a:focus-visible {
 /* Top bar */
 .topbar {
   height: var(--chrome-header-h);
-  padding: 0 22px;
+  padding: 0 var(--topbar-pad, 22px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -20324,6 +20320,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 
   .sidebar-footer-bar {
+    height: auto;
     padding: 8px 12px calc(10px + env(safe-area-inset-bottom, 0px)) !important;
     gap: 6px !important;
   }
@@ -20788,6 +20785,11 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 @media (max-width: 767px) {
   .block-gutter {
     display: none;
+  }
+
+  .block-append-area {
+    margin-left: 0;
+    padding-left: 0;
   }
 
   .block-list--selecting .block-gutter {
