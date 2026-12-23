@@ -262,18 +262,29 @@ describe('The app on an Android', () => {
     await shell(`am force-stop ${APP}`);
     await until('it is gone', async () => !(await shell(`pidof ${APP} || true`)));
   };
+  /** What is on the glass: its size and the color of each of its dots. */
+  const glance = async () => {
+    const raw = await adb('exec-out', 'screencap');
+    const wide = raw.readUInt32LE(0);
+    const tall = raw.readUInt32LE(4);
+    const dots = raw.subarray(raw.length - wide * tall * 4);
+    return { wide, tall, color: (x, y) => [...dots.subarray((Math.round(y) * wide + Math.round(x)) * 4).subarray(0, 3)] };
+  };
+  const apart = (a, b) => Math.max(...a.map((n, i) => Math.abs(n - b[i])));
+  /** Whether something is written on the glass. The page may know it all, and Android not have drawn it yet. */
+  const isDrawn = async () => {
+    const { wide, tall, color } = await glance();
+    const paper = color(12, tall / 2);
+    for (let y = tall * 0.2; y < tall * 0.6; y += 3) for (let x = 40; x < wide / 2; x += 3) if (apart(color(x, y), paper) > 110) return true;
+    return false;
+  };
   /**
    * Whether the page seems to go on to the edges of the glass, and the clock, when it is there,
    * shows. Says what is wrong, or nothing.
    */
   const seam = async ({ clock = true } = {}) => {
     const { height } = await aim();
-    const raw = await adb('exec-out', 'screencap');
-    const wide = raw.readUInt32LE(0);
-    const tall = raw.readUInt32LE(4);
-    const dots = raw.subarray(raw.length - wide * tall * 4);
-    const color = (x, y) => [...dots.subarray((Math.round(y) * wide + x) * 4).subarray(0, 3)];
-    const apart = (a, b) => Math.max(...a.map((n, i) => Math.abs(n - b[i])));
+    const { wide, tall, color } = await glance();
     const top = Math.round(glass.y);
     const bottom = Math.round(glass.y + height * glass.scale);
     for (const [edge, inside] of [[4, top + 4], [tall - 4, Math.min(bottom, tall) - 4]]) {
@@ -521,9 +532,11 @@ describe('The app on an Android', () => {
     await shell('dumpsys deviceidle unforce');
     await press('WAKEUP');
     await shell('wm dismiss-keyguard');
-    // The page catches up with the voice.
+    // The page catches up with the voice, and is there to be seen.
+    const woke = Date.now();
     const to = await until('the page is where the voice is', async () => (await paragraph()) > from + 1 && paragraph());
-    t.diagnostic(`paragraph ${from} when it went off, ${to} when it came back`);
+    await until('it is drawn again', async () => (await isInFront()) && isDrawn());
+    t.diagnostic(`paragraph ${from} when it went off, ${to} when it came back, drawn within ${((Date.now() - woke) / 1000).toFixed(1)} s`);
     await shoot('7-tela-de-volta');
   }, { seconds: 120 });
 
