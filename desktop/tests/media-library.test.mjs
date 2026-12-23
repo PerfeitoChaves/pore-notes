@@ -219,6 +219,23 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
     assert.equal(await onPage.inputValue(), '2', 'zooming stays on the page');
     await close();
 
+    // Zooming right when a page begins to be drawn leaves it undone, which is no error.
+    await page.evaluate(() => {
+      const { getContext } = HTMLCanvasElement.prototype;
+      HTMLCanvasElement.prototype.getContext = function begin(...args) {
+        HTMLCanvasElement.prototype.getContext = getContext;
+        queueMicrotask(() => {
+          window.undone = !document.querySelector('.pdf-sheet canvas');
+          document.querySelector('.reader [aria-label="Aumentar"]').click();
+        });
+        return getContext.apply(this, args);
+      };
+    });
+    await page.getByRole('button', { name: 'Ver manual.pdf' }).click();
+    await page.locator('.pdf-sheet[data-page="1"] canvas').waitFor();
+    assert.ok(await page.evaluate(() => window.undone));
+    await close();
+
     // Cards show the beginning of each file.
     await view('Grade').click();
     await page.waitForFunction(() => document.querySelector('.file-tile img.peek-paper')?.naturalWidth > 0);

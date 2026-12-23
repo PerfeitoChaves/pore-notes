@@ -645,52 +645,58 @@ const PdfSheet = memo(function PdfSheet({
   useEffect(() => {
     let gone = false;
     let stop: (() => void) | null = null;
+    const draw = async () => {
+      const [{ lib }, page] = await Promise.all([pdfEngine(), doc.getPage(number)]);
+      const paper = paperRef.current;
+      const words = wordsRef.current;
+      if (gone || !paper || !words) return;
+      const base = page.getViewport({ scale: 1 });
+      onSize(number, { width: base.width, height: base.height });
+      const drawing = drawPdfPage(page, width);
+      stop = drawing.cancel;
+      await drawing.done;
+      if (gone) return;
+      paper.replaceChildren(drawing.canvas);
+
+      // The words, invisible and in place, to select, copy and find.
+      const viewport = page.getViewport({ scale: width / base.width });
+      words.replaceChildren();
+      words.style.setProperty('--total-scale-factor', String(viewport.scale));
+      const layer = new lib.TextLayer({ textContentSource: page.streamTextContent(), container: words, viewport });
+      stop = () => layer.cancel();
+      await layer.render();
+      if (gone) return;
+      setRead((n) => n + 1);
+
+      const notes = await page.getAnnotations({ intent: 'display' });
+      if (gone) return;
+      setLinks(
+        notes
+          .filter((note) => note.subtype === 'Link' && (note.url || note.dest))
+          .map((note) => {
+            const [x1, y1] = base.convertToViewportPoint(note.rect[0], note.rect[1]) as number[];
+            const [x2, y2] = base.convertToViewportPoint(note.rect[2], note.rect[3]) as number[];
+            return {
+              url: note.url && isSafeLinkUrl(note.url) ? note.url : null,
+              dest: note.dest,
+              style: {
+                left: `${(Math.min(x1, x2) / base.width) * 100}%`,
+                top: `${(Math.min(y1, y2) / base.height) * 100}%`,
+                width: `${(Math.abs(x2 - x1) / base.width) * 100}%`,
+                height: `${(Math.abs(y2 - y1) / base.height) * 100}%`,
+              },
+            };
+          })
+          .filter((link) => link.url || link.dest),
+      );
+    };
     // While a zoom goes on, the page already drawn is stretched; it is redrawn at the end.
     const timer = window.setTimeout(
-      async () => {
-        const [{ lib }, page] = await Promise.all([pdfEngine(), doc.getPage(number)]);
-        const paper = paperRef.current;
-        const words = wordsRef.current;
-        if (gone || !paper || !words) return;
-        const base = page.getViewport({ scale: 1 });
-        onSize(number, { width: base.width, height: base.height });
-        const drawing = drawPdfPage(page, width);
-        stop = drawing.cancel;
-        await drawing.done;
-        if (gone) return;
-        paper.replaceChildren(drawing.canvas);
-
-        // The words, invisible and in place, to select, copy and find.
-        const viewport = page.getViewport({ scale: width / base.width });
-        words.replaceChildren();
-        words.style.setProperty('--total-scale-factor', String(viewport.scale));
-        const layer = new lib.TextLayer({ textContentSource: page.streamTextContent(), container: words, viewport });
-        stop = () => layer.cancel();
-        await layer.render();
-        if (gone) return;
-        setRead((n) => n + 1);
-
-        const notes = await page.getAnnotations({ intent: 'display' });
-        if (gone) return;
-        setLinks(
-          notes
-            .filter((note) => note.subtype === 'Link' && (note.url || note.dest))
-            .map((note) => {
-              const [x1, y1] = base.convertToViewportPoint(note.rect[0], note.rect[1]) as number[];
-              const [x2, y2] = base.convertToViewportPoint(note.rect[2], note.rect[3]) as number[];
-              return {
-                url: note.url && isSafeLinkUrl(note.url) ? note.url : null,
-                dest: note.dest,
-                style: {
-                  left: `${(Math.min(x1, x2) / base.width) * 100}%`,
-                  top: `${(Math.min(y1, y2) / base.height) * 100}%`,
-                  width: `${(Math.abs(x2 - x1) / base.width) * 100}%`,
-                  height: `${(Math.abs(y2 - y1) / base.height) * 100}%`,
-                },
-              };
-            })
-            .filter((link) => link.url || link.dest),
-        );
+      () => {
+        draw().catch((err) => {
+          // Stopping a drawing halfway makes it fail, and by then nobody waits for it.
+          if (!gone) throw err;
+        });
       },
       paperRef.current?.firstChild ? 140 : 0,
     );
