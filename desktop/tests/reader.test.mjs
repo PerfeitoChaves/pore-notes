@@ -73,7 +73,8 @@ function pretendServer() {
   return server;
 }
 
-test('Reading a book', { skip, timeout: 180000 }, async (t) => {
+// Two readers at a time: more would only wait for each other on the two cores the CI has.
+test('Reading a book', { skip, timeout: 180000, concurrency: 2 }, async (t) => {
   const { devices } = await import('playwright-core');
   const { browser, url } = await openApp(t);
 
@@ -335,15 +336,232 @@ test('Reading a book', { skip, timeout: 180000 }, async (t) => {
       await rested(page);
       await capsule.getByRole('button', { name: 'Ouvir daqui' }).click();
       await page.waitForFunction(() => window.pretend.said.at(-1) === 'A volta');
+      // Held at each line, so that only the presses move it on, however slow this machine is.
+      await speed(0.05);
       const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
       for (let i = 0; i < 12 && (await said()).at(-1) !== 'Fim'; i++) await on.click();
       assert.equal((await said()).at(-1), 'Fim');
+      await until('the page gets there too', () => window.lit().text === 'Fim' && window.lit().seen);
       assert.equal((await rested(page)).chapter, 'Fim');
-      await onThePage();
+      // Stopped and let go, it says the line again and goes on to the end.
       await speed(6000);
+      await page.keyboard.press(' ');
+      await page.keyboard.press(' ');
       await page.locator('.book-end-title', { hasText: 'O papel no jardim' }).waitFor();
       assert.equal((await said()).at(-1), 'Acabou.');
       assert.equal(await capsule.count(), 0);
+      assert.deepEqual(errors, []);
+    }),
+
+    t.test('aloud, to a reader who turns pages too', async () => {
+      const { page, errors } = await start({ viewport: { width: 1280, height: 800 }, hasTouch: true }, pretendVoice, litSentence, () => {
+        /** The page on screen, or nothing while it is on its way. */
+        const place = () => {
+          const sheet = document.querySelector('.book-sheet.is-current');
+          const frame = sheet.querySelector('iframe');
+          const at = frame.contentDocument.scrollingElement.scrollLeft / frame.clientWidth;
+          return Number.isInteger(at) && !sheet.style.transform ? at : null;
+        };
+        window.listen = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true }));
+        window.askBack = () => document.querySelector('.book-listen-astray button').click();
+        /** A finger that catches the page, puts it back where it came from and rests there before it lifts. */
+        window.holdBack = async () => {
+          const { contentDocument: doc, contentWindow: win } = document.querySelector('.book-sheet.is-current iframe');
+          const tell = (type, x) => {
+            const finger = new win.Touch({ identifier: 1, target: doc.body, screenX: x, screenY: 300, clientX: x, clientY: 300 });
+            doc.body.dispatchEvent(new win.TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [finger], changedTouches: [finger] }));
+          };
+          tell('touchstart', 500);
+          tell('touchmove', 540);
+          tell('touchmove', 620);
+          await new Promise((rest) => setTimeout(rest, 120));
+          tell('touchend', 620);
+        };
+        /** Does one of those on the first frame that finds the page on its way. */
+        window.midTurn = (what) => new Promise((resolve) => {
+          const look = () => {
+            if (place() !== null) return requestAnimationFrame(look);
+            resolve(window[what]());
+          };
+          look();
+        });
+        /** Writes down every page it rests on. */
+        window.follow = () => {
+          window.pages = [];
+          const look = () => {
+            const at = place();
+            if (at !== null && at !== window.pages.at(-1)) window.pages.push(at);
+            requestAnimationFrame(look);
+          };
+          look();
+        };
+      });
+      const speed = (cps) => page.evaluate((n) => { window.pretend.voice.cps = n; }, cps);
+      const capsule = page.locator('.book-listen');
+      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
+      const back = capsule.getByRole('button', { name: 'Voltar à voz' });
+      const until = (what, check, arg) => page.waitForFunction(check, arg).catch(() => assert.fail(what));
+      const together = async () => {
+        await until('what is being said is on the page', () => window.lit().seen);
+        assert.equal((await rested(page)).square, true);
+        assert.equal(await back.count(), 0);
+      };
+      // Held at the start of each sentence, so that only the reader moves things on.
+      const HELD = 0.05;
+      await rested(page);
+      await speed(HELD);
+      await page.keyboard.press('l');
+      await together();
+
+      // Turned a little ahead, in the middle of a sentence that runs over the page, it stays turned.
+      for (let i = 0; i < 14 && !(await page.evaluate(() => window.lit().over)); i++) {
+        await on.click();
+        await together();
+      }
+      assert.equal(await page.evaluate(() => window.lit().over), true);
+      const { page: here } = await rested(page);
+      await page.evaluate(() => window.follow());
+      await page.keyboard.press('ArrowRight');
+      await back.waitFor();
+      assert.equal((await rested(page)).page, here + 1);
+      // Once the voice gets there they go on together. (Held and let go, it says its sentence again.)
+      await speed(900);
+      await page.keyboard.press(' ');
+      await page.keyboard.press(' ');
+      await until('the voice turns the next page', (n) => window.pages.at(-1) >= n, here + 2);
+      const pages = await page.evaluate(() => window.pages);
+      assert.deepEqual(pages, [...new Set(pages)].sort((a, b) => a - b), 'the page never went back');
+      assert.equal(await back.count(), 0);
+
+      // Presses faster than pages turn: the page gets to where the last one led, and none of
+      // them is ever taken for leaving the voice. (That would swap the buttons under the finger.)
+      await speed(HELD);
+      await on.click();
+      await together();
+      await page.evaluate(() => {
+        window.strayed = false;
+        new MutationObserver(() => { window.strayed ||= Boolean(document.querySelector('.book-listen-astray')); })
+          .observe(document.querySelector('.book-listen'), { childList: true, subtree: true });
+      });
+      const { x, y, width, height } = await on.boundingBox();
+      for (let i = 0; i < 9; i++) await page.mouse.click(x + width / 2, y + height / 2);
+      await together();
+      assert.equal(await page.evaluate(() => window.strayed), false);
+
+      // Asked for while a page is still turning, the voice gets it all the same.
+      await page.keyboard.press('ArrowLeft');
+      await back.waitFor();
+      await rested(page);
+      const asked = page.evaluate(() => window.midTurn('askBack'));
+      await page.keyboard.press('ArrowLeft');
+      await asked;
+      await on.waitFor();
+      await together();
+
+      // A finger that holds its turn back keeps the page where it is.
+      let caught = null;
+      void page.evaluate(() => window.midTurn('holdBack')).then(() => { caught = true; });
+      let before = await rested(page);
+      for (let i = 0; i < 8 && !caught; i++) {
+        before = await rested(page);
+        await on.click();
+        await rested(page);
+      }
+      await back.waitFor();
+      assert.deepEqual(await rested(page), before);
+      await back.click();
+      await together();
+
+      // And asked to read then, it reads from the page turned to: just as when one waits for it.
+      const stop = async () => {
+        await capsule.getByRole('button', { name: 'Encerrar leitura em voz alta' }).click();
+        await capsule.waitFor({ state: 'detached' });
+      };
+      await stop();
+      const { first } = await rested(page);
+      const reads = async (rushed) => {
+        for (let i = 0; i < 4 && (await rested(page)).first !== first; i++) await page.keyboard.press('ArrowLeft');
+        assert.equal((await rested(page)).first, first);
+        const pressed = rushed ? page.evaluate(() => window.midTurn('listen')) : null;
+        await page.keyboard.press('ArrowRight');
+        await (pressed ?? rested(page).then(() => page.evaluate(() => window.listen())));
+        await until('it reads', () => window.lit().text);
+        await together();
+        const heard = [(await rested(page)).page, await page.evaluate(() => window.lit().text)];
+        await stop();
+        return heard;
+      };
+      // In this order: a reading leaves its place behind, and would take the next one up from there.
+      const rushed = await reads(true);
+      assert.deepEqual(rushed, await reads(false));
+      assert.deepEqual(errors, []);
+    }),
+
+    t.test('aloud, in a book that scrolls', async () => {
+      const { page, errors } = await start({ viewport: { width: 1280, height: 800 } }, pretendVoice, litSentence, () => {
+        localStorage.setItem('pore.reader.prefs.v1', JSON.stringify({ layout: 'scroll' }));
+        // How far into the book the paragraph being said is.
+        window.saying = () => {
+          const [, chapter, n] = /^Trecho (\d+)\.(\d+) /.exec(window.lit().paragraph) ?? [0, 0, 0];
+          return Number(chapter) * 100 + Number(n);
+        };
+      });
+      const speed = (cps) => page.evaluate((n) => { window.pretend.voice.cps = n; }, cps);
+      const capsule = page.locator('.book-listen');
+      const on = capsule.getByRole('button', { name: 'Avançar um parágrafo' });
+      const back = capsule.getByRole('button', { name: 'Voltar à voz' });
+      const until = (what, check, arg) => page.waitForFunction(check, arg).catch(() => assert.fail(what));
+      const seenFrom = (what, n) => until(what, (least) => window.lit().seen && window.saying() >= least, n);
+      // Held at the start of each sentence: as a voice that never tells its words.
+      const HELD = 0.05;
+      await speed(HELD);
+      await page.keyboard.press('l');
+      await until('what is being said is on the page', () => window.lit().seen);
+      for (let i = 0; i < 7; i++) await on.click();
+      await seenFrom('the page goes along with the presses', 107);
+      assert.equal(await back.count(), 0);
+
+      // Scrolled ahead by hand it is left there; the voice, once it gets there, is followed again.
+      // (Chrome drops a turn of the wheel that comes while the page still scrolls by itself.)
+      await page.evaluate(() => new Promise((resolve) => {
+        const { scrollingElement } = document.querySelector('.book-sheet.is-current iframe').contentDocument;
+        let last = -1;
+        let same = 0;
+        const look = () => {
+          same = scrollingElement.scrollTop === last ? same + 1 : 0;
+          last = scrollingElement.scrollTop;
+          if (same < 20) requestAnimationFrame(look);
+          else resolve();
+        };
+        look();
+      }));
+      await page.mouse.move(640, 300);
+      await page.mouse.wheel(0, 700);
+      await back.waitFor();
+      await speed(1500);
+      await page.keyboard.press(' ');
+      await page.keyboard.press(' ');
+      await on.waitFor();
+      await speed(HELD);
+      await seenFrom('they go on together', 108);
+      assert.equal(await back.count(), 0);
+
+      // A mouse that wanders over the page holds it for that long, and is no goodbye to the voice.
+      await speed(600);
+      await on.click();
+      await page.evaluate(() => new Promise((resolve) => {
+        const doc = document.querySelector('.book-sheet.is-current iframe').contentDocument;
+        const wander = () => {
+          doc.dispatchEvent(new MouseEvent('mousemove', { clientX: 400, clientY: 300 }));
+          if (window.lit().seen) requestAnimationFrame(wander);
+          else resolve();
+        };
+        wander();
+      }));
+      await speed(HELD);
+      const left = await page.evaluate(() => window.saying());
+      await seenFrom('the page goes on after it', left);
+      assert.equal(await back.count(), 0);
       assert.deepEqual(errors, []);
     }),
 

@@ -184,7 +184,7 @@ describe('turning pages', () => {
 
   function reader(files: number[], dir: 1 | -1 = 1) {
     const sheets = files.map(() => sheet(dir));
-    const at = { file: 0, page: 0, settled: 0 };
+    const at = { file: 0, page: 0, settled: 0, by: [] as string[] };
     const host: TurnHost = {
       sheet: () => sheets[at.file],
       neighbour: (way) => sheets[at.file + way] ?? null,
@@ -193,7 +193,8 @@ describe('turning pages', () => {
       width: () => 400,
       bookDir: () => dir,
       shift: () => {},
-      landed: (way, crossed) => {
+      landed: (way, crossed, by) => {
+        at.by.push(by);
         if (crossed) {
           at.file += way;
           at.page = way === 1 ? 0 : files[at.file] - 1;
@@ -239,6 +240,48 @@ describe('turning pages', () => {
     turner.cancel();
     assert.equal(sheets[0].el.style.transform, '');
     assert.equal(sheets[1].el.style.transform, '');
+  });
+
+  /** With turns that take their time, and so are still on their way when the next thing happens. */
+  function animated(run: () => void) {
+    const page = globalThis as unknown as Record<string, unknown>;
+    const { document, requestAnimationFrame } = page;
+    Object.assign(page, { document: { documentElement: { dataset: {} } }, requestAnimationFrame: () => 1 });
+    try {
+      run();
+    } finally {
+      Object.assign(page, { document, requestAnimationFrame });
+    }
+  }
+
+  it('tells whose each turn was, also of one overtaken by the next', () => {
+    animated(() => {
+      const { at, turner } = reader([5]);
+      turner.turn(1, true, 'voice');
+      turner.turn(1, true);
+      assert.deepEqual([at.page, at.by], [1, ['voice']]);
+      turner.arrive();
+      assert.deepEqual([at.page, at.by, turner.busy, at.settled], [2, ['voice', 'reader'], false, 1]);
+      // Caught by a finger and pulled over, the voice's turn is the reader's.
+      turner.turn(1, true, 'voice');
+      turner.grab();
+      turner.drag(300);
+      turner.release(300, 0);
+      turner.arrive();
+      assert.deepEqual([at.page, at.by.at(-1)], [3, 'reader']);
+    });
+  });
+
+  it('comes to rest on the last page, however fast it was asked for one more', () => {
+    animated(() => {
+      const { at, turner } = reader([2]);
+      turner.turn(1, true);
+      assert.equal(turner.turn(1, true), false);
+      assert.deepEqual([at.page, turner.busy, at.settled], [1, false, 1]);
+      // With nothing on its way there is nothing to end.
+      turner.arrive();
+      assert.deepEqual([at.page, at.settled], [1, 1]);
+    });
   });
 
   it('mirrors everything in a book read from right to left', () => {

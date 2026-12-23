@@ -51,7 +51,7 @@ import {
   type BookChapter,
 } from '../../lib/bookSections';
 import { findInText, foldText } from '../../lib/bookText';
-import { PageTurner, SpeedMeter, type Sheet } from '../../lib/bookTurn';
+import { PageTurner, SpeedMeter, type Sheet, type TurnedBy } from '../../lib/bookTurn';
 import {
   boxOfElement,
   chapterTextOf,
@@ -745,10 +745,10 @@ export function BookPage({
   const [following, setFollowing] = useState(true);
   const followingRef = useRef(following);
   followingRef.current = following;
-  /** When the voice last moved the page: what follows from it is not the reader's doing. */
+  /** When the voice last scrolled the page. A turn knows who asked for it; a scroll does not. */
   const voiceMovedRef = useRef(-Infinity);
   const movedByVoice = () => Date.now() - voiceMovedRef.current < 1500;
-  /** A finger, a key or the wheel: from here on, what moves is the reader's doing again. */
+  /** A finger, a key or the wheel: from here on, what scrolls is the reader's doing again. */
   const byHand = useCallback(() => {
     voiceMovedRef.current = -Infinity;
   }, []);
@@ -1045,11 +1045,11 @@ export function BookPage({
 
   const remeasureAfterTurnRef = useRef(false);
   const relayoutAfterTurnRef = useRef<() => void>(() => {});
-  const afterTurnRef = useRef({ land: (_way: 1 | -1, _crossed: boolean) => {}, settle: () => {} });
+  const afterTurnRef = useRef({ land: (_way: 1 | -1, _crossed: boolean, _by: TurnedBy) => {}, settle: () => {} });
   afterTurnRef.current = {
-    land: (way, crossed) => {
+    land: (way, crossed, by) => {
       stickyRef.current = null;
-      if (!movedByVoice()) leaveVoice();
+      if (by === 'reader') leaveVoice();
       // Pins belong to the page that just left; the next ones come once this one rests.
       if (frameWrapRef.current) frameWrapRef.current.dataset.turned = '1';
       if (!crossed) {
@@ -1102,7 +1102,7 @@ export function BookPage({
         width: () => geoRef.current.width,
         bookDir: () => flowDirRef.current(),
         shift: (px) => frameWrapRef.current?.style.setProperty('--book-shift', `${px}px`),
-        landed: (way, crossed) => afterTurnRef.current.land(way, crossed),
+        landed: (way, crossed, by) => afterTurnRef.current.land(way, crossed, by),
         settled: () => afterTurnRef.current.settle(),
       }),
     [neighbourSheet],
@@ -1222,9 +1222,9 @@ export function BookPage({
 
   /** Goes to a place in the book; loads another chapter file when needed. */
   const goTo = useCallback(
-    (index: number, target: PendingTarget, recordJump = false) => {
+    (index: number, target: PendingTarget, recordJump = false, by: TurnedBy = 'reader') => {
       if (!book) return;
-      if (!movedByVoice()) leaveVoice();
+      if (by === 'reader') leaveVoice();
       if (recordJump) pushJumpBack();
       const i = Math.max(0, Math.min(book.spine.length - 1, index));
       turner.cancel();
@@ -1265,10 +1265,10 @@ export function BookPage({
 
   /** Turns a page the way the reader chose; false when the next one is not laid out here. */
   const turnPage = useCallback(
-    (way: 1 | -1): boolean => {
+    (way: 1 | -1, by: TurnedBy = 'reader'): boolean => {
       const { turnAnimation } = prefsRef.current;
       setPopover((prev) => (prev ? null : prev));
-      if (!turner.turn(way, turnAnimation === 'slide')) return false;
+      if (!turner.turn(way, turnAnimation === 'slide', by)) return false;
       if (turnAnimation === 'curl' && motionMode() !== 'off') {
         window.clearTimeout(curlTimerRef.current);
         // The sheet lifts from the side the text runs to.
@@ -1414,10 +1414,18 @@ export function BookPage({
   /** What the page should show: the word being said, or where its line begins. */
   const voiceAt = word ? word[0] : (heard?.start ?? 0);
 
+  /** The voice is on the page on screen. */
+  const together =
+    view !== null && heard !== null && view.spine === heard.spine && voiceAt >= view.start && voiceAt < view.end;
+
+  const handRestsRef = useRef(0);
+  useEffect(() => () => window.clearTimeout(handRestsRef.current), []);
   /** Brings the voice's place on screen, as a turn when it is just the next page. */
   const followVoice = useCallback(() => {
+    window.clearTimeout(handRestsRef.current);
     const line = listening.stateRef.current.line;
-    if (!line || !followingRef.current || document.hidden || turner.busy) return;
+    // The reader is elsewhere, or busy with a passage of this page.
+    if (!line || !followingRef.current || popover || lightbox || document.hidden || turner.busy) return;
     const at = listening.stateRef.current.word?.[0] ?? line.start;
     const move = (go: () => void) => {
       voiceMovedRef.current = Date.now();
@@ -1428,7 +1436,7 @@ export function BookPage({
     if (line.spine !== spineRef.current) {
       const nextFile = line.spine === spineRef.current + 1 && pageRef.current >= pageCountRef.current - 1;
       move(() => {
-        if (!nextFile || isScroll || !turnPage(1)) goToRef.current(line.spine, { at });
+        if (!nextFile || isScroll || !turnPage(1, 'voice')) goToRef.current(line.spine, { at }, false, 'voice');
       });
       return;
     }
@@ -1436,37 +1444,45 @@ export function BookPage({
     const rect = rectAt(doc, chapterTextOf(doc), at);
     if (!rect) return;
     if (isScroll) {
-      // A hand on the page goes first.
-      if (Date.now() - lastActivityRef.current < 1500) return;
+      // A hand on the page goes first. Not every voice tells its words: this looks again by itself.
+      const wait = lastActivityRef.current + 1500 - Date.now();
+      if (wait > 0) {
+        handRestsRef.current = window.setTimeout(() => followVoiceRef.current(), wait);
+        return;
+      }
       const { topPad, bottomPad = topPad } = geoRef.current;
       if (rect.top >= topPad && rect.bottom <= se.clientHeight - bottomPad - 24) return;
       move(() => se.scrollTo({ top: Math.max(0, se.scrollTop + rect.top - se.clientHeight * 0.22), behavior: 'smooth' }));
       return;
     }
     const { width } = geoRef.current;
-    const target = stepOfRect(rect, se.scrollLeft, width, width, pageDirection(doc));
+    const target = Math.min(pageCountRef.current - 1, stepOfRect(rect, se.scrollLeft, width, width, pageDirection(doc)));
     if (target === pageRef.current) return;
     move(() => {
-      if (target !== pageRef.current + 1 || !turnPage(1)) goToRef.current(line.spine, { at });
+      if (target !== pageRef.current + 1 || !turnPage(1, 'voice')) goToRef.current(line.spine, { at }, false, 'voice');
     });
-  }, [frameReady, isScroll, listening.stateRef, turnPage, turner]);
+  }, [frameReady, isScroll, lightbox, listening.stateRef, popover, turnPage, turner]);
 
   const followVoiceRef = useRef(followVoice);
   followVoiceRef.current = followVoice;
 
-  // The voice went on: so does the page, unless the reader is elsewhere or busy with a passage.
+  // The voice went on, and so does the page. It may have gone on while a page was turning:
+  // every page that comes to rest (`view`) looks again.
   useEffect(() => {
-    if (!heard || !following || popover || lightbox) return;
     followVoiceRef.current();
-  }, [heard, voiceAt, following, popover, lightbox]);
+  }, [heard, voiceAt, view, following, popover, lightbox]);
 
-  // Back on the page being read, whoever turned there, the page follows again.
+  // On one page again, whether the reader came back or the voice caught up: they go on together.
   useEffect(() => {
-    const line = listening.stateRef.current.line;
-    if (!view || !line) return;
-    const near = view.spine === line.spine && line.start < view.end && line.end > view.start;
-    if (near || !movedByVoice()) setFollowing(near);
-  }, [listening.stateRef, view]);
+    if (together) setFollowing(true);
+  }, [together, view]);
+
+  // A turn says whose it is when it lands (see `land`); of a scroll only where it ends is known.
+  useEffect(() => {
+    if (isScroll && view && listening.stateRef.current.line && !together && !movedByVoice()) setFollowing(false);
+    // The voice going on by itself is no scroll.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
 
   const heardSpine = heard?.spine;
   const heardStart = heard?.start;
@@ -1516,6 +1532,7 @@ export function BookPage({
 
   /** Reads from the page on screen, taking up where the voice left it when that is here. */
   const listenHere = useCallback(() => {
+    turner.arrive();
     const seen = viewRef.current;
     const saved = dataRef.current.location;
     const spine = spineRef.current;
@@ -1528,7 +1545,7 @@ export function BookPage({
       setChromeHidden(true);
     }
     void listening.start(spine, inView ? (saved.at ?? 0) : seen?.spine === spine ? seen.start : 0);
-  }, [listening, phone]);
+  }, [listening, phone, turner]);
   const toggleListening = useCallback(() => {
     if (listening.stateRef.current.status === 'off') listenHere();
     else listening.toggle();
@@ -2060,6 +2077,8 @@ export function BookPage({
           setPopover((prev) => (prev ? null : prev));
           turner.grab();
           touch.grip = turner.grip;
+          // Caught on its way, the page is where the reader puts it, whoever turned it.
+          if (touch.grip !== 0) leaveVoice();
           // A busy phone may tell of a whole flick in this one move: all of it counts.
           meter.reset(touch.at, touch.x);
           touch.x += Math.sign(dx) * PAGE_LOCK;
@@ -4051,9 +4070,11 @@ export function BookPage({
           panelOpen={panel === 'listen'}
           onOpenPanel={() => togglePanel('listen')}
           onFollow={() => {
+            // A page still turning is the reader's, and would leave the voice again as it lands.
+            turner.arrive();
             followingRef.current = true;
             setFollowing(true);
-            followVoice();
+            followVoiceRef.current();
           }}
           onListenHere={listenHere}
         />
