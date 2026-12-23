@@ -262,18 +262,29 @@ describe('The app on an Android', () => {
     await shell(`am force-stop ${APP}`);
     await until('it is gone', async () => !(await shell(`pidof ${APP} || true`)));
   };
+  /** What is on the glass: its size and the color of each of its dots. */
+  const glance = async () => {
+    const raw = await adb('exec-out', 'screencap');
+    const wide = raw.readUInt32LE(0);
+    const tall = raw.readUInt32LE(4);
+    const dots = raw.subarray(raw.length - wide * tall * 4);
+    return { wide, tall, color: (x, y) => [...dots.subarray((Math.round(y) * wide + Math.round(x)) * 4).subarray(0, 3)] };
+  };
+  const apart = (a, b) => Math.max(...a.map((n, i) => Math.abs(n - b[i])));
+  /** Whether something is written on the glass. The page may know it all, and Android not have drawn it yet. */
+  const isDrawn = async () => {
+    const { wide, tall, color } = await glance();
+    const paper = color(12, tall / 2);
+    for (let y = tall * 0.2; y < tall * 0.6; y += 3) for (let x = 40; x < wide / 2; x += 3) if (apart(color(x, y), paper) > 110) return true;
+    return false;
+  };
   /**
    * Whether the page seems to go on to the edges of the glass, and the clock, when it is there,
    * shows. Says what is wrong, or nothing.
    */
   const seam = async ({ clock = true } = {}) => {
     const { height } = await aim();
-    const raw = await adb('exec-out', 'screencap');
-    const wide = raw.readUInt32LE(0);
-    const tall = raw.readUInt32LE(4);
-    const dots = raw.subarray(raw.length - wide * tall * 4);
-    const color = (x, y) => [...dots.subarray((Math.round(y) * wide + x) * 4).subarray(0, 3)];
-    const apart = (a, b) => Math.max(...a.map((n, i) => Math.abs(n - b[i])));
+    const { wide, tall, color } = await glance();
     const top = Math.round(glass.y);
     const bottom = Math.round(glass.y + height * glass.scale);
     for (const [edge, inside] of [[4, top + 4], [tall - 4, Math.min(bottom, tall) - 4]]) {
@@ -521,9 +532,11 @@ describe('The app on an Android', () => {
     await shell('dumpsys deviceidle unforce');
     await press('WAKEUP');
     await shell('wm dismiss-keyguard');
-    // The page catches up with the voice.
+    // The page catches up with the voice, and is there to be seen.
+    const woke = Date.now();
     const to = await until('the page is where the voice is', async () => (await paragraph()) > from + 1 && paragraph());
-    t.diagnostic(`paragraph ${from} when it went off, ${to} when it came back`);
+    await until('it is drawn again', async () => (await isInFront()) && isDrawn());
+    t.diagnostic(`paragraph ${from} when it went off, ${to} when it came back, drawn within ${((Date.now() - woke) / 1000).toFixed(1)} s`);
     await shoot('7-tela-de-volta');
   }, { seconds: 120 });
 
@@ -570,6 +583,42 @@ describe('The app on an Android', () => {
     await panel().waitFor({ state: 'detached' });
     await tap(capsule().getByRole('button', { name: 'Encerrar leitura em voz alta' }));
   }, { seconds: 120 });
+
+  // This Android has no Google account, and Google may not know the APK: it opens its window, or says no.
+  step('asks Google to sign in, and goes on when nothing comes of it', async (t) => {
+    await airplane('disable');
+    // The app opens in the book, with nothing before it for Android's back to go to.
+    await page.locator('.book-frame-wrap.is-ready, .mobile-bottom-nav').first().waitFor();
+    if (await page.locator('.book-page').count()) {
+      await bars(true);
+      await tap(page.locator('.book-bar').getByRole('button', { name: 'Voltar', exact: true }));
+    }
+    await command('entrar com o google', 'Entrar com o Google');
+    const drive = page.locator('.drive-panel');
+    const button = drive.getByRole('button', { name: 'Entrar com o Google' });
+    const why = drive.locator('[role=alert], .google-registration > strong').first();
+    const theirs = async () => /com\.google\.[^\s}]+/.exec(await front())?.[0];
+    await tap(button);
+    const answer = await until('Google answers', async () => (await theirs()) || ((await why.count()) && 'no window'), 90);
+    if (answer !== 'no window') {
+      await wait(4000 * PATIENCE);
+      await shoot('9-janela-do-google');
+    }
+    await until('the app tells what came of it', async () => {
+      // Leaving one page of that window may end it all, seconds later. A back in the meantime would be the app's.
+      if (await theirs()) await press('BACK');
+      await why.waitFor({ timeout: 15_000 * PATIENCE });
+      return true;
+    }, 60);
+    const said = await why.innerText();
+    t.diagnostic(`${answer}: ${said}`);
+    await shoot('9-sem-conta-do-google');
+    if (answer !== 'no window') assert.equal(said, 'Você saiu da janela do Google antes de entrar.');
+    await button.and(drive.locator(':enabled')).waitFor();
+    await until('the app is in front', isInFront);
+    await press('BACK');
+    await drive.waitFor({ state: 'detached' });
+  }, { seconds: 240, anew: true });
 
   // Whatever happened before.
   it('never crashed nor froze', async () => {

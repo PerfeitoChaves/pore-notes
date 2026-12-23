@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   checkDriveAuthReady,
-  connectGoogle,
-  connectGoogleAndroid,
-  connectGoogleBackend,
   DriveAuthError,
   ensureDriveAccessToken,
-  getBackendGoogleStatus,
   hasValidDriveToken,
-  isAndroidDriveRuntime,
   loadDriveState,
+  signInWithGoogle,
   syncWithDrive,
   type SyncAdapter,
   type SyncResult,
@@ -135,25 +131,8 @@ export function useDriveSync(
           return false;
         }
         try {
-          if (isAndroidDriveRuntime()) {
-            const { accountEmail } = await connectGoogleAndroid();
-            setStatus((s) => ({
-              ...s,
-              accountEmail: accountEmail ?? s.accountEmail,
-            }));
-          } else {
-            const backend = await getBackendGoogleStatus();
-            if (backend.available && backend.configured) {
-              const { accountEmail } = await connectGoogleBackend();
-              setStatus((s) => ({
-                ...s,
-                backendAvailable: true,
-                accountEmail: accountEmail ?? s.accountEmail,
-              }));
-            } else {
-              await connectGoogle();
-            }
-          }
+          await signInWithGoogle();
+          setStatus((s) => ({ ...s, accountEmail: loadDriveState().accountEmail }));
         } catch (err) {
           logDiagnostic('error', 'auth', `Login com o Google falhou: ${err instanceof Error ? err.message : String(err)}`);
           setStatus((s) => ({

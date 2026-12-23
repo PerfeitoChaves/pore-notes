@@ -1,5 +1,6 @@
 package app.pore.notes;
 
+import android.accounts.Account;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -20,6 +21,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.auth.api.identity.AuthorizationClient;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.ClearTokenRequest;
@@ -27,6 +29,7 @@ import com.google.android.gms.auth.api.identity.Identity;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
+import com.google.android.gms.tasks.Task;
 
 import org.json.JSONObject;
 
@@ -36,8 +39,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Arrays;
-import java.util.List;
+import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -49,7 +51,6 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private static final String KEY_LAST_TOKEN = "last_token";
     private static final String KEY_EMAIL = "email";
     private static final String SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
-    private static final String SCOPE_EMAIL = "email";
     private static final long TOKEN_TTL_MS = 50L * 60L * 1000L;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -72,28 +73,91 @@ public class PoreGoogleAuthPlugin extends Plugin {
                 }
                 bridge.releaseCall(savedCall);
 
-                if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
-                    savedCall.reject("Login com o Google cancelado.");
-                    return;
-                }
-
                 try {
-                    Intent data = result.getData();
-                    AuthorizationResult authResult = Identity.getAuthorizationClient(getContext())
-                        .getAuthorizationResultFromIntent(data);
-                    String accessToken = authResult.getAccessToken();
-                    if (accessToken == null || accessToken.isEmpty()) {
-                        savedCall.reject("O Google não retornou um token de acesso.");
-                        return;
-                    }
-                    completeConnect(savedCall, accessToken);
-                } catch (ApiException e) {
-                    savedCall.reject(describeApiError(e));
-                } catch (Exception e) {
-                    savedCall.reject(e.getMessage() != null ? e.getMessage() : "Falha ao concluir login no Google.");
+                    completeConnect(savedCall, tokenFrom(getContext(), result.getData()));
+                } catch (Refusal no) {
+                    savedCall.reject(no.getMessage(), no.code);
                 }
             }
         );
+    }
+
+    /** Google said no. The code tells the page what to do about it. */
+    static final class Refusal extends Exception {
+        final String code;
+
+        Refusal(String code, String message) {
+            super(message);
+            this.code = code;
+        }
+    }
+
+    /**
+     * The token in what Google's window handed back. It closes the same way for someone who went
+     * back and for a refusal of its own, so the reason is always read from what it left.
+     */
+    static String tokenFrom(Context context, Intent data) throws Refusal {
+        if (data == null) throw new Refusal("cancelled", "Você saiu da janela do Google antes de entrar.");
+        try {
+            String token = Identity.getAuthorizationClient(context).getAuthorizationResultFromIntent(data).getAccessToken();
+            if (token != null && !token.isEmpty()) return token;
+        } catch (ApiException e) {
+            throw refusal(e, true);
+        }
+        throw new Refusal(null, "O Google não devolveu a chave de acesso.");
+    }
+
+    static Refusal refusal(Exception e, boolean windowOpened) {
+        int code = codeOf(e);
+        // "13: some words.", or "13: " alone.
+        String said = String.valueOf(e.getMessage()).replaceAll("[:.\\s]+$", "");
+        // It also comes as "cancelled", before there was any window to cancel.
+        if (isUnregistered(e) || (code == CommonStatusCodes.CANCELED && !windowOpened)) {
+            return new Refusal("unregistered", "O Google não reconheceu este app (" + said + ").");
+        }
+        // Google closes its window under this number for reasons of its own too, and then tells them.
+        if (code == CommonStatusCodes.CANCELED && said.matches("16|(?i).*cancel.*")) {
+            return new Refusal("cancelled", "Você saiu da janela do Google antes de entrar.");
+        }
+        if (code == CommonStatusCodes.NETWORK_ERROR || code == CommonStatusCodes.TIMEOUT) {
+            return new Refusal("offline", "Sem internet para falar com o Google.");
+        }
+        if (code == CommonStatusCodes.API_NOT_CONNECTED) {
+            return new Refusal(null, "Quem faz o login é o Google Play Services, e o deste aparelho falta ou está desatualizado.");
+        }
+        return new Refusal(null, "O Google respondeu com o erro " + said + ".");
+    }
+
+    private static int codeOf(Exception e) {
+        return e instanceof ApiException ? ((ApiException) e).getStatusCode() : CommonStatusCodes.ERROR;
+    }
+
+    /** An app that Google does not know: it has no number of its own, and comes under several. */
+    private static boolean isUnregistered(Exception e) {
+        String said = String.valueOf(e.getMessage());
+        return codeOf(e) == CommonStatusCodes.DEVELOPER_ERROR
+            || said.contains("UNREGISTERED_ON_API_CONSOLE")
+            || said.contains("Developer console");
+    }
+
+    /**
+     * Only the Drive folder: with the e-mail too, Google shows one more screen, with a box to tick.
+     * {@code email}: the account in use, when it is known. {@code choose}: show every account instead.
+     */
+    static AuthorizationRequest request(String email, boolean choose) {
+        AuthorizationRequest.Builder request = AuthorizationRequest.builder()
+            .setRequestedScopes(Collections.singletonList(new Scope(SCOPE_DRIVE_APPDATA)));
+        if (choose) request.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
+        else if (email != null) request.setAccount(new Account(email, "com.google"));
+        return request.build();
+    }
+
+    /** With the account in use; without naming it, if the phone does not know it by that name. */
+    static Task<AuthorizationResult> authorize(AuthorizationClient google, String email) {
+        Task<AuthorizationResult> named = google.authorize(request(email, false));
+        if (email == null) return named;
+        return named.continueWithTask(task ->
+            task.isSuccessful() || isTransientError(task.getException()) ? task : google.authorize(request(null, false)));
     }
 
     @Override
@@ -104,13 +168,6 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     private SharedPreferences prefs() {
         return getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-    }
-
-    private AuthorizationRequest buildAuthRequest() {
-        List<Scope> scopes = Arrays.asList(new Scope(SCOPE_DRIVE_APPDATA), new Scope(SCOPE_EMAIL));
-        return AuthorizationRequest.builder()
-            .setRequestedScopes(scopes)
-            .build();
     }
 
     @PluginMethod
@@ -131,6 +188,11 @@ public class PoreGoogleAuthPlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** To show every account of the phone, instead of going back to the last one. */
+    private static boolean choosesAccount(PluginCall call) {
+        return Boolean.TRUE.equals(call.getBoolean("chooseAccount", false));
+    }
+
     @PluginMethod
     public void connect(PluginCall call) {
         Activity activity = getActivity();
@@ -138,18 +200,17 @@ public class PoreGoogleAuthPlugin extends Plugin {
             call.reject("Atividade Android indisponível.");
             return;
         }
-
         if (pendingConnectCallId != null) {
             PluginCall stale = bridge.getSavedCall(pendingConnectCallId);
             pendingConnectCallId = null;
             if (stale != null) {
                 bridge.releaseCall(stale);
-                stale.reject("Nova autenticação iniciada.");
+                stale.reject("Nova autenticação iniciada.", "cancelled");
             }
         }
 
-        Identity.getAuthorizationClient(activity)
-            .authorize(buildAuthRequest())
+        AuthorizationClient google = Identity.getAuthorizationClient(activity);
+        (choosesAccount(call) ? google.authorize(request(null, true)) : authorize(google, prefs().getString(KEY_EMAIL, null)))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
                     PendingIntent pendingIntent = authResult.getPendingIntent();
@@ -170,18 +231,22 @@ public class PoreGoogleAuthPlugin extends Plugin {
                 } else {
                     String token = authResult.getAccessToken();
                     if (token == null || token.isEmpty()) {
-                        call.reject("O Google não retornou um token de acesso.");
+                        call.reject("O Google não devolveu a chave de acesso.");
                         return;
                     }
                     completeConnect(call, token);
                 }
             })
-            .addOnFailureListener(e -> call.reject(describeError(e)));
+            .addOnFailureListener(e -> {
+                Refusal no = refusal(e, false);
+                call.reject(no.getMessage(), no.code);
+            });
     }
 
     private void completeConnect(PluginCall call, String accessToken) {
         SharedPreferences sp = prefs();
-        String existingEmail = sp.getString(KEY_EMAIL, null);
+        // Whoever chose an account may be someone else now.
+        String existingEmail = choosesAccount(call) ? null : sp.getString(KEY_EMAIL, null);
         cachedAccessToken = accessToken;
         sp.edit()
             .putBoolean(KEY_CONNECTED, true)
@@ -192,11 +257,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
         ioExecutor.execute(() -> {
             String email = fetchUserEmail(accessToken);
-            if (email == null || email.isEmpty()) {
-                email = existingEmail;
-            } else {
-                sp.edit().putString(KEY_EMAIL, email).apply();
-            }
+            if (email == null) email = existingEmail;
+            sp.edit().putString(KEY_EMAIL, email).apply();
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("accessToken", accessToken);
@@ -240,8 +302,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     private void runSilentAuthorize(PluginCall call) {
         SharedPreferences sp = prefs();
-        Identity.getAuthorizationClient(getContext())
-            .authorize(buildAuthRequest())
+        authorize(Identity.getAuthorizationClient(getContext()), sp.getString(KEY_EMAIL, null))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
                     cachedAccessToken = null;
@@ -249,7 +310,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                     JSObject ret = new JSObject();
                     ret.put("ok", false);
                     ret.put("needsAuth", true);
-                    ret.put("error", "Permissão do Google revogada no Android. Toque em Reconectar.");
+                    ret.put("error", "O Google pede para você entrar de novo.");
                     call.resolve(ret);
                     return;
                 }
@@ -284,7 +345,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                 ret.put("needsAuth", !transientNet);
                 ret.put("error", transientNet
                     ? "Sem conexão para renovar sessão do Google; tentará novamente."
-                    : describeError(e));
+                    : "O Google pede para você entrar de novo (" + e.getMessage() + ").");
                 call.resolve(ret);
             });
     }
@@ -314,48 +375,24 @@ public class PoreGoogleAuthPlugin extends Plugin {
         }
     }
 
-    private boolean isTransientError(Exception e) {
-        if (e instanceof ApiException) {
-            int code = ((ApiException) e).getStatusCode();
-            return code == CommonStatusCodes.NETWORK_ERROR
-                || code == CommonStatusCodes.TIMEOUT
-                || code == CommonStatusCodes.INTERNAL_ERROR
-                || code == CommonStatusCodes.API_NOT_CONNECTED
-                || code == CommonStatusCodes.INTERRUPTED;
+    static boolean isTransientError(Exception e) {
+        if (isUnregistered(e)) return false;
+        switch (codeOf(e)) {
+            case CommonStatusCodes.NETWORK_ERROR:
+            case CommonStatusCodes.TIMEOUT:
+            case CommonStatusCodes.INTERNAL_ERROR:
+            case CommonStatusCodes.API_NOT_CONNECTED:
+            case CommonStatusCodes.INTERRUPTED:
+                return true;
+            default:
+                return false;
         }
-        return false;
-    }
-
-    private String describeError(Exception e) {
-        if (e instanceof ApiException) {
-            return describeApiError((ApiException) e);
-        }
-        return e.getMessage() != null ? e.getMessage() : "Falha na autenticação com o Google.";
-    }
-
-    private String describeApiError(ApiException e) {
-        int code = e.getStatusCode();
-        if (code == CommonStatusCodes.DEVELOPER_ERROR) {
-            return "Cadastre este APK no mesmo projeto do Google Cloud: em Clientes → Criar cliente → Android, informe o pacote "
-                + getContext().getPackageName()
-                + " e o SHA-1 exibido acima (aguarde ~5 min após salvar).";
-        }
-        if (code == CommonStatusCodes.NETWORK_ERROR) {
-            return "Sem conexão com a internet para conectar ao Google.";
-        }
-        if (code == CommonStatusCodes.CANCELED) {
-            return "Login com o Google cancelado.";
-        }
-        if (code == CommonStatusCodes.SIGN_IN_REQUIRED) {
-            return "Sessão do Google desconectada. Toque em Reconectar.";
-        }
-        return "Google Play Services respondeu erro " + code + (e.getMessage() != null ? ": " + e.getMessage() : "");
     }
 
     private String fetchUserEmail(String accessToken) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("https://www.googleapis.com/oauth2/v3/userinfo");
+            URL url = new URL("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)");
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(4000);
@@ -371,8 +408,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                     sb.append(line);
                 }
             }
-            JSONObject obj = new JSONObject(sb.toString());
-            String email = obj.optString("email", "");
+            String email = new JSONObject(sb.toString()).getJSONObject("user").optString("emailAddress", "");
             return email.contains("@") ? email : null;
         } catch (Exception ignored) {
             return null;

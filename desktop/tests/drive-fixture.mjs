@@ -1,5 +1,6 @@
 // Local in-memory transport shared by two disposable browser origins. No Google calls.
-export function makeDriveFixture() {
+// `name` starts the ids of its files, which no two accounts have in common.
+export function makeDriveFixture(name = 'fixture') {
   const files = new Map();
   const changes = [];
   let nextId = 0;
@@ -30,7 +31,7 @@ export function makeDriveFixture() {
     const first = body.indexOf('\r\n\r\n') + 4;
     const second = body.indexOf('\r\n' + boundary, first);
     const descriptor = JSON.parse(body.subarray(first, second).toString());
-    const id = fileId ?? 'fixture-' + (++nextId);
+    const id = fileId ?? name + '-' + (++nextId);
     const meta = { ...files.get(id)?.meta, ...descriptor, id };
     const bytes = body.subarray(body.indexOf('\r\n\r\n', second) + 4, body.lastIndexOf('\r\n' + boundary));
     files.set(id, { meta, bytes });

@@ -161,154 +161,156 @@ export function BackupModal({
           </button>
         </div>
 
-        {activeState.kind === 'export' && downloadStarted && (
-          <>
-            <p className="backup-confirm-desc" role="status">
-              Download solicitado. Verifique se o arquivo foi salvo antes de confirmar.
-              Se você cancelar o download, o lembrete de backup continuará ativo.
-            </p>
-            <div className="backup-confirm-actions">
-              <button type="button" className="spec-chip" onClick={() => setDownloadStarted(false)}>
-                Tentar novamente
-              </button>
-              <button type="button" className="primary-mono-btn" onClick={() => {
-                onConfirmDownload();
-                onClose();
-              }}>Arquivo salvo</button>
-            </div>
-          </>
-        )}
-        {activeState.kind === 'export' && !downloadStarted && (
-          <form className="picker-form" onSubmit={handleExportSubmit}>
-            <p className="backup-confirm-desc">
-              Espaço atual: <strong>{noteCount}</strong>{' '}
-              {noteCount === 1 ? 'página' : 'páginas'} e <strong>{folderCount}</strong>{' '}
-              {folderCount === 1 ? 'pasta' : 'pastas'}. Páginas com PIN permanecem criptografadas.
-            </p>
+        <div className="backup-modal-body">
+          {activeState.kind === 'export' && downloadStarted && (
+            <>
+              <p className="backup-confirm-desc" role="status">
+                Download solicitado. Verifique se o arquivo foi salvo antes de confirmar.
+                Se você cancelar o download, o lembrete de backup continuará ativo.
+              </p>
+              <div className="backup-confirm-actions">
+                <button type="button" className="spec-chip" onClick={() => setDownloadStarted(false)}>
+                  Tentar novamente
+                </button>
+                <button type="button" className="primary-mono-btn" onClick={() => {
+                  onConfirmDownload();
+                  onClose();
+                }}>Arquivo salvo</button>
+              </div>
+            </>
+          )}
+          {activeState.kind === 'export' && !downloadStarted && (
+            <form className="picker-form" onSubmit={handleExportSubmit}>
+              <p className="backup-confirm-desc">
+                Espaço atual: <strong>{noteCount}</strong>{' '}
+                {noteCount === 1 ? 'página' : 'páginas'} e <strong>{folderCount}</strong>{' '}
+                {folderCount === 1 ? 'pasta' : 'pastas'}. Páginas com PIN permanecem criptografadas.
+              </p>
 
-            <label className="pin-checkbox-row">
-              <input
-                type="checkbox"
-                className="task-checkbox"
-                checked={includeMedia}
-                onChange={(e) => setIncludeMedia(e.target.checked)}
-              />
-              <span>Incluir imagens, áudios, vídeos e PDFs locais (.zip)</span>
-            </label>
+              <label className="pin-checkbox-row">
+                <input
+                  type="checkbox"
+                  className="task-checkbox"
+                  checked={includeMedia}
+                  onChange={(e) => setIncludeMedia(e.target.checked)}
+                />
+                <span>Incluir imagens, áudios, vídeos e PDFs locais (.zip)</span>
+              </label>
 
-            <label className="picker-field">
-              <span>Senha para criptografar arquivo inteiro (opcional · .pore)</span>
-              <input
-                type="password"
-                className="picker-text-input"
-                placeholder="Deixe vazio para exportar sem senha"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  setError(null);
-                }}
-              />
-            </label>
-
-            {password.trim().length > 0 && (
               <label className="picker-field">
-                <span>Confirmar senha do backup</span>
+                <span>Senha para criptografar arquivo inteiro (opcional · .pore)</span>
                 <input
                   type="password"
                   className="picker-text-input"
-                  placeholder="Repita a senha"
-                  value={confirmPassword}
+                  placeholder="Deixe vazio para exportar sem senha"
+                  value={password}
                   onChange={(e) => {
-                    setConfirmPassword(e.target.value);
+                    setPassword(e.target.value);
                     setError(null);
                   }}
                 />
               </label>
-            )}
 
-            {error && <p className="pin-error-msg" role="alert">{error}</p>}
+              {password.trim().length > 0 && (
+                <label className="picker-field">
+                  <span>Confirmar senha do backup</span>
+                  <input
+                    type="password"
+                    className="picker-text-input"
+                    placeholder="Repita a senha"
+                    value={confirmPassword}
+                    onChange={(e) => {
+                      setConfirmPassword(e.target.value);
+                      setError(null);
+                    }}
+                  />
+                </label>
+              )}
 
-            <div className="backup-confirm-actions">
-              <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
-                Cancelar
-              </button>
-              <button type="submit" className="primary-mono-btn" disabled={busy}>
-                {busy
-                  ? 'Gerando…'
-                  : password.trim()
-                    ? 'Exportar (.pore)'
-                    : includeMedia
-                      ? 'Exportar (.zip)'
-                      : 'Exportar (.json)'}
-              </button>
-            </div>
-          </form>
-        )}
+              {error && <p className="pin-error-msg" role="alert">{error}</p>}
 
-        {activeState.kind === 'decrypt' && (
-          <form className="picker-form" onSubmit={handleDecryptSubmit}>
-            <p className="backup-confirm-desc">
-              O arquivo <strong>{activeState.filename}</strong> está protegido com criptografia AES-256.
-            </p>
+              <div className="backup-confirm-actions">
+                <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
+                  Cancelar
+                </button>
+                <button type="submit" className="primary-mono-btn" disabled={busy}>
+                  {busy
+                    ? 'Gerando…'
+                    : password.trim()
+                      ? 'Exportar (.pore)'
+                      : includeMedia
+                        ? 'Exportar (.zip)'
+                        : 'Exportar (.json)'}
+                </button>
+              </div>
+            </form>
+          )}
 
-            <label className="picker-field">
-              <span>Senha do backup</span>
-              <input
-                type="password"
-                className="picker-text-input"
-                placeholder="Digite a senha…"
-                value={decryptPassword}
-                onChange={(e) => {
-                  setDecryptPassword(e.target.value);
-                  setError(null);
-                }}
-                autoFocus
-              />
-            </label>
+          {activeState.kind === 'decrypt' && (
+            <form className="picker-form" onSubmit={handleDecryptSubmit}>
+              <p className="backup-confirm-desc">
+                O arquivo <strong>{activeState.filename}</strong> está protegido com criptografia AES-256.
+              </p>
 
-            {error && <p className="pin-error-msg" role="alert">{error}</p>}
+              <label className="picker-field">
+                <span>Senha do backup</span>
+                <input
+                  type="password"
+                  className="picker-text-input"
+                  placeholder="Digite a senha…"
+                  value={decryptPassword}
+                  onChange={(e) => {
+                    setDecryptPassword(e.target.value);
+                    setError(null);
+                  }}
+                  autoFocus
+                />
+              </label>
 
-            <div className="backup-confirm-actions">
-              <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
-                Cancelar
-              </button>
-              <button type="submit" className="primary-mono-btn" disabled={busy}>
-                {busy ? 'Desbloqueando…' : 'Abrir backup'}
-              </button>
-            </div>
-          </form>
-        )}
+              {error && <p className="pin-error-msg" role="alert">{error}</p>}
 
-        {activeState.kind === 'confirm' && (
-          <>
-            <p className="backup-confirm-desc">
-              Isso substituirá o espaço atual por{' '}
-              <strong>{activeState.parsed.notes.length}</strong>{' '}
-              {activeState.parsed.notes.length === 1 ? 'página' : 'páginas'},{' '}
-              <strong>{activeState.parsed.structure.folders.length}</strong>{' '}
-              {activeState.parsed.structure.folders.length === 1 ? 'pasta' : 'pastas'} e{' '}
-              <strong>{activeState.parsed.mediaRecords.length}</strong>{' '}
-              {activeState.parsed.mediaRecords.length === 1 ? 'mídia local' : 'mídias locais'}.
-              Faça um backup antes se desejar preservar o estado atual.
-            </p>
+              <div className="backup-confirm-actions">
+                <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
+                  Cancelar
+                </button>
+                <button type="submit" className="primary-mono-btn" disabled={busy}>
+                  {busy ? 'Desbloqueando…' : 'Abrir backup'}
+                </button>
+              </div>
+            </form>
+          )}
 
-            {error && <p className="pin-error-msg" role="alert">{error}</p>}
+          {activeState.kind === 'confirm' && (
+            <>
+              <p className="backup-confirm-desc">
+                Isso substituirá o espaço atual por{' '}
+                <strong>{activeState.parsed.notes.length}</strong>{' '}
+                {activeState.parsed.notes.length === 1 ? 'página' : 'páginas'},{' '}
+                <strong>{activeState.parsed.structure.folders.length}</strong>{' '}
+                {activeState.parsed.structure.folders.length === 1 ? 'pasta' : 'pastas'} e{' '}
+                <strong>{activeState.parsed.mediaRecords.length}</strong>{' '}
+                {activeState.parsed.mediaRecords.length === 1 ? 'mídia local' : 'mídias locais'}.
+                Faça um backup antes se desejar preservar o estado atual.
+              </p>
 
-            <div className="backup-confirm-actions">
-              <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
-                Cancelar
-              </button>
-              <button
-                type="button"
-                className="primary-mono-btn"
-                onClick={() => void handleRestoreClick()}
-                disabled={busy}
-              >
-                {busy ? 'Restaurando…' : 'Restaurar backup'}
-              </button>
-            </div>
-          </>
-        )}
+              {error && <p className="pin-error-msg" role="alert">{error}</p>}
+
+              <div className="backup-confirm-actions">
+                <button type="button" className="spec-chip" onClick={onClose} disabled={busy}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="primary-mono-btn"
+                  onClick={() => void handleRestoreClick()}
+                  disabled={busy}
+                >
+                  {busy ? 'Restaurando…' : 'Restaurar backup'}
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </div>
   );

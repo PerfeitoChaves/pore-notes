@@ -17,7 +17,7 @@ const chrome = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/ch
 for (const [entry, title] of [
   ['storage', 'migration, 10k note delta, rollback, backup and PIN rotation'],
   ['drive', 'two clients, encrypted Drive, offline conflicts and rotated media'],
-  ['driveCopies', 'duplicate Drive files, reconnecting, merged folders and a new workspace'],
+  ['driveCopies', 'duplicate Drive files, reconnecting, merged folders, a new workspace and another account'],
 ]) test('Chrome: ' + title, {
   skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 60000,
 }, async t => {
@@ -32,9 +32,10 @@ for (const [entry, title] of [
   const profile = mkdtempSync(join(tmpdir(), 'pore-browser-'));
   let complete;
   const result = new Promise(resolve => { complete = resolve; });
-  const drive = makeDriveFixture();
+  const accounts = { mock: makeDriveFixture(), other: makeDriveFixture('other') };
   const handle = async (req, res) => {
-    if (req.url.startsWith('/mock/')) {
+    const drive = accounts[req.url.split('/')[1]];
+    if (drive) {
       try { await drive(req, res); } catch (error) { res.writeHead(500).end(); complete(error.stack); }
     }
     else if (req.url === '/' || req.url === '/peer') {

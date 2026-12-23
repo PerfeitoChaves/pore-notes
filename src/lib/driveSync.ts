@@ -3,7 +3,8 @@
  * plus workspace.json (folders/categories), study.json (study progress kept outside notes)
  * and one file per media item.
  *
- * Auth supports two modes:
+ * Signing in (`signInWithGoogle`) goes by what there is here:
+ *  - Android's own Google window, through the PoreGoogleAuth plugin.
  *  - Persistent PKCE + refresh_token via local pore server (`/__pore_google/*`),
  *    keeping desktop (`Pore.exe`) and local dev sessions connected indefinitely.
  *  - Pure browser GIS Token Model fallback when hosted without a local Node backend.
@@ -159,6 +160,31 @@ interface CachedTokenRecord {
   email?: string;
 }
 
+/** Why Google did not let the person in, for the screen to know what to offer. */
+export type SignInRefusal = 'unregistered' | 'cancelled' | 'offline';
+
+export class GoogleSignInError extends Error {
+  readonly reason?: SignInRefusal;
+  constructor(message: string, reason?: SignInRefusal | null) {
+    super(message);
+    this.reason = reason ?? undefined;
+  }
+}
+
+export interface SignInOptions {
+  /** Shows the person's accounts, instead of going back to the last one. */
+  chooseAccount?: boolean;
+  /** On the PC: the address of Google's page, for whoever closed it. */
+  onAuthUrl?: (url: string) => void;
+  signal?: AbortSignal;
+}
+
+/** Who is in now. An account that was just chosen keeps nothing of the last one. */
+function saveAccount(authMode: DriveSyncState['authMode'], email: string | null | undefined, chosen = false): void {
+  const prev = loadDriveState();
+  saveDriveState({ ...prev, authMode, accountEmail: email || (chosen ? undefined : prev.accountEmail) });
+}
+
 interface PoreGoogleAuthPlugin {
   getAppInfo(): Promise<{
     available: boolean;
@@ -167,7 +193,8 @@ interface PoreGoogleAuthPlugin {
     connected: boolean;
     accountEmail: string | null;
   }>;
-  connect(): Promise<{
+  /** Rejects with a `SignInRefusal` as its code. */
+  connect(opts: { chooseAccount: boolean }): Promise<{
     ok: boolean;
     accessToken: string;
     expiresAt: number;
@@ -222,18 +249,13 @@ export async function getAndroidGoogleStatus(): Promise<AndroidGoogleStatus> {
   }
 }
 
-export async function connectGoogleAndroid(): Promise<{ accountEmail?: string }> {
-  if (!isAndroidDriveRuntime()) throw new Error('Autenticação nativa Android indisponível neste ambiente.');
-  const res = await PoreGoogleAuth.connect();
-  if (!res?.accessToken) {
-    throw new Error('O Google não retornou um token de acesso no Android.');
-  }
+async function signInOnAndroid({ chooseAccount = false }: SignInOptions): Promise<void> {
+  const res = await PoreGoogleAuth.connect({ chooseAccount }).catch((err: { message?: string; code?: SignInRefusal }) => {
+    throw new GoogleSignInError(err.message || 'O Google não respondeu.', err.code);
+  });
   const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 50 * 60 * 1000;
-  const email = typeof res.accountEmail === 'string' && res.accountEmail ? res.accountEmail : undefined;
-  writeTokenRecord({ token: res.accessToken, exp, mode: 'android', email });
-  const prev = loadDriveState();
-  saveDriveState({ ...prev, authMode: 'android', accountEmail: email ?? prev.accountEmail });
-  return { accountEmail: email };
+  writeTokenRecord({ token: res.accessToken, exp, mode: 'android', email: res.accountEmail || undefined });
+  saveAccount('android', res.accountEmail, chooseAccount);
 }
 
 async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
@@ -270,29 +292,20 @@ async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
 
 export interface BackendGoogleStatus {
   available: boolean;
-  configured: boolean;
   connected: boolean;
-  clientId: string;
-  hasClientSecret: boolean;
   accountEmail: string | null;
-  expiresAt?: number | null;
-  flow: {
-    flowId: string;
-    status: string;
-    error: string | null;
-    authUrl: string;
-  } | null;
+  /** Signs in with a registration at Google that the person brought… */
+  ownClient: boolean;
+  /** …and the app has one of its own to go back to. */
+  builtIn: boolean;
 }
 
 const UNAVAILABLE_BACKEND: BackendGoogleStatus = {
   available: false,
-  configured: false,
   connected: false,
-  clientId: '',
-  hasClientSecret: false,
   accountEmail: null,
-  expiresAt: null,
-  flow: null,
+  ownClient: false,
+  builtIn: false,
 };
 
 let backendAvailableHint: boolean | null = null;
@@ -371,13 +384,10 @@ export async function getBackendGoogleStatus(): Promise<BackendGoogleStatus> {
     backendAvailableHint = true;
     return {
       available: true,
-      configured: Boolean(body.configured),
       connected: Boolean(body.connected),
-      clientId: typeof body.clientId === 'string' ? body.clientId : '',
-      hasClientSecret: Boolean(body.hasClientSecret),
       accountEmail: typeof body.accountEmail === 'string' ? body.accountEmail : null,
-      expiresAt: typeof body.expiresAt === 'number' ? body.expiresAt : null,
-      flow: body.flow ?? null,
+      ownClient: Boolean(body.ownClient),
+      builtIn: Boolean(body.builtIn),
     };
   } catch {
     backendAvailableHint = false;
@@ -385,34 +395,21 @@ export async function getBackendGoogleStatus(): Promise<BackendGoogleStatus> {
   }
 }
 
-export async function configureBackendGoogle(input: {
-  clientId?: string;
-  clientSecret?: string;
-  credentialsJson?: string;
-}): Promise<BackendGoogleStatus> {
+/** The registration to sign in with on the PC: one the person brought, or the one of the app. */
+export async function configureBackendGoogle(
+  input: { clientId: string; clientSecret: string } | { credentialsJson: string } | { builtIn: true },
+): Promise<void> {
   const res = await backendFetch('/__pore_google/configure', {
     method: 'POST',
     body: JSON.stringify(input),
   });
-  const body = (await res.json().catch(() => null)) as (Partial<BackendGoogleStatus> & { ok?: boolean; error?: string }) | null;
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
   if (!res.ok || !body?.ok) {
-    throw new Error(body?.error || 'Não foi possível salvar as credenciais do Google.');
+    throw new Error(body?.error || 'Não foi possível guardar o registro do Google.');
   }
-  backendAvailableHint = true;
-  if (body.clientId) setDriveClientId(body.clientId);
-  return {
-    available: true,
-    configured: Boolean(body.configured),
-    connected: Boolean(body.connected),
-    clientId: body.clientId || '',
-    hasClientSecret: Boolean(body.hasClientSecret),
-    accountEmail: body.accountEmail ?? null,
-    expiresAt: body.expiresAt ?? null,
-    flow: body.flow ?? null,
-  };
 }
 
-export async function cancelGoogleBackendConnect(): Promise<void> {
+async function cancelGoogleBackendConnect(): Promise<void> {
   if (!canUseBackendOrigin()) return;
   try {
     await backendFetch('/__pore_google/cancel', { method: 'POST', timeoutMs: 2000 });
@@ -461,7 +458,7 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
 
     if (body?.needsAuth === true || res.status === 401) {
       localStorage.removeItem(TOKEN_KEY);
-      throw new DriveAuthError(body?.error || 'Sessão do Google desconectada. Clique em Reconectar.');
+      throw new DriveAuthError(body?.error || 'A sessão com o Google terminou.');
     }
 
     throw new Error(body?.error || 'Falha temporária ao renovar sessão do Google.');
@@ -473,86 +470,65 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
   return task;
 }
 
-export async function connectGoogleBackend(opts: {
-  clientId?: string;
-  clientSecret?: string;
-  credentialsJson?: string;
-  onAuthUrl?: (url: string) => void;
-  signal?: AbortSignal;
-} = {}): Promise<{ accountEmail?: string }> {
-  const payload: Record<string, string> = {};
-  if (opts.credentialsJson) payload.credentialsJson = opts.credentialsJson;
-  if (opts.clientId) payload.clientId = opts.clientId;
-  if (opts.clientSecret) payload.clientSecret = opts.clientSecret;
+async function signInOnPc({ chooseAccount = false, onAuthUrl, signal }: SignInOptions): Promise<void> {
+  const giveUp = async () => {
+    await cancelGoogleBackendConnect();
+    return new GoogleSignInError('Login cancelado.', 'cancelled');
+  };
 
   const startRes = await backendFetch('/__pore_google/connect', {
     method: 'POST',
-    body: JSON.stringify(payload),
-    signal: opts.signal,
+    body: JSON.stringify({ chooseAccount }),
   });
-  const startBody = (await startRes.json().catch(() => null)) as {
-    ok?: boolean;
+  const start = (await startRes.json().catch(() => null)) as {
     flowId?: string;
     authUrl?: string;
     error?: string;
+    code?: SignInRefusal | null;
   } | null;
-  if (!startRes.ok || !startBody?.ok || !startBody.flowId || !startBody.authUrl) {
-    throw new Error(startBody?.error || 'Não foi possível iniciar o login com o Google.');
+  if (!start?.flowId || !start.authUrl) {
+    throw new GoogleSignInError(start?.error || 'Não foi possível iniciar o login com o Google.', start?.code);
   }
-
   backendAvailableHint = true;
-  opts.onAuthUrl?.(startBody.authUrl);
+  onAuthUrl?.(start.authUrl);
 
-  const flowId = startBody.flowId;
   const deadline = Date.now() + 3 * 60 * 1000 + 15_000;
-
   while (Date.now() < deadline) {
-    if (opts.signal?.aborted) {
-      await cancelGoogleBackendConnect();
-      throw new Error('Login cancelado.');
-    }
+    if (signal?.aborted) throw await giveUp();
 
     let waitRes: Response;
     try {
-      waitRes = await backendFetch(`/__pore_google/wait?flowId=${encodeURIComponent(flowId)}`, {
-        method: 'GET',
-        signal: opts.signal,
-      });
+      waitRes = await backendFetch(`/__pore_google/wait?flowId=${encodeURIComponent(start.flowId)}`, { signal });
     } catch (err) {
-      if (opts.signal?.aborted) {
-        await cancelGoogleBackendConnect();
-        throw new Error('Login cancelado.');
-      }
+      if (signal?.aborted) throw await giveUp();
       throw err instanceof Error ? err : new Error('Conexão interrompida durante o login.');
     }
 
-    const waitBody = (await waitRes.json().catch(() => null)) as {
+    const wait = (await waitRes.json().catch(() => null)) as {
       ok?: boolean;
       status?: string;
       error?: string | null;
-      connected?: boolean;
+      code?: SignInRefusal | null;
       accountEmail?: string | null;
     } | null;
-
-    if (!waitRes.ok || !waitBody?.ok) {
-      throw new Error(waitBody?.error || 'Erro ao aguardar confirmação do Google.');
+    if (!waitRes.ok || !wait?.ok) {
+      throw new Error(wait?.error || 'Erro ao aguardar confirmação do Google.');
     }
-
-    if (waitBody.status === 'done') {
+    if (wait.status === 'done') {
+      // What is kept here still opens the Drive of the account that was in before.
+      localStorage.removeItem(TOKEN_KEY);
       await requestBackendToken(false);
-      const email = typeof waitBody.accountEmail === 'string' && waitBody.accountEmail ? waitBody.accountEmail : undefined;
-      const prev = loadDriveState();
-      saveDriveState({ ...prev, authMode: 'backend', accountEmail: email ?? prev.accountEmail });
-      return { accountEmail: email };
+      saveAccount('backend', wait.accountEmail, chooseAccount);
+      return;
     }
-
-    if (waitBody.status === 'error' || waitBody.status === 'cancelled') {
-      throw new Error(waitBody.error || 'Login com o Google não foi concluído.');
+    if (wait.status === 'cancelled') throw new GoogleSignInError(wait.error || 'Login cancelado.', 'cancelled');
+    if (wait.status === 'error') {
+      throw new GoogleSignInError(wait.error || 'Login com o Google não foi concluído.', wait.code);
     }
   }
 
   await cancelGoogleBackendConnect();
-  throw new Error('Tempo limite de login esgotado. Tente novamente.');
+  throw new GoogleSignInError('O Google não respondeu a tempo.');
 }
 
 export async function ensureDriveAccessToken(opts?: { forceRefresh?: boolean }): Promise<string> {
@@ -688,10 +664,10 @@ function loadGis(): Promise<void> {
   return gisPromise;
 }
 
-/** Opens Google's consent popup (browser-only fallback). Must run from a click. */
-export async function connectGoogle(): Promise<void> {
+/** Opens Google's popup (browser-only fallback). Must run from a click. */
+async function signInOnPage({ chooseAccount = false }: SignInOptions): Promise<void> {
   const clientId = getDriveClientId();
-  if (!isValidClientId(clientId)) throw new Error('Cole o ID do cliente do Google primeiro.');
+  if (!isValidClientId(clientId)) throw new GoogleSignInError('Falta registrar o pore. no Google.', 'unregistered');
   await loadGis();
   const oauth2 = (window as GisWindow).google?.accounts?.oauth2;
   if (!oauth2) throw new Error('Login do Google indisponível.');
@@ -701,7 +677,7 @@ export async function connectGoogle(): Promise<void> {
       scope: SCOPE,
       callback: (r) => {
         if (r.error || !r.access_token) {
-          reject(new Error(r.error_description || 'O Google recusou o acesso.'));
+          reject(new GoogleSignInError(r.error_description || 'O Google recusou o acesso.'));
           return;
         }
         writeTokenRecord({
@@ -709,21 +685,25 @@ export async function connectGoogle(): Promise<void> {
           exp: Date.now() + (r.expires_in ?? 3600) * 1000,
           mode: 'gis',
         });
-        const prev = loadDriveState();
-        saveDriveState({ ...prev, authMode: 'gis' });
+        saveAccount('gis', null, chooseAccount);
         resolve();
       },
       error_callback: (e) =>
         reject(
-          new Error(
-            e?.type === 'popup_closed'
-              ? 'Janela do Google fechada antes de terminar.'
-              : e?.message || 'Falha no login do Google.',
-          ),
+          e?.type === 'popup_closed'
+            ? new GoogleSignInError('Você saiu da janela do Google antes de entrar.', 'cancelled')
+            : new GoogleSignInError(e?.message || 'Falha no login do Google.'),
         ),
     });
-    client.requestAccessToken({ prompt: '' });
+    client.requestAccessToken({ prompt: chooseAccount ? 'select_account' : '' });
   });
+}
+
+/** Signs in with what there is here. Must run from a click. */
+export async function signInWithGoogle(opts: SignInOptions = {}): Promise<void> {
+  if (isAndroidDriveRuntime()) return signInOnAndroid(opts);
+  const pc = await getBackendGoogleStatus();
+  return pc.available ? signInOnPc(opts) : signInOnPage(opts);
 }
 
 export function forgetDriveToken(): void {
@@ -735,6 +715,19 @@ export function forgetDriveToken(): void {
 /* ───────────────────────── Drive REST & Changes API ───────────────────────── */
 
 export class DriveAuthError extends Error {}
+
+/** The app's registration at Google has the Drive switched off. */
+export class DriveOffError extends Error {
+  /** Where to switch it on. */
+  readonly url: string;
+  constructor(activationUrl = '') {
+    super('O registro do pore. no Google está com o Drive desligado.');
+    // It came from the network and goes into a link: only a page of Google's will do.
+    this.url = /^https:\/\/console\.(cloud|developers)\.google\.com\//.test(activationUrl)
+      ? activationUrl
+      : 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+  }
+}
 
 interface DriveFile {
   id: string;
@@ -791,13 +784,21 @@ async function driveFetch(
   }
 
   if (!res.ok && !allowStatuses.includes(res.status)) {
-    let detail = '';
-    try {
-      detail = ((await res.json()) as { error?: { message?: string } }).error?.message ?? '';
-    } catch {
-      /* ignore */
+    const { error } = (await res.json().catch(() => ({}))) as {
+      error?: {
+        message?: string;
+        errors?: { reason?: string }[];
+        details?: { reason?: string; metadata?: { activationUrl?: string } }[];
+      };
+    };
+    const detail = error?.message ?? '';
+    if (res.status === 403) {
+      const off = error?.details?.find((d) => d.reason === 'SERVICE_DISABLED');
+      if (off || error?.errors?.some((e) => e.reason === 'accessNotConfigured')) {
+        throw new DriveOffError(off?.metadata?.activationUrl);
+      }
+      if (/quota|storage/i.test(detail)) throw new Error('Seu Google Drive está sem espaço.');
     }
-    if (res.status === 403 && /quota|storage/i.test(detail)) throw new Error('Seu Google Drive está sem espaço.');
     throw new Error(`Google Drive respondeu ${res.status}${detail ? `: ${detail}` : ''}`);
   }
   return res;
@@ -1445,9 +1446,16 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       // Capture startPageToken before listFiles so changes happening during listing are replayed next pass.
       nextPageToken = await getStartPageToken();
       const files = await listFiles();
-      const metaFile = files.find((f) => f.name === META_NAME && !f.trashed);
+      const folders = files.filter((f) => f.name === META_NAME && !f.trashed);
+      // Another account, or another registration of the app at Google, has a folder of its own. What
+      // was agreed with this one would read there as nearly every page having been deleted.
+      const metaFile = state.metaFileId ? folders.find((f) => f.id === state.metaFileId) : folders[0];
       if (!metaFile) {
-        throw new Error('A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.');
+        throw new Error(
+          folders.length
+            ? 'Esta conta do Google tem outra pasta do pore., com outras notas. Para juntar as duas, desligue e ligue a sincronização de novo.'
+            : 'A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.',
+        );
       }
       state.metaFileId = metaFile.id;
       remoteMediaMap = new Map<string, string>();

@@ -25,6 +25,7 @@ import {
   getNotePageType,
   getNoteSearchableText,
 } from '../lib/pageTypes';
+import { isAndroidAppRuntime } from '../lib/desktopSync';
 import { parsePromptHeader } from '../lib/markdown';
 import { getSearchSnippet, matchesSearch } from '../lib/search';
 import { getFolderPath } from '../lib/storage';
@@ -53,6 +54,7 @@ import {
   CalendarIcon,
   CanvasBoardIcon,
   CodeIcon,
+  CloudIcon,
   CopyIcon,
   DatabaseIcon,
   DownloadIcon,
@@ -159,6 +161,8 @@ interface CommandPaletteProps {
   onOpenWorkspaceSearch?: () => void;
   onOpenReviewer?: () => void;
   onOpenDesktopSync?: () => void;
+  /** The notes are already on someone's Google Drive. */
+  driveOn?: boolean;
   onExportBackup: () => void;
   onImportBackup: () => void;
   trashedCount?: number;
@@ -241,6 +245,7 @@ interface PaletteEntry {
     | 'search'
     | 'settings'
     | 'monitor'
+    | 'cloud'
     | 'zap'
     | 'undo'
     | 'redo'
@@ -302,6 +307,7 @@ export function CommandPalette({
   onOpenWorkspaceSearch,
   onOpenReviewer,
   onOpenDesktopSync,
+  driveOn = false,
   onExportBackup,
   onImportBackup,
   trashedCount = 0,
@@ -625,11 +631,24 @@ export function CommandPalette({
       ...(onOpenDesktopSync
         ? [
             {
+              id: 'action-google-drive',
+              section: 'Ações' as const,
+              label: driveOn ? 'Google Drive' : 'Entrar com o Google',
+              shortcut: 'Ctrl+Shift+S',
+              keywords: 'entrar conta login google drive sincronização sincronizar nuvem cloud backup celular pc',
+              icon: 'cloud' as const,
+              run: onOpenDesktopSync,
+            },
+          ]
+        : []),
+      // The phone's WebView has no folder to mirror to.
+      ...(onOpenDesktopSync && !isAndroidAppRuntime()
+        ? [
+            {
               id: 'action-desktop-sync',
               section: 'Ações' as const,
-              label: 'Sincronização (Google Drive e pasta local)',
-              shortcut: 'Ctrl+Shift+S',
-              keywords: 'google drive nuvem cloud backup desktop pc pasta local sincronizar markdown',
+              label: 'Espelhar numa pasta do computador',
+              keywords: 'sincronização sincronizar backup desktop pc pasta local markdown',
               icon: 'monitor' as const,
               run: onOpenDesktopSync,
             },
@@ -1404,6 +1423,7 @@ export function CommandPalette({
     onRedo,
     onOpenWorkspaceSearch,
     onOpenDesktopSync,
+    driveOn,
     onExportBackup,
     onImportBackup,
     pwaCanInstall,
@@ -1568,6 +1588,8 @@ export function CommandPalette({
         return <SettingsIcon size={14} />;
       case 'monitor':
         return <MonitorIcon size={14} />;
+      case 'cloud':
+        return <CloudIcon size={14} />;
       case 'zap':
         return <ZapIcon size={14} />;
       case 'undo':

@@ -3771,7 +3771,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     driveStatus.phase === 'syncing'
       ? 'Sincronizando com o Google Drive…'
       : driveStatus.phase === 'needs-auth'
-        ? 'Google Drive: clique para reconectar'
+        ? 'Google Drive: entre de novo para continuar'
         : driveStatus.phase === 'error'
           ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
           : driveStatus.pending
@@ -4787,6 +4787,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenWorkspaceSearch={() => setWorkspaceSearchOpen(true)}
         onOpenReviewer={() => setReviewerOpen(true)}
         onOpenDesktopSync={() => setDesktopSyncOpen(true)}
+        driveOn={driveStatus.phase !== 'off'}
         onExportBackup={handleExportBackup}
         onImportBackup={handleTriggerImportBackup}
         trashedCount={trashedNotes.length}
@@ -5293,6 +5294,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onExportBackup={handleExportBackup}
             onImportBackup={handleTriggerImportBackup}
             onImportVault={handleTriggerImport}
+            driveStatus={driveStatus}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}
             onInstallPwa={handleInstallPwa}
             onEmptyTrash={() => {

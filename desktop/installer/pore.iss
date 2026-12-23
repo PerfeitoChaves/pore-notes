@@ -72,6 +72,8 @@ Source: "dist\*"; DestDir: "{app}\dist"; Flags: ignoreversion recursesubdirs cre
 Source: "desktop\pore-server.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\web-bridge.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\google-auth.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+; The app's registration at Google, when this build has it (desktop\google-client.mjs).
+Source: "desktop\google-client.json"; DestDir: "{app}\desktop"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "desktop\neural-voice.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\neural-worker.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "node_modules\sherpa-onnx-node\*"; DestDir: "{app}\node_modules\sherpa-onnx-node"; Flags: ignoreversion recursesubdirs

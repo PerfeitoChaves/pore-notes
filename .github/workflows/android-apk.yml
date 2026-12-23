@@ -118,7 +118,7 @@ jobs:
             echo "- **Versão:** \`1.0.${GITHUB_RUN_NUMBER}\` (versionCode ${GITHUB_RUN_NUMBER}) · commit \`${GITHUB_SHA::7}\` em \`${GITHUB_REF_NAME}\`"
             echo "- **SHA-1 deste APK:** \`${SHA1:-verifique dentro do app em Sincronização}\`"
             echo ""
-            echo "Cadastre esse pacote e SHA-1 em **Google Auth Platform → Clientes → Criar cliente → Android** no mesmo projeto Google Cloud usado no PC."
+            echo "O **Entrar com o Google** só funciona com esse pacote e esse SHA-1 registrados, uma vez só, em https://console.cloud.google.com/auth/clients, no mesmo projeto usado no PC."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Pore.apk artifact
@@ -244,7 +244,7 @@ jobs:
 
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
-        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
+        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/google-auth.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
 
       - name: Build web bundle & Pore.exe
         env:
@@ -259,6 +259,12 @@ jobs:
           New-Item -ItemType Directory -Force node | Out-Null
           Copy-Item (Get-Command node).Source node\node.exe
           node\node.exe --version
+
+      # With the file that Google gave in the secret, nobody has to register the app to sign in.
+      - name: Take the app's registration at Google along (if configured)
+        env:
+          PORE_GOOGLE_CLIENT: ${{ secrets.PORE_GOOGLE_CLIENT }}
+        run: node desktop/google-client.mjs
 
       - name: Build installer
         shell: pwsh
@@ -276,6 +282,8 @@ jobs:
 
       - name: Smoke test - install, start, uninstall
         shell: pwsh
+        env:
+          REGISTERED: ${{ secrets.PORE_GOOGLE_CLIENT != '' }}
         run: |
           $ErrorActionPreference = 'Stop'
           $app = Join-Path $env:LOCALAPPDATA 'Programs\pore'
@@ -298,10 +306,15 @@ jobs:
           if (-not $server) { throw 'O servidor nao esta usando o Node que vem com o app' }
           Write-Host "Servidor no ar com $($server[0].Path)"
 
+          # Ready to sign in with Google when this build has the app's registration, and only then.
+          $h = @{ 'x-pore-client' = '1' }
+          $google = Invoke-RestMethod http://127.0.0.1:45771/__pore_google/status -Headers $h
+          if (-not $google.available -or "$($google.builtIn)" -ne $env:REGISTERED) { throw "Login do Google no instalado: $($google | ConvertTo-Json -Compress), com registro neste build: $env:REGISTERED" }
+          Write-Host "Login do Google: $(if ($google.builtIn) { 'ja vem registrado' } else { 'sem registro neste build, o app pede na primeira vez' })"
+
           # The app's own voices: the lightest is downloaded and says a sentence. Only the
           # download may fail without stopping the release: that is another site's trouble.
           $voice = 'http://127.0.0.1:45771/__pore_voice'
-          $h = @{ 'x-pore-client' = '1' }
           Invoke-RestMethod "$voice/install" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"faber"}' | Out-Null
           $pack = $null
           for ($i = 0; $i -lt 90; $i++) {

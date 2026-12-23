@@ -27,6 +27,18 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 
 Escrever, editar, buscar e ler livros já importados funciona sem internet, e o que você muda offline vai pro Google Drive quando a conexão volta. As fontes do app e do leitor (`public/fonts`, licença SIL OFL) e os emojis animados do seletor (`public/emoji`, Noto Animated Emoji, CC BY 4.0) vêm dentro do app, então o visual é o mesmo offline e o app não consulta o Google Fonts. Precisam de internet: o sync e o login do Google, a busca de livros e capas, o dicionário, vídeos do YouTube/Vimeo e imagens coladas por link. As vozes naturais do leitor (Kokoro, Faber e Dii) são baixadas uma vez, pelo painel de leitura em voz alta, e depois leem offline; o catálogo e as licenças estão em `public/voice`. Para trocar a lista de fontes ou de emojis, rode `node scripts/vendor-fonts.mjs` ou `python3 scripts/vendor-emoji.py`.
 
+## Entrar com o Google
+
+**Entrar com o Google** (em **Configurações → Dados & nuvem**, no `Ctrl+K` ou com `Ctrl+Shift+S`) deixa as notas iguais no PC e no celular. Elas ficam numa pasta do próprio app no seu Drive, a única coisa que o pore. enxerga lá, e podem ir criptografadas com uma frase-senha sua.
+
+O Google só abre o login para apps registrados. É de graça, uma vez só, e quem registra é o dono do app:
+
+1. **PC**: abra a [página do Google](https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=desktop) com a conta que vai guardar as notas, crie o cliente e baixe o JSON, que só dá para baixar nessa hora. Entregue o arquivo na tela que o app mostra quando falta o registro.
+2. **Celular**: na [mesma página, para Android](https://console.cloud.google.com/auth/overview/personal?apis=ws&clientType=android), escolha **o mesmo projeto** e cole o pacote e o SHA-1. O app mostra os dois quando o Google não o reconhece, e eles também ficam no resumo do build. Com projetos diferentes, um aparelho não vê as notas do outro.
+3. **Instalador já registrado** (opcional): guarde o conteúdo do JSON no segredo `PORE_GOOGLE_CLIENT` do repositório. Daí em diante o `Pore-Setup.exe` sai pronto, e o botão funciona sem levar o arquivo a cada PC.
+
+Nesse registro pessoal só entra a conta que o criou. Um projeto antigo do Google Cloud também serve, desde que publicado: em modo de teste, o login vence em 7 dias.
+
 ## Diagnóstico
 
 Em **Configurações → Dados & nuvem → Diagnóstico** ficam os últimos erros de sincronização, login e gravação deste aparelho, além de erros inesperados do app. O registro não guarda o texto das notas e troca e-mails e tokens por marcadores. Use **Exportar** para gerar um `.json` e anexe esse arquivo ao relatar um problema. A versão mostrada ali é a mesma do APK (`1.0.<build>`).

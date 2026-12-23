@@ -17,7 +17,7 @@ import {
   type NativeVaultInfo,
 } from '../lib/persistence';
 import { formatRelativeTime } from '../lib/storage';
-import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from './Icons';
+import { CheckIcon, CloseIcon, CloudIcon, FolderIcon } from './Icons';
 import { DriveSyncPanel } from './DriveSyncPanel';
 import type { DriveStatus } from '../hooks/useDriveSync';
 
@@ -156,7 +156,7 @@ export function DesktopSyncModal({
       >
         <div className="picker-header">
           <h2 className="backup-confirm-title desktop-modal-title">
-            <MonitorIcon size={16} />
+            <CloudIcon size={16} />
             <span>Sincronização</span>
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
@@ -164,152 +164,147 @@ export function DesktopSyncModal({
           </button>
         </div>
 
-        <DriveSyncPanel status={driveStatus} onSyncNow={onDriveSyncNow} onChanged={onDriveChanged} />
+        <div className="backup-modal-body">
+          <DriveSyncPanel status={driveStatus} onSyncNow={onDriveSyncNow} onChanged={onDriveChanged} />
 
-        <div className="desktop-sync-card">
-          <div className="desktop-sync-row">
-            <span className="desktop-sync-label">Ambiente atual</span>
-            <span className="desktop-runtime-badge">
-              {isAndroidRuntime ? 'App Android instalado' : isDesktopRuntime ? 'App instalado' : 'Navegador'}
-            </span>
-          </div>
-          <p className="desktop-sync-hint">
-            {isAndroidRuntime
-              ? 'O pore. está rodando como app nativo instalado no Android, com armazenamento local no aparelho e sincronização nativa pelo Google Drive.'
-              : isDesktopRuntime
-                ? 'O pore. está rodando como app, numa janela própria.'
-                : 'O pore. está aberto no navegador. As notas ficam guardadas neste navegador; para ter uma cópia fora dele, espelhe numa pasta do computador abaixo ou exporte um backup.'}
-          </p>
-        </div>
-
-        {vaultInfo.active && (
-          <div className="desktop-sync-card">
-            <div className="desktop-sync-row">
-              <span className="desktop-sync-label">Cofre Nativo em Disco (Automático)</span>
-              <span className="desktop-runtime-badge">
-                <CheckIcon size={12} />
-                <span>Gravando no PC</span>
-              </span>
+          {!isAndroidRuntime && !isDesktopRuntime && (
+            <div className="desktop-sync-card">
+              <p className="desktop-sync-hint">
+                O pore. está aberto no navegador, e as notas ficam guardadas nele. Para ter uma cópia fora daqui, entre
+                com o Google, espelhe numa pasta do computador ou exporte um backup.
+              </p>
             </div>
-            {vaultInfo.vaultDir && (
-              <div className="desktop-folder-pill">
-                <FolderIcon size={14} />
-                <strong>{vaultInfo.vaultDir}</strong>
-                <span>
-                  · {vaultInfo.snapshotCount}{' '}
-                  {vaultInfo.snapshotCount === 1 ? 'snapshot diário' : 'snapshots diários'}
+          )}
+
+          {vaultInfo.active && (
+            <div className="desktop-sync-card">
+              <div className="desktop-sync-row">
+                <span className="desktop-sync-label">Cofre Nativo em Disco (Automático)</span>
+                <span className="desktop-runtime-badge">
+                  <CheckIcon size={12} />
+                  <span>Gravando no PC</span>
                 </span>
               </div>
-            )}
-            <p className="desktop-sync-hint">
-              Suas notas e a estrutura são gravadas direto no disco deste computador, com cópias
-              diárias de segurança em <code>snapshots/</code>.
-            </p>
-            <div className="backup-confirm-actions">
-              <button
-                type="button"
-                className="spec-chip"
-                onClick={() => void openNativeVaultFolder()}
-              >
-                <FolderIcon size={14} />
-                <span>Abrir pasta do Cofre</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Android's WebView has no folder picker, so the PC mirror only exists off the phone. */}
-        {!isAndroidRuntime && (
-        <div className="desktop-sync-card">
-          <div className="desktop-sync-row">
-            <span className="desktop-sync-label">Espelhamento automático em pasta do PC</span>
-            {folderName && permission === 'granted' && (
-              <span className="desktop-runtime-badge">
-                <CheckIcon size={12} />
-                <span>Ativo</span>
-              </span>
-            )}
-          </div>
-
-          {!fsSupported ? (
-            <p className="desktop-sync-hint">
-              Este navegador não permite gravar numa pasta do computador. Abra o pore. no Chrome,
-              Chromium ou Edge para espelhar suas notas como arquivos <code>.md</code> em tempo real.
-            </p>
-          ) : folderName ? (
-            <>
-              <div className="desktop-folder-pill">
-                <FolderIcon size={14} />
-                <strong>{folderName}</strong>
-                {lastSyncedAt && (
+              {vaultInfo.vaultDir && (
+                <div className="desktop-folder-pill">
+                  <FolderIcon size={14} />
+                  <strong>{vaultInfo.vaultDir}</strong>
                   <span>
-                    · {formatRelativeTime(lastSyncedAt)}
-                    {lastSyncCount !== null ? ` (${lastSyncCount} arq.)` : ''}
+                    · {vaultInfo.snapshotCount}{' '}
+                    {vaultInfo.snapshotCount === 1 ? 'snapshot diário' : 'snapshots diários'}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
               <p className="desktop-sync-hint">
-                Grava <code>pore-workspace.json</code> e arquivos <code>.md</code> na subpasta{' '}
-                <code>notas/</code>. Arquivos anteriores ou editados fora do pore. são preservados e podem conter texto anterior ao PIN. Em caso de conflito, procure a cópia numerada.
+                Suas notas e a estrutura são gravadas direto no disco deste computador, com cópias
+                diárias de segurança em <code>snapshots/</code>.
               </p>
               <div className="backup-confirm-actions">
                 <button
                   type="button"
                   className="spec-chip"
-                  disabled={busy}
-                  onClick={() => void handleDisconnect()}
-                >
-                  Desconectar
-                </button>
-                <button
-                  type="button"
-                  className="spec-chip"
-                  disabled={busy}
-                  onClick={() => void handlePick()}
-                >
-                  Trocar pasta
-                </button>
-                <button
-                  type="button"
-                  className="primary-mono-btn"
-                  disabled={busy}
-                  onClick={() => void handleGrantAndSync()}
-                >
-                  {busy
-                    ? 'Sincronizando…'
-                    : permission === 'granted'
-                      ? 'Sincronizar agora'
-                      : 'Reautorizar e sincronizar'}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="desktop-sync-hint">
-                Escolha uma pasta no computador (ex.: <code>Documentos/Pore</code> ou pasta do
-                OneDrive/Google Drive) para salvar automaticamente cópias em Markdown e backup JSON.
-              </p>
-              <div className="backup-confirm-actions">
-                <button
-                  type="button"
-                  className="primary-mono-btn"
-                  disabled={busy}
-                  onClick={() => void handlePick()}
+                  onClick={() => void openNativeVaultFolder()}
                 >
                   <FolderIcon size={14} />
-                  <span>{busy ? 'Abrindo…' : 'Conectar pasta no PC'}</span>
+                  <span>Abrir pasta do Cofre</span>
                 </button>
               </div>
-            </>
+            </div>
+          )}
+
+          {/* Android's WebView has no folder picker, so the PC mirror only exists off the phone. */}
+          {!isAndroidRuntime && (
+          <div className="desktop-sync-card">
+            <div className="desktop-sync-row">
+              <span className="desktop-sync-label">Espelhamento automático em pasta do PC</span>
+              {folderName && permission === 'granted' && (
+                <span className="desktop-runtime-badge">
+                  <CheckIcon size={12} />
+                  <span>Ativo</span>
+                </span>
+              )}
+            </div>
+
+            {!fsSupported ? (
+              <p className="desktop-sync-hint">
+                Este navegador não permite gravar numa pasta do computador. Abra o pore. no Chrome,
+                Chromium ou Edge para espelhar suas notas como arquivos <code>.md</code> em tempo real.
+              </p>
+            ) : folderName ? (
+              <>
+                <div className="desktop-folder-pill">
+                  <FolderIcon size={14} />
+                  <strong>{folderName}</strong>
+                  {lastSyncedAt && (
+                    <span>
+                      · {formatRelativeTime(lastSyncedAt)}
+                      {lastSyncCount !== null ? ` (${lastSyncCount} arq.)` : ''}
+                    </span>
+                  )}
+                </div>
+                <p className="desktop-sync-hint">
+                  Grava <code>pore-workspace.json</code> e arquivos <code>.md</code> na subpasta{' '}
+                  <code>notas/</code>. Arquivos anteriores ou editados fora do pore. são preservados e podem conter texto anterior ao PIN. Em caso de conflito, procure a cópia numerada.
+                </p>
+                <div className="backup-confirm-actions">
+                  <button
+                    type="button"
+                    className="spec-chip"
+                    disabled={busy}
+                    onClick={() => void handleDisconnect()}
+                  >
+                    Desconectar
+                  </button>
+                  <button
+                    type="button"
+                    className="spec-chip"
+                    disabled={busy}
+                    onClick={() => void handlePick()}
+                  >
+                    Trocar pasta
+                  </button>
+                  <button
+                    type="button"
+                    className="primary-mono-btn"
+                    disabled={busy}
+                    onClick={() => void handleGrantAndSync()}
+                  >
+                    {busy
+                      ? 'Sincronizando…'
+                      : permission === 'granted'
+                        ? 'Sincronizar agora'
+                        : 'Reautorizar e sincronizar'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="desktop-sync-hint">
+                  Escolha uma pasta no computador (ex.: <code>Documentos/Pore</code> ou pasta do
+                  OneDrive/Google Drive) para salvar automaticamente cópias em Markdown e backup JSON.
+                </p>
+                <div className="backup-confirm-actions">
+                  <button
+                    type="button"
+                    className="primary-mono-btn"
+                    disabled={busy}
+                    onClick={() => void handlePick()}
+                  >
+                    <FolderIcon size={14} />
+                    <span>{busy ? 'Abrindo…' : 'Conectar pasta no PC'}</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+          )}
+
+          {statusMsg && (
+            <p className="desktop-sync-status" role="status">
+              {statusMsg}
+            </p>
           )}
         </div>
-        )}
-
-        {statusMsg && (
-          <p className="desktop-sync-status" role="status">
-            {statusMsg}
-          </p>
-        )}
       </div>
     </div>
   );
