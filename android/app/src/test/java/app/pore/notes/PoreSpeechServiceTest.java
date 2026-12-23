@@ -43,6 +43,9 @@ import java.util.List;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = { 24, 36 }, application = Application.class, shadows = { PretendPhone.Engine.class, PretendPhone.Player.class })
 public class PoreSpeechServiceTest {
+    /** First letter, the one after the last, and when, for each word of "Linha 0": engines tell since Android 8. */
+    private static final String WORDS = Build.VERSION.SDK_INT >= 26 ? "[0,5,10,6,7,500]" : "[]";
+
     private Context context;
     private ServiceController<PoreSpeechService> controller;
     private PoreSpeechService service;
@@ -108,8 +111,7 @@ public class PoreSpeechServiceTest {
         JSObject line = PretendPhone.events.get(1);
         assertEquals(1000, line.optInt("duration"));
         assertEquals(1, line.optInt("reading"));
-        // First letter, one past the last, and when: engines tell since Android 8.
-        if (Build.VERSION.SDK_INT >= 26) assertEquals("[0,3,0,4,6,500]", line.get("words").toString());
+        assertEquals(WORDS, line.get("words").toString());
         assertEquals(
             Arrays.asList("Linha 0@g/local-b", "Linha 1@g/local-b", "Linha 2@g/local-b", "Linha 3@g/local-b"),
             PretendPhone.Engine.asked
@@ -125,6 +127,30 @@ public class PoreSpeechServiceTest {
         assertEquals(0, new File(context.getCacheDir(), "listen").listFiles().length);
         controller.destroy();
         assertEndsWith("L5 Q:finished");
+    }
+
+    @Test
+    public void knowsTheWordsOnceAndroidTellsThemAsPromised() throws Exception {
+        PretendPhone.Engine.asPromised = true;
+        play(1, 0, "g|local-b");
+        pass(100);
+        assertEquals(WORDS, PretendPhone.events.get(1).get("words").toString());
+    }
+
+    @Test
+    public void knowsWhenEachWordOfAnOnlineVoiceIsSaid() throws Exception {
+        play(1, 0, "g|rede");
+        pass(100);
+        assertEquals("playing L0", told());
+        assertEquals(WORDS, PretendPhone.events.get(1).get("words").toString());
+    }
+
+    @Test
+    public void takesTheFramesOfOtherEnginesAsTheyAre() throws Exception {
+        play(1, 0, "s|");
+        pass(100);
+        assertEquals("playing L0", told());
+        assertEquals(WORDS.replace("500", "750"), PretendPhone.events.get(1).get("words").toString());
     }
 
     @Test
@@ -264,6 +290,7 @@ public class PoreSpeechServiceTest {
         assertEquals("playing fallback L0", told());
         assertEquals("network", PretendPhone.events.get(1).optString("message"));
         assertTrue(PretendPhone.Engine.asked.toString(), PretendPhone.Engine.asked.contains("Linha 0@/local-b"));
+        assertEquals("not those of the voice that failed too", WORDS, PretendPhone.events.get(2).get("words").toString());
         pass(20_000);
         assertEndsWith("L2 Q:finished");
     }

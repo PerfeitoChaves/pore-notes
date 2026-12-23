@@ -288,7 +288,7 @@ export function speak(
   return out;
 }
 
-/** Where in the book a stretch of what is said was written. Engines may also tell of one past the end, where there is nothing. */
+/** Where in the book a stretch of what is said was written, or nothing when it is no part of it. */
 export function sourceRange(spoken: Spoken, from: number, to: number): [number, number] | null {
   const a = Math.max(0, from);
   const b = Math.min(spoken.text.length, to) - 1;

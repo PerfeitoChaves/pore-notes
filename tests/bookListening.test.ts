@@ -62,7 +62,7 @@ describe('what the voice says', () => {
     const doctor = sourceRange(spoken, spoken.text.toLowerCase().indexOf('doutor'), spoken.text.toLowerCase().indexOf('doutor') + 6);
     assert.ok(doctor);
     assert.match(text.slice(...doctor), /^Dr/);
-    // Some engines also tell when they get to the end, where there is no word.
+    // Past the end there is no word, not even the last one.
     const end = spoken.text.length;
     assert.equal(sourceRange(spoken, end, end + 1), null);
     assert.equal(sourceRange(spoken, end, end), null);

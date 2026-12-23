@@ -122,8 +122,8 @@ public class PoreSpeechService extends Service {
     /** A line on its way from text to sound. */
     private static final class Clip {
         final File file;
-        /** First, character after the last, and the moment in ms of each word. */
-        final JSONArray words = new JSONArray();
+        /** What the engine told of each word, just as Android handed it over. */
+        final List<int[]> marks = new ArrayList<>();
         int sampleRate;
         boolean ready;
         /** Made at 1×: speed is up to the player. The phone's engines speak at the speed asked for. */
@@ -136,6 +136,28 @@ public class PoreSpeechService extends Service {
 
         Clip(File file) {
             this.file = file;
+        }
+
+        /**
+         * First character, the one after the last, and the moment in ms of each word, in a sound
+         * that lasts `ms`. Android promises them in this order, with a frame of the sound for the
+         * moment. But when the voice goes to a file, every version so far tells the frame first
+         * (its FileSynthesisCallback mixes them up). The last word shows which it is: it begins
+         * before it ends, and frames go by the thousands.
+         */
+        JSONArray words(int ms) {
+            JSONArray words = new JSONArray();
+            if (marks.isEmpty()) return words;
+            int[] last = marks.get(marks.size() - 1);
+            boolean mixed = last[0] >= last[1];
+            // Google's online voices come at 48 kHz, but it counts their frames as if at 24: they all fit in the first half.
+            boolean halved = sampleRate == 48000 && (mixed ? last[0] : last[2]) / 24 < ms;
+            for (int[] m : marks) {
+                words.put(mixed ? m[1] : m[0]);
+                words.put(mixed ? m[2] : m[1]);
+                words.put((int) ((mixed ? m[0] : m[2]) * 1000L / (halved ? 24000 : sampleRate)));
+            }
+            return words;
         }
     }
 
@@ -683,7 +705,7 @@ public class PoreSpeechService extends Service {
         event.put("type", "line");
         event.put("id", cues.get(at).id);
         event.put("duration", player != null ? Math.round(player.getDuration() / paceOf(sounding)) : 0);
-        event.put("words", sounding != null ? sounding.words : new JSONArray());
+        event.put("words", player != null ? sounding.words(player.getDuration()) : new JSONArray());
         tell(reading, event);
     }
 
@@ -725,6 +747,8 @@ public class PoreSpeechService extends Service {
     private void ask(Cue cue, Clip clip) {
         String utterance = "line-" + (asked++);
         clip.utterance = utterance;
+        // Of a voice that failed halfway.
+        clip.marks.clear();
         String voice = voiceOf(cast, cue.part);
         clip.plain = !clip.fallback && PoreNeural.owns(voice);
         if (clip.plain) {
@@ -797,10 +821,7 @@ public class PoreSpeechService extends Service {
         public void onRangeStart(String utterance, int start, int end, int frame) {
             MAIN.post(() -> {
                 Clip clip = clipOf(utterance);
-                if (clip == null || clip.sampleRate <= 0) return;
-                clip.words.put(start);
-                clip.words.put(end);
-                clip.words.put((int) (frame * 1000L / clip.sampleRate));
+                if (clip != null && clip.sampleRate > 0) clip.marks.add(new int[] { start, end, frame });
             });
         }
 

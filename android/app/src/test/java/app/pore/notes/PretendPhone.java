@@ -63,6 +63,7 @@ public final class PretendPhone {
         Engine.failing.clear();
         Engine.failure = TextToSpeech.ERROR_NETWORK;
         Engine.delay = 50;
+        Engine.asPromised = false;
         Player.pitches.clear();
         Player.speeds.clear();
         Player.canTune = true;
@@ -127,7 +128,7 @@ public final class PretendPhone {
 
     /**
      * Two engines: "g" has voices, one of which needs the internet, and "s" is of the kind
-     * that has none and only knows which languages it speaks.
+     * that has none and only knows which languages it speaks, though it speaks them in fine sound.
      */
     @Implements(TextToSpeech.class)
     public static class Engine {
@@ -137,6 +138,8 @@ public final class PretendPhone {
         static final Set<String> failing = new HashSet<>();
         static int failure;
         static long delay;
+        /** Tells where the words are in the order Android's documentation gives: no version of it does. */
+        static boolean asPromised;
 
         private static final Set<Voice> VOICES = new LinkedHashSet<>(Arrays.asList(
             voice("local-a", Voice.QUALITY_NORMAL, false),
@@ -234,21 +237,29 @@ public final class PretendPhone {
             asked.add(text + "@" + name + "/" + who);
             later.postDelayed(() -> {
                 if (down) return;
+                to.onStart(id);
+                // As Google does: a voice from the internet has twice the frames, but they are counted as if it had not.
+                boolean online = voice != null && voice.isNetworkConnectionRequired();
+                boolean simple = "s".equals(name);
+                to.onBeginSynthesis(id, online || simple ? 48000 : 24000, AudioFormat.ENCODING_PCM_16BIT, 1);
+                // Two words, at 10 ms and at half a second, or a little later. One that fails, does so after the first.
+                word(to, id, 0, 5, simple ? 480 : 240);
                 if (failing.contains(who)) {
                     to.onError(id, failure);
                     return;
                 }
-                to.onStart(id);
-                to.onBeginSynthesis(id, 24000, AudioFormat.ENCODING_PCM_16BIT, 1);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    // Two words: at once, and half a second in.
-                    to.onRangeStart(id, 0, 3, 0);
-                    to.onRangeStart(id, 4, 6, 12000);
-                }
+                word(to, id, 6, 7, simple ? 36000 : 12000);
                 write(file, 60);
                 to.onDone(id);
             }, delay);
             return TextToSpeech.SUCCESS;
+        }
+
+        /** Engines tell since Android 8, which hands it over with the frame first when the voice goes to a file. */
+        private static void word(UtteranceProgressListener to, String id, int from, int end, int frame) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+            if (asPromised) to.onRangeStart(id, from, end, frame);
+            else to.onRangeStart(id, frame, from, end);
         }
 
         @Implementation

@@ -79,6 +79,25 @@ const player = async () => {
 };
 const isPlaying = (p) => /^(3|PLAYING)/.test(p.state) && p.service && p.notification;
 
+/**
+ * When the last word of the line being read lights up, and when the voice falls silent in its
+ * sound, which the app keeps meanwhile. Nothing if the line was over too soon. Runs in the page.
+ */
+async function lastWord(folder) {
+  const { duration, words } = window.told.filter((e) => e.type === 'line').at(-1);
+  for (let i = 0; i < 40; i++) {
+    const file = await fetch(`/_capacitor_file_${folder}/line-${i}.wav`);
+    if (!file.ok) continue;
+    const bytes = await file.arrayBuffer();
+    const rate = new DataView(bytes).getUint32(24, true);
+    const sound = new Int16Array(bytes, 44);
+    if (Math.abs((sound.length / rate) * 1000 - duration) > 5) continue;
+    const loudest = sound.reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+    return { rate, duration, words, lit: words.at(-1), silent: Math.round((sound.findLastIndex((v) => Math.abs(v) > loudest / 20) / rate) * 1000) };
+  }
+  return null;
+}
+
 /** Whether what is lit as being said cuts none of the words of its sentence. */
 const isWhole = ({ text, word }) => {
   const plain = (s) => ` ${s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
@@ -432,11 +451,13 @@ describe('The app on an Android', () => {
     await panel().or(reading).first().waitFor();
     if (await reading.count()) {
       await until('it gets past the title', paragraph, 60);
+      const last = await until('a line is heard', () => page.evaluate(lastWord, `/data/user/0/${APP}/cache/listen`), 60);
       await tap(capsule().getByRole('button', { name: 'Pausar leitura' }));
-      // Where each word is, a real engine tells in its own way.
-      const { told, words } = await page.evaluate(() => ({ told: window.told, words: window.words }));
-      t.diagnostic(`the phone's own voice says that the words of the title are at ${JSON.stringify(told.find((e) => e.type === 'line').words)}`);
+      // Where each word is, and when it is said, a real engine tells in its own way.
+      t.diagnostic(`the phone's own voice: ${JSON.stringify(last)}`);
+      const words = await page.evaluate(() => window.words);
       assert.ok(words.length > 0 && words.every(isWhole), JSON.stringify(words));
+      assert.ok(last.lit > last.silent * 0.6 && last.lit < last.silent, 'the last word lights up near the end of the sound');
       await tap(capsule().locator('.book-listen-info'));
     }
     const row = panel().locator('.book-pack', { hasText: 'Faber' });
