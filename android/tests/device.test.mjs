@@ -79,11 +79,19 @@ const player = async () => {
 };
 const isPlaying = (p) => /^(3|PLAYING)/.test(p.state) && p.service && p.notification;
 
+/** Whether what is lit as being said cuts none of the words of its sentence. */
+const isWhole = ({ text, word }) => {
+  const plain = (s) => ` ${s.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+  return !plain(word).trim() || plain(text).includes(plain(word));
+};
+
 describe('The app on an Android', () => {
   let device;
   let page;
   /** Where the page begins on the glass, how many of the glass's dots make one of its own, and its height then. */
   let glass;
+  /** After how long a touch was a long press on this device, before the tests. */
+  let pressed = '';
   const errors = [];
 
   const shoot = async (name) => {
@@ -135,7 +143,8 @@ describe('The app on an Android', () => {
    * `input tap` and `input swipe` are no finger. They wait for the app to take each part of the
    * gesture before they send the next, so on a phone that is busy drawing a tap lasts as long as
    * a long press, and a swipe skips its way and is a tap where it ends. Here nothing waits: a
-   * busy app finds it all in line, as it does with a person.
+   * busy app finds it all in line, as it does with a person. How long a tap lasts is still up to
+   * when Android gets to each part, so before the app starts it is told that this finger is slow.
    */
   const finger = (...dots) => {
     const parts = [['DOWN', dots[0]], ...dots.slice(1).map((dot) => ['MOVE', dot]), ['UP', dots.at(-1)]];
@@ -293,9 +302,10 @@ describe('The app on an Android', () => {
     return page.locator('.book-running-foot').innerText();
   };
 
+  /** Its sentences are short: here the app's voice may take five times as long to make one as to say it. */
   const takeBook = async () => {
     await command('abrir livros', 'Abrir Livros');
-    await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub(14, 80) });
+    await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub(4, 80) });
     await page.locator('.book-frame-wrap.is-ready').waitFor();
     // The bars a book opens with leave by themselves.
     await page.locator('.book-page.is-immersive').waitFor();
@@ -310,6 +320,9 @@ describe('The app on an Android', () => {
     await shell('settings put system screen_off_timeout 1800000');
     await airplane('disable');
     await shell('cmd uimode night no');
+    // One of Android's own settings, for whoever cannot let go of the glass in time.
+    pressed = await shell('settings get secure long_press_timeout');
+    await shell('settings put secure long_press_timeout 3000');
     await shell('logcat -c || true');
     // With -g, it may show notifications without asking first.
     assert.match(String(await adb('install', '-g', APK)), /Success/);
@@ -322,6 +335,7 @@ describe('The app on an Android', () => {
   after(async () => {
     if (SHOTS) writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
     await airplane('disable');
+    await shell(/^\d+$/.test(pressed) ? `settings put secure long_press_timeout ${pressed}` : 'settings delete secure long_press_timeout');
     await device?.close();
   }, { timeout: 60_000 * PATIENCE });
 
@@ -401,13 +415,28 @@ describe('The app on an Android', () => {
 
   step('downloads a voice of its own', async (t) => {
     if (!(await page.locator('.book-page').count())) await takeBook();
+    // Everything the voice tells the page, as it comes, and each word that lights up.
+    await page.evaluate(() => {
+      window.told = [];
+      window.words = [];
+      setInterval(() => {
+        const { text, word } = window.lit();
+        if (word && word !== window.words.at(-1)?.word) window.words.push({ text, word });
+      }, 100);
+      return window.Capacitor.Plugins.PoreSpeech.addListener('speech', (e) => window.told.push(e));
+    });
     await bars(true);
     await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
     // With no voice on the phone, where to get one opens by itself. With one, it is reading.
     const reading = capsule().getByText('Falta');
     await panel().or(reading).first().waitFor();
     if (await reading.count()) {
+      await until('it gets past the title', paragraph, 60);
       await tap(capsule().getByRole('button', { name: 'Pausar leitura' }));
+      // Where each word is, a real engine tells in its own way.
+      const { told, words } = await page.evaluate(() => ({ told: window.told, words: window.words }));
+      t.diagnostic(`the phone's own voice says that the words of the title are at ${JSON.stringify(told.find((e) => e.type === 'line').words)}`);
+      assert.ok(words.length > 0 && words.every(isWhole), JSON.stringify(words));
       await tap(capsule().locator('.book-listen-info'));
     }
     const row = panel().locator('.book-pack', { hasText: 'Faber' });
@@ -422,7 +451,8 @@ describe('The app on an Android', () => {
     // How well it does here is told where it was downloaded, which closes by itself when all is well.
     if (!(await row.count())) await tap(panel().getByRole('button', { name: 'Vozes naturais' }));
     const said = (await row.innerText()).replace(/\s*\n\s*/g, ' | ');
-    t.diagnostic(said);
+    const { packs } = await page.evaluate(() => window.Capacitor.Plugins.PoreSpeech.packs());
+    t.diagnostic(`${said}. It makes ${packs.find((p) => p.id === 'faber').speed.toFixed(2)} s of voice in a second`);
     // It is chosen by itself, unless this device cannot make voice as fast as it is heard.
     if (/Lenta/.test(said)) await tap(faber);
     await until('it is the one that reads', async () => (await faber.getAttribute('aria-checked')) === 'true');
@@ -437,15 +467,13 @@ describe('The app on an Android', () => {
 
   step('reads the book aloud without the internet, lighting what it says', async (t) => {
     await airplane('enable');
-    // Everything the voice tells the page, as it comes.
-    await page.evaluate(() => {
-      window.told = [];
-      return window.Capacitor.Plugins.PoreSpeech.addListener('speech', (e) => window.told.push(e));
-    });
+    await page.evaluate(() => { window.told = []; });
     await bars(true);
     await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
-    await until('the title is read', async () => (await lit()).text === 'A partida', 60);
-    await until('then the first paragraphs', async () => (await paragraph()) >= 2, 60);
+    // From the title, or from where the phone's own voice stopped.
+    await until('a line is read', async () => (await lit()).seen, 60);
+    const from = await paragraph();
+    await until('then the next ones', async () => (await paragraph()) >= from + 2, 60);
     await shoot('6-lendo');
     const now = await player();
     assert.ok(isPlaying(now), JSON.stringify(now));
@@ -462,8 +490,9 @@ describe('The app on an Android', () => {
     await press('SLEEP');
     await until('it sleeps', async () => /mWakefulness=(Asleep|Dozing)/.test(await shell('dumpsys power')));
     // As after an hour on the table, when Android lets almost nothing run.
+    await shell('dumpsys deviceidle enable deep');
     assert.match(await shell('dumpsys deviceidle force-idle'), /Now forced in to deep idle/);
-    await wait(20_000);
+    await wait(20_000 * PATIENCE);
     const asleep = await player();
     assert.ok(isPlaying(asleep), JSON.stringify(asleep));
     // An emulator's processor never stops. A phone's would, if Android did not honour this.
@@ -487,7 +516,7 @@ describe('The app on an Android', () => {
     await until('a paragraph on', async () => (await paragraph()) === at + 1);
     await button('play');
     await capsule().getByRole('button', { name: 'Pausar leitura' }).waitFor();
-    await until('it goes on from there', async () => (await paragraph()) > at + 1);
+    await until('it goes on from there', async () => (await paragraph()) > at + 1, 60);
     await shell('cmd statusbar expand-notifications');
     await wait(1500 * PATIENCE);
     await shoot('8-notificacao');
