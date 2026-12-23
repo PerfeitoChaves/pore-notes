@@ -1,5 +1,6 @@
 // Sync cases that cost data: two Drive files for one page, reconnecting with newer local
-// edits, folders edited during a merge, and a new workspace on a device that was synced.
+// edits, folders edited during a merge, a new workspace on a device that was synced, and
+// reconnecting with another account.
 import type { Note, WorkspaceStructure } from '../../src/types/note';
 import { createSeedNotes } from '../../src/data/seedNotes';
 import { createNote, normalizeNote, normalizeWorkspaceStructure } from '../../src/lib/storage';
@@ -12,6 +13,8 @@ const check = (ok: unknown, message: string) => {
 
 const request = window.fetch.bind(window);
 let throttle = 0;
+/** Whose Drive answers: each Google account has a folder of its own. */
+let account = 'mock';
 window.fetch = async (url, init) => {
   const endpoint = new URL(String(url), location.href);
   if (endpoint.hostname !== 'www.googleapis.com') return request(url, init);
@@ -19,7 +22,7 @@ window.fetch = async (url, init) => {
     throttle -= 1;
     return new Response('{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}', { status: 403 });
   }
-  return request('/mock' + endpoint.pathname + endpoint.search, { method: init?.method, body: init?.body });
+  return request('/' + account + endpoint.pathname + endpoint.search, { method: init?.method, body: init?.body });
 };
 
 /** A device: its own notes, folders and sync record, swapped in while it syncs. */
@@ -155,6 +158,24 @@ async function run() {
   await a.sync();
   await b.sync();
   check(b.text('trip') === 'after throttle', 'Throttled pass lost the edit');
+
+  // Signed in again, but with another account, which another device already syncs. What was agreed
+  // with the first one says nothing there: pages it never had were not deleted.
+  const mine = b.notes.map((n) => n.id).sort().join();
+  account = 'other';
+  const theirs = device([note('theirs', 'from the other account', 5000)]);
+  await theirs.connect();
+  await theirs.sync();
+  const refusal = await b.sync(true).then(() => '', (error: Error) => error.message);
+  check(b.notes.map((n) => n.id).sort().join() === mine, 'Another account erased the pages here');
+  check(/outra pasta/.test(refusal), 'Another account went unnoticed: ' + refusal);
+  await theirs.sync(true);
+  check(theirs.notes.length === 1, 'Pages went to the other account unasked');
+
+  // Turned off and on, it is that person's choice: both sides are joined.
+  await b.connect();
+  await b.sync();
+  check(b.text('theirs') === 'from the other account' && b.text('trip') === 'after throttle', 'The two were not joined');
 }
 
 run().then(

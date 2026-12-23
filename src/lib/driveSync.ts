@@ -1445,9 +1445,16 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       // Capture startPageToken before listFiles so changes happening during listing are replayed next pass.
       nextPageToken = await getStartPageToken();
       const files = await listFiles();
-      const metaFile = files.find((f) => f.name === META_NAME && !f.trashed);
+      const folders = files.filter((f) => f.name === META_NAME && !f.trashed);
+      // Another account, or another registration of the app at Google, has a folder of its own. What
+      // was agreed with this one would read there as nearly every page having been deleted.
+      const metaFile = state.metaFileId ? folders.find((f) => f.id === state.metaFileId) : folders[0];
       if (!metaFile) {
-        throw new Error('A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.');
+        throw new Error(
+          folders.length
+            ? 'Esta conta do Google tem outra pasta do pore., com outras notas. Para juntar as duas, desligue e ligue a sincronização de novo.'
+            : 'A pasta do pore. no Drive foi apagada. Desligue e ligue a sincronização de novo.',
+        );
       }
       state.metaFileId = metaFile.id;
       remoteMediaMap = new Map<string, string>();
