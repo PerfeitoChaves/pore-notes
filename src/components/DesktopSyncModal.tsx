@@ -17,7 +17,7 @@ import {
   type NativeVaultInfo,
 } from '../lib/persistence';
 import { formatRelativeTime } from '../lib/storage';
-import { CheckIcon, CloseIcon, FolderIcon, MonitorIcon } from './Icons';
+import { CheckIcon, CloseIcon, CloudIcon, FolderIcon } from './Icons';
 import { DriveSyncPanel } from './DriveSyncPanel';
 import type { DriveStatus } from '../hooks/useDriveSync';
 
@@ -156,7 +156,7 @@ export function DesktopSyncModal({
       >
         <div className="picker-header">
           <h2 className="backup-confirm-title desktop-modal-title">
-            <MonitorIcon size={16} />
+            <CloudIcon size={16} />
             <span>Sincronização</span>
           </h2>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
@@ -167,21 +167,14 @@ export function DesktopSyncModal({
         <div className="backup-modal-body">
           <DriveSyncPanel status={driveStatus} onSyncNow={onDriveSyncNow} onChanged={onDriveChanged} />
 
-          <div className="desktop-sync-card">
-            <div className="desktop-sync-row">
-              <span className="desktop-sync-label">Ambiente atual</span>
-              <span className="desktop-runtime-badge">
-                {isAndroidRuntime ? 'App Android instalado' : isDesktopRuntime ? 'App instalado' : 'Navegador'}
-              </span>
+          {!isAndroidRuntime && !isDesktopRuntime && (
+            <div className="desktop-sync-card">
+              <p className="desktop-sync-hint">
+                O pore. está aberto no navegador, e as notas ficam guardadas nele. Para ter uma cópia fora daqui, entre
+                com o Google, espelhe numa pasta do computador ou exporte um backup.
+              </p>
             </div>
-            <p className="desktop-sync-hint">
-              {isAndroidRuntime
-                ? 'O pore. está rodando como app nativo instalado no Android, com armazenamento local no aparelho e sincronização nativa pelo Google Drive.'
-                : isDesktopRuntime
-                  ? 'O pore. está rodando como app, numa janela própria.'
-                  : 'O pore. está aberto no navegador. As notas ficam guardadas neste navegador; para ter uma cópia fora dele, espelhe numa pasta do computador abaixo ou exporte um backup.'}
-            </p>
-          </div>
+          )}
 
           {vaultInfo.active && (
             <div className="desktop-sync-card">

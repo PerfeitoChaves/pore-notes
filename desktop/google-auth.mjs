@@ -4,16 +4,29 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata openid email';
+// Alone, it is one screen to accept. With 'email' too, Google shows another, with a box to tick
+// for the Drive, and whoever leaves it unticked comes in without the permission.
+const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
-const USERINFO_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const ACCOUNT_ENDPOINT = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
 const CLIENT_ID_RE = /^[\w-]+\.apps\.googleusercontent\.com$/;
 const FLOW_TIMEOUT_MS = 3 * 60 * 1000;
 const WAIT_POLL_MS = 20_000;
 const TOKEN_REFRESH_MARGIN_MS = 120_000;
+/** The registration that comes with the app, put there by google-client.mjs when it is built. */
+const BUILT_IN_CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'google-client.json');
+
+/** `code` tells the page what to do about it. */
+class SignInError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.code = code;
+  }
+}
 
 export function resolveVaultDir(rootDir) {
   const configured = process.env.PORE_VAULT_DIR;
@@ -45,6 +58,7 @@ function readAuthRecord(vaultDir) {
       v: 1,
       clientId: typeof raw.clientId === 'string' ? raw.clientId.trim() : '',
       clientSecret: typeof raw.clientSecret === 'string' ? raw.clientSecret.trim() : '',
+      builtIn: raw.builtIn === true,
       refreshToken: typeof raw.refreshToken === 'string' && raw.refreshToken ? raw.refreshToken : undefined,
       accessToken: typeof raw.accessToken === 'string' && raw.accessToken ? raw.accessToken : undefined,
       expiresAt: typeof raw.expiresAt === 'number' && Number.isFinite(raw.expiresAt) ? raw.expiresAt : undefined,
@@ -95,10 +109,10 @@ export function parseGoogleCredentialsInput(input) {
     if (!parsed || typeof parsed !== 'object') {
       throw new Error('Estrutura do arquivo JSON do Google Cloud inválida.');
     }
-    const section =
-      (parsed.installed && typeof parsed.installed === 'object' ? parsed.installed : null) ||
-      (parsed.web && typeof parsed.web === 'object' ? parsed.web : null) ||
-      parsed;
+    if (parsed.web) {
+      throw new Error('Esse arquivo é de um app da Web. Na página do Google, crie um do tipo App para computador.');
+    }
+    const section = parsed.installed && typeof parsed.installed === 'object' ? parsed.installed : parsed;
     clientId = String(section.client_id ?? section.clientId ?? '').trim();
     clientSecret = String(section.client_secret ?? section.clientSecret ?? '').trim();
   } else {
@@ -115,29 +129,30 @@ export function parseGoogleCredentialsInput(input) {
   return { clientId, clientSecret };
 }
 
-function decodeEmailFromIdToken(idToken) {
-  if (typeof idToken !== 'string') return undefined;
-  const parts = idToken.split('.');
-  if (parts.length < 2) return undefined;
+function builtInClient() {
   try {
-    const json = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
-    if (json && typeof json.email === 'string' && json.email.includes('@')) {
-      return json.email;
-    }
+    const file = process.env.PORE_GOOGLE_CLIENT_FILE || BUILT_IN_CLIENT;
+    return { ...parseGoogleCredentialsInput({ credentialsJson: fs.readFileSync(file, 'utf8') }), builtIn: true };
   } catch {
-    // ignore
+    return null;
   }
-  return undefined;
 }
 
-async function fetchEmailFromUserInfo(accessToken) {
+/** What to sign in with: the registration the person brought, or else the one of the app. */
+function clientFor(stored) {
+  const kept =
+    stored?.clientId && stored?.clientSecret
+      ? { clientId: stored.clientId, clientSecret: stored.clientSecret, builtIn: stored.builtIn }
+      : null;
+  return kept && !kept.builtIn ? kept : builtInClient() ?? kept;
+}
+
+async function fetchAccountEmail(accessToken) {
   try {
-    const res = await fetch(USERINFO_ENDPOINT, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await fetch(ACCOUNT_ENDPOINT, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) return undefined;
-    const data = await res.json();
-    return typeof data?.email === 'string' && data.email.includes('@') ? data.email : undefined;
+    const email = (await res.json())?.user?.emailAddress;
+    return typeof email === 'string' && email.includes('@') ? email : undefined;
   } catch {
     return undefined;
   }
@@ -286,33 +301,40 @@ function cancelActiveFlow(reason = 'Login cancelado.') {
 
 function buildPublicStatus(vaultDir) {
   const stored = readAuthRecord(vaultDir);
+  const client = clientFor(stored);
+  const ownClient = Boolean(client && !client.builtIn);
   return {
     ok: true,
     available: true,
-    configured: Boolean(stored?.clientId && stored?.clientSecret),
+    configured: Boolean(client),
     connected: Boolean(stored?.refreshToken),
-    clientId: stored?.clientId || '',
-    hasClientSecret: Boolean(stored?.clientSecret),
+    ownClient,
+    builtIn: Boolean(builtInClient()),
+    clientId: ownClient ? client.clientId : '',
     accountEmail: stored?.accountEmail || null,
-    expiresAt: stored?.expiresAt || null,
-    flow: activeFlow
-      ? {
-          flowId: activeFlow.id,
-          status: activeFlow.status,
-          error: activeFlow.error || null,
-          authUrl: activeFlow.authUrl,
-        }
-      : null,
   };
 }
 
+function forgetAuthRecord(vaultDir) {
+  try {
+    fs.rmSync(authFilePath(vaultDir), { force: true });
+  } catch {
+    // Held by another program: what is in it no longer opens anything.
+  }
+}
+
 function configureCredentials(vaultDir, input) {
+  if (input?.builtIn) {
+    if (!builtInClient()) throw new Error('Este app não veio registrado no Google.');
+    forgetAuthRecord(vaultDir);
+    return buildPublicStatus(vaultDir);
+  }
   const { clientId, clientSecret } = parseGoogleCredentialsInput(input);
   const existing = readAuthRecord(vaultDir);
   const sameCredentials =
     existing && existing.clientId === clientId && existing.clientSecret === clientSecret;
   const next = sameCredentials
-    ? { ...existing, clientId, clientSecret }
+    ? { ...existing, builtIn: false }
     : { v: 1, clientId, clientSecret };
   writeAuthRecord(vaultDir, next);
   return buildPublicStatus(vaultDir);
@@ -333,6 +355,9 @@ async function exchangeAuthCode({ clientId, clientSecret, code, codeVerifier, re
     body: params.toString(),
   });
   const data = await res.json().catch(() => ({}));
+  if (data.error === 'invalid_client' || data.error === 'unauthorized_client') {
+    throw new SignInError('O Google não reconhece o registro do pore.: foi apagado, ou a chave está errada.', 'unregistered');
+  }
   if (!res.ok || !data.access_token) {
     const desc = data.error_description || data.error || `HTTP ${res.status}`;
     throw new Error(`Falha ao concluir login no Google: ${desc}`);
@@ -340,20 +365,11 @@ async function exchangeAuthCode({ clientId, clientSecret, code, codeVerifier, re
   return data;
 }
 
-async function startConnectFlow(vaultDir, optionalCredentials) {
-  if (
-    optionalCredentials &&
-    (optionalCredentials.credentialsJson ||
-      optionalCredentials.clientId ||
-      optionalCredentials.clientSecret)
-  ) {
-    configureCredentials(vaultDir, optionalCredentials);
-  }
-
+/** `chooseAccount`: shows every account of the browser, instead of going back to the last one. */
+async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
   const stored = readAuthRecord(vaultDir);
-  if (!stored?.clientId || !stored?.clientSecret) {
-    throw new Error('Configure o ID do cliente e a chave secreta do Google Cloud primeiro.');
-  }
+  const client = clientFor(stored);
+  if (!client) throw new SignInError('Falta registrar o pore. no Google.', 'unregistered');
 
   cancelActiveFlow('Novo login iniciado.');
 
@@ -368,6 +384,7 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
     codeVerifier,
     status: 'pending',
     error: null,
+    code: null,
     authUrl: '',
     server: null,
     port: 0,
@@ -416,7 +433,7 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
     if (oauthError || !code) {
       const msg =
         oauthError === 'access_denied'
-          ? 'Acesso negado no Google.'
+          ? 'O acesso não foi permitido na página do Google.'
           : oauthErrorDesc || oauthError || 'O Google não retornou o código de autorização.';
       flow.status = 'error';
       flow.error = msg;
@@ -436,31 +453,27 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
     try {
       const redirectUri = `http://127.0.0.1:${flow.port}`;
       const tokenData = await exchangeAuthCode({
-        clientId: stored.clientId,
-        clientSecret: stored.clientSecret,
+        clientId: client.clientId,
+        clientSecret: client.clientSecret,
         code,
         codeVerifier: flow.codeVerifier,
         redirectUri,
       });
 
-      const current = readAuthRecord(vaultDir) || stored;
-      const refreshToken = tokenData.refresh_token || current.refreshToken;
+      // The old one only serves the account and the registration it was given to.
+      const same = !chooseAccount && stored?.clientId === client.clientId;
+      const refreshToken = tokenData.refresh_token || (same && stored.refreshToken);
       if (!refreshToken) {
         throw new Error(
           'O Google não enviou um token permanente (refresh_token). Remova o acesso do pore. na sua Conta Google e conecte novamente.',
         );
       }
 
-      const email =
-        decodeEmailFromIdToken(tokenData.id_token) ||
-        (await fetchEmailFromUserInfo(tokenData.access_token)) ||
-        current.accountEmail;
+      const email = (await fetchAccountEmail(tokenData.access_token)) || (same ? stored.accountEmail : undefined);
 
       const expiresIn = Number(tokenData.expires_in) || 3600;
       writeAuthRecord(vaultDir, {
-        v: 1,
-        clientId: stored.clientId,
-        clientSecret: stored.clientSecret,
+        ...client,
         refreshToken,
         accessToken: tokenData.access_token,
         expiresAt: Date.now() + expiresIn * 1000,
@@ -483,6 +496,7 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
       const msg = err instanceof Error ? err.message : 'Falha ao trocar código de login com o Google.';
       flow.status = 'error';
       flow.error = msg;
+      flow.code = err?.code ?? null;
       res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(
         renderCallbackPage({
@@ -522,16 +536,17 @@ async function startConnectFlow(vaultDir, optionalCredentials) {
   flow.port = port;
   const redirectUri = `http://127.0.0.1:${port}`;
   const authParams = new URLSearchParams({
-    client_id: stored.clientId,
+    client_id: client.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: SCOPE,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
     access_type: 'offline',
-    prompt: 'consent',
+    prompt: chooseAccount ? 'select_account consent' : 'consent',
     state,
   });
+  if (!chooseAccount && stored?.accountEmail) authParams.set('login_hint', stored.accountEmail);
   flow.authUrl = `${AUTH_ENDPOINT}?${authParams.toString()}`;
 
   flow.timer = setTimeout(() => {
@@ -591,13 +606,11 @@ async function refreshAccessToken(vaultDir) {
     if (res.ok && data.access_token) {
       const expiresIn = Number(data.expires_in) || 3600;
       const expiresAt = Date.now() + expiresIn * 1000;
-      const nextEmail = decodeEmailFromIdToken(data.id_token) || stored.accountEmail;
       writeAuthRecord(vaultDir, {
         ...stored,
         accessToken: data.access_token,
         expiresAt,
         refreshToken: data.refresh_token || stored.refreshToken,
-        accountEmail: nextEmail,
       });
       return {
         statusCode: 200,
@@ -605,7 +618,7 @@ async function refreshAccessToken(vaultDir) {
           ok: true,
           accessToken: data.access_token,
           expiresAt,
-          accountEmail: nextEmail || null,
+          accountEmail: stored.accountEmail || null,
         },
       };
     }
@@ -615,18 +628,16 @@ async function refreshAccessToken(vaultDir) {
       (res.status === 400 || res.status === 401) &&
       (errCode === 'invalid_grant' || errCode === 'unauthorized_client' || errCode === 'invalid_client')
     ) {
-      writeAuthRecord(vaultDir, {
-        v: 1,
-        clientId: stored.clientId,
-        clientSecret: stored.clientSecret,
-      });
+      // Who it was stays, so that signing in again is with the same account.
+      const { clientId, clientSecret, builtIn, accountEmail } = stored;
+      writeAuthRecord(vaultDir, { clientId, clientSecret, builtIn, accountEmail });
       return {
         statusCode: 401,
         payload: {
           ok: false,
           needsAuth: true,
           error:
-            'Acesso ao Google expirado ou revogado. Reconecte sua conta (dica: publique o app no Google Cloud para não expirar em 7 dias).',
+            'A sessão com o Google terminou. Se isso acontece toda semana, o registro do app está em modo de teste no Google Cloud: publique-o lá.',
         },
       };
     }
@@ -662,19 +673,10 @@ async function disconnectGoogle(vaultDir) {
       // best-effort revoke
     }
   }
-  if (stored?.clientId && stored?.clientSecret) {
-    writeAuthRecord(vaultDir, {
-      v: 1,
-      clientId: stored.clientId,
-      clientSecret: stored.clientSecret,
-    });
+  if (stored?.clientId && stored?.clientSecret && !stored.builtIn) {
+    writeAuthRecord(vaultDir, { clientId: stored.clientId, clientSecret: stored.clientSecret });
   } else {
-    try {
-      const p = authFilePath(vaultDir);
-      if (fs.existsSync(p)) fs.unlinkSync(p);
-    } catch {
-      // ignore
-    }
+    forgetAuthRecord(vaultDir);
   }
   return buildPublicStatus(vaultDir);
 }
@@ -704,7 +706,11 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
       const result = await startConnectFlow(vaultDir, body);
       sendJson(res, 200, result);
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Erro ao iniciar login.' });
+      sendJson(res, 400, {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Erro ao iniciar login.',
+        code: err?.code ?? null,
+      });
     }
     return true;
   }
@@ -753,6 +759,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
       ok: true,
       status: flow.status,
       error: flow.error || null,
+      code: flow.code,
       connected: Boolean(stored?.refreshToken),
       accountEmail: stored?.accountEmail || null,
     });

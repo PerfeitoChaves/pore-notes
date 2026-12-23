@@ -55,6 +55,8 @@ android {
     testOptions {
         // The tests run the app's own code on a made-up phone, with the resources it really has.
         unitTests.includeAndroidResources = true
+        // Google's library comes trimmed for Android, in a way that the Java of a PC refuses to load.
+        unitTests.all { jvmArgs '-XX:+UnlockDiagnosticVMOptions', '-XX:-BytecodeVerificationRemote' }
     }
 }
 

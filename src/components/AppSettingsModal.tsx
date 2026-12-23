@@ -10,6 +10,8 @@ import { FONT_OPTIONS } from '../data/mediaCatalog';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { usePresence } from '../hooks/usePresence';
+import type { DriveStatus } from '../hooks/useDriveSync';
+import { isAndroidAppRuntime } from '../lib/desktopSync';
 import {
   inspectWorkspaceMedia,
   purgeOrphanMedia,
@@ -106,6 +108,7 @@ interface AppSettingsModalProps {
   onExportBackup: () => void;
   onImportBackup: () => void;
   onImportVault?: () => void;
+  driveStatus: DriveStatus;
   onOpenDesktopSync: () => void;
   onInstallPwa: () => void;
   onEmptyTrash: () => void;
@@ -235,6 +238,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
   ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
   ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
+  ['data', 'googleAccount', 'Entrar com o Google', 'conta login drive nuvem sincronização celular pc'],
   ['data', 'dataSync', 'Sincronização e backup', 'dados nuvem importar exportar drive pasta lixeira'],
   ['data', 'exportPrefs', 'Exportar configurações', 'arquivo copiar outro computador leitor'],
   ['data', 'importPrefs', 'Importar configurações', 'arquivo restaurar leitor'],
@@ -326,6 +330,7 @@ export function AppSettingsModal({
   onExportBackup,
   onImportBackup,
   onImportVault,
+  driveStatus,
   onOpenDesktopSync,
   onInstallPwa,
   onEmptyTrash,
@@ -1608,6 +1613,26 @@ export function AppSettingsModal({
 
             {section === 'data' && (
               <div className="page-settings-body">
+                <div
+                  className={`page-settings-card${hitClass('googleAccount')}`}
+                  {...settingRowProps('googleAccount')}
+                >
+                  <button
+                    type="button"
+                    className="cascade-item google-row"
+                    onClick={() => {
+                      onClose();
+                      onOpenDesktopSync();
+                    }}
+                  >
+                    <img src="/google-g.svg" alt="" />
+                    <span>{driveStatus.phase === 'off' ? 'Entrar com o Google' : 'Google Drive'}</span>
+                    <span className="cascade-item-hint">
+                      {driveStatus.phase === 'off' ? 'Notas iguais no PC e no celular' : driveStatus.accountEmail}
+                    </span>
+                  </button>
+                </div>
+
                 <div className={`page-settings-card${hitClass('dataSync')}`} {...settingRowProps('dataSync')}>
                   <div className="app-settings-stats-grid">
                     <div className="app-settings-stat">
@@ -1670,17 +1695,20 @@ export function AppSettingsModal({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    className="cascade-item"
-                    onClick={() => {
-                      onClose();
-                      onOpenDesktopSync();
-                    }}
-                  >
-                    <MonitorIcon size={14} />
-                    <span>Sincronização (Google Drive e pasta local)</span>
-                  </button>
+                  {/* The phone's WebView has no folder to mirror to. */}
+                  {!isAndroidAppRuntime() && (
+                    <button
+                      type="button"
+                      className="cascade-item"
+                      onClick={() => {
+                        onClose();
+                        onOpenDesktopSync();
+                      }}
+                    >
+                      <MonitorIcon size={14} />
+                      <span>Espelhar numa pasta do computador</span>
+                    </button>
+                  )}
 
                   {pwaCanInstall ? (
                     <button
