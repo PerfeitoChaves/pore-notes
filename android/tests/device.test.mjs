@@ -376,13 +376,19 @@ describe('The app on an Android', () => {
     const title = page.locator('.title-input').first();
     await until('it is a new note', async () => (await title.inputValue()) === '');
     await tap(title);
+    // Nobody types before the keyboard is up. When it takes 2.5 s to take a key, Android gives that
+    // key to the page as well, and the letter is there twice. The app's own bar makes way for it.
+    await page.locator('.mobile-bottom-nav').waitFor({ state: 'detached' });
     // Through the phone's own input, not the page's, and a word at a time: Android throws away
-    // keys that have waited for ten seconds, and a new keyboard may take that long here.
+    // keys that have waited for ten seconds.
     let typed = '';
     for (const word of ['Escrito', ' no', ' telefone']) {
       typed += word;
       await shell(`input text ${word.replace(' ', '%s')}`);
-      await until(`"${typed}" is there`, async () => (await title.inputValue()) === typed);
+      await until(`"${typed}" is there`, async () => {
+        assert.equal(await title.inputValue(), typed);
+        return true;
+      });
     }
     await shoot('1-nota');
   });
