@@ -248,6 +248,11 @@
   margin: 0;
 }
 
+/* What a picture is called is often the answer. */
+.fc-rich-body .pore-gif-caption-readonly {
+  display: none;
+}
+
 .fc-rich-quote {
   margin: 4px 0 0;
   padding-left: 12px;

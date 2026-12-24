@@ -658,7 +658,8 @@ export function BookPage({
           const meta = await inspectPdfBook(pdfBlob, 600);
           const before = dataRef.current;
           // The same file sent again (it was missing on this device): everything in it still fits.
-          const sameBook = Boolean(before.src) && isPdfBook(before) && before.fileHash === meta.fileHash;
+          const sameBook =
+            Boolean(before.src && meta.fileHash) && isPdfBook(before) && before.fileHash === meta.fileHash;
           const savedMarks = before.marks.length + before.pins.length + before.bookmarks.length;
           const started = before.location.spineIndex > 0 || before.location.fraction > 0;
           if (before.src && !sameBook && (savedMarks > 0 || started)) {

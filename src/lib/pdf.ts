@@ -88,7 +88,7 @@ export interface PdfBookMetadata {
   author: string;
   pageCount: number;
   coverBlob: Blob | null;
-  /** Of the file's bytes: only the very same file has it. */
+  /** Of the file's bytes: only the very same file has it. Empty where the browser cannot tell. */
   fileHash: string;
 }
 
@@ -113,7 +113,7 @@ export async function pdfCover(blob: Blob, width: number): Promise<Blob | null> 
 
 /** Opens a PDF once to read title, author, page count, and render a cover thumbnail from page 1. */
 export async function inspectPdfBook(blob: Blob, coverWidth = 600): Promise<PdfBookMetadata> {
-  const fileHash = await sha256(await blob.arrayBuffer());
+  const fileHash = await sha256(await blob.arrayBuffer()).catch(() => '');
   try {
     const { doc, close } = await openPdf(blob);
     try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { describe, it } from 'node:test';
-import { unzipSync } from 'fflate';
+import { strFromU8, unzipSync } from 'fflate';
 import {
   ankiHtmlToMarkdown,
   buildAnkiApkgBytes,
@@ -59,6 +59,58 @@ describe('Anki HTML/Markdown and TSV codec', () => {
     assert.equal(reparsed.cards.length, 4);
     assert.equal(reparsed.cards[0].front, imported.cards[0].front);
     assert.equal(reparsed.cards[0].back, imported.cards[0].back);
+  });
+});
+
+describe('Pictures in Anki cards', () => {
+  const image = (name: string, ...bytes: number[]) => ({ name, mime: 'image/png', bytes: new Uint8Array(bytes) });
+
+  it('exports each picture once, under a name Anki takes, and reads them back in their place', () => {
+    const images = new Map([
+      ['media:media_a1_x', image('fígado & bile (1).PNG', 1, 2, 3)],
+      ['media:media_b2_y', image('../rim.png', 4, 5)],
+    ]);
+    const cards = [
+      { front: 'Que órgão é **este**?\n![img:fígado *sadio*|size=sm|w=300](media:media_a1_x)', back: 'Fígado' },
+      { front: 'Compare', back: '![](media:media_a1_x)\n![rim](media:media_b2_y)\nOs dois filtram' },
+    ];
+    const apkg = buildAnkiApkgBytes('Anatomia', cards, { nowMs: NOW, images });
+
+    const files = unzipSync(apkg);
+    const names = Object.values(JSON.parse(strFromU8(files.media)) as Record<string, string>);
+    assert.deepEqual([files['0'], files['1'], files['2']], [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5]), undefined]);
+    assert.equal(new Set(names).size, 2);
+    for (const name of names) assert.match(name, /^[a-z0-9_-]+\.png$/);
+
+    const back = parseAnkiApkgBytes(apkg, { nowMs: NOW, resolveImage: (name, bytes) => `media:${name[0]}${bytes.length}` });
+    assert.deepEqual(back.cards.map(({ front, back: answer }) => [front, answer]), [
+      ['Que órgão é **este**?\n![fígado *sadio*](media:f3)', 'Fígado'],
+      ['Compare', '![](media:f3)\n![rim](media:r2)\nOs dois filtram'],
+    ]);
+  });
+
+  it('keeps the words of a picture that is not here, and the address of one on the web', () => {
+    const web = 'https://exemplo.com/a.png?x=1&y=2';
+    const card = { front: `![mapa](media:media_c3_z) e ![](${web})`, back: '.' };
+    const html = 'mapa e <img src="https://exemplo.com/a.png?x=1&amp;y=2">';
+    assert.equal(markdownToAnkiHtml(card.front), html);
+    assert.equal(ankiHtmlToMarkdown(html), `mapa e\n![](${web})`);
+    assert.deepEqual(Object.keys(unzipSync(buildAnkiApkgBytes('Mapas', [card], { nowMs: NOW }))), ['collection.anki2', 'media']);
+  });
+
+  it('reads the pictures of a deck however their names are written, each in a line of its own', () => {
+    const asked: string[] = [];
+    const resolveImage = (name: string) => {
+      asked.push(name);
+      return name === 'sumiu.png' ? null : `media:m${asked.length}`;
+    };
+    const read = (html: string) => ankiHtmlToMarkdown(html, { resolveImage });
+    assert.equal(
+      read(`Bile <img src="fígado &amp; bile.png" alt="a [b] > c"> age<img class=x src='copo "d&#39;água".jpg'>`),
+      'Bile\n![a b > c](media:m1)\nage\n![](media:m2)',
+    );
+    assert.equal(read('<b>O que é? <img src=rim.png></b><br><br><img src="sumiu.png">Fim'), '**O que é? **\n![](media:m3)\nFim');
+    assert.deepEqual(asked, ['fígado & bile.png', 'copo "d\'água".jpg', 'rim.png', 'sumiu.png']);
   });
 });
 

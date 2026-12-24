@@ -1,7 +1,7 @@
 import type { IconAccent } from '../types/note';
-import { iconStroke, PAGE_ICON_GRID } from '../lib/iconScale';
-import { squareCorners } from '../lib/squareCorners';
-import { VALID_ICON_ACCENTS } from './appearanceCatalog';
+import { iconStroke, PAGE_ICON_GRID } from '../lib/iconScale.ts';
+import { squareCorners } from '../lib/squareCorners.ts';
+import { VALID_ICON_ACCENTS } from './appearanceCatalog.ts';
 
 export type PoreIconCategoryId =
   | 'essenciais'
