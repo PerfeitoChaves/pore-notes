@@ -796,12 +796,21 @@ function PdfThumb({
   useEffect(() => {
     const button = ref.current;
     if (!button) return;
-    let gone = false;
-    let started = false;
-    let cancel: (() => void) | null = null;
+    let erase: (() => void) | null = null;
     const stop = watchNear(button, (isNear) => {
-      if (!isNear || started) return;
-      started = true;
+      if (isNear === (erase !== null)) return;
+      if (erase) {
+        erase();
+        erase = null;
+        return;
+      }
+      let gone = false;
+      let cancel: (() => void) | null = null;
+      erase = () => {
+        gone = true;
+        cancel?.();
+        paperRef.current?.replaceChildren();
+      };
       void doc
         .getPage(number)
         .then(async (page) => {
@@ -814,9 +823,8 @@ function PdfThumb({
         .catch(() => {});
     });
     return () => {
-      gone = true;
       stop();
-      cancel?.();
+      erase?.();
     };
   }, [doc, number]);
 
