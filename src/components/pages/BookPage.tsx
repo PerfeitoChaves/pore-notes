@@ -1456,9 +1456,20 @@ export function BookPage({
     return () => window.clearTimeout(timer);
   }, [kept, turner, wanted]);
 
+  const folds = prefs.turnAnimation === 'curl' && !isScroll && springsOn();
+  /** One leaf is folded where nobody sees it, once the book lies open and nothing on it moves. */
+  const rehearsedRef = useRef(false);
+  useEffect(() => {
+    if (!folds || !frameReady || rehearsedRef.current) return;
+    const timer = window.setTimeout(() => {
+      rehearsedRef.current = true;
+      if (!turner.busy) foldRef.current?.rehearse();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [folds, frameReady, turner]);
+
   // For leaves to fold over, each file is laid out twice, once the page has come to rest: the next
   // one too when it is near, for its first leaf may be turned as soon as one gets there.
-  const folds = prefs.turnAnimation === 'curl' && !isScroll && springsOn();
   const isSpread = !isScroll && geo.columns === 2;
   const wantedTwice = useMemo(() => {
     if (!book || !folds || !frameReady) return [];

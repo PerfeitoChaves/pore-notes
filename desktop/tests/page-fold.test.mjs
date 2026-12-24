@@ -355,6 +355,43 @@ test('Turning pages as leaves', { skip, timeout: 120000, concurrency: 2 }, async
       assert.deepEqual([await left(page), errors], [NOTHING, []]);
     })),
 
+    t.test('that a phone has learnt to draw before the first of them is lifted', async () => {
+      // Writes down each frame that has a leaf in it: how much of it is seen, how many corners are left
+      // to the page beneath, and whether that is a page of the book.
+      const { page, errors } = await start({ ...devices['Pixel 7'], colorScheme: 'light' }, undefined, epub(60, 16, false, true), () => {
+        if (window !== window.top) return;
+        window.leaves = [];
+        const step = () => {
+          requestAnimationFrame(step);
+          const fold = document.querySelector('.book-fold.is-folding');
+          if (!fold) return;
+          const beneath = document.querySelector('.is-uncovered');
+          window.leaves.push({ seen: Number(getComputedStyle(fold).opacity), corners: beneath?.style.clipPath.split(',').length, read: Boolean(beneath?.matches('.book-sheet')) });
+        };
+        step();
+      });
+      const leaves = () => page.evaluate(() => window.leaves.splice(0));
+      // The first one there is to turn is the cover, that has nothing of its file under it.
+      assert.equal((await rested(page)).first, 'O papel');
+      await page.waitForFunction(() => window.leaves.length > 0).catch(() => assert.fail('no leaf was folded beforehand'));
+      assert.equal((await rested(page)).first, 'O papel');
+      const tried = await leaves();
+      assert.ok(tried.every(({ seen, read }) => seen > 0 && seen < 1 / 255 && !read), `nobody sees it: ${JSON.stringify(tried)}`);
+      assert.deepEqual([...new Set(tried.map(({ corners }) => corners))].sort(), [3, 4, 5], 'with the page beneath cut in every way it may be');
+      assert.ok(tried.length < 8, `it is soon over: ${tried.length} frames`);
+      assert.deepEqual(await left(page), NOTHING);
+
+      // Once learnt, it is known: the next chapter does not do it again.
+      const { width, height } = page.viewportSize();
+      await page.touchscreen.tap(width * 0.93, height / 2);
+      assert.equal((await rested(page)).first, 'A partida');
+      const turned = await leaves();
+      assert.ok(turned.length > 5 && turned.every(({ seen, read }) => seen === 1 && read), `this one is seen: ${JSON.stringify(turned)}`);
+      await ready(page);
+      await page.waitForTimeout(900);
+      assert.deepEqual([await leaves(), errors], [[], []]);
+    }),
+
     t.test('for who asked the system for less motion', async () => {
       const { page, errors } = await start({ viewport: { width: 1000, height: 700 }, reducedMotion: 'reduce' });
       await rested(page);

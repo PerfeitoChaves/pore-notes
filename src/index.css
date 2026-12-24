@@ -21837,6 +21837,25 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .book-fold.is-folding {
   visibility: visible;
 }
+/* All of it is drawn, and none of it is seen: it is not worth one step of a colour in 255. */
+.book-fold.is-rehearsing {
+  opacity: 0.0035;
+}
+/* The page beneath, for a rehearsal: a scrap of paper with a word on it, that a cut goes through. */
+.book-fold-scrap {
+  position: absolute;
+  top: 10%;
+  left: 10%;
+  width: 40px;
+  font-size: 18px;
+  line-height: 40px;
+  text-align: center;
+  color: var(--book-fg);
+  background: var(--book-bg);
+}
+.book-fold:not(.is-rehearsing) .book-fold-scrap {
+  display: none;
+}
 .book-fold-cast,
 .book-fold-near,
 .book-fold-shadow,

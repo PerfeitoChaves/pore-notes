@@ -3,13 +3,14 @@ import { strToU8, zipSync } from 'fflate';
 
 /** A made-up book: two chapters in the first file, one in the second, a short last one.
     A paragraph is one sentence of `length` words, and the first chapter has `first` of them. It may
-    be one that reads to the left, as Arabic does. */
-export function epub(length = 60, first = 16, toLeft = false) {
+    be one that reads to the left, as Arabic does, and have a cover, which is a file of a single page. */
+export function epub(length = 60, first = 16, toLeft = false, cover = false) {
   const words = 'o vento passa devagar pela janela aberta e leva o papel da mesa para o jardim onde ninguém o procura'.split(' ');
   const paragraph = (chapter, n) => `<p>Trecho ${chapter}.${n} ${Array.from({ length }, (_, i) => words[(i * 7 + n) % words.length]).join(' ')}.</p>`;
   const chapter = (n, title, count, extra = '') => `<h2 id="c${n}">${title}</h2>${Array.from({ length: count }, (_, i) => paragraph(n, i + 1)).join('')}${extra}`;
   const page = (body) => strToU8(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="pt"><head><title>x</title></head><body${toLeft ? ' dir="rtl"' : ''}>${body}</body></html>`);
   const files = {
+    ...(cover && { 'cover.xhtml': page('<h2>O papel</h2>') }),
     'a.xhtml': page(chapter(1, 'A partida', first) + chapter(2, 'O rio', 9)),
     'b.xhtml': page(chapter(3, 'A volta', 9, '<p>Então Capitú apareceu na ponte.</p>')),
     'c.xhtml': page('<h2 id="c4">Fim</h2><p>Acabou.</p>'),

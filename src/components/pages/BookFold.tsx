@@ -22,6 +22,11 @@ export interface FoldHandle {
   lift: () => Leaf | null;
   /** A hand has it at this height of the page, and has pulled it so far up since; without one it goes by itself. */
   hold: (row?: number, up?: number) => void;
+  /**
+   * Folds a leaf where nobody sees it. What a phone never drew before it stops to learn, long enough
+   * for a hand to feel: this way it has learnt by the time the first leaf is lifted.
+   */
+  rehearse: () => void;
 }
 
 /** Where a leaf that nobody touches is held, down the page: near the corner, as a right hand does it. */
@@ -32,6 +37,15 @@ const TUCK = 1.5;
 const FOLLOWS = 70;
 /** Room left around the leaf for the shadow it throws, px. */
 const AROUND = 60;
+/**
+ * What a turn has to draw, a frame each: how far it is, and the page beneath, to which the crease may
+ * leave three, four or five corners. To a phone each of those is something else to learn.
+ */
+const REHEARSED: Array<[number, string]> = [
+  [0.02, '0 0, 100% 0, 50% 100%'],
+  [0.4, '0 0, 100% 0, 70% 100%, 30% 100%'],
+  [0.97, '0 0, 100% 0, 100% 50%, 50% 100%, 0 50%'],
+];
 
 const moved = (x: number, y: number): Matrix => [1, 0, 0, 1, x, y];
 const place = (el: HTMLElement, matrix: Matrix) => {
@@ -80,6 +94,7 @@ export function BookFold({
   const leafRef = useRef<HTMLDivElement>(null);
   const printRef = useRef<HTMLDivElement>(null);
   const rollRef = useRef<HTMLDivElement>(null);
+  const scrapRef = useRef<HTMLDivElement>(null);
   const bookRef = useRef({ toLeft, back });
   bookRef.current = { toLeft, back };
 
@@ -88,8 +103,11 @@ export function BookFold({
     /** How the leaf is held on screen, on its way to how the hand has it. */
     let held: Hold = { row: 0, lean: 0 };
     let drawnAt = -Infinity;
+    /** Leaves a rehearsal where it is, when there is one. */
+    let enough = () => {};
 
     const lift = (): Leaf | null => {
+      enough();
       const [root, cast, near, shadow, leaf, print, roll] = [rootRef, castRef, nearRef, shadowRef, leafRef, printRef, rollRef].map(
         (r) => r.current,
       );
@@ -189,6 +207,30 @@ export function BookFold({
       hold: (row, up = 0) => {
         hand = row === undefined ? null : { row, up };
       },
+      rehearse: () => {
+        const leaf = lift();
+        const root = rootRef.current;
+        const scrap = scrapRef.current;
+        if (!leaf || !root || !scrap) return;
+        const moments = [...REHEARSED];
+        let raf = 0;
+        enough = () => {
+          enough = () => {};
+          cancelAnimationFrame(raf);
+          leaf.clear();
+          root.classList.remove('is-rehearsing');
+        };
+        const next = () => {
+          const moment = moments.shift();
+          if (!moment) return enough();
+          leaf.draw({ el: scrap, scroller: scrap, dir: 1 }, 1, moment[0]);
+          scrap.style.clipPath = `polygon(${moment[1]})`;
+          raf = requestAnimationFrame(next);
+        };
+        root.classList.add('is-rehearsing');
+        // Not at once: what is done before a frame starts is painted over by the first thing done in it.
+        raf = requestAnimationFrame(next);
+      },
     };
   }, [pages, spread]);
 
@@ -200,6 +242,9 @@ export function BookFold({
       style={{ '--fold-shade': shade.join(' '), '--fold-gleam': gleam.join(' ') } as CSSProperties}
       aria-hidden="true"
     >
+      <div ref={scrapRef} className="book-fold-scrap">
+        aaaa
+      </div>
       <div ref={castRef} className="book-fold-cast" />
       <div ref={nearRef} className="book-fold-near">
         <div ref={shadowRef} className="book-fold-shadow" />
