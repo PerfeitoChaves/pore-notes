@@ -45,7 +45,9 @@ test('Typing moves and sounds without touching the text', { skip, timeout: 18000
   await page.waitForFunction(() => document.activeElement?.dataset.richLine === '1');
 
   // A letter is gone in a third of a second, so they are counted as they are born.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    // Not before the new line is drawn: a letter that comes in the same frame as its Enter does not grow.
+    await new Promise(requestAnimationFrame);
     window.born = '';
     new MutationObserver((records) => {
       for (const { addedNodes } of records) {

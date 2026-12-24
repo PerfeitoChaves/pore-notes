@@ -188,6 +188,9 @@ describe('turning pages', () => {
     const host: TurnHost = {
       sheet: () => sheets[at.file],
       neighbour: (way) => sheets[at.file + way] ?? null,
+      // Its pages slide: there are no leaves to fold.
+      leaf: () => null,
+      double: () => null,
       page: () => at.page,
       pageCount: () => files[at.file],
       width: () => 400,

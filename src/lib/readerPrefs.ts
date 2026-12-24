@@ -2,6 +2,7 @@
  * How books look in the reader. One set of preferences for every book, kept
  * on this device, like the settings of an e-reader.
  */
+import type { LightMotion, PageLightKind } from './pageLight.ts';
 
 export type ReaderTheme = 'auto' | 'light' | 'paper' | 'sepia' | 'slate' | 'dark' | 'black';
 export type ReaderFont =
@@ -19,6 +20,7 @@ export type ReaderAlign = 'book' | 'left' | 'justify';
 export type ReaderWidth = 'narrow' | 'medium' | 'wide';
 export type RulerMode = 'off' | 'line' | 'focus';
 export type PageTurnAnimation = 'slide' | 'curl' | 'none';
+export type ReaderLight = 'none' | PageLightKind;
 export type ReaderFooterMode = 'chapter-pages' | 'book-pages' | 'time' | 'percent' | 'none';
 
 export interface ReaderPrefs {
@@ -51,6 +53,11 @@ export interface ReaderPrefs {
   footerMode: ReaderFooterMode;
   /** Automatically hide top/bottom bars while turning pages. */
   autoHideChrome: boolean;
+  /** The light that falls on the page, if any. */
+  light: ReaderLight;
+  /** How strong its light and shadow are (0.3 … 1.0). */
+  lightStrength: number;
+  lightMotion: LightMotion;
 }
 
 export const DEFAULT_READER_PREFS: ReaderPrefs = {
@@ -73,6 +80,9 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   letterSpacing: 0,
   footerMode: 'chapter-pages',
   autoHideChrome: true,
+  light: 'none',
+  lightStrength: 0.7,
+  lightMotion: 'turns',
 };
 
 export const READER_LIMITS = {
@@ -83,6 +93,7 @@ export const READER_LIMITS = {
   rulerLines: [1, 4] as const,
   brightness: [0.5, 1] as const,
   letterSpacing: [0, 0.1] as const,
+  lightStrength: [0.3, 1] as const,
 };
 
 export const READER_PREFS_STORAGE_KEY = 'pore.reader.prefs.v1';
@@ -121,6 +132,9 @@ export function normalizeReaderPrefs(raw: unknown): ReaderPrefs {
     letterSpacing: Math.round(range(r.letterSpacing, READER_LIMITS.letterSpacing, d.letterSpacing) * 100) / 100,
     footerMode: pick(r.footerMode, ['chapter-pages', 'book-pages', 'time', 'percent', 'none'], d.footerMode),
     autoHideChrome: typeof r.autoHideChrome === 'boolean' ? r.autoHideChrome : d.autoHideChrome,
+    light: pick(r.light, ['none', 'sun', 'moon', 'rain', 'candle', 'lamp'], d.light),
+    lightStrength: Math.round(range(r.lightStrength, READER_LIMITS.lightStrength, d.lightStrength) * 100) / 100,
+    lightMotion: pick(r.lightMotion, ['still', 'turns', 'always'], d.lightMotion),
   };
 }
 

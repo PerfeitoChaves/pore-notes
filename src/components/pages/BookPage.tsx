@@ -63,7 +63,7 @@ import {
   stepOfRect,
   wordsFrom,
 } from '../../lib/bookView';
-import { motionMode } from '../../lib/motion/runtime';
+import { motionMode, springsOn } from '../../lib/motion/runtime';
 import { holdReadingScreen, readsFullScreen } from '../../lib/readingScreen';
 import { syncWindowFrame } from '../../lib/windowFrame';
 import { extractFootnote, isFootnoteLink } from '../../lib/bookFootnotes';
@@ -91,7 +91,10 @@ import {
   type PinBox,
   type PopAnchor,
 } from './BookAnnotations';
+import { BookFold, type FoldHandle } from './BookFold';
+import { BookLight, LightSettings } from './BookLight';
 import { ListenBar, ListenPanel } from './BookListen';
+import { Seg } from './BookSeg';
 import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
@@ -256,6 +259,11 @@ interface Frame {
   sheet: HTMLElement;
   cleanup: () => void;
 }
+/** Chapter files laid out again, by their place in the book. */
+type Copies = Map<number, Pick<Frame, 'el' | 'sheet'>>;
+
+/** A chapter file larger than this, bytes, keeps a phone busy for too long to be laid out twice: its pages slide. */
+const TWICE_AT_MOST = 300_000;
 
 const MARK_PREFS_KEY = 'pore.reader.markStyle.v1';
 function loadMarkPrefs(): { color: MarkColor; style: MarkStyle } {
@@ -849,6 +857,27 @@ export function BookPage({
   const framesRef = useRef(new Map<number, Frame>());
   /** Neighbours of the file on screen, ready for a turn into them. */
   const [kept, setKept] = useState<number[]>([]);
+  /**
+   * Files laid out a second time. A leaf that folds over shows two pages at once, and a frame can only
+   * be open on one: the other is the double's, which nobody touches and nobody sees until then.
+   */
+  const [twice, setTwice] = useState<number[]>([]);
+  const doublesRef = useRef<Copies>(new Map());
+  /** And a third time in a book open on two pages: what is printed on the back of its leaves. */
+  const backsRef = useRef<Copies>(new Map());
+  /** Bumped when one of them is there, for it to get all that the page wears by then. */
+  const [doubled, setDoubled] = useState(0);
+  const foldRef = useRef<FoldHandle>(null);
+  /** Every frame this file is open in. */
+  const copiesOf = useCallback(
+    (index: number) =>
+      [framesRef, doublesRef, backsRef].flatMap(({ current }) => {
+        const frame = current.get(index);
+        const doc = frame?.el.contentDocument;
+        return doc?.body ? [{ doc, win: frame?.el.contentWindow ?? null }] : [];
+      }),
+    [],
+  );
   const frameRef = useMemo(
     () => ({
       get current(): HTMLIFrameElement | null {
@@ -881,10 +910,8 @@ export function BookPage({
   // Turn animation refs & state
   const chapterEnterRef = useRef<'next' | 'prev' | null>(null);
   const [chapterEnter, setChapterEnter] = useState<'next' | 'prev' | null>(null);
-  const [curlFx, setCurlFx] = useState<{ dir: 'next' | 'prev'; key: number } | null>(null);
   /** When the finger last let a page go; shared, for the next tap may land on another file. */
   const flickedAtRef = useRef(-Infinity);
-  const curlTimerRef = useRef(0);
   const enterTimerRef = useRef(0);
 
   // Keep the spine index in range once the book is known.
@@ -899,6 +926,9 @@ export function BookPage({
     const max = se.scrollHeight - se.clientHeight;
     return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
   };
+
+  /** Screenfuls of the chapter scrolled past: the pages of one that scrolls. */
+  const scrolledPages = (): number => Math.round((frameDoc()?.scrollingElement?.scrollTop ?? 0) / geo.height);
 
   /** Which way the text runs on: 1 to the right, -1 to the left. */
   const flowDir = useCallback((): 1 | -1 => {
@@ -1009,16 +1039,34 @@ export function BookPage({
 
   /** A neighbour laid out and turned to the page a reader coming from here would meet. */
   const neighbourSheet = useCallback((way: 1 | -1): Sheet | null => {
-    const frame = framesRef.current.get(spineRef.current + way);
-    const doc = frame?.el.contentDocument;
-    const scroller = doc?.scrollingElement;
-    if (!frame || !doc?.body || !scroller) return null;
+    const sheet = sheetOf(framesRef.current.get(spineRef.current + way));
+    if (!sheet) return null;
+    const { scroller, dir } = sheet;
     const { width } = geoRef.current;
-    const dir = pageDirection(doc);
     const left = way === 1 ? 0 : dir * (countPages(scroller.scrollWidth, width) - 1) * width;
     if (Math.abs(scroller.scrollLeft - left) > 1) scroller.scrollLeft = left;
-    return { el: frame.sheet, scroller, dir };
+    return sheet;
   }, []);
+
+  /** The file on screen once more, when it has the same pages there. */
+  const sameSheet = useCallback((copies: Copies): Sheet | null => {
+    const frame = copies.get(spineRef.current);
+    const sheet = sheetOf(frame);
+    if (!sheet || frame?.el.contentDocument?.fonts?.status === 'loading') return null;
+    return countPages(sheet.scroller.scrollWidth, geoRef.current.width) === pageCountRef.current ? sheet : null;
+  }, []);
+
+  /** What is printed on the back of a leaf: the page on the near side of the later of the two openings it lies between. */
+  const backSheet = useCallback(
+    (way: 1 | -1): Sheet | null => {
+      const on = way === 1 ? pageRef.current + 1 : pageRef.current;
+      const past = on >= pageCountRef.current;
+      const sheet = past ? sheetOf(backsRef.current.get(spineRef.current + 1)) : sameSheet(backsRef.current);
+      if (sheet) sheet.scroller.scrollLeft = past ? 0 : sheet.dir * on * geoRef.current.width;
+      return sheet;
+    },
+    [sameSheet],
+  );
 
   /** Where the contents point to inside the file on screen. */
   const mapFile = useCallback(() => {
@@ -1072,6 +1120,7 @@ export function BookPage({
     },
     settle: () => {
       if (frameWrapRef.current) delete frameWrapRef.current.dataset.turned;
+      foldRef.current?.hold();
       if (remeasureAfterTurnRef.current) {
         remeasureAfterTurnRef.current = false;
         relayoutAfterTurnRef.current();
@@ -1090,13 +1139,10 @@ export function BookPage({
   const turner = useMemo(
     () =>
       new PageTurner({
-        sheet: () => {
-          const frame = framesRef.current.get(spineRef.current);
-          const doc = frame?.el.contentDocument;
-          const scroller = doc?.scrollingElement;
-          return frame && doc?.body && scroller ? { el: frame.sheet, scroller, dir: pageDirection(doc) } : null;
-        },
+        sheet: () => sheetOf(framesRef.current.get(spineRef.current)),
         neighbour: neighbourSheet,
+        leaf: () => (springsOn() ? (foldRef.current?.lift() ?? null) : null),
+        double: () => sameSheet(doublesRef.current),
         page: () => pageRef.current,
         pageCount: () => pageCountRef.current,
         width: () => geoRef.current.width,
@@ -1105,13 +1151,12 @@ export function BookPage({
         landed: (way, crossed, by) => afterTurnRef.current.land(way, crossed, by),
         settled: () => afterTurnRef.current.settle(),
       }),
-    [neighbourSheet],
+    [neighbourSheet, sameSheet],
   );
 
   useEffect(
     () => () => {
       turner.cancel();
-      window.clearTimeout(curlTimerRef.current);
       window.clearTimeout(enterTimerRef.current);
     },
     [turner],
@@ -1132,6 +1177,23 @@ export function BookPage({
     },
     [bumpLayout, turner],
   );
+
+  /** The passage a search led to: lit until the search is left. */
+  const foundRef = useRef<{ spine: number; start: number; end: number } | null>(null);
+  const lightFound = useCallback(() => {
+    const spine = spineRef.current;
+    const found = foundRef.current?.spine === spine ? foundRef.current : null;
+    for (const { doc, win } of copiesOf(spine)) {
+      highlight(win, 'pore-search', found && rangeForOffsets(doc, chapterTextOf(doc), found.start, found.end));
+    }
+  }, [copiesOf]);
+  const forgetFound = useCallback(() => {
+    foundRef.current = null;
+    lightFound();
+  }, [lightFound]);
+  useEffect(() => {
+    if (doubled > 0) lightFound();
+  }, [doubled, lightFound]);
 
   /** Measures the chapter and moves to `keep`, to the pending target or to where it was. */
   const relayout = useCallback(
@@ -1155,10 +1217,10 @@ export function BookPage({
         rect = boxOfElement(doc.getElementById(target.fragment) ?? doc.getElementsByName(target.fragment)[0]);
       } else if (target?.search) {
         const hit = findInText(text.text, target.search.query, target.search.occurrence + 1)[target.search.occurrence];
-        const range = hit ? rangeForOffsets(doc, text, hit.at, hit.at + hit.length) : null;
-        if (range) {
-          highlightRange(frameRef.current?.contentWindow ?? null, range);
-          rect = range.getClientRects()[0] ?? null;
+        if (hit) {
+          foundRef.current = { spine: spineRef.current, start: hit.at, end: hit.at + hit.length };
+          lightFound();
+          rect = rangeForOffsets(doc, text, hit.at, hit.at + hit.length)?.getClientRects()[0] ?? null;
         }
       } else if (target?.anchor) {
         const { start, end, quote } = target.anchor;
@@ -1191,7 +1253,7 @@ export function BookPage({
       bumpLayout();
       recordLocation();
     },
-    [bumpLayout, frameRef, isScroll, mapFile, measureView, recordLocation, showPage],
+    [bumpLayout, isScroll, lightFound, mapFile, measureView, recordLocation, showPage],
   );
   const relayoutRef = useRef(relayout);
   relayoutRef.current = relayout;
@@ -1266,16 +1328,8 @@ export function BookPage({
   /** Turns a page the way the reader chose; false when the next one is not laid out here. */
   const turnPage = useCallback(
     (way: 1 | -1, by: TurnedBy = 'reader'): boolean => {
-      const { turnAnimation } = prefsRef.current;
       setPopover((prev) => (prev ? null : prev));
-      if (!turner.turn(way, turnAnimation === 'slide', by)) return false;
-      if (turnAnimation === 'curl' && motionMode() !== 'off') {
-        window.clearTimeout(curlTimerRef.current);
-        // The sheet lifts from the side the text runs to.
-        setCurlFx({ dir: way * flowDirRef.current() === 1 ? 'next' : 'prev', key: Date.now() });
-        curlTimerRef.current = window.setTimeout(() => setCurlFx(null), 300);
-      }
-      return true;
+      return turner.turn(way, prefsRef.current.turnAnimation !== 'none', by);
     },
     [turner],
   );
@@ -1374,6 +1428,7 @@ export function BookPage({
     const keep = currentPlace();
     // The neighbours would have to be laid out again too: they come back once this settles.
     setKept((k) => (k.length > 0 ? [] : k));
+    setTwice((k) => (k.length > 0 ? [] : k));
     dressChapter(doc);
     relayout(keep);
     // relayout reads the latest refs; running on css changes is the point.
@@ -1400,6 +1455,40 @@ export function BookPage({
     timer = window.setTimeout(add, 220);
     return () => window.clearTimeout(timer);
   }, [kept, turner, wanted]);
+
+  const folds = prefs.turnAnimation === 'curl' && !isScroll && springsOn();
+  /** One leaf is folded where nobody sees it, once the book lies open and nothing on it moves. */
+  const rehearsedRef = useRef(false);
+  useEffect(() => {
+    if (!folds || !frameReady || rehearsedRef.current) return;
+    const timer = window.setTimeout(() => {
+      rehearsedRef.current = true;
+      if (!turner.busy) foldRef.current?.rehearse();
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [folds, frameReady, turner]);
+
+  // For leaves to fold over, each file is laid out twice, once the page has come to rest: the next
+  // one too when it is near, for its first leaf may be turned as soon as one gets there.
+  const isSpread = !isScroll && geo.columns === 2;
+  const wantedTwice = useMemo(() => {
+    if (!book || !folds || !frameReady) return [];
+    const list = pageCount > 1 || isSpread ? [spineIndex] : [];
+    if (page >= pageCount - 3) list.push(spineIndex + 1);
+    if (page <= 2) list.push(spineIndex - 1);
+    return list.filter((i) => (i === spineIndex || kept.includes(i)) && book.spine[i]?.size <= TWICE_AT_MOST);
+  }, [book, folds, frameReady, isSpread, kept, page, pageCount, spineIndex]);
+  useEffect(() => {
+    if (wantedTwice.every((i) => twice.includes(i))) return;
+    let timer = 0;
+    const add = () => {
+      if (turner.busy) timer = window.setTimeout(add, 120);
+      else setTwice((k) => [...new Set([...k.filter((i) => Math.abs(i - spineRef.current) <= 1), ...wantedTwice])]);
+    };
+    timer = window.setTimeout(add, 420);
+    return () => window.clearTimeout(timer);
+  }, [turner, twice, wantedTwice]);
+
   // In the order of the book: React then never moves a frame, which would reload it.
   const mounted = useMemo(
     () =>
@@ -1408,6 +1497,7 @@ export function BookPage({
         .sort((a, b) => a - b),
     [isScroll, kept, spineIndex],
   );
+  const mountedTwice = folds ? mounted.filter((i) => twice.includes(i)) : [];
 
   /* ───────────── Following the voice ───────────── */
   const word = listening.state.word;
@@ -1508,19 +1598,16 @@ export function BookPage({
 
   // The sentence being said, and in it the word.
   useEffect(() => {
-    const win = frameRef.current?.contentWindow ?? null;
-    const doc = frameDoc();
-    if (!frameReady || !doc?.body || !heard || heard.spine !== spineIndex) {
-      highlight(win, 'pore-voice', null);
-      highlight(win, 'pore-voice-word', null);
-      return;
+    const here = frameReady && heard?.spine === spineIndex ? heard : null;
+    for (const { doc, win } of copiesOf(spineIndex)) {
+      const light = (name: string, start?: number, end?: number) =>
+        highlight(win, name, start === undefined || end === undefined ? null : rangeForOffsets(doc, chapterTextOf(doc), start, end));
+      light('pore-voice', here?.start, here?.end);
+      light('pore-voice-word', here && word ? word[0] : undefined, word?.[1]);
     }
-    const text = chapterTextOf(doc);
-    highlight(win, 'pore-voice', rangeForOffsets(doc, text, heard.start, heard.end));
-    highlight(win, 'pore-voice-word', word ? rangeForOffsets(doc, text, word[0], word[1]) : null);
     // Marks drawn on the page split its text, and a new layout may bring a new frame.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [heard, word, frameReady, frameKey, spineIndex, data.marks]);
+  }, [heard, word, frameReady, frameKey, spineIndex, data.marks, doubled]);
 
   // The voice got to the end of the book, and so did whoever listened.
   const quiet = listening.state.quiet;
@@ -1643,7 +1730,7 @@ export function BookPage({
       setChromeHidden(false);
       setChromePeek(false);
     } else {
-      clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+      forgetFound();
     }
   }, []);
 
@@ -1910,6 +1997,12 @@ export function BookPage({
         hadSelection = false;
         return;
       }
+      // With a leaf in the air this is the page under it, and what was touched is not what is seen.
+      if (frameWrapRef.current?.dataset.fold !== undefined) {
+        e.preventDefault();
+        tapPage(e.clientX, e.clientY);
+        return;
+      }
       const markEl = target?.closest?.(`[${MARK_ATTR}]`);
       if (markEl && !target?.closest?.('a')) {
         const ids: string[] = [];
@@ -1973,7 +2066,7 @@ export function BookPage({
         }
       }
       if (String(win.getSelection() ?? '').trim()) return;
-      tapPage(e.clientX);
+      tapPage(e.clientX, e.clientY);
     });
 
     doc.addEventListener('keydown', (e) => {
@@ -2001,14 +2094,17 @@ export function BookPage({
     });
 
     /** A tap on the page: its sides turn it, its middle calls the bars or sends them away. */
-    function tapPage(clientX: number): void {
+    function tapPage(clientX: number, clientY: number): void {
       // Where on the page, not in the frame: a quick tap may land while the page is still sliding in.
       const slid = frame.getBoundingClientRect().left - (frameWrapRef.current?.getBoundingClientRect().left ?? 0);
       const x = (clientX + slid) / Math.max(1, geoRef.current.width);
       if (isScrollRef.current || (x >= 0.25 && x <= 0.75)) {
         setChromeHidden((h) => !h);
         setChromePeek(false);
-      } else if (x > 0.75 === (flowDirRef.current() === 1)) handlersRef.current.next();
+        return;
+      }
+      foldRef.current?.hold(clientY);
+      if (x > 0.75 === (flowDirRef.current() === 1)) handlersRef.current.next();
       else handlersRef.current.prev();
     }
 
@@ -2086,6 +2182,7 @@ export function BookPage({
         meter.add(e.timeStamp, t.screenX);
         // With turns set to "none" the page only answers when the finger lifts.
         if (prefsRef.current.turnAnimation === 'none') return;
+        foldRef.current?.hold(t.clientY, touch.y - t.screenY);
         turner.drag(touch.grip - (t.screenX - touch.x) * flowDirRef.current());
       },
       { passive: true },
@@ -2104,7 +2201,7 @@ export function BookPage({
         !(e.target as Element | null)?.closest?.(`a, img, image, [${MARK_ATTR}]`)
       ) {
         e.preventDefault();
-        tapPage(end.clientX);
+        tapPage(end.clientX, end.clientY);
         return;
       }
       if (held?.state !== 'dragging') return;
@@ -2196,8 +2293,25 @@ export function BookPage({
     if (isCurrent()) openChapter();
     else if (!isScrollRef.current) squarePages(doc, geoRef.current.width);
   };
-  const frameJobsRef = useRef({ buildDoc, onFrameLoad });
-  frameJobsRef.current = { buildDoc, onFrameLoad };
+  /** The second time a file is laid out: it only has to look like the first. */
+  const onCopyLoad = (copies: Copies, index: number, frame: HTMLIFrameElement, sheet: HTMLElement) => {
+    const doc = frame.contentDocument;
+    if (!doc?.body) return;
+    dressChapter(doc);
+    paintChapter(doc, index);
+    copies.set(index, { el: frame, sheet });
+    const square = () => {
+      if (copies.get(index)?.el === frame) squarePages(doc, geoRef.current.width);
+    };
+    square();
+    for (const img of Array.from(doc.images)) {
+      if (!img.complete) img.addEventListener('load', square, { once: true });
+    }
+    doc.fonts?.addEventListener('loadingdone', square);
+    setDoubled((n) => n + 1);
+  };
+  const frameJobsRef = useRef({ buildDoc, onFrameLoad, onCopyLoad });
+  frameJobsRef.current = { buildDoc, onFrameLoad, onCopyLoad };
   const frameHost = useMemo<FrameHost>(
     () => ({
       build: (index) => frameJobsRef.current.buildDoc(index),
@@ -2209,6 +2323,19 @@ export function BookPage({
         framesRef.current.delete(index);
       },
     }),
+    [],
+  );
+  const [doubleHost, backHost] = useMemo(
+    () =>
+      [doublesRef.current, backsRef.current].map(
+        (copies): FrameHost => ({
+          build: (index) => frameJobsRef.current.buildDoc(index),
+          load: (index, frame, sheet) => frameJobsRef.current.onCopyLoad(copies, index, frame, sheet),
+          gone: (index, frame) => {
+            if (copies.get(index)?.el === frame) copies.delete(index);
+          },
+        }),
+      ),
     [],
   );
 
@@ -2564,10 +2691,9 @@ export function BookPage({
   );
   const paintKey = marksKey(marksHere);
   useEffect(() => {
-    const doc = frameDoc();
-    if (frameReady && doc) paintChapter(doc, spineIndex);
+    if (frameReady) for (const { doc } of copiesOf(spineIndex)) paintChapter(doc, spineIndex);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paintKey, frameReady, frameKey]);
+  }, [paintKey, frameReady, frameKey, doubled]);
 
   const pinsHere = useMemo(() => data.pins.filter((p) => p.spineIndex === spineIndex), [data.pins, spineIndex]);
   const [pinBoxes, setPinBoxes] = useState<PinBox[]>([]);
@@ -2656,7 +2782,7 @@ export function BookPage({
         setHits(null);
         setActiveHitIndex(0);
         setSearching(false);
-        clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+        forgetFound();
         return;
       }
       setSearching(true);
@@ -2724,7 +2850,7 @@ export function BookPage({
   );
   const closeHitStepper = () => {
     setHitStepper(false);
-    clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+    forgetFound();
   };
 
   const searchFromSelection = useCallback(
@@ -3034,7 +3160,7 @@ export function BookPage({
   const bookTitle = data.title || note.title || 'Livro';
   const savedCount = data.bookmarks.length + data.marks.length + data.pins.length;
   const chromeVisible = !chromeHidden || chromePeek || panel !== null || scrub !== null;
-  const isSpread = !isScroll && geo.columns === 2;
+  const dim = prefs.brightness < 0.99 ? Math.min(0.55, 1 - prefs.brightness) : 0;
   const rtl = Boolean(book?.rtl);
   const topJump = jumpHistory[jumpHistory.length - 1] ?? null;
   const daysRead = Object.values(data.stats.days).filter((secs) => secs > 0).length;
@@ -3268,25 +3394,20 @@ export function BookPage({
               style={{ width: isScroll ? '100%' : geo.width, height: geo.height }}
             >
               {stage.w > 0 &&
-                mounted.map((i) => (
+                mounted.flatMap((i) => [
                   <ChapterFrame
                     key={frameKeyOf(i)}
                     index={i}
-                    current={i === spineIndex}
+                    kind={i === spineIndex ? 'current' : 'waiting'}
                     title={i === spineIndex ? `${bookTitle}: ${chapterLabel || `parte ${i + 1}`}` : ''}
                     host={frameHost}
-                  />
-                ))}
+                  />,
+                  mountedTwice.includes(i) && (
+                    <ChapterFrame key={`${frameKeyOf(i)}|double`} index={i} kind="double" title="" host={doubleHost} />
+                  ),
+                ])}
 
               {isSpread && frameReady && <div className="book-spread-spine" aria-hidden="true" />}
-
-              {curlFx && (
-                <div
-                  key={curlFx.key}
-                  className={`book-page-turn-fx book-page-turn-fx--${curlFx.dir}`}
-                  aria-hidden="true"
-                />
-              )}
 
               {frameReady && !chromeVisible && (
                 <div
@@ -3352,16 +3473,27 @@ export function BookPage({
             </div>
           )}
 
-          {prefs.brightness < 0.99 && (
-            <div
-              className="book-dimmer"
-              style={{ opacity: Math.min(0.55, 1 - prefs.brightness) }}
-              aria-hidden="true"
-            />
-          )}
+          {dim > 0 && <div className="book-dimmer" style={{ opacity: dim }} aria-hidden="true" />}
 
           {!book && <div className="book-loading">Abrindo o livro…</div>}
         </div>
+
+        {book && folds && (
+          <BookFold
+            ref={foldRef}
+            pages={frameWrapRef}
+            spread={isSpread}
+            toLeft={() => flowDirRef.current() === -1}
+            light={prefs.light}
+            dark={palette.dark}
+            back={backSheet}
+          >
+            {isSpread &&
+              mountedTwice.map((i) => (
+                <ChapterFrame key={frameKeyOf(i)} index={i} kind="back" title="" host={backHost} />
+              ))}
+          </BookFold>
+        )}
 
         <button
           type="button"
@@ -3953,7 +4085,7 @@ export function BookPage({
                         setQuery('');
                         setHits(null);
                         setActiveHitIndex(0);
-                        clearSearchHighlight(frameRef.current?.contentWindow ?? null);
+                        forgetFound();
                         searchInputRef.current?.focus();
                       }}
                     >
@@ -4049,6 +4181,7 @@ export function BookPage({
         {panel === 'settings' && (
           <ReaderSettings
             prefs={prefs}
+            dark={palette.dark}
             phone={phone}
             onChange={setPrefs}
             onReset={resetPrefs}
@@ -4183,6 +4316,19 @@ export function BookPage({
           </nav>
         )}
       </footer>
+
+      {book && prefs.light !== 'none' && (
+        <BookLight
+          key={prefs.light}
+          kind={prefs.light}
+          dark={palette.dark}
+          strength={prefs.lightStrength}
+          motion={prefs.lightMotion}
+          dim={dim}
+          place={(spineIndex * 100_000 + (isScroll ? scrolledPages() : page)) * (rtl ? 1 : -1)}
+          turning={() => turner.busy}
+        />
+      )}
 
       <EmojiPicker
         open={pickerTarget !== null}
@@ -4325,15 +4471,7 @@ function ToolButton({
   );
 }
 
-/** Marks a search hit with the CSS Custom Highlight API where the browser has it. */
-function highlightRange(win: Window | null, range: Range): void {
-  const w = win as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (r: Range) => unknown }) | null;
-  if (w?.CSS?.highlights && w.Highlight) {
-    w.CSS.highlights.set('pore-search', new w.Highlight(range));
-  }
-}
-
-/** Paints a stretch of the page under this name, or clears it. */
+/** Paints a stretch of the page under this name, or clears it, where the browser can (CSS Custom Highlight API). */
 function highlight(win: Window | null, name: string, range: Range | null): void {
   const w = win as (Window & { CSS?: { highlights?: Map<string, unknown> }; Highlight?: new (r: Range) => unknown }) | null;
   if (!w?.CSS?.highlights || !w.Highlight) return;
@@ -4341,16 +4479,18 @@ function highlight(win: Window | null, name: string, range: Range | null): void 
   else w.CSS.highlights.delete(name);
 }
 
-function clearSearchHighlight(win: Window | null): void {
-  const w = win as (Window & { CSS?: { highlights?: Map<string, unknown> } }) | null;
-  w?.CSS?.highlights?.delete('pore-search');
-}
-
 /** Changes whenever the marks of a chapter have to be drawn again. */
 function marksKey(marks: readonly BookMark[]): string {
   return marks
     .map((m) => `${m.id}:${m.start}:${m.end}:${m.color}:${m.style}:${m.favorite ? 1 : 0}:${m.note.trim() ? 1 : 0}`)
     .join('|');
+}
+
+/** A chapter file to turn the pages of, once it is laid out. */
+function sheetOf(frame: Pick<Frame, 'el' | 'sheet'> | undefined): Sheet | null {
+  const doc = frame?.el.contentDocument;
+  const scroller = doc?.scrollingElement;
+  return frame && doc?.body && scroller ? { el: frame.sheet, scroller, dir: pageDirection(doc) } : null;
 }
 
 interface FrameHost {
@@ -4365,15 +4505,16 @@ interface FrameHost {
  */
 const ChapterFrame = memo(function ChapterFrame({
   index,
-  current,
+  kind,
   title,
   host,
 }: {
   index: number;
-  current: boolean;
+  kind: 'current' | 'waiting' | 'double' | 'back';
   title: string;
   host: FrameHost;
 }) {
+  const current = kind === 'current';
   const sheetRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [srcDoc] = useState(() => host.build(index));
@@ -4384,7 +4525,7 @@ const ChapterFrame = memo(function ChapterFrame({
     };
   }, [host, index]);
   return (
-    <div ref={sheetRef} className={`book-sheet${current ? ' is-current' : ''}`} aria-hidden={current ? undefined : true}>
+    <div ref={sheetRef} className={`book-sheet is-${kind}`} aria-hidden={current ? undefined : true}>
       <iframe
         ref={frameRef}
         className="book-frame"
@@ -4561,6 +4702,7 @@ function BookStatsPanel({
 
 function ReaderSettings({
   prefs,
+  dark,
   phone,
   onChange,
   onReset,
@@ -4568,6 +4710,7 @@ function ReaderSettings({
   onClose,
 }: {
   prefs: ReaderPrefs;
+  dark: boolean;
   phone: boolean;
   onChange: (patch: Partial<ReaderPrefs>) => void;
   onReset: () => void;
@@ -4653,6 +4796,8 @@ function ReaderSettings({
           </button>
         ))}
       </div>
+
+      <LightSettings prefs={prefs} dark={dark} onChange={onChange} />
 
       <div className="book-set-row">
         <span className="book-set-label">Formato</span>
@@ -4834,33 +4979,6 @@ function ReaderSettings({
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function Seg<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: Array<[T, string]>;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="book-seg" role="radiogroup">
-      {options.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          role="radio"
-          aria-checked={value === id}
-          className={value === id ? 'is-active' : ''}
-          onClick={() => onChange(id)}
-        >
-          {label}
-        </button>
-      ))}
     </div>
   );
 }

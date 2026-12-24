@@ -1,39 +1,19 @@
 // With nobody touching it, the app draws nothing. Each picture of the screen costs battery, and a
 // phone that is busy drawing takes a tap for a long press. So an emoji plays for some seconds,
-// a caret that waits breathes for some more, and then everything is at rest.
+// a caret that waits breathes for some more, and then everything is at rest. So does the light on a
+// book's page, once the leaves outside the window have settled.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
-import { openApp, skip } from './app.mjs';
+import { openApp, skip, watchScreen } from './app.mjs';
+import { openBook, rested } from './book.mjs';
 
 const EMOJI = readdirSync(new URL('../../public/emoji/', import.meta.url)).filter((name) => name.endsWith('.webp'));
 
 test('The screen comes to rest when nobody touches it', { skip, timeout: 60000 }, async (t) => {
   const { browser, url } = await openApp(t);
   const page = await browser.newPage({ viewport: { width: 412, height: 839 } });
-  const tracing = await browser.newBrowserCDPSession();
-  /** How many times Chrome drew the screen in half a second. */
-  const drawn = async () => {
-    const events = [];
-    const take = ({ value }) => events.push(...value);
-    tracing.on('Tracing.dataCollected', take);
-    await tracing.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['viz'] } });
-    await page.waitForTimeout(500);
-    const told = new Promise((resolve) => tracing.once('Tracing.tracingComplete', resolve));
-    await tracing.send('Tracing.end');
-    await told;
-    tracing.off('Tracing.dataCollected', take);
-    return events.filter((e) => e.name === 'Display::DrawAndSwap' && e.ph !== 'E').length;
-  };
-  /** Waits for a whole second in which nothing was drawn. */
-  const rests = async (what) => {
-    const began = Date.now();
-    for (let still = 0; still < 2; ) {
-      const times = await drawn();
-      still = times ? 0 : still + 1;
-      assert.ok(still || Date.now() - began < 9000, `${what} is still drawn ${times * 2} times a second`);
-    }
-  };
+  const { drawn, rests } = await watchScreen(browser);
 
   // The page the app opens with has an animated emoji.
   await page.goto(url);
@@ -82,4 +62,47 @@ test('Every animated emoji plays for some seconds and stops whole', { skip, time
   assert.ok(seen.length > 20);
   const wrong = seen.filter((e) => !(e.seconds >= 2.5 && e.seconds < 5.5) || Math.min(e.first, e.last) < 0.5);
   assert.deepEqual(wrong, []);
+});
+
+test('The light on a page moves for some seconds and comes to rest', { skip, timeout: 90000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const { drawn, rests } = await watchScreen(browser);
+  const read = async (prefs) => {
+    const page = await (await browser.newContext({ viewport: { width: 412, height: 839 } })).newPage();
+    await page.addInitScript((kept) => localStorage.setItem('pore.reader.prefs.v1', kept), JSON.stringify(prefs));
+    await openBook(page, url);
+    await page.locator('.book-light').waitFor();
+    return page;
+  };
+
+  let page = await read({ light: 'sun' });
+  assert.ok((await drawn()) > 0, 'leaves sway as the book opens');
+  await rests('the open book');
+  await page.keyboard.press('ArrowRight');
+  // The page itself takes less than half a second to turn.
+  await page.waitForTimeout(1200);
+  const swaying = await drawn();
+  assert.ok(swaying > 4 && swaying < 25, `and as a page is turned: drawn ${swaying * 2} times a second`);
+  await rests('the turned page');
+  await page.context().close();
+
+  // For who wants it always moving, it is drawn as seldom as it can be and still seem to move.
+  page = await read({ light: 'candle', lightMotion: 'always' });
+  await page.waitForTimeout(9000);
+  const always = await drawn();
+  assert.ok(always > 3 && always < 13, `drawn ${always * 2} times a second`);
+});
+
+test('A book whose pages fold over draws nothing between one and the next', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const { rests } = await watchScreen(browser);
+  const page = await (await browser.newContext({ viewport: { width: 412, height: 839 } })).newPage();
+  await page.addInitScript(() => localStorage.setItem('pore.reader.prefs.v1', '{"turnAnimation":"curl"}'));
+  await openBook(page, url);
+  // Each page is laid out twice by now, out of sight.
+  await page.locator('.book-sheet.is-current + .is-double iframe').waitFor({ state: 'attached' });
+  await rests('the open book');
+  await page.keyboard.press('ArrowRight');
+  assert.equal((await rested(page)).page, 1);
+  await rests('the turned page');
 });

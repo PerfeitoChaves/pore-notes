@@ -167,9 +167,11 @@ describe('The app on an Android', () => {
    */
   const finger = (...dots) => {
     const parts = [['DOWN', dots[0]], ...dots.slice(1).map((dot) => ['MOVE', dot]), ['UP', dots.at(-1)]];
-    const pause = dots.length > 1 ? 0.04 : 0.08;
-    return shell(`${parts.map(([part, dot]) => `input motionevent ${part} ${dot} & sleep ${pause};`).join(' ')} wait`);
+    return touch(parts, dots.length > 1 ? 0.04 : 0.08);
   };
+  /** Those parts one by one, for a finger that stays on the glass between two of them. */
+  const touch = (parts, pause = 0.04) =>
+    shell(`${parts.map(([part, dot]) => `input motionevent ${part} ${dot} & sleep ${pause};`).join(' ')} wait`);
   /** Writes down the touches as the page gets them. A book's page is a document of its own. */
   const listen = () => page.evaluate(() => {
     const touches = (window.touches ??= []);
@@ -376,13 +378,19 @@ describe('The app on an Android', () => {
     const title = page.locator('.title-input').first();
     await until('it is a new note', async () => (await title.inputValue()) === '');
     await tap(title);
+    // Nobody types before the keyboard is up. When it takes 2.5 s to take a key, Android gives that
+    // key to the page as well, and the letter is there twice. The app's own bar makes way for it.
+    await page.locator('.mobile-bottom-nav').waitFor({ state: 'detached' });
     // Through the phone's own input, not the page's, and a word at a time: Android throws away
-    // keys that have waited for ten seconds, and a new keyboard may take that long here.
+    // keys that have waited for ten seconds.
     let typed = '';
     for (const word of ['Escrito', ' no', ' telefone']) {
       typed += word;
       await shell(`input text ${word.replace(' ', '%s')}`);
-      await until(`"${typed}" is there`, async () => (await title.inputValue()) === typed);
+      await until(`"${typed}" is there`, async () => {
+        assert.equal(await title.inputValue(), typed);
+        return true;
+      });
     }
     await shoot('1-nota');
   });
@@ -442,6 +450,97 @@ describe('The app on an Android', () => {
     await fits('the page of the book goes on to the edges', { clock: false });
     await shoot('3-livro');
   }, { anew: true });
+
+  step('folds its pages over like leaves of paper, for who wants that', async (t) => {
+    // Pages slide until one asks for leaves.
+    const turns = async (name) => {
+      await bars(true);
+      await tap(page.getByRole('button', { name: 'Ajustes' }));
+      const settings = page.getByRole('dialog', { name: 'Temas e ajustes' });
+      await tap(settings.getByRole('radio', { name, exact: true }));
+      await press('BACK');
+      await settings.waitFor({ state: 'detached' });
+      await bars(false);
+    };
+    // Two pages of the book, as they lie there one after the other.
+    const first = await place();
+    await rest();
+    const one = await glance();
+    await swipe(0.85, 0.2);
+    await until('the page turned', async () => (await place()) !== first);
+    await rest();
+    const two = await glance();
+    await swipe(0.2, 0.85);
+    await until('and came back', async () => (await place()) === first);
+
+    await turns('Folhear');
+    await until('the chapter is laid out a second time, for the page under the leaf', () => page.evaluate(() => {
+      const [now, copy] = ['.is-current', '.is-current + .is-double'].map((kind) =>
+        document.querySelector(`.book-sheet${kind} iframe`)?.contentDocument?.scrollingElement?.scrollWidth);
+      return now > 0 && now === copy;
+    }));
+    // The app has folded one by then, out of sight, for the phone to have learnt how.
+    await rest();
+    const { width, height } = await aim();
+    const at = (share) => onGlass(width * share, height * 0.7);
+    /** How much of the glass is not as it should be, between two shares of the page's width. */
+    const wrong = (seen, should, from, to) => {
+      let [all, odd] = [0, 0];
+      for (let y = height * 0.5; y < height * 0.86; y++) {
+        for (let x = width * from; x < width * to; x++) {
+          const dot = [glass.x + x * glass.scale, glass.y + y * glass.scale];
+          all++;
+          if (apart(seen.color(...dot), should(...dot)) > 110) odd++;
+        }
+      }
+      return odd / all;
+    };
+    const blank = () => one.color(12, one.tall / 2);
+    const parts = [['the page', one.color, 0.04, 0.16], ['the back of the leaf', blank, 0.38, 0.54], ['the next page', two.color, 0.74, 0.95]];
+    const words = [wrong(one, blank, 0.04, 0.16), wrong(one, blank, 0.38, 0.54), wrong(one, two.color, 0.74, 0.95)];
+    assert.ok(Math.min(...words) > 0.01, `the page has words in each part, and the next one has others: ${words}`);
+
+    // The finger stops on its way, and the leaf with it. There it is, between the two pages.
+    // It waits for the leaf each time: a page that takes a second to answer a touch loses the finger,
+    // and drawing the first leaves takes twice that where there is no graphics chip.
+    await touch([['DOWN', at(0.85)], ['MOVE', at(0.6)]]);
+    for (const share of [0.35, 0.1]) {
+      await rest();
+      await touch([['MOVE', at(share)]]);
+    }
+    try {
+      await until('the leaf is folded over', async () => {
+        const seen = await glance();
+        const odd = parts.map(([what, should, from, to]) => [what, wrong(seen, should, from, to)]);
+        return odd.every(([, share]) => share < 0.005) || assert.fail(JSON.stringify(odd));
+      });
+    } finally {
+      await shoot('3-folha');
+      await touch([['UP', at(0.1)]]);
+    }
+    await until('the page turned', async () => (await place()) !== first);
+    await until('and lies there whole', async () => wrong(await glance(), two.color, 0.04, 0.95) < 0.005);
+
+    // A tap turns one back by itself, and it is seen on its way however busy the phone is.
+    await page.evaluate(() => {
+      window.leaves = 0;
+      const look = () => {
+        window.looking = requestAnimationFrame(look);
+        window.leaves += document.querySelectorAll('.book-frame-wrap[data-fold]').length;
+      };
+      look();
+    });
+    await finger(at(0.12));
+    await until('the page came back', async () => (await place()) === first);
+    await page.locator('.book-frame-wrap[data-fold]').waitFor({ state: 'detached' });
+    const leaves = await page.evaluate(() => {
+      cancelAnimationFrame(window.looking);
+      return window.leaves;
+    });
+    t.diagnostic(`a leaf that turns by itself is seen in ${leaves} frames`);
+    assert.ok(leaves > 5, `seen in ${leaves} frames`);
+    await turns('Deslizar');
+  });
 
   step('downloads a voice of its own', async (t) => {
     if (!(await page.locator('.book-page').count())) await takeBook();
