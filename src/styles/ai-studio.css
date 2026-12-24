@@ -121,6 +121,15 @@ html[data-theme='dark'] .ai-pill--local {
   border-color: var(--icon-accent);
 }
 
+.ai-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink-primary);
+  cursor: pointer;
+}
+
 .ai-input-row {
   display: flex;
   gap: 6px;

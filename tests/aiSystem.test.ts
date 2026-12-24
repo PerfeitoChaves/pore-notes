@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import { validateAiBaseUrl } from '../desktop/ai-bridge.mjs';
 import {
   buildWorkspaceRagContext,
+  chatHistory,
   extractNotePlainTextForAi,
   parseGeneratedFlashcards,
 } from '../src/lib/aiRag.ts';
@@ -284,6 +285,27 @@ describe('AI RAG retriever & structured page extraction', () => {
     });
     assert.equal(res.contextPrompt, '');
     assert.deepEqual(res.sources, []);
+  });
+});
+
+describe('What an engine is told of the chat so far', () => {
+  const notes = [{ id: 'open' }, { id: 'shut', lock: { v: 1 } }] as unknown as Note[];
+  const turn = (content: string, ...pages: string[]) => ({ role: 'user' as const, content, pages });
+  const told = (turns: ReturnType<typeof turn>[], allowLockedNotes: boolean) =>
+    chatHistory(turns, notes, allowLockedNotes).map((t) => t.content);
+
+  it('leaves out what may come from a protected page, unless the engine may read one', () => {
+    const turns = [turn('a', 'open'), turn('b', 'shut'), turn('c', 'open', 'shut'), turn('d')];
+    assert.deepEqual(told(turns, false), ['a', 'd']);
+    assert.deepEqual(told(turns, true), ['a', 'b', 'c', 'd']);
+  });
+
+  it('takes a page that is no longer there for a protected one: nobody can tell any more', () => {
+    assert.deepEqual(told([turn('a', 'gone'), turn('b')], false), ['b']);
+  });
+
+  it('keeps to the last ones', () => {
+    assert.deepEqual(told([...'0123456789'].map((n) => turn(n)), false), [...'23456789']);
   });
 });
 

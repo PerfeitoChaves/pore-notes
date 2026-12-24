@@ -19,9 +19,11 @@ import {
 } from '../lib/aiClient';
 import {
   buildWorkspaceRagContext,
+  chatHistory,
   extractNotePlainTextForAi,
   parseGeneratedFlashcards,
   type AiChatScope,
+  type AiChatTurn,
   type GeneratedFlashcardDraft,
   type RagSource,
 } from '../lib/aiRag';
@@ -52,11 +54,11 @@ import {
 
 export type AiStudioTab = 'chat' | 'actions' | 'flashcards';
 
-interface UiChatTurn {
+interface UiChatTurn extends AiChatTurn {
   id: string;
-  role: 'user' | 'assistant';
-  content: string;
   sources?: RagSource[];
+  /** Whether the engine that answered was not told all that was said before. */
+  untold?: boolean;
 }
 
 interface AiAssistantModalProps {
@@ -250,6 +252,7 @@ export function AiAssistantModal({
         }
       }
 
+      const allowLockedNotes = isLocal || config.allowLockedNotesOnCloud;
       const rag = buildWorkspaceRagContext({
         query: text,
         scope,
@@ -259,33 +262,33 @@ export function AiAssistantModal({
         folders,
         categories,
         unlockedIds,
-        allowLockedNotes: isLocal || config.allowLockedNotesOnCloud,
+        allowLockedNotes,
       });
+      const history = chatHistory(turns, notes, allowLockedNotes);
+      const pages = [...new Set([...rag.sources.map((s) => s.noteId), ...history.flatMap((t) => t.pages)])];
 
       const userTurn: UiChatTurn = {
         id: `u_${Date.now()}`,
         role: 'user',
         content: text,
+        pages,
       };
       const assistantId = `a_${Date.now() + 1}`;
       const assistantTurn: UiChatTurn = {
         id: assistantId,
         role: 'assistant',
         content: '',
+        pages,
         sources: rag.sources.length > 0 ? rag.sources : undefined,
+        untold: turns.slice(-8).some((t) => !history.includes(t)),
       };
-
-      const historyMsgs: AiChatMessage[] = turns.slice(-8).map((t) => ({
-        role: t.role,
-        content: t.content,
-      }));
       const systemContent = rag.contextPrompt
         ? `${config.systemPrompt}\n\n${rag.contextPrompt}`
         : config.systemPrompt;
 
       const messages: AiChatMessage[] = [
         { role: 'system', content: systemContent },
-        ...historyMsgs,
+        ...history.map(({ role, content }) => ({ role, content })),
         { role: 'user', content: text },
       ];
 
@@ -761,6 +764,12 @@ export function AiAssistantModal({
                               {src.title}
                             </button>
                           ))}
+                        </div>
+                      )}
+                      {turn.untold && (
+                        <div className="ai-msg-sources">
+                          <LockIcon size={12} />
+                          <span>O que veio de páginas com PIN não foi enviado a este motor.</span>
                         </div>
                       )}
                       {turn.role === 'assistant' && turn.content.trim() && (

@@ -315,7 +315,7 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
               />
             </label>
 
-            <label className="project-transfer-check">
+            <label className="ai-check">
               <input
                 type="checkbox"
                 checked={config.geminiEnterprise}
@@ -559,7 +559,7 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
             )}
 
             {probe?.chromeBuiltinAvailable && (
-              <label className="project-transfer-check">
+              <label className="ai-check">
                 <input
                   type="checkbox"
                   checked={config.webgpuPreferChromeBuiltin}
@@ -740,7 +740,7 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
                   : 'Por padrão, notas protegidas por PIN nunca são enviadas para fora deste aparelho.'}
               </span>
             </div>
-            <label className="project-transfer-check">
+            <label className="ai-check">
               <input
                 type="checkbox"
                 checked={config.allowLockedNotesOnCloud}
