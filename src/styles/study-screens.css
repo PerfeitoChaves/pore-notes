@@ -759,8 +759,8 @@
   gap: 10px;
   padding: 14px 16px;
   border-radius: 12px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
 }
 
 .fc-anki-card h3 {
@@ -785,7 +785,7 @@
   gap: 6px;
   padding: 16px 12px;
   border-radius: 10px;
-  border: 1.5px dashed var(--border-subtle);
+  border: 1.5px dashed var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-secondary);
   font-size: 12.5px;
@@ -797,7 +797,7 @@
 .fc-anki-dropzone:hover,
 .fc-anki-dropzone.is-drag {
   border-color: var(--icon-accent);
-  background: var(--bg-surface-hover);
+  background: var(--bg-hover);
 }
 
 .fc-anki-options {
@@ -822,7 +822,7 @@
   padding: 10px 12px;
   border-radius: 8px;
   background: var(--bg-canvas);
-  border: 1px solid color-mix(in srgb, var(--icon-accent) 40%, var(--border-subtle));
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 40%, var(--border-hairline));
   font-size: 12.5px;
 }
 

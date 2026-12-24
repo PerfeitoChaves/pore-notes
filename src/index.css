@@ -13171,7 +13171,7 @@ html[data-theme='dark'] .day-row-dot[style] {
   gap: 12px;
   padding: 8px 16px;
   border-bottom: 1px solid var(--border-hairline);
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   flex-wrap: wrap;
 }
 
@@ -13304,7 +13304,7 @@ html[data-theme='dark'] .day-row-dot[style] {
   padding: 8px 10px;
   border-radius: 8px;
   border: 1px solid var(--border-hairline);
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
 }
 
 .activity-cat-badge {
@@ -13465,7 +13465,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 .pore-table-summary-row td {
   font-weight: 600;
   font-size: 12px;
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   border-top: 2px solid var(--border-strong);
   color: var(--ink-primary);
   padding: 6px 10px;
@@ -13480,7 +13480,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 .pore-columns-editor {
   border: 1px solid var(--border-hairline);
   border-radius: 10px;
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -13604,7 +13604,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 .workspace-search-controls {
   padding: 12px 16px;
   border-bottom: 1px solid var(--border-hairline);
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -13675,7 +13675,7 @@ html[data-theme='dark'] .day-row-dot[style] {
 .workspace-search-hit {
   border: 1px solid var(--border-hairline);
   border-radius: 9px;
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   padding: 9px 12px;
   display: flex;
   flex-direction: column;
@@ -13783,7 +13783,7 @@ html[data-theme='dark'] .day-row-dot[style] {
   border-radius: 6px;
   overflow: hidden;
   border: 1px solid var(--border-hairline);
-  background-color: var(--surface-raised);
+  background-color: var(--bg-sidebar);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -19852,9 +19852,9 @@ html[data-surface='jabuticaba'] .cal-now::before {
   gap: 6px;
   padding: 20px 28px;
   border-radius: 14px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-lg);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-floating);
   text-align: center;
 }
 
@@ -19873,8 +19873,8 @@ html[data-surface='jabuticaba'] .cal-now::before {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -19926,12 +19926,12 @@ html[data-surface='jabuticaba'] .cal-now::before {
   font-size: 12px;
   color: var(--ink-secondary);
   background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
 }
 
 .folder-progress-chip.is-due {
   color: var(--ink-primary);
-  border-color: color-mix(in srgb, var(--icon-accent) 45%, var(--border-subtle));
+  border-color: color-mix(in srgb, var(--icon-accent) 45%, var(--border-hairline));
 }
 
 .folder-progress-review-btn {
@@ -19950,7 +19950,7 @@ html[data-surface='jabuticaba'] .cal-now::before {
 }
 
 .folder-progress-review-btn:hover {
-  background: var(--bg-surface-hover);
+  background: var(--bg-hover);
 }
 
 /* ─────────────────────────── Google Drive Visual Conflict Resolver ─────────────────────────── */
@@ -19960,8 +19960,8 @@ html[data-surface='jabuticaba'] .cal-now::before {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 16px;
-  background: color-mix(in srgb, var(--icon-accent) 12%, var(--bg-surface));
-  border-bottom: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-subtle));
+  background: color-mix(in srgb, var(--icon-accent) 12%, var(--bg-sidebar));
+  border-bottom: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-hairline));
   font-size: 13px;
   color: var(--ink-primary);
 }
@@ -19982,7 +19982,7 @@ html[data-surface='jabuticaba'] .cal-now::before {
   padding: 10px 12px;
   border-radius: 10px;
   background: color-mix(in srgb, var(--icon-accent) 10%, var(--bg-canvas));
-  border: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-subtle));
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-hairline));
 }
 
 .drive-conflict-card > span {
