@@ -479,6 +479,8 @@ describe('The app on an Android', () => {
         document.querySelector(`.book-sheet${kind} iframe`)?.contentDocument?.scrollingElement?.scrollWidth);
       return now > 0 && now === copy;
     }));
+    // The app has folded one by then, out of sight, for the phone to have learnt how.
+    await rest();
     const { width, height } = await aim();
     const at = (share) => onGlass(width * share, height * 0.7);
     /** How much of the glass is not as it should be, between two shares of the page's width. */
@@ -499,8 +501,13 @@ describe('The app on an Android', () => {
     assert.ok(Math.min(...words) > 0.01, `the page has words in each part, and the next one has others: ${words}`);
 
     // The finger stops on its way, and the leaf with it. There it is, between the two pages.
-    await touch([['DOWN', at(0.85)], ['MOVE', at(0.6)], ['MOVE', at(0.35)]]);
-    await touch([['MOVE', at(0.1)]]);
+    // It waits for the leaf each time: a page that takes a second to answer a touch loses the finger,
+    // and drawing the first leaves takes twice that where there is no graphics chip.
+    await touch([['DOWN', at(0.85)], ['MOVE', at(0.6)]]);
+    for (const share of [0.35, 0.1]) {
+      await rest();
+      await touch([['MOVE', at(share)]]);
+    }
     try {
       await until('the leaf is folded over', async () => {
         const seen = await glance();
