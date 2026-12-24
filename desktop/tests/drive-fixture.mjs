@@ -27,6 +27,11 @@ export function makeDriveFixture(name = 'fixture') {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks);
+    if (url.searchParams.get('uploadType') === 'media') {
+      files.get(fileId).bytes = body;
+      changes.push({ fileId, file: files.get(fileId).meta });
+      return json({ id: fileId });
+    }
     const boundary = body.subarray(0, body.indexOf('\r\n')).toString();
     const first = body.indexOf('\r\n\r\n') + 4;
     const second = body.indexOf('\r\n' + boundary, first);

@@ -29,7 +29,7 @@ Escrever, editar, buscar e ler livros já importados funciona sem internet, e o 
 
 ## Entrar com o Google
 
-**Entrar com o Google** (em **Configurações → Dados & nuvem**, no `Ctrl+K` ou com `Ctrl+Shift+S`) deixa as notas iguais no PC e no celular. Elas ficam numa pasta do próprio app no seu Drive, a única coisa que o pore. enxerga lá, e podem ir criptografadas com uma frase-senha sua.
+**Entrar com o Google** (em **Configurações → Dados & nuvem**, no `Ctrl+K` ou com `Ctrl+Shift+S`) deixa as notas iguais no PC e no celular. Elas ficam numa pasta do próprio app no seu Drive, a única coisa que o pore. enxerga lá. Um Drive trancado com frase-senha por uma versão antiga (até a 1.0.101) é aberto sozinho pelo aparelho que a criou, assim que ele atualiza.
 
 O Google só abre o login para apps registrados. É de graça, uma vez só, e quem registra é o dono do app:
 

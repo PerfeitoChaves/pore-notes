@@ -1,7 +1,8 @@
 // Phone layout check: opens the real app in Chrome at a phone's size and walks
 // every screen a person reaches from the bottom bar, the drawer and settings. It fails when
 // anything sticks out past the right edge of the screen (the bug that hid half of Meu Dia's
-// cards), when a finger that rests on a control would select its label, or when the page throws.
+// cards), when a control is under the phone's own bars, when a finger that rests on a control
+// would select its label, or when the page throws.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
@@ -60,6 +61,32 @@ function findLabelsToSelect() {
   return [...new Set(found.map((el) => `${el.tagName.toLowerCase()}.${el.className} has a label to select`))].slice(0, 8);
 }
 
+/** What a new Android leaves to the page: the clock's strip and the one of the gesture that goes home. */
+const BARS = { top: 44, bottom: 24 };
+
+/** Controls and titles under the clock or the gesture bar. What scrolls may pass there on its way. */
+function findUnderBars({ top, bottom }) {
+  const scrolls = (el, moved) => {
+    for (let a = el.parentElement; a; a = a.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(a).overflowY) && (moved ? a.scrollTop > 0 : a.scrollHeight > a.clientHeight)) return true;
+    }
+    return false;
+  };
+  const found = [];
+  for (const el of document.querySelectorAll('button, a[href], input, textarea, select, h1, h2, [role=button], [role=tab]')) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const seen = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (!seen || !(el.contains(seen) || seen.contains(el))) continue;
+    const name = `${el.tagName.toLowerCase()}.${el.className}`;
+    if (r.top < top - 1 && !scrolls(el, true)) found.push(`${name} is ${Math.round(top - r.top)}px under the clock`);
+    if (r.bottom > innerHeight - bottom + 1 && !scrolls(el, false)) {
+      found.push(`${name} is ${Math.round(r.bottom - innerHeight + bottom)}px under the gesture bar`);
+    }
+  }
+  return [...new Set(found)].slice(0, 8);
+}
+
 test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 }, async (t) => {
   const { browser, url } = await openApp(t);
 
@@ -84,8 +111,8 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
   const settle = () => page.waitForTimeout(700);
   const check = async (screen) => {
     await settle();
-    for (const find of [findOverflow, findLabelsToSelect]) {
-      for (const line of await page.evaluate(find)) problems.push(`${screen}: ${line}`);
+    for (const find of [findOverflow, findLabelsToSelect, findUnderBars]) {
+      for (const line of await page.evaluate(find, BARS)) problems.push(`${screen}: ${line}`);
     }
   };
   const bottomNav = (label) => page.locator('.mobile-bottom-nav button', { hasText: label }).click();
@@ -104,15 +131,23 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
     await settle();
   };
 
+  const touch = await context.newCDPSession(page);
+  await touch.send('Emulation.setSafeAreaInsetsOverride', { insets: BARS });
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.locator('.mobile-bottom-nav').waitFor();
-  await check('Página inicial');
+  for (const density of ['compact', 'spacious', 'comfortable']) {
+    await page.evaluate((value) => { document.documentElement.dataset.density = value; }, density);
+    await check(`Página inicial, ${density}`);
+  }
+  // There is no margin of handles on a phone for it to keep clear of.
+  const [text, add] = await page.evaluate(() => ['.block-content', '.block-append-area svg']
+    .map((s) => document.querySelector(s).getBoundingClientRect().left));
+  assert.ok(Math.abs(add - text) <= 4, `the row that adds a line is ${Math.round(add - text)}px off the text`);
 
   await openDrawer();
   await check('Gaveta de páginas');
 
   // A flick closes it, even when a busy phone tells of the whole flick in one late move.
-  const touch = await context.newCDPSession(page);
   const finger = (type, x) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y: 500 }] });
   const drawer = await page.locator('.sidebar').boundingBox();
   await finger('touchStart', drawer.x + drawer.width * 0.8);
@@ -164,5 +199,5 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
   }
 
   assert.deepEqual(pageErrors, [], 'the page threw while walking the screens');
-  assert.deepEqual(problems, [], 'something runs past the right edge of a 412px-wide phone screen');
+  assert.deepEqual(problems, [], 'something is out of place on a 412px-wide phone screen');
 });
