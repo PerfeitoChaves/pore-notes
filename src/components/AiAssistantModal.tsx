@@ -537,7 +537,7 @@ export function AiAssistantModal({
 
   return (
     <div
-      className="palette-overlay"
+      className="page-settings-backdrop"
       data-motion={stage}
       role="presentation"
       onClick={() => {

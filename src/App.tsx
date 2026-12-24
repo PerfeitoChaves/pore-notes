@@ -3471,6 +3471,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               setHistoryTargetId(null);
               setHistoryOpen(true);
             }}
+            onOpenAiStudio={() => handleOpenAiStudio('chat')}
             onNotify={showFeedback}
             isPageSettingsOpen={Boolean(
               activeNote &&

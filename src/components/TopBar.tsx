@@ -26,6 +26,7 @@ import {
   SettingsIcon,
   CloudIcon,
   SidebarIcon,
+  SparklesIcon,
   SunIcon,
   UnlockIcon,
 } from './Icons';
@@ -78,6 +79,7 @@ interface TopBarProps {
   onGoForward?: () => void;
   onOpenGraph?: () => void;
   onOpenHistory?: () => void;
+  onOpenAiStudio?: () => void;
   onNotify?: (msg: string) => void;
   isPageSettingsOpen?: boolean;
   onOpenPageSettings?: (rect: DOMRect) => void;
@@ -136,6 +138,7 @@ export function TopBar({
   onGoForward,
   onOpenGraph,
   onOpenHistory,
+  onOpenAiStudio,
   onNotify,
   isPageSettingsOpen = false,
   onOpenPageSettings,
@@ -654,6 +657,18 @@ export function TopBar({
             noteId={activeNote?.id ?? null}
             onNotify={onNotify}
           />
+        )}
+
+        {onOpenAiStudio && (
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenAiStudio}
+            title="Estúdio de IA (Ctrl+Shift+A)"
+            aria-label="Abrir Estúdio de IA"
+          >
+            <SparklesIcon size={16} />
+          </button>
         )}
 
         {onOpenHistory && (

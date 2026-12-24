@@ -266,17 +266,33 @@ html[data-theme='dark'] .ai-status-banner.is-error {
 /* ─────────────────────────── AI Studio Modal ─────────────────────────── */
 
 .ai-studio-modal {
+  position: relative;
   width: min(860px, calc(100vw - 24px));
-  height: min(680px, calc(100dvh - 36px));
-  max-height: calc(100dvh - 36px);
+  height: min(640px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border-radius: 16px;
-  background: var(--surface-glass-strong, var(--bg-surface));
-  backdrop-filter: blur(22px) saturate(1.25);
-  border: 1px solid var(--border-hairline);
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--border-specular, var(--border-hairline));
+  background-color: var(--surface-glass-elevated, var(--bg-surface));
+  backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
+  -webkit-backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
+  box-shadow: var(--shadow-elevated, 0 24px 60px rgba(0, 0, 0, 0.28));
+  transform-origin: center center;
+  transition:
+    opacity var(--dur-fast, 160ms) var(--spring-fluid, ease),
+    transform var(--dur-fast, 160ms) var(--spring-fluid, ease);
+}
+
+.ai-studio-modal[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.ai-studio-modal[data-motion='exit'] {
+  opacity: 0;
+  transform: none;
 }
 
 .ai-studio-header {
