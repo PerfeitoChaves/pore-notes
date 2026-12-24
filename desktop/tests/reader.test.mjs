@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
-import { litSentence, openBook } from './book.mjs';
+import { litSentence, look, openBook, rested } from './book.mjs';
 
 /** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
     unless it is not `installed`, and as many better ones as there are of `google`. */
@@ -87,40 +87,6 @@ test('Reading a book', { skip, timeout: 180000, concurrency: 2 }, async (t) => {
     page.on('pageerror', (e) => errors.push(e.message));
     await openBook(page, url);
     return { page, errors };
-  };
-
-  /** What is on the page: its chapter and number, the first words, and whether it sits square.
-      Nothing yet while the next file of the book is still being loaded. */
-  const look = (page) => page.evaluate(() => {
-    const frame = document.querySelector('.book-sheet.is-current iframe');
-    const doc = frame?.contentDocument;
-    if (!doc?.scrollingElement) return null;
-    const at = doc.scrollingElement.scrollLeft / frame.clientWidth;
-    let first = '';
-    for (const p of doc.querySelectorAll('h2, p')) {
-      const box = [...p.getClientRects()].find((r) => r.left >= 0 && r.right <= frame.clientWidth + 1 && r.width > 0);
-      if (box) { first = p.textContent.slice(0, 14); break; }
-    }
-    return {
-      chapter: document.querySelector('.book-running-head')?.innerText.trim(),
-      foot: document.querySelector('.book-running-foot')?.innerText.trim(),
-      page: Math.round(at), square: Math.abs(at - Math.round(at)) < 0.01, first,
-      // From one file to the next the sheets themselves slide.
-      sliding: Boolean(document.querySelector('.book-sheet.is-current').style.transform),
-    };
-  });
-  /** Waits for the page to stop, then looks. */
-  const rested = async (page) => {
-    let same = 0;
-    let last = '';
-    for (;;) {
-      await page.waitForTimeout(60);
-      const seen = await look(page);
-      const now = JSON.stringify(seen);
-      same = seen && now === last && !seen.sliding ? same + 1 : 0;
-      if (same === 3) return seen;
-      last = now;
-    }
   };
 
   /** On a phone the bars a book opens with leave by themselves; then only the page is left. */

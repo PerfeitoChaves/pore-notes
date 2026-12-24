@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
-import { openBook } from './book.mjs';
+import { openBook, rested } from './book.mjs';
 
 test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) => {
   const { devices } = await import('playwright-core');
@@ -22,8 +22,11 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
   const lights = (page) => settings(page).getByRole('radiogroup', { name: 'Luz na página' });
   const choose = (page, name) => lights(page).getByRole('radio', { name, exact: true }).click();
   const move = (page, name) => settings(page).getByRole('radiogroup', { name: 'Movimento da luz' }).getByRole('radio', { name, exact: true }).click();
-  /** The light as it is painted now. */
-  const painted = (page) => light(page).evaluate((canvas) => canvas.toDataURL());
+  /** The light as it is painted, as of a new frame: until there is one, it stands still while it moves. */
+  const painted = (page) => light(page).evaluate(async (canvas) => {
+    await new Promise(requestAnimationFrame);
+    return canvas.toDataURL();
+  });
   /** Waits for it to stop moving. */
   const settled = async (page) => {
     let last = '';
@@ -54,10 +57,6 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
       return { dark, bright, red: (red * 4) / dots.length, blue: (blue * 4) / dots.length };
     }, shot);
   };
-  const pageNumber = (page) => page.evaluate(() => {
-    const frame = document.querySelector('.book-sheet.is-current iframe');
-    return Math.round(frame.contentDocument.scrollingElement.scrollLeft / frame.clientWidth);
-  });
 
   await Promise.all([
     t.test('on a phone', async () => {
@@ -71,7 +70,8 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
         await bare();
         await page.touchscreen.tap(width / 2, height / 2);
         await page.getByRole('button', { name: 'Ajustes' }).click();
-        await settings(page).waitFor();
+        // All the way up, for its pictures to be compared.
+        await settings(page).evaluate((panel) => Promise.all(panel.getAnimations().map((a) => a.finished)));
       };
       const back = () => page.evaluate(() => !window.dispatchEvent(new CustomEvent('pore:android-back', { cancelable: true })));
       /** The blank margin at the left of the page. */
@@ -110,10 +110,9 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
       const rest = await settled(page);
       const sunlit = await look(page, margin);
       assert.ok(sunlit.bright > plain.bright * 0.95 && sunlit.dark < plain.bright * 0.88, JSON.stringify({ plain, sunlit }));
-      assert.equal(await pageNumber(page), 0);
+      assert.equal((await rested(page)).page, 0);
       await page.touchscreen.tap(width * 0.93, height / 2);
-      await page.waitForTimeout(600);
-      assert.equal(await pageNumber(page), 1);
+      assert.equal((await rested(page)).page, 1);
 
       // The turned page stirs the leaves, and they settle where they were.
       const blown = await painted(page);
@@ -211,8 +210,7 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
       assert.equal(picked, 'Trecho', 'a word is picked through the light');
       await page.keyboard.press('Escape');
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(700);
-      assert.equal(await pageNumber(page), 1);
+      assert.equal((await rested(page)).page, 1);
       assert.equal(await painted(page), rest);
 
       // Nothing moves in a lamp: there is nothing to ask.
@@ -227,9 +225,8 @@ test('Reading by a light', { skip, timeout: 120000, concurrency: 2 }, async (t) 
       await settings(page).getByRole('button', { name: 'Fechar' }).click();
       const calm = await settled(page);
       await page.keyboard.press('PageDown');
-      await page.waitForTimeout(900);
+      await page.waitForFunction((was) => document.querySelector('.book-page > .book-light').toDataURL() !== was, calm);
       const stirred = await painted(page);
-      assert.notEqual(stirred, calm);
       await page.waitForTimeout(250);
       assert.notEqual(await painted(page), stirred, 'they sway as one scrolls');
       assert.deepEqual(errors, []);

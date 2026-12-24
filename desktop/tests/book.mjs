@@ -35,6 +35,43 @@ export async function openBook(page, url) {
   await page.locator('.book-frame-wrap.is-ready').waitFor();
 }
 
+/** What is on the page as of a new frame: its chapter and number, the first words, and whether it sits
+    square. Nothing yet while the next file of the book is still being loaded. */
+export const look = (page) => page.evaluate(async () => {
+  // While a busy machine draws nothing, a page half way through its turn is as still as one at rest.
+  await new Promise(requestAnimationFrame);
+  const frame = document.querySelector('.book-sheet.is-current iframe');
+  const doc = frame?.contentDocument;
+  if (!doc?.scrollingElement) return null;
+  const at = doc.scrollingElement.scrollLeft / frame.clientWidth;
+  let first = '';
+  for (const p of doc.querySelectorAll('h2, p')) {
+    const box = [...p.getClientRects()].find((r) => r.left >= 0 && r.right <= frame.clientWidth + 1 && r.width > 0);
+    if (box) { first = p.textContent.slice(0, 14); break; }
+  }
+  return {
+    chapter: document.querySelector('.book-running-head')?.innerText.trim(),
+    foot: document.querySelector('.book-running-foot')?.innerText.trim(),
+    at, page: Math.round(at), square: Math.abs(at - Math.round(at)) < 0.01, first,
+    // From one file to the next the sheets themselves slide.
+    sliding: Boolean(document.querySelector('.book-sheet.is-current').style.transform),
+  };
+});
+
+/** Waits for the page to stop, then tells what is on it. */
+export async function rested(page) {
+  let same = 0;
+  let last = '';
+  for (;;) {
+    await page.waitForTimeout(60);
+    const seen = await look(page);
+    const now = JSON.stringify(seen);
+    same = seen && now === last && !seen.sliding ? same + 1 : 0;
+    if (same === 3) return seen;
+    last = now;
+  }
+}
+
 /** The sentence lit on the page, its paragraph, the word of it being said, whether it is in view
     and whether it runs over to the next page. Runs in the page. */
 export function litSentence() {
