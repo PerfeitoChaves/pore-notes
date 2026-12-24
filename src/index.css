@@ -21711,6 +21711,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 .book-frame-wrap {
   position: relative;
+  /* What is on the page is stacked among itself, whatever lies over the page. */
+  isolation: isolate;
   flex-shrink: 0;
   overflow: hidden;
   opacity: 0;
@@ -21803,53 +21805,89 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   );
 }
 
-.book-page-turn-fx {
+/* A leaf that folds over as it turns (components/pages/BookFold.tsx). The page beneath it is cut along
+   the crease and laid over the page being turned, notes and all; what a book has on every page stays. */
+.book-sheet.is-uncovered {
+  visibility: visible;
+  z-index: 6;
+}
+.book-frame-wrap[data-fold] > :is(.book-spread-spine, .book-running-head, .book-running-foot, .book-ruler) {
+  z-index: 7;
+}
+.book-fold {
+  --fold-deep: 1;
+  --fold-shine: 1;
+  --fold-tone: color-mix(in srgb, var(--book-fg) 5%, transparent);
   position: absolute;
   inset: 0;
-  pointer-events: none;
   z-index: 3;
+  overflow: hidden;
+  contain: strict;
+  pointer-events: none;
+  visibility: hidden;
 }
-.book-page-turn-fx--next {
-  background: linear-gradient(
-    to left,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.13) 14%,
-    color-mix(in srgb, var(--book-bg) 75%, transparent) 18%,
-    rgba(0, 0, 0, 0.04) 28%,
-    transparent 52%
-  );
-  animation: book-curl-next 280ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+.book-page.is-dark .book-fold {
+  --fold-deep: 1.7;
+  --fold-shine: 0.14;
+  --fold-tone: color-mix(in srgb, var(--book-fg) 10%, transparent);
 }
-.book-page-turn-fx--prev {
+.book-fold.is-mirrored {
+  transform: scaleX(-1);
+}
+.book-fold.is-folding {
+  visibility: visible;
+}
+.book-fold-cast,
+.book-fold-near,
+.book-fold-shadow,
+.book-fold-leaf,
+.book-fold-print,
+.book-fold-roll {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+.book-fold.is-folding :is(.book-fold-cast, .book-fold-near, .book-fold-shadow, .book-fold-leaf, .book-fold-roll) {
+  will-change: transform;
+}
+/* What the leaf keeps the light from, on the page beneath it. */
+.book-fold-cast {
   background: linear-gradient(
     to right,
-    rgba(0, 0, 0, 0) 0%,
-    rgba(0, 0, 0, 0.13) 14%,
-    color-mix(in srgb, var(--book-bg) 75%, transparent) 18%,
-    rgba(0, 0, 0, 0.04) 28%,
-    transparent 52%
+    rgb(var(--fold-shade) / calc(0.34 * var(--fold-deep))),
+    rgb(var(--fold-shade) / calc(0.2 * var(--fold-deep))) 16%,
+    rgb(var(--fold-shade) / calc(0.08 * var(--fold-deep))) 45%,
+    rgb(var(--fold-shade) / 0)
   );
-  animation: book-curl-prev 280ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
 }
-@keyframes book-curl-next {
-  from {
-    opacity: 0.95;
-    transform: translateX(60%);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(-85%);
-  }
+.book-fold-near,
+.book-fold-leaf {
+  overflow: hidden;
 }
-@keyframes book-curl-prev {
-  from {
-    opacity: 0.95;
-    transform: translateX(-60%);
-  }
-  to {
-    opacity: 0;
-    transform: translateX(85%);
-  }
+.book-fold-shadow {
+  box-shadow:
+    0 0 24px rgb(var(--fold-shade) / calc(0.24 * var(--fold-deep))),
+    0 0 5px rgb(var(--fold-shade) / calc(0.14 * var(--fold-deep)));
+}
+.book-fold-leaf {
+  background: var(--book-bg);
+  box-shadow: inset -1px 0 rgb(var(--fold-gleam) / calc(0.5 * var(--fold-shine)));
+}
+/* The back of the leaf is a little darker than the page. And paper is round where it folds: dark
+   where it turns away, bright where it faces the light. */
+.book-fold-roll {
+  background: linear-gradient(
+    to right,
+    rgb(var(--fold-shade) / calc(0.36 * var(--fold-deep))),
+    rgb(var(--fold-shade) / calc(0.2 * var(--fold-deep))) 5px,
+    rgb(var(--fold-shade) / calc(0.05 * var(--fold-deep))) 14px,
+    rgb(var(--fold-gleam) / calc(0.55 * var(--fold-shine))) 24px,
+    rgb(var(--fold-gleam) / calc(0.35 * var(--fold-shine))) 32px,
+    rgb(var(--fold-shade) / calc(0.03 * var(--fold-deep))) 54px,
+    rgb(var(--fold-shade) / calc(0.05 * var(--fold-deep))) 80px,
+    rgb(var(--fold-shade) / 0) 200px
+  ), var(--fold-tone);
 }
 
 .book-running-head {
@@ -23615,9 +23653,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 @media (prefers-reduced-motion: reduce) {
   .book-listen,
   .book-frame-wrap.is-enter-next,
-  .book-frame-wrap.is-enter-prev,
-  .book-page-turn-fx--next,
-  .book-page-turn-fx--prev {
+  .book-frame-wrap.is-enter-prev {
     animation: none;
   }
 }

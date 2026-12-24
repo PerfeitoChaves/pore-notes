@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { Breeze, PAGE_LIGHTS, PageLight, STILL, type Air, type PageLightKind } from '../src/lib/pageLight.ts';
+import { Breeze, PAGE_LIGHTS, PageLight, STILL, foldTones, type Air, type PageLightKind } from '../src/lib/pageLight.ts';
 import {
   DEFAULT_READER_PREFS,
   READER_LIMITS,
@@ -238,6 +238,29 @@ describe('the air over the page', () => {
     assert.deepEqual([breeze.air.force, breeze.air.push], [0, 0]);
     breeze.blow(1);
     assert.ok(pass(breeze, 30).length > 29 / FRAME, 'and the next page wakes it');
+  });
+});
+
+describe('a leaf that turns in the light', () => {
+  const warmth = ([red, , blue]: readonly number[]) => red - blue;
+
+  it('throws a shadow of its colour', () => {
+    assert.deepEqual(foldTones('none', false), { shade: [0, 0, 0], gleam: [255, 255, 255] });
+    for (const kind of KINDS) {
+      const { shade, gleam } = foldTones(kind, false);
+      assert.ok(Math.max(...shade) < 90 && Math.min(...gleam) > 190, `${kind}: ${shade} and ${gleam}`);
+      assert.ok([...shade, ...gleam].every((v) => Number.isInteger(v) && v >= 0 && v <= 255), `${kind}: ${shade} and ${gleam}`);
+    }
+    const of = (kind: PageLightKind) => warmth(foldTones(kind, false).shade);
+    assert.ok(of('candle') > of('lamp') && of('lamp') > 20, 'by a flame it is brown');
+    assert.ok(of('moon') < -20 && of('rain') < -10, 'and blue by the moon');
+  });
+
+  it('shines a little on dark paper, where no shadow is seen', () => {
+    for (const kind of KINDS) assert.deepEqual(foldTones(kind, true).shade, [0, 0, 0]);
+    const of = (kind: PageLightKind | 'none') => warmth(foldTones(kind, true).gleam);
+    assert.equal(of('none'), 0);
+    assert.ok(of('candle') > 100 && of('moon') < -50);
   });
 });
 

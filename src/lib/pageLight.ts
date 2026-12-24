@@ -312,6 +312,20 @@ const BY_NIGHT: Record<PageLightKind, readonly [Colour, number]> = {
   lamp: [[255, 192, 118], 0.2],
 };
 
+/**
+ * What this light does to a leaf of paper as it folds: the colour of the shadow it throws, and of
+ * the gleam where it bends towards the light.
+ */
+export function foldTones(kind: PageLightKind | 'none', dark: boolean): { shade: Colour; gleam: Colour } {
+  if (kind === 'none') return { shade: [0, 0, 0], gleam: [255, 255, 255] };
+  if (dark) return { shade: [0, 0, 0], gleam: BY_NIGHT[kind][0] };
+  const [lit, shadow] = BY_DAY[kind];
+  // As deep as it goes without losing its colour: what every colour of it has in common is left out.
+  const common = Math.min(...shadow);
+  const [red, green, blue] = shadow.map((left) => Math.round(255 * (left - common)));
+  return { shade: [red, green, blue], gleam: [Math.round(255 * lit[0]), Math.round(255 * lit[1]), Math.round(255 * lit[2])] };
+}
+
 export class PageLight {
   readonly kind: PageLightKind;
   private readonly width: number;

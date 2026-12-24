@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { openApp, skip, watchScreen } from './app.mjs';
-import { openBook } from './book.mjs';
+import { openBook, rested } from './book.mjs';
 
 const EMOJI = readdirSync(new URL('../../public/emoji/', import.meta.url)).filter((name) => name.endsWith('.webp'));
 
@@ -91,4 +91,18 @@ test('The light on a page moves for some seconds and comes to rest', { skip, tim
   await page.waitForTimeout(9000);
   const always = await drawn();
   assert.ok(always > 3 && always < 13, `drawn ${always * 2} times a second`);
+});
+
+test('A book whose pages fold over draws nothing between one and the next', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const { rests } = await watchScreen(browser);
+  const page = await (await browser.newContext({ viewport: { width: 412, height: 839 } })).newPage();
+  await page.addInitScript(() => localStorage.setItem('pore.reader.prefs.v1', '{"turnAnimation":"curl"}'));
+  await openBook(page, url);
+  // Each page is laid out twice by now, out of sight.
+  await page.locator('.book-sheet.is-current + .is-double iframe').waitFor({ state: 'attached' });
+  await rests('the open book');
+  await page.keyboard.press('ArrowRight');
+  assert.equal((await rested(page)).page, 1);
+  await rests('the turned page');
 });

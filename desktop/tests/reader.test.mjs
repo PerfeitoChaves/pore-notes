@@ -3,38 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
-import { litSentence, look, openBook, rested } from './book.mjs';
-
-/** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
-    unless it is not `installed`, and as many better ones as there are of `google`. */
-function pretendVoice() {
-  const said = [];
-  const voice = { cps: 30, installed: true, google: 0 };
-  let timers = [];
-  class Utterance {
-    constructor(text) { this.text = text; this.rate = 1; this.pitch = 1; }
-  }
-  const synth = Object.assign(new EventTarget(), {
-    getVoices: () => [
-      ...(voice.installed ? [{ name: 'Teste', lang: 'pt-BR', voiceURI: 'teste', localService: true, default: true }] : []),
-      ...Array.from({ length: voice.google }, (_, i) => ({ name: `Google ${i}`, lang: 'pt-BR', voiceURI: `google${i}`, localService: false, default: false })),
-    ],
-    speak(u) {
-      said.push(u.text);
-      const at = (letters) => (letters / voice.cps) * 1000;
-      for (const m of u.text.matchAll(/\S+/g)) {
-        timers.push(setTimeout(() => u.onboundary?.({ name: 'word', charIndex: m.index, charLength: m[0].length }), at(m.index)));
-      }
-      timers.push(setTimeout(() => u.onend?.({}), at(u.text.length)));
-    },
-    cancel() { timers.forEach(clearTimeout); timers = []; },
-    pause() {},
-    resume() {},
-  });
-  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
-  window.SpeechSynthesisUtterance = Utterance;
-  window.pretend = { said, voice };
-}
+import { litSentence, look, openBook, pretendVoice, rested } from './book.mjs';
 
 /** What the app's own server would answer: one voice, that is there after a few looks. */
 function pretendServer() {
