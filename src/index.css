@@ -2502,7 +2502,7 @@ a:focus-visible {
   right: 0;
   transform: none;
   min-width: 168px;
-  background-color: var(--bg-surface);
+  background-color: var(--bg-canvas);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -20127,6 +20127,3 @@ html[data-theme='dark'] .pore-prompt-ai-error {
 .group-ai-popover button:hover {
   background: var(--bg-hover);
 }
-
-
-
