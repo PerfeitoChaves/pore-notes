@@ -43,3 +43,30 @@ test('The windows that ask for room get it', { skip, timeout: 60000 }, async (t)
   await page.locator('.palette-item').first().click();
   assert.equal(await width(/ortografia|Revis/i), 680);
 });
+
+test('What is typed as the command palette opens stays in it', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
+  await page.goto(url);
+  await page.locator('.title-input').first().waitFor();
+  // Fast fingers on a busy computer: they type the moment the box is there.
+  await page.evaluate(() => {
+    new MutationObserver((_, watch) => {
+      const box = document.querySelector('.palette-input');
+      if (!box) return;
+      watch.disconnect();
+      box.focus();
+      document.execCommand('insertText', false, 'calendário');
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  await page.keyboard.press('Control+k');
+  await page.locator('.palette-dialog[data-motion=enter]').waitFor();
+  assert.equal(await page.locator('.palette-input').inputValue(), 'calendário');
+
+  await page.keyboard.press('Escape');
+  await page.locator('.palette-dialog').waitFor({ state: 'detached' });
+  await page.keyboard.press('Control+k');
+  await page.locator('.palette-dialog[data-motion=enter]').waitFor();
+  assert.equal(await page.locator('.palette-input').inputValue(), '', 'and is gone the next time');
+});

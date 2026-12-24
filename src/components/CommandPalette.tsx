@@ -340,12 +340,15 @@ export function CommandPalette({
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   useFocusTrap(dialogRef, open);
 
-  useEffect(() => {
+  // Cleared before it is drawn, not after: what is typed as it opens would go too.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (open) {
       setQuery('');
       setSelectedIndex(0);
     }
-  }, [open]);
+  }
 
   // Focus once the dialog is actually in the DOM: on a reopen, `usePresence` mounts it one
   // render after `open` flips, so focusing right away would find no input.
