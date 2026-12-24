@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, relative, sep } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 
@@ -111,4 +112,32 @@ export async function openApp(t) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   return { browser, url: `http://127.0.0.1:${server.address().port}/` };
+}
+
+/** Counts the pictures a Chrome draws of the screen: with nobody touching it, the app draws none. */
+export async function watchScreen(browser) {
+  const tracing = await browser.newBrowserCDPSession();
+  /** How many times Chrome drew the screen in half a second. */
+  const drawn = async () => {
+    const events = [];
+    const take = ({ value }) => events.push(...value);
+    tracing.on('Tracing.dataCollected', take);
+    await tracing.send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: ['viz'] } });
+    await wait(500);
+    const told = new Promise((resolve) => tracing.once('Tracing.tracingComplete', resolve));
+    await tracing.send('Tracing.end');
+    await told;
+    tracing.off('Tracing.dataCollected', take);
+    return events.filter((e) => e.name === 'Display::DrawAndSwap' && e.ph !== 'E').length;
+  };
+  /** Waits for a whole second in which nothing was drawn. */
+  const rests = async (what) => {
+    const began = Date.now();
+    for (let still = 0; still < 2; ) {
+      const times = await drawn();
+      still = times ? 0 : still + 1;
+      assert.ok(still || Date.now() - began < 9000, `${what} is still drawn ${times * 2} times a second`);
+    }
+  };
+  return { drawn, rests };
 }

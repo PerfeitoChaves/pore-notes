@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
-import { epub, litSentence } from './book.mjs';
+import { litSentence, openBook } from './book.mjs';
 
 /** This Chrome has no voices: one that only writes down what it is given, at `cps` letters a second,
     unless it is not `installed`, and as many better ones as there are of `google`. */
@@ -85,14 +85,7 @@ test('Reading a book', { skip, timeout: 180000, concurrency: 2 }, async (t) => {
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(url);
-    await page.locator('.title-input').first().waitFor({ timeout: 30000 });
-    await page.keyboard.press('Control+k');
-    await page.locator('.palette-dialog input').fill('abrir livros');
-    await page.locator('.palette-dialog').getByText('Abrir Livros').first().waitFor();
-    await page.keyboard.press('Enter');
-    await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub() });
-    await page.locator('.book-frame-wrap.is-ready').waitFor();
+    await openBook(page, url);
     return { page, errors };
   };
 

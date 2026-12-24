@@ -91,7 +91,9 @@ import {
   type PinBox,
   type PopAnchor,
 } from './BookAnnotations';
+import { BookLight, LightSettings } from './BookLight';
 import { ListenBar, ListenPanel } from './BookListen';
+import { Seg } from './BookSeg';
 import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
@@ -899,6 +901,9 @@ export function BookPage({
     const max = se.scrollHeight - se.clientHeight;
     return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
   };
+
+  /** Screenfuls of the chapter scrolled past: the pages of one that scrolls. */
+  const scrolledPages = (): number => Math.round((frameDoc()?.scrollingElement?.scrollTop ?? 0) / geo.height);
 
   /** Which way the text runs on: 1 to the right, -1 to the left. */
   const flowDir = useCallback((): 1 | -1 => {
@@ -3035,6 +3040,7 @@ export function BookPage({
   const savedCount = data.bookmarks.length + data.marks.length + data.pins.length;
   const chromeVisible = !chromeHidden || chromePeek || panel !== null || scrub !== null;
   const isSpread = !isScroll && geo.columns === 2;
+  const dim = prefs.brightness < 0.99 ? Math.min(0.55, 1 - prefs.brightness) : 0;
   const rtl = Boolean(book?.rtl);
   const topJump = jumpHistory[jumpHistory.length - 1] ?? null;
   const daysRead = Object.values(data.stats.days).filter((secs) => secs > 0).length;
@@ -3352,13 +3358,7 @@ export function BookPage({
             </div>
           )}
 
-          {prefs.brightness < 0.99 && (
-            <div
-              className="book-dimmer"
-              style={{ opacity: Math.min(0.55, 1 - prefs.brightness) }}
-              aria-hidden="true"
-            />
-          )}
+          {dim > 0 && <div className="book-dimmer" style={{ opacity: dim }} aria-hidden="true" />}
 
           {!book && <div className="book-loading">Abrindo o livro…</div>}
         </div>
@@ -4049,6 +4049,7 @@ export function BookPage({
         {panel === 'settings' && (
           <ReaderSettings
             prefs={prefs}
+            dark={palette.dark}
             phone={phone}
             onChange={setPrefs}
             onReset={resetPrefs}
@@ -4183,6 +4184,19 @@ export function BookPage({
           </nav>
         )}
       </footer>
+
+      {book && prefs.light !== 'none' && (
+        <BookLight
+          key={prefs.light}
+          kind={prefs.light}
+          dark={palette.dark}
+          strength={prefs.lightStrength}
+          motion={prefs.lightMotion}
+          dim={dim}
+          place={(spineIndex * 100_000 + (isScroll ? scrolledPages() : page)) * (rtl ? 1 : -1)}
+          turning={() => turner.busy}
+        />
+      )}
 
       <EmojiPicker
         open={pickerTarget !== null}
@@ -4561,6 +4575,7 @@ function BookStatsPanel({
 
 function ReaderSettings({
   prefs,
+  dark,
   phone,
   onChange,
   onReset,
@@ -4568,6 +4583,7 @@ function ReaderSettings({
   onClose,
 }: {
   prefs: ReaderPrefs;
+  dark: boolean;
   phone: boolean;
   onChange: (patch: Partial<ReaderPrefs>) => void;
   onReset: () => void;
@@ -4653,6 +4669,8 @@ function ReaderSettings({
           </button>
         ))}
       </div>
+
+      <LightSettings prefs={prefs} dark={dark} onChange={onChange} />
 
       <div className="book-set-row">
         <span className="book-set-label">Formato</span>
@@ -4834,33 +4852,6 @@ function ReaderSettings({
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function Seg<T extends string>({
-  value,
-  options,
-  onChange,
-}: {
-  value: T;
-  options: Array<[T, string]>;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="book-seg" role="radiogroup">
-      {options.map(([id, label]) => (
-        <button
-          key={id}
-          type="button"
-          role="radio"
-          aria-checked={value === id}
-          className={value === id ? 'is-active' : ''}
-          onClick={() => onChange(id)}
-        >
-          {label}
-        </button>
-      ))}
     </div>
   );
 }

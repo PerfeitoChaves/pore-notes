@@ -23,6 +23,18 @@ export function epub(length = 60, first = 16) {
   }));
 }
 
+/** Opens the app and puts the book in, through the shelf. Its first page is then laid out. */
+export async function openBook(page, url) {
+  await page.goto(url);
+  await page.locator('.title-input').first().waitFor({ timeout: 30000 });
+  await page.keyboard.press('Control+k');
+  await page.locator('.palette-dialog input').fill('abrir livros');
+  await page.locator('.palette-dialog').getByText('Abrir Livros').first().waitFor();
+  await page.keyboard.press('Enter');
+  await page.locator('.books-screen-wrap input[type=file]').setInputFiles({ name: 'papel.epub', mimeType: 'application/epub+zip', buffer: epub() });
+  await page.locator('.book-frame-wrap.is-ready').waitFor();
+}
+
 /** The sentence lit on the page, its paragraph, the word of it being said, whether it is in view
     and whether it runs over to the next page. Runs in the page. */
 export function litSentence() {

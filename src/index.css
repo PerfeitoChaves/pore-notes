@@ -21949,6 +21949,32 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   z-index: 4;
 }
 
+/* The light one reads by falls on the page and on its bars alike, as on a book left on a desk; panels
+   are held above it. Light paper takes its shadows, dark paper its glow (lib/pageLight.ts). */
+.book-light {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  mix-blend-mode: multiply;
+  animation: book-light-in 700ms ease-out;
+}
+.book-page.is-dark .book-light {
+  mix-blend-mode: normal;
+}
+@keyframes book-light-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (forced-colors: active) {
+  .book-light {
+    display: none;
+  }
+}
+
 .book-turn {
   flex: 0 0 42px;
   display: flex;
@@ -22796,6 +22822,33 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   color: var(--book-fg);
 }
 
+.book-light-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 7px;
+}
+.book-light-sample {
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--book-bg);
+}
+.book-light-sample canvas {
+  width: 100%;
+  height: 100%;
+  mix-blend-mode: multiply;
+}
+.book-page.is-dark .book-light-sample canvas {
+  mix-blend-mode: normal;
+}
+.book-light-strength {
+  flex: 0 1 190px;
+  min-width: 0;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--book-fg);
+  cursor: pointer;
+}
+
 .book-set-block {
   display: flex;
   flex-direction: column;
@@ -22873,6 +22926,13 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   font-size: 12.5px;
   color: var(--book-muted);
   white-space: nowrap;
+}
+.book-set-hint {
+  margin: 0;
+  padding: 0 14px 6px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--book-muted);
 }
 .book-seg {
   display: inline-flex;
