@@ -4,10 +4,11 @@
  * - `.tsv` / `.txt` (Anki tab-separated text with `#separator:`, `#html:`, `#tags column:` directives)
  *
  * Converts HTML <-> Markdown, Anki Cloze (`{{c1::answer::hint}}`), LaTeX (`\(...\)` / `\[...\]`),
- * embedded `.apkg` images, and maps SM-2 / FSRS scheduling bidirectionally.
+ * the images inside an `.apkg`, and maps SM-2 / FSRS scheduling bidirectionally.
  */
 
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import { isSafeMediaUrl, replaceImages } from './markdown.ts';
 import { buildSqliteDatabase, openSqliteDatabase, type SqliteValue } from './sqliteMini.ts';
 import type { ManualFlashcard, SrsScheduleState } from './studySystem.ts';
 
@@ -27,7 +28,8 @@ export interface AnkiImportResult {
   format: 'apkg' | 'tsv';
   deckName: string;
   cards: AnkiImportedCard[];
-  mediaMap: Map<string, Uint8Array>;
+  /** The pictures its cards show, by the name each has in the package. */
+  images: Map<string, Uint8Array>;
   skipped: number;
   warning?: string;
 }
@@ -37,6 +39,12 @@ export interface AnkiExportCard {
   back: string;
   tag?: string;
   srs?: SrsScheduleState;
+}
+
+export interface AnkiExportImage {
+  name: string;
+  mime: string;
+  bytes: Uint8Array;
 }
 
 /* ─────────────────────────── HTML <-> Markdown + Cloze + LaTeX ─────────────────────────── */
@@ -77,6 +85,15 @@ function escapeHtml(raw: string): string {
     .replace(/"/g, '&quot;');
 }
 
+/** Stands for a picture while the words around it change, so that nothing touches its address. */
+const imageMark = (n: number) => `\uE000${n}\uE001`;
+const IMAGE_MARK = /\uE000(\d+)\uE001/g;
+
+function htmlAttribute(tag: string, name: string): string {
+  const found = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i').exec(tag);
+  return decodeHtmlEntities(found?.[1] ?? found?.[2] ?? found?.[3] ?? '').trim();
+}
+
 export function ankiHtmlToMarkdown(
   raw: string,
   options?: { resolveImage?: (filename: string) => string | null },
@@ -98,17 +115,27 @@ export function ankiHtmlToMarkdown(
   // Strip Anki sound refs `[sound:foo.mp3]` unless referenced later.
   text = text.replace(/\[sound:[^\]]+\]/gi, '').trim();
 
-  // Images `<img src="foo.png" ...>`
-  text = text.replace(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi, (_m, src: string) => {
-    const clean = src.trim();
-    const resolved = options?.resolveImage?.(clean);
-    if (resolved) return `![${clean}](${resolved})`;
-    return '';
+  // Images `<img src="foo.png" ...>`: the app draws one only in a line of its own.
+  const images: string[] = [];
+  text = text.replace(/<img\b(?:"[^"]*"|'[^']*'|[^"'>])*>/gi, (tag) => {
+    const name = htmlAttribute(tag, 'src');
+    const onTheWeb = /^(?:https?|data):/i.test(name) && isSafeMediaUrl(name);
+    const src = onTheWeb
+      ? name.replace(/[()\s]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)
+      : options?.resolveImage?.(name);
+    if (!src) return '';
+    images.push(`![${htmlAttribute(tag, 'alt').replace(/[[\]|\n]/g, ' ').replace(/ {2,}/g, ' ').trim()}](${src})`);
+    return `\n${imageMark(images.length - 1)}\n`;
   });
+  const around = (mark: string) => (_m: string, inner: string) =>
+    inner
+      .split(/(\n\uE000\d+\uE001\n)/)
+      .map((part, i) => (i % 2 === 1 || !part.trim() ? part : `${mark}${part}${mark}`))
+      .join('');
 
   // Inline formatting
-  text = text.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, '**$1**');
-  text = text.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, '*$1*');
+  text = text.replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, around('**'));
+  text = text.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, around('*'));
   text = text.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
   text = text.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner: string) => {
     return `\n\`\`\`\n${inner.replace(/<[^>]+>/g, '')}\n\`\`\`\n`;
@@ -124,13 +151,23 @@ export function ankiHtmlToMarkdown(
     .split('\n')
     .map((line) => line.replace(/[ \t]+$/g, ''))
     .join('\n')
+    .replace(/\s+(?=\uE000)|(?<=\uE001)\s+/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
-    .trim();
+    .trim()
+    .replace(IMAGE_MARK, (_m, n: string) => images[Number(n)]);
 }
 
-export function markdownToAnkiHtml(md: string): string {
+/** @param imageFile the name a picture kept in the app has in the package, or nothing if it is not in it */
+export function markdownToAnkiHtml(md: string, imageFile?: (address: string) => string | undefined): string {
   if (!md) return '';
-  let html = escapeHtml(md.replace(/\r\n/g, '\n').trim());
+  const images: string[] = [];
+  const text = replaceImages(md.replace(/\r\n/g, '\n').trim(), ({ url, alt }) => {
+    const src = url.startsWith('media:') ? imageFile?.(url) : url;
+    if (!src) return alt;
+    images.push(`<img src="${escapeHtml(src)}"${alt ? ` alt="${escapeHtml(alt)}"` : ''}>`);
+    return imageMark(images.length - 1);
+  });
+  let html = escapeHtml(text);
   // Block math `$$...$$` -> `\[...\]`
   html = html.replace(/\$\$([\s\S]+?)\$\$/g, (_m, inner: string) => `\\[${inner.trim()}\\]`);
   // Inline math `$...$` -> `\(...\)`
@@ -142,7 +179,7 @@ export function markdownToAnkiHtml(md: string): string {
   html = html.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, '<i>$1</i>');
   // Line breaks
   html = html.replace(/\n/g, '<br>');
-  return html;
+  return html.replace(IMAGE_MARK, (_m, n: string) => images[Number(n)]);
 }
 
 const CLOZE_RE = /\{\{c(\d+)::([^}:]+)(?:::([^}]+))?\}\}/gi;
@@ -365,7 +402,7 @@ export function parseAnkiTsv(rawText: string, fileName = 'Anki'): AnkiImportResu
     format: 'tsv',
     deckName,
     cards,
-    mediaMap: new Map(),
+    images: new Map(),
     skipped,
   };
 }
@@ -583,10 +620,12 @@ export function parseAnkiApkgBytes(
   }
 
   const cardRows = db.readTable('cards');
+  const images = new Map<string, Uint8Array>();
   const resolveImage = (filename: string): string | null => {
     const bytes = mediaMap.get(filename);
-    if (!bytes || !options?.resolveImage) return null;
-    return options.resolveImage(filename, bytes);
+    if (!bytes) return null;
+    images.set(filename, bytes);
+    return options?.resolveImage?.(filename, bytes) ?? null;
   };
 
   const cards: AnkiImportedCard[] = [];
@@ -655,20 +694,43 @@ export function parseAnkiApkgBytes(
     format: 'apkg',
     deckName,
     cards,
-    mediaMap,
+    images,
     skipped,
   };
+}
+
+/** Anki refuses a whole package over one unsafe name, and keeps the pictures of every deck in one folder. */
+function ankiImageName(address: string, image: AnkiExportImage): string {
+  const words = image.name
+    .replace(/\.\w+$/, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40)
+    .replace(/^-+|-+$/g, '');
+  const id = address.replace(/^media:(?:media_)?/, '');
+  const type = /^image\/([a-z0-9]+)/.exec(image.mime)?.[1] ?? 'png';
+  return `${words ? `${words}-` : ''}${id}.${type}`;
 }
 
 /**
  * Generates a valid Anki 2.0/2.1 `.apkg` archive (`collection.anki2` SQLite3 + `media` JSON)
  * that opens directly in Anki Desktop & AnkiDroid and preserves FSRS/SM-2 scheduling.
+ * `images` holds the pictures of the cards by their address in the app, `media:<id>`.
  */
 export function buildAnkiApkgBytes(
   deckName: string,
   cards: readonly AnkiExportCard[],
-  options?: { nowMs?: number },
+  options?: { nowMs?: number; images?: ReadonlyMap<string, AnkiExportImage> },
 ): Uint8Array {
+  const imageNames = new Map<string, string>();
+  const files: Zippable = {};
+  for (const [address, image] of options?.images ?? []) {
+    files[imageNames.size] = [image.bytes, { level: 0 }];
+    imageNames.set(address, ankiImageName(address, image));
+  }
+  const imageFile = (address: string) => imageNames.get(address);
   const nowMs = options?.nowMs ?? Date.now();
   const nowSec = Math.floor(nowMs / 1000);
   // Start-of-day collection creation epoch so review `due` day offsets are clean positive integers.
@@ -784,8 +846,8 @@ export function buildAnkiApkgBytes(
     const card = cards[i];
     const nid = baseId + BigInt(i * 2 + 1);
     const cid = baseId + BigInt(i * 2 + 2);
-    const frontHtml = markdownToAnkiHtml(card.front);
-    const backHtml = markdownToAnkiHtml(card.back);
+    const frontHtml = markdownToAnkiHtml(card.front, imageFile);
+    const backHtml = markdownToAnkiHtml(card.back, imageFile);
     const tagStr = card.tag?.trim() ? ` ${card.tag.trim().replace(/\s+/g, '_')} ` : '';
     const guid = `pore${(hashStr(`${frontHtml}|${backHtml}|${i}`) >>> 0).toString(36)}${i.toString(36)}`;
     const csum = hashStr(frontHtml) >>> 0;
@@ -800,7 +862,7 @@ export function buildAnkiApkgBytes(
         -1,
         tagStr,
         `${frontHtml}${FIELD_SEP}${backHtml}`,
-        card.front.slice(0, 120),
+        replaceImages(card.front, ({ alt }) => alt).slice(0, 120),
         csum,
         0,
         '',
@@ -914,7 +976,8 @@ export function buildAnkiApkgBytes(
   return zipSync(
     {
       'collection.anki2': sqliteBytes,
-      media: strToU8('{}'),
+      media: strToU8(JSON.stringify(Object.fromEntries([...imageNames.values()].entries()))),
+      ...files,
     },
     { level: 6 },
   );

@@ -235,9 +235,12 @@
   gap: 8px;
   padding: 5px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background-color: var(--bg-canvas);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-floating);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
 }
 
 .canvas-hud--tl {
@@ -334,9 +337,12 @@
   gap: 2px;
   padding: 4px 6px;
   border-radius: 10px;
-  border: 1px solid var(--border-strong);
-  background-color: var(--bg-canvas);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-floating);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
   max-width: calc(100% - 24px);
   overflow-x: auto;
 }

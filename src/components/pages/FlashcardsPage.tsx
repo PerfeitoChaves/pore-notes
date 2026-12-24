@@ -9,9 +9,18 @@ import {
   type DragEvent,
   type FormEvent,
 } from 'react';
-import type { AnkiImportResult } from '../../lib/ankiCodec';
-import { parseInline, parseMarkdown } from '../../lib/markdown';
-import { downloadBlob, isSvgMedia, sanitizeSvgBlob, saveMediaFile } from '../../lib/mediaStore';
+import type { AnkiExportImage, AnkiImportResult } from '../../lib/ankiCodec';
+import { sha256 } from '../../lib/archiveIntegrity';
+import { parseInline, parseMarkdown, replaceImages } from '../../lib/markdown';
+import {
+  downloadBlob,
+  extractAllMediaIdsFromText,
+  getMediaRecord,
+  inferMimeFromFilename,
+  isSvgMedia,
+  sanitizeSvgBlob,
+  saveMediaFile,
+} from '../../lib/mediaStore';
 import {
   STUDY_UPDATED_EVENT,
   averageRetention,
@@ -51,6 +60,7 @@ import {
   UploadIcon,
 } from '../Icons';
 import { MarkdownInline } from '../MarkdownInline';
+import { ImageBlockView } from '../MediaBlockViews';
 import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
@@ -118,6 +128,11 @@ function ReviewForecast({ counts, nowMs }: { counts: number[]; nowMs: number }) 
 }
 type ScopeMode = 'deck-and-folder' | 'deck-only' | 'workspace';
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The list shows a card as it was written, but the address of a picture says nothing to anyone. */
+const nameImages = (text: string) => replaceImages(text, ({ alt }) => (alt ? `[imagem: ${alt}]` : '[imagem]'));
+
 function FlashcardRichText({
   markdown,
   allNotes,
@@ -170,6 +185,9 @@ function FlashcardRichText({
               ))}
             </Tag>
           );
+        }
+        if (b.type === 'gif') {
+          return <ImageBlockView key={idx} url={b.url} alt={b.alt} size={b.size} align={b.align} width={b.width} />;
         }
         if (b.type === 'paragraph') {
           return (
@@ -522,36 +540,31 @@ export function FlashcardsPage({
 
       // Re-parse .apkg if progress toggle changed or if embedded images need persisting into mediaStore.
       if (result.format === 'apkg') {
-        const savedMediaIds = new Map<string, string>();
-        if (result.mediaMap.size > 0) {
-          for (const [filename, rawBytes] of result.mediaMap.entries()) {
-            const ext = filename.split('.').pop()?.toLowerCase() ?? '';
-            const mime =
-              ext === 'png'
-                ? 'image/png'
-                : ext === 'jpg' || ext === 'jpeg'
-                  ? 'image/jpeg'
-                  : ext === 'webp'
-                    ? 'image/webp'
-                    : ext === 'gif'
-                      ? 'image/gif'
-                      : ext === 'svg'
-                        ? 'image/svg+xml'
-                        : 'application/octet-stream';
-            if (!mime.startsWith('image/')) continue;
-            const copy = new Uint8Array(rawBytes.byteLength);
-            copy.set(rawBytes);
-            const rawBlob = new Blob([copy.buffer], { type: mime });
-            const safeBlob = isSvgMedia(mime, filename) ? await sanitizeSvgBlob(rawBlob) : rawBlob;
-            const stored = await saveMediaFile(safeBlob, filename, note.id);
-            savedMediaIds.set(filename, `media:${stored.id}`);
+        // A picture this deck already has stays the one it has: that is how its card, sent again,
+        // is known for the same.
+        const known = new Map<string, string>();
+        if (result.images.size > 0) {
+          for (const id of extractAllMediaIdsFromText(JSON.stringify(data.cards))) {
+            const blob = (await getMediaRecord(id))?.blob;
+            if (blob) known.set(await sha256(await blob.arrayBuffer()), id);
           }
+        }
+        const addresses = new Map<string, string>();
+        for (const [name, bytes] of result.images) {
+          const type = inferMimeFromFilename(name);
+          if (!type.startsWith('image/')) continue;
+          const file = new Blob([bytes.slice().buffer], { type });
+          const safe = isSvgMedia(type) ? await sanitizeSvgBlob(file) : file;
+          const hash = await sha256(await safe.arrayBuffer());
+          const id = known.get(hash) ?? (await saveMediaFile(safe, name, note.id)).id;
+          known.set(hash, id);
+          addresses.set(name, `media:${id}`);
         }
         const bytes = new Uint8Array(await ankiPreview.file.arrayBuffer());
         result = codec.parseAnkiApkgBytes(bytes, {
           fileName: ankiPreview.file.name,
           includeProgress: ankiIncludeProgress,
-          resolveImage: (fname) => savedMediaIds.get(fname) ?? null,
+          resolveImage: (name) => addresses.get(name) ?? null,
         });
       }
 
@@ -564,7 +577,9 @@ export function FlashcardsPage({
       if (added.length === 0) {
         onNotify?.(
           duplicates > 0
-            ? `Todos os ${duplicates} cartões já existem neste deck`
+            ? duplicates === 1
+              ? 'Este cartão já existe neste deck'
+              : `Todos os ${duplicates} cartões já existem neste deck`
             : 'Nenhum cartão novo para importar',
         );
         setAnkiPreview(null);
@@ -578,7 +593,7 @@ export function FlashcardsPage({
       setAnkiPreview(null);
       setTab('cards');
       const dupMsg = duplicates > 0 ? ` (${duplicates} duplicados ignorados)` : '';
-      onNotify?.(`${added.length} cartões Anki importados${dupMsg}`);
+      onNotify?.(`${count(added.length, 'cartão Anki importado', 'cartões Anki importados')}${dupMsg}`);
     } catch (err) {
       setAnkiError(err instanceof Error ? err.message : 'Falha ao importar cartões Anki.');
     } finally {
@@ -617,22 +632,45 @@ export function FlashcardsPage({
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-+|-+$/g, '') || 'flashcards';
 
+      const imageIds = extractAllMediaIdsFromText(sourceCards.map((c) => `${c.front}\n${c.back}`).join('\n'));
+      const cardCount = count(sourceCards.length, 'cartão', 'cartões');
+
       if (format === 'apkg') {
-        const bytes = codec.buildAnkiApkgBytes(deckTitle, sourceCards);
+        const images = new Map<string, AnkiExportImage>();
+        let missing = 0;
+        for (const id of imageIds) {
+          const record = await getMediaRecord(id);
+          if (!record?.blob) missing += 1;
+          else if (record.mime.startsWith('image/')) {
+            const bytes = new Uint8Array(await record.blob.arrayBuffer());
+            images.set(`media:${id}`, { name: record.name, mime: record.mime, bytes });
+          }
+        }
+        const bytes = codec.buildAnkiApkgBytes(deckTitle, sourceCards, { images });
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
         const ok = await downloadBlob(
           new Blob([copy.buffer], { type: 'application/octet-stream' }),
           `${slug}.apkg`,
         );
-        if (ok) onNotify?.(`Deck exportado em .apkg (${sourceCards.length} cartões)`);
+        if (ok) {
+          const imageCount = images.size > 0 ? ` e ${count(images.size, 'imagem', 'imagens')}` : '';
+          const without =
+            missing === 0
+              ? ''
+              : missing === 1
+                ? '. Ficou de fora 1 imagem que não está neste aparelho'
+                : `. Ficaram de fora ${missing} imagens que não estão neste aparelho`;
+          onNotify?.(`Deck exportado em .apkg: ${cardCount}${imageCount}${without}`);
+        }
       } else {
         const tsv = codec.serializeAnkiTsv(sourceCards);
         const ok = await downloadBlob(
           new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' }),
           `${slug}.tsv`,
         );
-        if (ok) onNotify?.(`Deck exportado em .tsv (${sourceCards.length} cartões)`);
+        const without = imageIds.length > 0 ? ', sem as imagens: elas só vão no .apkg' : '';
+        if (ok) onNotify?.(`Deck exportado em .tsv: ${cardCount}${without}`);
       }
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'Falha ao exportar baralho Anki');
@@ -1101,8 +1139,8 @@ export function FlashcardsPage({
                       </div>
                     </div>
                     <div className="fc-list-card-qa">
-                      <div className="fc-list-q">{c.front}</div>
-                      <div className="fc-list-a">{c.back}</div>
+                      <div className="fc-list-q">{nameImages(c.front)}</div>
+                      <div className="fc-list-a">{nameImages(c.back)}</div>
                     </div>
                   </article>
                 );
@@ -1183,10 +1221,9 @@ export function FlashcardsPage({
                     <div className="fc-anki-preview">
                       <strong>{ankiPreview.result.deckName}</strong>
                       <span>
-                        {ankiPreview.result.cards.length}{' '}
-                        {ankiPreview.result.cards.length === 1 ? 'cartão pronto' : 'cartões prontos'}
-                        {ankiPreview.result.mediaMap.size > 0
-                          ? ` · ${ankiPreview.result.mediaMap.size} mídias`
+                        {count(ankiPreview.result.cards.length, 'cartão pronto', 'cartões prontos')}
+                        {ankiPreview.result.images.size > 0
+                          ? ` · ${count(ankiPreview.result.images.size, 'imagem', 'imagens')}`
                           : ''}
                       </span>
                       <div className="fc-anki-actions">
@@ -1216,8 +1253,8 @@ export function FlashcardsPage({
               <section className="fc-anki-card" aria-label="Exportar baralho para o Anki">
                 <h3>Exportar para o Anki</h3>
                 <p>
-                  Exporte seus cartões em <strong>.apkg</strong> (abre direto no Anki Desktop e AnkiDroid preservando
-                  o agendamento FSRS) ou em <strong>.tsv</strong> compatível com Anki e Quizlet.
+                  Exporte seus cartões em <strong>.apkg</strong> (abre direto no Anki Desktop e AnkiDroid, com as
+                  imagens e o agendamento FSRS) ou em <strong>.tsv</strong>, só o texto, para Anki e Quizlet.
                 </p>
                 <div className="fc-anki-options">
                   <label>

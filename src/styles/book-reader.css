@@ -2733,8 +2733,8 @@
   justify-content: space-between;
   gap: 10px;
   padding: 6px 14px;
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border-hairline);
   font-size: 12.5px;
   z-index: 4;
 }
@@ -2772,7 +2772,7 @@
 .book-pdf-settings-body .book-theme-swatch {
   padding: 6px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-primary);
   font-size: 12px;
@@ -2781,7 +2781,7 @@
 
 .book-pdf-settings-body .book-theme-swatch.is-active {
   border-color: var(--icon-accent);
-  background: var(--bg-surface-hover);
+  background: var(--bg-hover);
   font-weight: 600;
 }
 
@@ -2790,7 +2790,7 @@
   align-items: center;
   gap: 10px;
   padding: 6px 14px;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-hairline);
   background: var(--book-bg, var(--bg-canvas));
 }
 
@@ -2938,4 +2938,17 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
+}
+
+@media (max-width: 767px) {
+  .book-overview-card {
+    flex-direction: column;
+    text-align: center;
+    padding: 24px 18px;
+    gap: 18px;
+  }
+
+  .book-overview-actions {
+    justify-content: center;
+  }
 }

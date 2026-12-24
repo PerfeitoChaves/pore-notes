@@ -447,4 +447,34 @@
     align-items: stretch;
     gap: 12px;
   }
+
+  .books-grid {
+    grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+    gap: 16px 12px;
+  }
+
+  .books-layout-toggle {
+    height: 42px;
+    border-radius: 11px;
+  }
+
+  .books-layout-toggle button {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+  }
+
+  /* No pointer to bring it up with. */
+  .book-shelf-edit-btn {
+    opacity: 0.92;
+  }
+
+  .books-list-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .books-list-right {
+    justify-content: space-between;
+  }
 }

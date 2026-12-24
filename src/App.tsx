@@ -813,6 +813,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [conflictModalOpen]);
 
+  const unlockEdit = useCallback(
+    (id: string) => {
+      updateNote(id, { lockedEdit: false });
+      showFeedback('Edição destravada');
+    },
+    [showFeedback, updateNote],
+  );
+
   const queueArchiveToast = useCallback(
     (payload: { kind: 'note'; ids: string[]; message: string } | { kind: 'folder'; id: string; message: string }) => {
       if (feedbackTimerRef.current !== null) {
@@ -1077,6 +1085,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               src: `media:${saved.id}`,
               fileName: file.name,
               fileSize: file.size,
+              fileHash: meta.fileHash,
               coverSrc,
               title,
               author: meta.author,
@@ -3634,10 +3643,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 <button
                   type="button"
                   className="spec-chip"
-                  onClick={() => {
-                    updateNote(activeNote.id, { lockedEdit: false });
-                    showFeedback('Edição destravada');
-                  }}
+                  onClick={() => unlockEdit(activeNote.id)}
                 >
                   <UnlockIcon size={12} />
                   <span>Destravar edição</span>
@@ -4683,6 +4689,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             unlockedIds={unlockedIds}
             readOnly={readOnly}
             onResolve={handleResolveDriveConflict}
+            onUnlockEdit={unlockEdit}
             onJumpToNote={(noteId) => {
               closeConflictResolver();
               handleSelectNote(noteId);
