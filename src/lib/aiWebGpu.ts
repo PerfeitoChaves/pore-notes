@@ -26,7 +26,7 @@ interface ChromeLanguageModelSession {
 interface ChromeLanguageModelApi {
   availability?: () => Promise<string>;
   create?: (opts?: {
-    systemPrompt?: string;
+    initialPrompts?: Array<{ role: 'system'; content: string }>;
     temperature?: number;
     signal?: AbortSignal;
   }) => Promise<ChromeLanguageModelSession>;
@@ -238,7 +238,8 @@ async function tryStreamChromeBuiltin(
   if (!api || typeof api.create !== 'function') return false;
   if (typeof api.availability === 'function') {
     const avail = await api.availability().catch(() => 'no');
-    if (avail !== 'available' && avail !== 'readily') return false;
+    // 'downloadable': create() is what makes Chrome fetch its model.
+    if (!['available', 'readily', 'downloadable', 'downloading'].includes(avail)) return false;
   }
 
   const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content);
@@ -248,7 +249,9 @@ async function tryStreamChromeBuiltin(
     .join('\n\n');
 
   const session = await api.create({
-    systemPrompt: systemParts.join('\n\n') || undefined,
+    ...(systemParts.length > 0
+      ? { initialPrompts: [{ role: 'system' as const, content: systemParts.join('\n\n') }] }
+      : {}),
     temperature,
     signal,
   });
@@ -289,11 +292,16 @@ export async function streamEmbeddedAiChat(opts: {
     const used = await tryStreamChromeBuiltin(messages, config.temperature, signal, (delta) => {
       acc += delta;
       onToken(delta);
-    }).catch(() => false);
-    if (used) return acc;
+    }).catch((err) => {
+      // What it already wrote is on the screen: another engine's answer would go right after it.
+      if (acc && !signal?.aborted) throw err;
+      return false;
+    });
+    if (used || signal?.aborted) return acc;
   }
 
   const mlc = await loadWebGpuModel(config.webgpuModel, onProgress);
+  if (signal?.aborted) return '';
   emitStatus({ phase: 'generating', statusText: 'Gerando resposta offline…' });
 
   const onAbort = () => {

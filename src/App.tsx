@@ -463,7 +463,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }>({ open: false, tab: 'chat' });
   const [pageAiAnchor, setPageAiAnchor] = useState<{
     noteId: string;
-    rect: DOMRect;
+    rect: Pick<DOMRect, 'right' | 'bottom'>;
   } | null>(null);
   const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
   const [studyRecallMode, setStudyRecallMode] = useState(false);
@@ -4699,6 +4699,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         readOnly={readOnly}
         onClose={() => setPageQuickMenu(null)}
         onOpenSettings={(noteId, tab) => handleOpenPageSettings(noteId, tab ?? 'general')}
+        onOpenAi={
+          isMobileScreen && pageQuickMenu?.noteId === activeNote?.id
+            ? (noteId, rect) => setPageAiAnchor({ noteId, rect })
+            : undefined
+        }
         onOpenSideBySide={handleToggleSideBySide}
         isSideBySide={Boolean(pageQuickMenuNote && secondaryNoteId === pageQuickMenuNote.id)}
         onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}

@@ -1,4 +1,6 @@
+import { Capacitor } from '@capacitor/core';
 import {
+  aiAddressProblem,
   isAiProviderConfigured,
   type AiChatMessage,
   type AiConfig,
@@ -60,6 +62,8 @@ let proxySupportCache: boolean | null = null;
 
 async function hasLocalAiProxy(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  // On Android the app is at localhost too, and Capacitor answers 200 with the app's page to any path.
+  if (Capacitor.isNativePlatform()) return false;
   const host = window.location.hostname;
   if (host !== '127.0.0.1' && host !== 'localhost') return false;
   if (proxySupportCache !== null) return proxySupportCache;
@@ -83,16 +87,6 @@ async function hasLocalAiProxy(): Promise<boolean> {
 
 function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxTokens?: number) {
   switch (config.provider) {
-    case 'gemini':
-      return {
-        provider: 'gemini',
-        apiKey: config.geminiApiKey.trim(),
-        model: config.geminiModel.trim() || 'gemini-helium',
-        enterprise: config.geminiEnterprise,
-        temperature: config.temperature,
-        maxTokens,
-        messages,
-      };
     case 'openai':
       return {
         provider: 'openai',
@@ -155,6 +149,7 @@ async function streamViaLocalProxy(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let finished = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -174,13 +169,29 @@ async function streamViaLocalProxy(
       if (parsed.t === 'error') {
         throw new Error(parsed.v || 'Erro no provedor de IA.');
       }
+      if (parsed.t === 'done') finished = true;
       if (parsed.t === 'token' && typeof parsed.v === 'string') {
         full += parsed.v;
         onToken(parsed.v);
       }
     }
   }
+  if (!finished && !signal?.aborted) throw new Error('A resposta da IA foi interrompida. Tente de novo.');
   return full;
+}
+
+/** The SDK's error is Google's JSON, at times inside more JSON: this is the sentence in it. */
+function geminiError(err: unknown): Error {
+  let text = err instanceof Error ? err.message : String(err);
+  for (;;) {
+    try {
+      const inner = (JSON.parse(text) as { error?: { message?: unknown } }).error?.message;
+      if (typeof inner !== 'string') return new Error(text);
+      text = inner;
+    } catch {
+      return new Error(text);
+    }
+  }
 }
 
 async function streamDirectGemini(
@@ -193,7 +204,7 @@ async function streamDirectGemini(
   const { GoogleGenAI } = await import('@google/genai');
   const apiKey = config.geminiApiKey.trim();
   const ai = config.geminiEnterprise
-    ? new GoogleGenAI({ enterprise: true, apiKey })
+    ? new GoogleGenAI({ vertexai: true, apiKey })
     : new GoogleGenAI({ apiKey });
 
   const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content);
@@ -358,17 +369,22 @@ export async function streamAiChat(opts: {
     throw new Error(check.reason || 'Configure um provedor de IA primeiro.');
   }
 
+  const problem = aiAddressProblem(config, { android: Capacitor.isNativePlatform() });
+  if (problem) throw new Error(problem);
+
   if (config.provider === 'webgpu') {
     const mod = await import('./aiWebGpu');
     return mod.streamEmbeddedAiChat({ messages, config, signal, onToken, onProgress });
   }
 
-  if (await hasLocalAiProxy()) {
+  if (config.provider !== 'gemini' && await hasLocalAiProxy()) {
     return streamViaLocalProxy(config, messages, signal, onToken, maxTokens);
   }
 
   if (config.provider === 'gemini') {
-    return streamDirectGemini(config, messages, signal, onToken, maxTokens);
+    return streamDirectGemini(config, messages, signal, onToken, maxTokens).catch((err) => {
+      throw geminiError(err);
+    });
   }
   if (config.provider === 'ollama') {
     return streamDirectOllama(config, messages, signal, onToken);
@@ -401,8 +417,10 @@ export async function listProviderModels(config: AiConfig): Promise<string[]> {
   if (config.provider === 'webgpu') {
     return [config.webgpuModel];
   }
+  const problem = aiAddressProblem(config, { android: Capacitor.isNativePlatform() });
+  if (problem) throw new Error(problem);
 
-  if (await hasLocalAiProxy()) {
+  if (config.provider !== 'gemini' && await hasLocalAiProxy()) {
     const payload = buildProxyPayload(config, []);
     const res = await fetch('/__pore_ai/models', {
       method: 'POST',
@@ -445,9 +463,11 @@ export async function listProviderModels(config: AiConfig): Promise<string[]> {
   const { GoogleGenAI } = await import('@google/genai');
   const apiKey = config.geminiApiKey.trim();
   const ai = config.geminiEnterprise
-    ? new GoogleGenAI({ enterprise: true, apiKey })
+    ? new GoogleGenAI({ vertexai: true, apiKey })
     : new GoogleGenAI({ apiKey });
-  const pager = await ai.models.list({ config: { pageSize: 20 } });
+  const pager = await ai.models.list({ config: { pageSize: 20 } }).catch((err) => {
+    throw geminiError(err);
+  });
   const out: string[] = [];
   for await (const m of pager) {
     const name = String(m?.name || '').replace(/^models\//, '');

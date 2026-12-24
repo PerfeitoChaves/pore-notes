@@ -4,6 +4,7 @@
  * Keeps Desktop (`Pore.exe`) and Vite dev sessions free of browser CORS issues
  * (especially for Ollama on 127.0.0.1:11434 and LM Studio on 127.0.0.1:1234)
  * while enforcing strict URL safety and never persisting user API keys on disk.
+ * Gemini is not here: Google answers the app's page itself, on every platform.
  */
 
 const DEFAULT_OLLAMA_BASE = 'http://127.0.0.1:11434';
@@ -66,53 +67,6 @@ function normalizeMessages(messages) {
       role: m.role === 'system' || m.role === 'assistant' ? m.role : 'user',
       content: m.content,
     }));
-}
-
-async function streamGemini(res, body, signal) {
-  const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'gemini-helium';
-  const enterprise = Boolean(body.enterprise);
-  if (!apiKey) {
-    writeNdjson(res, { t: 'error', v: 'Informe a chave da API Gemini nas Configurações de IA.' });
-    return;
-  }
-  const messages = normalizeMessages(body.messages);
-  const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content);
-  const chatContents = messages
-    .filter((m) => m.role !== 'system')
-    .map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    }));
-  if (chatContents.length === 0) {
-    writeNdjson(res, { t: 'error', v: 'Nenhuma mensagem enviada.' });
-    return;
-  }
-
-  const { GoogleGenAI } = await import('@google/genai');
-  const ai = enterprise ? new GoogleGenAI({ enterprise: true, apiKey }) : new GoogleGenAI({ apiKey });
-
-  const config = {};
-  if (systemParts.length > 0) config.systemInstruction = systemParts.join('\n\n');
-  if (typeof body.temperature === 'number' && Number.isFinite(body.temperature)) {
-    config.temperature = Math.max(0, Math.min(2, body.temperature));
-  }
-  if (typeof body.maxTokens === 'number' && body.maxTokens > 0) {
-    config.maxOutputTokens = Math.min(8192, Math.floor(body.maxTokens));
-  }
-
-  const stream = await ai.models.generateContentStream({
-    model,
-    contents: chatContents,
-    config,
-  });
-
-  for await (const chunk of stream) {
-    if (signal.aborted) break;
-    const text = typeof chunk?.text === 'string' ? chunk.text : '';
-    if (text) writeNdjson(res, { t: 'token', v: text });
-  }
-  writeNdjson(res, { t: 'done' });
 }
 
 async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase) {
@@ -313,23 +267,6 @@ async function handleModelsList(body, sendJson, res) {
       return sendJson(res, 200, { ok: true, models });
     }
 
-    if (provider === 'gemini') {
-      const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-      if (!apiKey) return sendJson(res, 400, { ok: false, error: 'Informe a chave da API Gemini.' });
-      const { GoogleGenAI } = await import('@google/genai');
-      const ai = body.enterprise
-        ? new GoogleGenAI({ enterprise: true, apiKey })
-        : new GoogleGenAI({ apiKey });
-      const pager = await ai.models.list({ config: { pageSize: 20 } });
-      const models = [];
-      for await (const m of pager) {
-        const name = String(m?.name || '').replace(/^models\//, '');
-        if (name && /gemini/i.test(name)) models.push(name);
-        if (models.length >= 25) break;
-      }
-      return sendJson(res, 200, { ok: true, models });
-    }
-
     return sendJson(res, 400, { ok: false, error: 'Provedor de IA desconhecido.' });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -362,13 +299,14 @@ export async function handleAiRoute(req, res, url, readJsonBody, sendJson) {
     });
 
     const ac = new AbortController();
-    req.on('close', () => ac.abort());
+    // The answer's own end, not the request's: that one is over as soon as its body has been read.
+    res.on('close', () => {
+      if (!res.writableFinished) ac.abort();
+    });
 
     try {
       const provider = String(body.provider || '');
-      if (provider === 'gemini') {
-        await streamGemini(res, body, ac.signal);
-      } else if (provider === 'ollama') {
+      if (provider === 'ollama') {
         await streamOllama(res, body, ac.signal);
       } else if (provider === 'lmstudio') {
         await streamOpenAiCompat(res, body, ac.signal, true, DEFAULT_LMSTUDIO_BASE);

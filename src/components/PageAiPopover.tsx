@@ -17,7 +17,7 @@ import {
   canSendNoteToAi,
   getActiveAiModelName,
   isAiProviderConfigured,
-  isLocalAiProvider,
+  isLocalAi,
   loadAiConfig,
   type AiConfig,
 } from '../lib/aiSettings';
@@ -37,7 +37,7 @@ import {
 
 export interface PageAiPopoverProps {
   open: boolean;
-  anchorRect: DOMRect | null;
+  anchorRect: Pick<DOMRect, 'right' | 'bottom'> | null;
   note: Note | null;
   targetFolderId: string | null;
   readOnly?: boolean;
@@ -159,7 +159,7 @@ export function PageAiPopover({
 
   const providerCheck = isAiProviderConfigured(config);
   const privacyCheck = canSendNoteToAi(note, config);
-  const isLocal = isLocalAiProvider(config.provider);
+  const isLocal = isLocalAi(config);
 
   const runPageAction = useCallback(
     async (actionId: string, label: string) => {

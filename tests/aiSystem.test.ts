@@ -7,10 +7,11 @@ import {
   parseGeneratedFlashcards,
 } from '../src/lib/aiRag.ts';
 import {
+  aiAddressProblem,
   canSendNoteToAi,
   createDefaultAiConfig,
   isAiProviderConfigured,
-  isLocalAiProvider,
+  isLocalAi,
   normalizeAiConfig,
   WEBGPU_MODEL_CATALOG,
 } from '../src/lib/aiSettings.ts';
@@ -55,19 +56,53 @@ describe('AI settings & privacy model', () => {
   });
 
   it('classifies local vs cloud providers and validates readiness', () => {
-    assert.equal(isLocalAiProvider('webgpu'), true);
-    assert.equal(isLocalAiProvider('ollama'), true);
-    assert.equal(isLocalAiProvider('lmstudio'), true);
-    assert.equal(isLocalAiProvider('gemini'), false);
-    assert.equal(isLocalAiProvider('openai'), false);
-
     const def = createDefaultAiConfig();
+    assert.equal(isLocalAi({ ...def, provider: 'webgpu' }), true);
+    assert.equal(isLocalAi({ ...def, provider: 'ollama' }), true);
+    assert.equal(isLocalAi({ ...def, provider: 'lmstudio' }), true);
+    assert.equal(isLocalAi({ ...def, provider: 'gemini' }), false);
+    assert.equal(isLocalAi({ ...def, provider: 'openai' }), false);
+
     assert.equal(isAiProviderConfigured(def).ready, false);
     assert.equal(isAiProviderConfigured({ ...def, geminiApiKey: 'AIza-test' }).ready, true);
     assert.equal(isAiProviderConfigured({ ...def, provider: 'webgpu' }).ready, true);
     assert.equal(isAiProviderConfigured({ ...def, provider: 'ollama' }).ready, true);
     assert.equal(isAiProviderConfigured({ ...def, provider: 'openai', openaiApiKey: '' }).ready, false);
     assert.equal(isAiProviderConfigured({ ...def, provider: 'openai', openaiApiKey: 'sk-test' }).ready, true);
+  });
+
+  it('takes an Ollama or LM Studio on another machine for what it is: not this device', () => {
+    const def = createDefaultAiConfig();
+    const locked = { lock: {} };
+    for (const url of ['http://192.168.0.10:11434', 'https://pc.example.ts.net', 'http://127.0.0.1.evil.example', 'nada']) {
+      const ollama = { ...def, provider: 'ollama' as const, ollamaBaseUrl: url };
+      const lmstudio = { ...def, provider: 'lmstudio' as const, lmstudioBaseUrl: url };
+      for (const config of [ollama, lmstudio]) {
+        assert.equal(isLocalAi(config), false, url);
+        assert.equal(canSendNoteToAi(locked, config).allowed, false, url);
+        assert.equal(canSendNoteToAi(locked, { ...config, allowLockedNotesOnCloud: true }).allowed, true, url);
+      }
+    }
+    for (const url of ['http://localhost:11434', 'http://127.0.0.1:11434/', 'http://[::1]:11434']) {
+      assert.equal(isLocalAi({ ...def, provider: 'ollama', ollamaBaseUrl: url }), true, url);
+    }
+  });
+
+  it('says what is wrong with an address before anything is sent to it', () => {
+    const def = createDefaultAiConfig();
+    const pc = { android: false };
+    const phone = { android: true };
+    const openai = { ...def, provider: 'openai' as const, openaiApiKey: 'sk-test' };
+    assert.equal(aiAddressProblem(openai, pc), null);
+    // The key would travel in the open.
+    assert.match(aiAddressProblem({ ...openai, openaiBaseUrl: 'http://api.example.com/v1' }, pc)!, /https/);
+    const ollama = { ...def, provider: 'ollama' as const };
+    assert.equal(aiAddressProblem(ollama, pc), null);
+    // Android refuses http:// to the whole app.
+    assert.match(aiAddressProblem({ ...ollama, ollamaBaseUrl: 'http://192.168.0.10:11434' }, phone)!, /Android.*https/);
+    assert.equal(aiAddressProblem({ ...ollama, ollamaBaseUrl: 'https://pc.example.ts.net' }, phone), null);
+    assert.match(aiAddressProblem({ ...ollama, ollamaBaseUrl: 'nada' }, pc)!, /inválido/);
+    assert.equal(aiAddressProblem(def, phone), null);
   });
 
   it('blocks PIN-protected notes on cloud providers unless explicitly allowed, while permitting local engines', () => {
@@ -186,6 +221,22 @@ describe('AI RAG retriever & structured page extraction', () => {
     assert.ok(!res.sources.some((s) => s.noteId === 'n-secret'));
     assert.ok(!res.sources.some((s) => s.noteId === 'n-cake'));
     assert.doesNotMatch(res.contextPrompt, /Segredo confidencial/);
+  });
+
+  it('finds what is written far into a long paragraph', () => {
+    const long = `${'palavra comum '.repeat(150)}o segredo se chama jabuticaba`;
+    const result = buildWorkspaceRagContext({
+      query: 'jabuticaba',
+      scope: 'workspace',
+      activeNote: null,
+      activeFolderId: null,
+      notes: [makeNote({ id: 'long', title: 'Longa', content: `Começo.\n\n${long}\n\nFim.` })],
+      folders: [],
+      categories: [],
+      unlockedIds: new Set(),
+      allowLockedNotes: false,
+    });
+    assert.match(result.contextPrompt, /jabuticaba/);
   });
 
   it('includes unlocked protected notes only when allowLockedNotes is true', () => {

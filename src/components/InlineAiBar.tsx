@@ -19,7 +19,7 @@ import {
   canSendNoteToAi,
   getActiveAiModelName,
   isAiProviderConfigured,
-  isLocalAiProvider,
+  isLocalAi,
   loadAiConfig,
   type AiConfig,
 } from '../lib/aiSettings';
@@ -99,7 +99,7 @@ export function InlineAiBar({
 
   const providerCheck = isAiProviderConfigured(config);
   const privacyCheck = canSendNoteToAi(isNoteProtected ? { lock: true } : null, config);
-  const isLocal = isLocalAiProvider(config.provider);
+  const isLocal = isLocalAi(config);
   const activeModel = getActiveAiModelName(config);
   const presets = mode === 'block' ? INLINE_DRAFT_ACTIONS : INLINE_SELECTION_ACTIONS;
 

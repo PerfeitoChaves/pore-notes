@@ -189,4 +189,63 @@ describe('pore-server', () => {
     });
     assert.equal(httpCloud.status, 400);
   });
+  describe('with a model answering behind it', () => {
+    let upstream;
+    let baseUrl;
+    let dropped;
+    before(async () => {
+      // Answers as Ollama and LM Studio do; asked for "endless" it never stops by itself.
+      upstream = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const { model } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const say = (text) => res.write(req.url === '/api/chat'
+          ? `${JSON.stringify({ message: { content: text } })}\n`
+          : `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+        say('Olá, ');
+        if (model !== 'endless') {
+          say('mundo.');
+          res.end();
+          return;
+        }
+        const talking = setInterval(() => say('e '), 20);
+        res.on('close', () => {
+          clearInterval(talking);
+          dropped?.();
+        });
+      });
+      await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+      baseUrl = `http://127.0.0.1:${upstream.address().port}`;
+    });
+    after(() => {
+      upstream.closeAllConnections();
+      upstream.close();
+    });
+
+    const ask = (body, signal) => fetch(`http://127.0.0.1:${port}/__pore_ai/stream`, {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Oi' }], ...body }),
+      signal,
+    });
+
+    for (const [provider, path] of [['ollama', ''], ['lmstudio', '/v1']]) {
+      it(`streams what ${provider} answers`, async () => {
+        const answer = await (await ask({ provider, model: 'short', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'token', v: 'mundo.' }, { t: 'done' },
+        ]);
+      });
+
+      it(`makes ${provider} stop when the person does`, async () => {
+        const stopped = new Promise((resolve) => { dropped = () => resolve(true); });
+        const stop = new AbortController();
+        const answer = await ask({ provider, model: 'endless', baseUrl: baseUrl + path }, stop.signal);
+        await answer.body.getReader().read();
+        stop.abort();
+        const late = new Promise((resolve) => setTimeout(resolve, 3000, false).unref());
+        assert.equal(await Promise.race([stopped, late]), true, 'the model went on by itself');
+      });
+    }
+  });
 });

@@ -236,7 +236,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
   padding: 10px 12px;
   border-radius: 9px;
   border: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
 }
 
 .ai-progress-track {
@@ -276,7 +276,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
   flex-direction: column;
   overflow: hidden;
   border-left: 1px solid var(--border-hairline);
-  background-color: var(--bg-surface);
+  background-color: var(--bg-canvas);
   color: var(--ink-primary);
   opacity: 0;
   transform: translate3d(14px, 0, 0);
@@ -307,7 +307,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
     z-index: 42;
     border: 1px solid var(--border-specular, var(--border-hairline));
     border-radius: 14px;
-    background-color: var(--surface-glass-elevated, var(--bg-surface));
+    background-color: var(--surface-glass-elevated, var(--bg-canvas));
     backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
     -webkit-backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
     box-shadow: var(--shadow-elevated, 0 18px 42px rgba(0, 0, 0, 0.2));
@@ -562,7 +562,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
   gap: 6px;
   padding: 10px 12px;
   border-top: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
   flex-shrink: 0;
 }
 
@@ -710,7 +710,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
   padding: 8px 10px;
   border-radius: 11px;
   border: 1px solid color-mix(in srgb, var(--icon-accent) 34%, var(--border-hairline));
-  background-color: var(--surface-glass-elevated, var(--bg-surface));
+  background-color: var(--surface-glass-elevated, var(--bg-canvas));
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
   display: flex;
   flex-direction: column;
@@ -930,7 +930,7 @@ html[data-theme='dark'] .ai-inline-notice.is-error {
   z-index: 65;
   border-radius: 12px;
   border: 1px solid var(--border-strong, var(--border-hairline));
-  background-color: var(--bg-surface);
+  background-color: var(--bg-canvas);
   box-shadow: var(--shadow-elevated, 0 14px 36px rgba(0, 0, 0, 0.16));
   overflow: hidden;
   animation: aiInlineAppear 130ms ease;

@@ -31,7 +31,7 @@ import {
   getActiveAiModelName,
   getAiProviderLabel,
   isAiProviderConfigured,
-  isLocalAiProvider,
+  isLocalAi,
   loadAiConfig,
   saveAiConfig,
   type AiChatMessage,
@@ -214,7 +214,7 @@ export function AiAssistantModal({
   }, [effectiveFolderId, folders]);
 
   const providerCheck = useMemo(() => isAiProviderConfigured(config), [config]);
-  const isLocal = isLocalAiProvider(config.provider);
+  const isLocal = isLocalAi(config);
   const canEditActiveNote = Boolean(!readOnly && activeNote && !activeNote.lockedEdit && (!activeNote.lock || unlockedIds.has(activeNote.id)));
 
   const stopGeneration = useCallback(() => {

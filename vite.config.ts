@@ -32,7 +32,7 @@ const ANDROID_CSP = [
   "img-src 'self' https://localhost blob: data: https: http:",
   "media-src 'self' https://localhost blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
-  "connect-src 'self' https://localhost capacitor: blob: data: https: http://localhost:* http://127.0.0.1:* http://192.168.*:* http://10.*:*",
+  "connect-src 'self' https://localhost capacitor: blob: data: https:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'self' blob:",

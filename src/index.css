@@ -20143,7 +20143,7 @@ html[data-theme='dark'] .pore-prompt-ai-error {
   padding: 5px;
   border-radius: 10px;
   border: 1px solid var(--border-strong, var(--border-hairline));
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
   box-shadow: var(--shadow-elevated, 0 12px 30px rgba(0, 0, 0, 0.16));
   display: flex;
   flex-direction: column;

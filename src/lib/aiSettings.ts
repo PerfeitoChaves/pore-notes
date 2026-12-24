@@ -251,8 +251,48 @@ export function saveAiConfig(next: AiConfig): AiConfig {
   return normalized;
 }
 
-export function isLocalAiProvider(provider: AiProviderId): boolean {
-  return provider === 'ollama' || provider === 'lmstudio' || provider === 'webgpu';
+function parseUrl(raw: string): URL | null {
+  try {
+    return new URL(raw.trim());
+  } catch {
+    return null;
+  }
+}
+
+/** Where the notes go, or null when the provider has no address to set. */
+function getAiBaseUrl(config: AiConfig): string | null {
+  switch (config.provider) {
+    case 'openai':
+      return config.openaiBaseUrl;
+    case 'ollama':
+      return config.ollamaBaseUrl;
+    case 'lmstudio':
+      return config.lmstudioBaseUrl;
+    default:
+      return null;
+  }
+}
+
+/** Whether the notes stay on this device. An Ollama on another machine is not local. */
+export function isLocalAi(config: AiConfig): boolean {
+  if (config.provider === 'webgpu') return true;
+  if (config.provider !== 'ollama' && config.provider !== 'lmstudio') return false;
+  const host = parseUrl(getAiBaseUrl(config) ?? '')?.hostname ?? '';
+  return ['localhost', '127.0.0.1', '[::1]'].includes(host);
+}
+
+/** What keeps the provider's address from being used, in words for the person. */
+export function aiAddressProblem(config: AiConfig, { android }: { android: boolean }): string | null {
+  const raw = getAiBaseUrl(config);
+  if (raw === null) return null;
+  const protocol = parseUrl(raw)?.protocol;
+  if (protocol === 'https:') return null;
+  if (protocol !== 'http:') return 'Endereço do servidor de IA inválido. Confira em Configurações → IA.';
+  if (config.provider === 'openai') return 'Use um endereço https://: em http:// a sua chave viajaria aberta pela rede.';
+  if (android) {
+    return 'O Android não deixa o app usar endereços http://. Use um endereço https:// para o seu servidor ou um provedor na nuvem.';
+  }
+  return null;
 }
 
 export function getAiProviderLabel(provider: AiProviderId): string {
@@ -324,12 +364,12 @@ export function canSendNoteToAi(
   config: AiConfig,
 ): { allowed: boolean; reason?: string } {
   if (!note?.lock) return { allowed: true };
-  if (isLocalAiProvider(config.provider) || config.allowLockedNotesOnCloud) {
+  if (isLocalAi(config) || config.allowLockedNotesOnCloud) {
     return { allowed: true };
   }
   return {
     allowed: false,
     reason:
-      'Esta página tem proteção por PIN. Use um motor local (WebGPU, Ollama ou LM Studio) ou libere notas protegidas em Configurações → IA.',
+      'Esta página tem proteção por PIN. Use um motor neste aparelho (WebGPU, Ollama ou LM Studio) ou libere notas protegidas em Configurações → IA.',
   };
 }

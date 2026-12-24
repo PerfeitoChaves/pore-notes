@@ -8,7 +8,7 @@ import {
   OLLAMA_SUGGESTED_MODELS,
   OPENAI_COMPAT_PRESETS,
   WEBGPU_MODEL_CATALOG,
-  isLocalAiProvider,
+  isLocalAi,
   loadAiConfig,
   saveAiConfig,
   type AiConfig,
@@ -735,9 +735,9 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
                 <LockIcon size={12} /> Proteção de notas com PIN
               </span>
               <span className="page-settings-row-sub">
-                {isLocalAiProvider(config.provider)
+                {isLocalAi(config)
                   ? 'Motor atual é 100% local — suas notas não saem do dispositivo.'
-                  : 'Por padrão, notas protegidas por PIN nunca são enviadas para APIs na nuvem.'}
+                  : 'Por padrão, notas protegidas por PIN nunca são enviadas para fora deste aparelho.'}
               </span>
             </div>
             <label className="project-transfer-check">
@@ -746,7 +746,7 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
                 checked={config.allowLockedNotesOnCloud}
                 onChange={(e) => update({ allowLockedNotesOnCloud: e.target.checked })}
               />
-              <span>Permitir na nuvem</span>
+              <span>Permitir fora do aparelho</span>
             </label>
           </div>
 

@@ -173,13 +173,24 @@ function splitIntoChunks(text: string, maxChunkChars = 900): string[] {
   if (!clean) return [];
   if (clean.length <= maxChunkChars) return [clean];
 
-  const blocks = clean.split(/\n{2,}/);
+  const blocks = clean.split(/\n{2,}/).flatMap((block) => {
+    const parts: string[] = [];
+    let rest = block;
+    while (rest.length > maxChunkChars) {
+      // Between two words, so that none is cut in half and lost to the search.
+      const space = rest.lastIndexOf(' ', maxChunkChars);
+      const end = space > 0 ? space : maxChunkChars;
+      parts.push(rest.slice(0, end));
+      rest = rest.slice(end).trimStart();
+    }
+    return [...parts, rest];
+  });
   const chunks: string[] = [];
   let buf = '';
   for (const blk of blocks) {
     if (buf.length + blk.length + 2 > maxChunkChars && buf.length > 0) {
       chunks.push(buf.trim());
-      buf = blk.slice(0, maxChunkChars);
+      buf = blk;
     } else {
       buf = buf ? `${buf}\n\n${blk}` : blk;
     }
