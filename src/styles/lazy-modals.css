@@ -130,6 +130,7 @@
    ========================================================= */
 .image-studio-modal {
   width: min(920px, calc(100vw - 28px));
+  max-width: none;
   max-height: min(720px, calc(100vh - 36px));
   display: flex;
   flex-direction: column;
@@ -379,6 +380,7 @@
    ========================================================= */
 .writing-assistant-modal {
   width: min(680px, calc(100vw - 32px));
+  max-width: none;
   max-height: min(82vh, 660px);
   display: flex;
   flex-direction: column;

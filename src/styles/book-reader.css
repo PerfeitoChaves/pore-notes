@@ -2939,3 +2939,16 @@
   gap: 8px;
   margin-top: 4px;
 }
+
+@media (max-width: 767px) {
+  .book-overview-card {
+    flex-direction: column;
+    text-align: center;
+    padding: 24px 18px;
+    gap: 18px;
+  }
+
+  .book-overview-actions {
+    justify-content: center;
+  }
+}
