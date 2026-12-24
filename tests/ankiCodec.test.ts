@@ -166,15 +166,18 @@ describe('Anki .apkg SQLite 3 codec', () => {
         [
           '-c',
           [
-            'import base64, sqlite3, tempfile, json',
+            'import base64, sqlite3, json, os, tempfile',
             'raw = base64.b64decode(input())',
-            'f = tempfile.NamedTemporaryFile(suffix=".sqlite")',
-            'f.write(raw); f.flush()',
-            'conn = sqlite3.connect(f.name)',
+            // Closed before SQLite opens it: Windows lets nobody else open a NamedTemporaryFile.
+            'folder = tempfile.TemporaryDirectory()',
+            'name = os.path.join(folder.name, "collection.sqlite")',
+            'with open(name, "wb") as f: f.write(raw)',
+            'conn = sqlite3.connect(name)',
             'ic = conn.execute("PRAGMA integrity_check").fetchall()',
             'n_notes = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]',
             'n_cards = conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0]',
             'col_decks = conn.execute("SELECT decks FROM col").fetchone()[0]',
+            'conn.close(); folder.cleanup()',
             'print(json.dumps({"ic": ic, "notes": n_notes, "cards": n_cards, "hasDeck": "Cibersegurança PT-BR" in col_decks}))',
           ].join('\n'),
         ],

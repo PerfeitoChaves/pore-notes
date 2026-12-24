@@ -51,6 +51,17 @@ jobs:
             ~/.m2/repository/org/robolectric
           key: voices-and-androids-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
 
+      # Fetched again on every build, they end up refused: to the servers that have them, all the
+      # builds of GitHub are one visitor who asks too much.
+      - name: Keep Gradle and the Android libraries from one build to the next
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
       # The lightest and the best, which are made in different ways.
       - name: Get the voices for the tests
         run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber kokoro
