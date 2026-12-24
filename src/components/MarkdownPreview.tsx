@@ -111,6 +111,7 @@ function renderBlock(
   onSelectNote: (id: string) => void,
   onCreateLinkedNote?: (title: string) => void,
   onOpenNewNote?: (title: string, content: string) => void,
+  isNoteProtected = false,
 ): ReactNode {
   const key = `block-${index}`;
   const ordAttr = outlineOrd !== null ? { 'data-outline-ord': outlineOrd } : {};
@@ -286,6 +287,7 @@ function renderBlock(
             collapsed={block.collapsed}
             model={block.model}
             tags={block.tags}
+            isNoteProtected={isNoteProtected}
           />
         </div>
       );
@@ -518,6 +520,7 @@ export const MarkdownPreview = memo(function MarkdownPreview({
                 onSelectNote,
                 onCreateLinkedNote,
                 onOpenNewNote,
+                Boolean(note.lock),
               );
             });
           })()

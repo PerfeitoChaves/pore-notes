@@ -1,4 +1,5 @@
 import '../styles/app-settings.css';
+import { AiSettingsTab } from './AiSettingsTab';
 import { DiagnosticsCard } from './DiagnosticsCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -53,6 +54,7 @@ import {
   ShieldIcon,
   SidebarIcon,
   SmartphoneIcon,
+  SparklesIcon,
   SunIcon,
   TodayIcon,
   TrashIcon,
@@ -67,6 +69,7 @@ import { KEY_SOUND_PACKS } from '../lib/keySound/voices';
 export type AppSettingsSection =
   | 'appearance'
   | 'editor'
+  | 'ai'
   | 'motion'
   | 'sidebar'
   | 'privacy'
@@ -112,6 +115,7 @@ interface AppSettingsModalProps {
   onImportVault?: () => void;
   driveStatus: DriveStatus;
   onOpenDesktopSync: () => void;
+  onOpenAiStudio?: () => void;
   onInstallPwa: () => void;
   onEmptyTrash: () => void;
   onNotify: (msg: string) => void;
@@ -121,6 +125,7 @@ const SECTIONS: { id: AppSettingsSection; label: string }[] = [
   { id: 'appearance', label: 'Aparência' },
   { id: 'sidebar', label: 'Navegação' },
   { id: 'editor', label: 'Escrita' },
+  { id: 'ai', label: 'IA' },
   { id: 'motion', label: 'Movimento e som' },
   { id: 'myday', label: 'Meu Dia' },
   { id: 'privacy', label: 'Privacidade' },
@@ -133,6 +138,7 @@ const TAB_OF: Record<AppSettingsSection, AppSettingsSection> = {
   appearance: 'appearance',
   motion: 'motion',
   editor: 'editor',
+  ai: 'ai',
   sidebar: 'sidebar',
   myday: 'myday',
   privacy: 'privacy',
@@ -237,6 +243,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['editor', 'showFormatToolbar', 'Barra de formatação', 'ferramentas'],
   ['editor', 'showFooterBar', 'Barra inferior de status', 'rodapé'],
   ['editor', 'dimChromeWhenTyping', 'Foco suave ao digitar', 'escrita'],
+  ['ai', 'aiProvider', 'Inteligência Artificial (Gemini, OpenAI, Ollama, WebGPU)', 'ia ai llm gemini openai ollama lm studio webgpu offline modelo chave api'],
   ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
   ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
   ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
@@ -257,6 +264,7 @@ function searchKey(text: string) {
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
+  { keys: 'Ctrl + Shift + A', desc: 'Abrir Estúdio de IA (chat com notas, ações rápidas e flashcards)' },
   { keys: 'Ctrl + T / Ctrl + N', desc: 'Criar nova página (no navegador comum, use Alt + N)' },
   { keys: 'Ctrl + W', desc: 'Fechar a página aberta (no navegador comum, use Alt + W)' },
   { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },
@@ -336,6 +344,7 @@ export function AppSettingsModal({
   onImportVault,
   driveStatus,
   onOpenDesktopSync,
+  onOpenAiStudio,
   onInstallPwa,
   onEmptyTrash,
   onNotify,
@@ -487,6 +496,8 @@ export function AppSettingsModal({
         return <SunIcon size={14} />;
       case 'editor':
         return <TypeIcon size={14} />;
+      case 'ai':
+        return <SparklesIcon size={14} />;
       case 'motion':
         return <ZapIcon size={14} />;
       case 'sidebar':
@@ -2049,6 +2060,22 @@ export function AppSettingsModal({
                 <div className={hitClass('diagnostics').trim() || undefined} {...settingRowProps('diagnostics')}>
                   <DiagnosticsCard onNotify={onNotify} />
                 </div>
+              </div>
+            )}
+
+            {section === 'ai' && (
+              <div className={hitClass('aiProvider').trim() || undefined} {...settingRowProps('aiProvider')}>
+                <AiSettingsTab
+                  onNotify={onNotify}
+                  onOpenAiStudio={
+                    onOpenAiStudio
+                      ? () => {
+                          onClose();
+                          onOpenAiStudio();
+                        }
+                      : undefined
+                  }
+                />
               </div>
             )}
 

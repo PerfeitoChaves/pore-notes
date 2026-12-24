@@ -161,6 +161,8 @@ interface CommandPaletteProps {
   onRedo?: () => void;
   onOpenWorkspaceSearch?: () => void;
   onOpenReviewer?: () => void;
+  onOpenAiStudio?: (tab?: 'chat' | 'actions' | 'flashcards') => void;
+  onOpenAiSettings?: () => void;
   onOpenDesktopSync?: () => void;
   /** The notes are already on someone's Google Drive. */
   driveOn?: boolean;
@@ -253,7 +255,8 @@ interface PaletteEntry {
     | 'undo'
     | 'redo'
     | 'replace'
-    | 'spellcheck';
+    | 'spellcheck'
+    | 'sparkle';
   run: () => void;
 }
 
@@ -310,6 +313,8 @@ export function CommandPalette({
   onRedo,
   onOpenWorkspaceSearch,
   onOpenReviewer,
+  onOpenAiStudio,
+  onOpenAiSettings,
   onOpenDesktopSync,
   driveOn = false,
   onExportBackup,
@@ -764,6 +769,39 @@ export function CommandPalette({
         keywords: 'ortografia gramatica corretor revisor quillbot texto acentos crase',
         icon: 'spellcheck',
         run: onOpenReviewer,
+      });
+    }
+
+    if (onOpenAiStudio) {
+      actions.push({
+        id: 'action-ai-studio',
+        section: 'Ações',
+        label: 'Abrir Estúdio de IA (chat com notas, ações rápidas, flashcards)',
+        shortcut: 'Ctrl+Shift+A',
+        keywords: 'ia ai assistente chat gemini openai ollama lm studio webgpu offline resumo',
+        icon: 'sparkle',
+        run: () => onOpenAiStudio('chat'),
+      });
+      if (activeNote && !isActiveLocked) {
+        actions.push({
+          id: 'action-ai-flashcards',
+          section: 'Ações',
+          label: 'Gerar flashcards desta página com IA',
+          keywords: 'ia ai gerar flashcards baralho fsrs estudo resumo',
+          icon: 'sparkle',
+          run: () => onOpenAiStudio('flashcards'),
+        });
+      }
+    }
+
+    if (onOpenAiSettings) {
+      actions.push({
+        id: 'action-ai-settings',
+        section: 'Ações',
+        label: 'Configurar IA (Gemini, OpenAI, Ollama, WebGPU offline)',
+        keywords: 'ia ai configurar chave api gemini openai ollama lm studio webgpu modelo',
+        icon: 'settings',
+        run: onOpenAiSettings,
       });
     }
 
@@ -1421,6 +1459,8 @@ export function CommandPalette({
     onEmptyTrash,
     onToggleLockOnHide,
     onOpenAppSettings,
+    onOpenAiStudio,
+    onOpenAiSettings,
     onOpenGraph,
     onOpenSideBySide,
     onChangeSurfaceTone,
@@ -1571,6 +1611,7 @@ export function CommandPalette({
       case 'emoji':
         return <SmileIcon size={14} />;
       case 'animated':
+      case 'sparkle':
         return <SparklesIcon size={14} />;
       case 'gif':
         return <GifIcon size={14} />;

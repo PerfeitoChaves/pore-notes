@@ -1126,6 +1126,19 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           run: (blockId) => insertBlockAtTarget(createDefaultPostitBlock('amarelo', 'Nota', ''), blockId),
         },
         {
+          id: 'slash-ai',
+          label: 'Assistente de IA',
+          hint: 'Abrir Estúdio de IA (chat, resumo, flashcards)',
+          keywords: 'ia ai assistente chat gemini openai ollama webgpu resumir flashcards',
+          run: (blockId) => {
+            // Clear the typed `/ia` trigger cleanly before opening AI Studio
+            commitBlocks(
+              blocks.map((b) => (b.id === blockId && b.type === 'line' ? { ...b, text: '' } : b)),
+            );
+            window.dispatchEvent(new CustomEvent('pore:open-ai-studio'));
+          },
+        },
+        {
           id: 'slash-prompt',
           label: 'Prompt de IA',
           hint: 'Nome + prompt para colar, editar, expandir ou minimizar',
@@ -3072,6 +3085,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                       {cmd.id === 'slash-math' && <SparklesIcon size={14} />}
                                       {cmd.id === 'slash-postit' && <StickyNoteIcon size={14} />}
                                       {cmd.id === 'slash-prompt' && <PromptIcon size={14} />}
+                                      {cmd.id === 'slash-ai' && <SparklesIcon size={14} />}
                                       {cmd.id === 'slash-callout' && <ZapIcon size={14} />}
                                       {cmd.id === 'slash-toggle' && <ChevronRightIcon size={14} />}
                                       {cmd.id === 'slash-gif' && <GifIcon size={14} />}
@@ -3096,6 +3110,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                         'slash-math',
                                         'slash-postit',
                                         'slash-prompt',
+                                        'slash-ai',
                                         'slash-callout',
                                         'slash-toggle',
                                         'slash-gif',
@@ -3347,6 +3362,22 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       editable
                       spellCheck={spellCheck}
                       autoFocusTitle={autoFocusPromptId === block.id}
+                      isNoteProtected={Boolean(note.lock)}
+                      onInsertResponse={(markdown) => {
+                        const inserted = parseContentToBlocks(markdown);
+                        if (inserted.length === 0) return;
+                        const idx = blocks.findIndex((b) => b.id === block.id);
+                        if (idx === -1) {
+                          commitBlocks([...blocks, ...inserted]);
+                        } else {
+                          commitBlocks([
+                            ...blocks.slice(0, idx + 1),
+                            ...inserted,
+                            ...blocks.slice(idx + 1),
+                          ]);
+                        }
+                        onNotify('Resposta da IA inserida abaixo do prompt');
+                      }}
                       onChange={(patch) => {
                         if (autoFocusPromptId === block.id) {
                           setAutoFocusPromptId(null);

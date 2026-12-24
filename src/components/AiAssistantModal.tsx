@@ -1,0 +1,1125 @@
+import '../styles/ai-studio.css';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from 'react';
+import { useBackLayer } from '../hooks/useBackLayer';
+import { useFocusTrap } from '../hooks/useFocusTrap';
+import { usePresence } from '../hooks/usePresence';
+import {
+  AI_QUICK_ACTIONS,
+  buildFlashcardGeneratorMessages,
+  buildQuickActionMessages,
+  streamAiChat,
+  type AiQuickAction,
+} from '../lib/aiClient';
+import {
+  buildWorkspaceRagContext,
+  extractNotePlainTextForAi,
+  parseGeneratedFlashcards,
+  type AiChatScope,
+  type GeneratedFlashcardDraft,
+  type RagSource,
+} from '../lib/aiRag';
+import {
+  AI_CONFIG_CHANGED_EVENT,
+  canSendNoteToAi,
+  getActiveAiModelName,
+  getAiProviderLabel,
+  isAiProviderConfigured,
+  isLocalAiProvider,
+  loadAiConfig,
+  saveAiConfig,
+  type AiChatMessage,
+  type AiConfig,
+} from '../lib/aiSettings';
+import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
+import {
+  CheckIcon,
+  CloseIcon,
+  CopyIcon,
+  FilePlusIcon,
+  FlashcardsIcon,
+  LockIcon,
+  PlusIcon,
+  SettingsIcon,
+  SparklesIcon,
+} from './Icons';
+
+export type AiStudioTab = 'chat' | 'actions' | 'flashcards';
+
+interface UiChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  sources?: RagSource[];
+}
+
+interface AiAssistantModalProps {
+  open: boolean;
+  initialTab?: AiStudioTab;
+  initialScope?: AiChatScope;
+  activeNote: Note | null;
+  activeFolderId: string | null;
+  notes: Note[];
+  folders: WorkspaceFolder[];
+  categories: WorkspaceCategory[];
+  unlockedIds: Set<string>;
+  readOnly?: boolean;
+  onInsertIntoNote: (markdown: string) => void;
+  onReplaceNoteContent: (markdown: string) => Promise<void>;
+  onCreateNoteFromAi: (title: string, content: string) => void;
+  onImportGeneratedFlashcards: (
+    cards: GeneratedFlashcardDraft[],
+    targetFolderId: string | null,
+    sourceTitle: string,
+  ) => void;
+  onSelectNote: (noteId: string) => void;
+  onOpenAiSettings: () => void;
+  onNotify: (msg: string) => void;
+  onClose: () => void;
+}
+
+export function AiAssistantModal({
+  open,
+  initialTab = 'chat',
+  initialScope,
+  activeNote,
+  activeFolderId,
+  notes,
+  folders,
+  categories,
+  unlockedIds,
+  readOnly = false,
+  onInsertIntoNote,
+  onReplaceNoteContent,
+  onCreateNoteFromAi,
+  onImportGeneratedFlashcards,
+  onSelectNote,
+  onOpenAiSettings,
+  onNotify,
+  onClose,
+}: AiAssistantModalProps) {
+  const { mounted, stage } = usePresence(open, 200);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+
+  const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
+  const [tab, setTab] = useState<AiStudioTab>(initialTab);
+  const [scope, setScope] = useState<AiChatScope>(
+    initialScope ?? (activeFolderId ? 'folder' : activeNote ? 'note' : 'workspace'),
+  );
+  const [turns, setTurns] = useState<UiChatTurn[]>([]);
+  const [promptInput, setPromptInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [progressInfo, setProgressInfo] = useState<{ pct: number; text: string } | null>(null);
+
+  // Quick actions state
+  const [actionOutput, setActionOutput] = useState('');
+  const [actionTitle, setActionTitle] = useState('');
+  const [customActionInstruction, setCustomActionInstruction] = useState('');
+
+  // Flashcards generator state
+  const [fcCount, setFcCount] = useState(8);
+  const [fcSourceMode, setFcSourceMode] = useState<'note' | 'folder'>(
+    activeFolderId ? 'folder' : 'note',
+  );
+  const [fcGuidance, setFcGuidance] = useState('');
+  const [fcRawOutput, setFcRawOutput] = useState('');
+  const [fcDrafts, setFcDrafts] = useState<GeneratedFlashcardDraft[]>([]);
+  const [fcSelected, setFcSelected] = useState<Set<number>>(() => new Set());
+
+  useFocusTrap(dialogRef, open);
+  useBackLayer(open, () => {
+    abortRef.current?.abort();
+    onClose();
+  });
+
+  useEffect(() => {
+    const onChanged = (e: Event) => {
+      const next = (e as CustomEvent<AiConfig>).detail;
+      if (next) setConfig(next);
+    };
+    window.addEventListener(AI_CONFIG_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(AI_CONFIG_CHANGED_EVENT, onChanged);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setConfig(loadAiConfig());
+    setTab(initialTab);
+    setError(null);
+    if (initialScope) {
+      setScope(initialScope);
+    } else if (activeFolderId) {
+      setScope('folder');
+      setFcSourceMode('folder');
+    } else if (activeNote) {
+      setScope('note');
+      setFcSourceMode('note');
+    } else {
+      setScope('workspace');
+    }
+  }, [activeFolderId, activeNote, initialScope, initialTab, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        abortRef.current?.abort();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, open]);
+
+  useEffect(() => {
+    return () => abortRef.current?.abort();
+  }, []);
+
+  useEffect(() => {
+    if (feedRef.current) {
+      feedRef.current.scrollTop = feedRef.current.scrollHeight;
+    }
+  }, [turns, busy]);
+
+  const activeFolder = useMemo(
+    () => (activeFolderId ? folders.find((f) => f.id === activeFolderId) ?? null : null),
+    [activeFolderId, folders],
+  );
+
+  const effectiveFolderId = useMemo(() => {
+    if (activeFolderId) return activeFolderId;
+    if (activeNote?.folderId) return activeNote.folderId;
+    if (activeNote?.categoryId) {
+      return categories.find((c) => c.id === activeNote.categoryId)?.folderId ?? null;
+    }
+    return null;
+  }, [activeFolderId, activeNote, categories]);
+
+  const effectiveFolderName = useMemo(() => {
+    if (!effectiveFolderId) return null;
+    return folders.find((f) => f.id === effectiveFolderId)?.name ?? null;
+  }, [effectiveFolderId, folders]);
+
+  const providerCheck = useMemo(() => isAiProviderConfigured(config), [config]);
+  const isLocal = isLocalAiProvider(config.provider);
+  const canEditActiveNote = Boolean(!readOnly && activeNote && !activeNote.lockedEdit && (!activeNote.lock || unlockedIds.has(activeNote.id)));
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setProgressInfo(null);
+  }, []);
+
+  const copyMarkdown = useCallback(
+    async (text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        onNotify('Copiado para a área de transferência');
+      } catch {
+        onNotify('Não foi possível copiar');
+      }
+    },
+    [onNotify],
+  );
+
+  const handleSendChat = useCallback(
+    async (explicitPrompt?: string) => {
+      const text = (explicitPrompt ?? promptInput).trim();
+      if (!text || busy) return;
+      setError(null);
+
+      if (scope === 'note' && activeNote) {
+        const perm = canSendNoteToAi(activeNote, config);
+        if (!perm.allowed) {
+          setError(perm.reason ?? 'Nota protegida por PIN.');
+          return;
+        }
+      }
+
+      const rag = buildWorkspaceRagContext({
+        query: text,
+        scope,
+        activeNote,
+        activeFolderId: effectiveFolderId,
+        notes,
+        folders,
+        categories,
+        unlockedIds,
+        allowLockedNotes: isLocal || config.allowLockedNotesOnCloud,
+      });
+
+      const userTurn: UiChatTurn = {
+        id: `u_${Date.now()}`,
+        role: 'user',
+        content: text,
+      };
+      const assistantId = `a_${Date.now() + 1}`;
+      const assistantTurn: UiChatTurn = {
+        id: assistantId,
+        role: 'assistant',
+        content: '',
+        sources: rag.sources.length > 0 ? rag.sources : undefined,
+      };
+
+      const historyMsgs: AiChatMessage[] = turns.slice(-8).map((t) => ({
+        role: t.role,
+        content: t.content,
+      }));
+      const systemContent = rag.contextPrompt
+        ? `${config.systemPrompt}\n\n${rag.contextPrompt}`
+        : config.systemPrompt;
+
+      const messages: AiChatMessage[] = [
+        { role: 'system', content: systemContent },
+        ...historyMsgs,
+        { role: 'user', content: text },
+      ];
+
+      setPromptInput('');
+      setTurns((prev) => [...prev, userTurn, assistantTurn]);
+      setBusy(true);
+      setProgressInfo(null);
+
+      const ac = new AbortController();
+      abortRef.current = ac;
+
+      try {
+        await streamAiChat({
+          config,
+          messages,
+          signal: ac.signal,
+          onProgress: (pct, msg) => setProgressInfo({ pct, text: msg }),
+          onToken: (delta) => {
+            setProgressInfo(null);
+            setTurns((prev) =>
+              prev.map((t) => (t.id === assistantId ? { ...t, content: t.content + delta } : t)),
+            );
+          },
+        });
+      } catch (err) {
+        if (!ac.signal.aborted) {
+          const msg = err instanceof Error ? err.message : 'Erro ao conversar com a IA.';
+          setError(msg);
+          setTurns((prev) => prev.filter((t) => t.id !== assistantId || t.content.trim().length > 0));
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        setProgressInfo(null);
+      }
+    },
+    [
+      activeNote,
+      busy,
+      categories,
+      config,
+      effectiveFolderId,
+      folders,
+      isLocal,
+      notes,
+      promptInput,
+      scope,
+      turns,
+      unlockedIds,
+    ],
+  );
+
+  const handleRunQuickAction = useCallback(
+    async (action: AiQuickAction) => {
+      if (busy) return;
+      setError(null);
+      if (!activeNote) {
+        setError('Abra uma página primeiro para aplicar ações rápidas.');
+        return;
+      }
+      if (activeNote.lock && !unlockedIds.has(activeNote.id)) {
+        setError('Desbloqueie a página com PIN antes de usar ações de IA.');
+        return;
+      }
+      const perm = canSendNoteToAi(activeNote, config);
+      if (!perm.allowed) {
+        setError(perm.reason ?? 'Nota protegida por PIN.');
+        return;
+      }
+      const plain = extractNotePlainTextForAi(activeNote);
+      if (!plain.trim()) {
+        setError('A página atual está vazia.');
+        return;
+      }
+
+      setActionTitle(action.label);
+      setActionOutput('');
+      setBusy(true);
+      setProgressInfo(null);
+
+      const ac = new AbortController();
+      abortRef.current = ac;
+      try {
+        const messages = buildQuickActionMessages(
+          action,
+          activeNote.title,
+          plain,
+          config.systemPrompt,
+        );
+        await streamAiChat({
+          config,
+          messages,
+          signal: ac.signal,
+          onProgress: (pct, msg) => setProgressInfo({ pct, text: msg }),
+          onToken: (delta) => {
+            setProgressInfo(null);
+            setActionOutput((prev) => prev + delta);
+          },
+        });
+      } catch (err) {
+        if (!ac.signal.aborted) {
+          setError(err instanceof Error ? err.message : 'Erro ao executar ação de IA.');
+        }
+      } finally {
+        abortRef.current = null;
+        setBusy(false);
+        setProgressInfo(null);
+      }
+    },
+    [activeNote, busy, config, unlockedIds],
+  );
+
+  const handleGenerateFlashcards = useCallback(async () => {
+    if (busy) return;
+    setError(null);
+
+    let sourceText = '';
+    let sourceLabel = '';
+
+    if (fcSourceMode === 'folder' && effectiveFolderId) {
+      const rag = buildWorkspaceRagContext({
+        query: fcGuidance || 'conceitos principais definicoes comandos praticas',
+        scope: 'folder',
+        activeNote,
+        activeFolderId: effectiveFolderId,
+        notes,
+        folders,
+        categories,
+        unlockedIds,
+        allowLockedNotes: isLocal || config.allowLockedNotesOnCloud,
+        maxChunks: 12,
+        maxChars: 12_000,
+      });
+      sourceText = rag.contextPrompt;
+      sourceLabel = effectiveFolderName ? `Projeto "${effectiveFolderName}"` : 'Pasta atual';
+    } else if (activeNote) {
+      if (activeNote.lock && !unlockedIds.has(activeNote.id)) {
+        setError('Desbloqueie a página com PIN antes de gerar flashcards.');
+        return;
+      }
+      const perm = canSendNoteToAi(activeNote, config);
+      if (!perm.allowed) {
+        setError(perm.reason ?? 'Nota protegida por PIN.');
+        return;
+      }
+      sourceText = extractNotePlainTextForAi(activeNote);
+      sourceLabel = activeNote.title.trim() || 'Página atual';
+    }
+
+    if (!sourceText.trim()) {
+      setError('Não há conteúdo de texto disponível na página ou pasta selecionada.');
+      return;
+    }
+
+    setFcRawOutput('');
+    setFcDrafts([]);
+    setFcSelected(new Set());
+    setBusy(true);
+    setProgressInfo(null);
+
+    const ac = new AbortController();
+    abortRef.current = ac;
+
+    try {
+      const messages = buildFlashcardGeneratorMessages({
+        sourceLabel,
+        sourceText,
+        count: fcCount,
+        extraGuidance: fcGuidance,
+      });
+      const full = await streamAiChat({
+        config,
+        messages,
+        signal: ac.signal,
+        onProgress: (pct, msg) => setProgressInfo({ pct, text: msg }),
+        onToken: (delta) => {
+          setProgressInfo(null);
+          setFcRawOutput((prev) => prev + delta);
+        },
+      });
+      const parsed = parseGeneratedFlashcards(full);
+      setFcDrafts(parsed);
+      setFcSelected(new Set(parsed.map((_, idx) => idx)));
+      if (parsed.length === 0) {
+        setError('A IA respondeu, mas não foi possível extrair pares pergunta/resposta. Tente novamente.');
+      }
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        setError(err instanceof Error ? err.message : 'Erro ao gerar flashcards com IA.');
+      }
+    } finally {
+      abortRef.current = null;
+      setBusy(false);
+      setProgressInfo(null);
+    }
+  }, [
+    activeNote,
+    busy,
+    categories,
+    config,
+    effectiveFolderId,
+    effectiveFolderName,
+    fcCount,
+    fcGuidance,
+    fcSourceMode,
+    folders,
+    isLocal,
+    notes,
+    unlockedIds,
+  ]);
+
+  const handleChatKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void handleSendChat();
+    }
+  };
+
+  const handleCustomActionSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const instr = customActionInstruction.trim();
+    if (!instr) return;
+    void handleRunQuickAction({
+      id: 'custom',
+      label: 'Instrução personalizada',
+      description: instr,
+      instruction: instr,
+    });
+  };
+
+  if (!mounted) return null;
+
+  const starterPrompts =
+    scope === 'folder'
+      ? [
+          'Faça um resumo executivo deste projeto',
+          'Quais tópicos ainda estão pendentes nas tarefas e notas?',
+          'Monte um roteiro de revisão rápida baseado nestas páginas',
+        ]
+      : scope === 'note'
+        ? [
+            'Resuma esta página em 5 pontos-chave',
+            'Explique os conceitos desta nota de forma simples',
+            'Faça 3 perguntas para testar meu entendimento',
+          ]
+        : [
+            'Quais são os principais temas nas minhas notas?',
+            'Me ajude a estruturar um plano de estudos semanal',
+            'Explique a diferença entre criptografia simétrica e assimétrica',
+          ];
+
+  return (
+    <div
+      className="palette-overlay"
+      data-motion={stage}
+      role="presentation"
+      onClick={() => {
+        abortRef.current?.abort();
+        onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="ai-studio-modal"
+        data-motion={stage}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Estúdio de IA do pore."
+        onClick={(e) => e.stopPropagation()}
+      >
+        <header className="ai-studio-header">
+          <div className="ai-studio-title-wrap">
+            <SparklesIcon size={16} />
+            <h2>Estúdio de IA</h2>
+            <span className={`ai-pill ${isLocal ? 'ai-pill--local' : 'ai-pill--cloud'}`}>
+              {isLocal ? 'Local · Offline' : getAiProviderLabel(config.provider)}
+            </span>
+            <span className="ai-pill" title="Modelo ativo">
+              {getActiveAiModelName(config)}
+            </span>
+          </div>
+          <div className="ai-studio-header-right">
+            <button
+              type="button"
+              className="spec-chip"
+              onClick={() => {
+                abortRef.current?.abort();
+                onClose();
+                onOpenAiSettings();
+              }}
+            >
+              <SettingsIcon size={12} />
+              <span>Configurar IA</span>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Fechar Estúdio de IA"
+              onClick={() => {
+                abortRef.current?.abort();
+                onClose();
+              }}
+            >
+              <CloseIcon size={14} />
+            </button>
+          </div>
+        </header>
+
+        <div className="ai-studio-tabs">
+          <div className="ai-studio-tab-btns" role="tablist" aria-label="Modos do Estúdio de IA">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'chat'}
+              className={`ai-studio-tab${tab === 'chat' ? ' is-active' : ''}`}
+              onClick={() => setTab('chat')}
+            >
+              <SparklesIcon size={12} />
+              <span>Chat & Notas</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'actions'}
+              className={`ai-studio-tab${tab === 'actions' ? ' is-active' : ''}`}
+              onClick={() => setTab('actions')}
+            >
+              <span>Ações na página</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'flashcards'}
+              className={`ai-studio-tab${tab === 'flashcards' ? ' is-active' : ''}`}
+              onClick={() => setTab('flashcards')}
+            >
+              <FlashcardsIcon size={12} />
+              <span>Gerar Flashcards</span>
+            </button>
+          </div>
+
+          {tab === 'chat' && (
+            <div className="ai-preset-row" role="group" aria-label="Contexto do chat">
+              {activeNote && (
+                <button
+                  type="button"
+                  className={`spec-chip${scope === 'note' ? ' is-active' : ''}`}
+                  onClick={() => setScope('note')}
+                >
+                  Página atual
+                </button>
+              )}
+              {effectiveFolderId && (
+                <button
+                  type="button"
+                  className={`spec-chip${scope === 'folder' ? ' is-active' : ''}`}
+                  onClick={() => setScope('folder')}
+                  title={effectiveFolderName || 'Projeto atual'}
+                >
+                  Projeto{effectiveFolderName ? `: ${effectiveFolderName.slice(0, 18)}` : ''}
+                </button>
+              )}
+              <button
+                type="button"
+                className={`spec-chip${scope === 'workspace' ? ' is-active' : ''}`}
+                onClick={() => setScope('workspace')}
+              >
+                Todo o espaço
+              </button>
+              <button
+                type="button"
+                className={`spec-chip${scope === 'free' ? ' is-active' : ''}`}
+                onClick={() => setScope('free')}
+              >
+                Livre
+              </button>
+            </div>
+          )}
+        </div>
+
+        {!providerCheck.ready && (
+          <div className="ai-status-banner" style={{ margin: '10px 16px 0' }}>
+            <div>{providerCheck.reason}</div>
+            <div className="ai-actions-row">
+              <button
+                type="button"
+                className="primary-mono-btn"
+                onClick={() => {
+                  onClose();
+                  onOpenAiSettings();
+                }}
+              >
+                Configurar Gemini / OpenAI / Ollama
+              </button>
+              <button
+                type="button"
+                className="spec-chip"
+                onClick={() => {
+                  const next = saveAiConfig({ ...config, provider: 'webgpu' });
+                  setConfig(next);
+                  onNotify('Alternado para WebGPU Embutido (Offline)');
+                }}
+              >
+                Testar WebGPU Offline agora
+              </button>
+            </div>
+          </div>
+        )}
+
+        {progressInfo && (
+          <div className="ai-progress-wrap" style={{ margin: '10px 16px 0' }} role="status">
+            <div className="ai-progress-track">
+              <span style={{ width: `${Math.round(progressInfo.pct * 100)}%` }} />
+            </div>
+            <div className="ai-progress-label">
+              <span>{progressInfo.text}</span>
+              <strong>{Math.round(progressInfo.pct * 100)}%</strong>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div className="ai-status-banner is-error" style={{ margin: '10px 16px 0' }} role="alert">
+            {error}
+          </div>
+        )}
+
+        <div className="ai-studio-body">
+          {tab === 'chat' && (
+            <>
+              <div ref={feedRef} className="ai-chat-feed">
+                {turns.length === 0 ? (
+                  <div className="ai-chat-empty">
+                    <SparklesIcon size={20} />
+                    <strong>
+                      {scope === 'folder' && (activeFolder?.name || effectiveFolderName)
+                        ? `Converse com "${activeFolder?.name || effectiveFolderName}"`
+                        : scope === 'note' && activeNote
+                          ? `Converse sobre "${activeNote.title.trim() || 'Sem título'}"`
+                          : scope === 'workspace'
+                            ? 'Pergunte sobre qualquer nota do seu espaço'
+                            : 'Assistente livre de escrita e estudos'}
+                    </strong>
+                    <p>
+                      {isLocal
+                        ? 'Executando em modo local — suas notas permanecem privadas no seu dispositivo.'
+                        : 'Notas protegidas por PIN ficam bloqueadas automaticamente para nuvem.'}
+                    </p>
+                    <div className="ai-starter-chips">
+                      {starterPrompts.map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          className="spec-chip"
+                          disabled={busy || !providerCheck.ready}
+                          onClick={() => void handleSendChat(p)}
+                        >
+                          {p}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  turns.map((turn) => (
+                    <div key={turn.id} className={`ai-msg ai-msg--${turn.role}`}>
+                      <div className="ai-msg-bubble">
+                        {turn.content || (busy && turn.role === 'assistant' ? 'Pensando…' : '')}
+                      </div>
+                      {turn.role === 'assistant' && turn.sources && turn.sources.length > 0 && (
+                        <div className="ai-msg-sources">
+                          <span>Fontes:</span>
+                          {turn.sources.map((src) => (
+                            <button
+                              key={src.noteId}
+                              type="button"
+                              className="ai-source-chip"
+                              onClick={() => {
+                                onClose();
+                                onSelectNote(src.noteId);
+                              }}
+                            >
+                              {src.title}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {turn.role === 'assistant' && turn.content.trim() && (
+                        <div className="ai-msg-actions">
+                          <button
+                            type="button"
+                            className="spec-chip"
+                            onClick={() => void copyMarkdown(turn.content)}
+                          >
+                            <CopyIcon size={12} />
+                            <span>Copiar</span>
+                          </button>
+                          {canEditActiveNote && (
+                            <button
+                              type="button"
+                              className="spec-chip"
+                              onClick={() => {
+                                onInsertIntoNote(turn.content);
+                                onNotify('Resposta inserida na página');
+                              }}
+                            >
+                              <PlusIcon size={12} />
+                              <span>Inserir na página</span>
+                            </button>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              className="spec-chip"
+                              onClick={() => {
+                                onCreateNoteFromAi('Resposta da IA', turn.content);
+                                onClose();
+                              }}
+                            >
+                              <FilePlusIcon size={12} />
+                              <span>Nova página</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form
+                className="ai-composer"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendChat();
+                }}
+              >
+                <div className="ai-composer-row">
+                  <textarea
+                    rows={2}
+                    placeholder="Pergunte sobre suas notas, peça resumos ou tire uma dúvida… (Enter envia)"
+                    value={promptInput}
+                    disabled={busy}
+                    onChange={(e) => setPromptInput(e.target.value)}
+                    onKeyDown={handleChatKeyDown}
+                  />
+                  {busy ? (
+                    <button type="button" className="spec-chip" onClick={stopGeneration}>
+                      Parar
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      className="primary-mono-btn"
+                      disabled={!promptInput.trim() || !providerCheck.ready}
+                    >
+                      <SparklesIcon size={14} />
+                      <span>Enviar</span>
+                    </button>
+                  )}
+                </div>
+                {turns.length > 0 && !busy && (
+                  <div className="ai-actions-row" style={{ marginTop: 0 }}>
+                    <button type="button" className="spec-chip" onClick={() => setTurns([])}>
+                      Limpar conversa
+                    </button>
+                  </div>
+                )}
+              </form>
+            </>
+          )}
+
+          {tab === 'actions' && (
+            <div className="ai-scroll-panel">
+              {!activeNote ? (
+                <div className="ai-status-banner">
+                  Abra uma página para usar ações rápidas de resumo, reescrita, tradução ou checklist.
+                </div>
+              ) : (
+                <>
+                  <div className="ai-quick-grid">
+                    {AI_QUICK_ACTIONS.map((action) => (
+                      <button
+                        key={action.id}
+                        type="button"
+                        className="ai-quick-card"
+                        disabled={busy || !providerCheck.ready}
+                        onClick={() => void handleRunQuickAction(action)}
+                      >
+                        <strong>{action.label}</strong>
+                        <span>{action.description}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <form onSubmit={handleCustomActionSubmit} className="ai-input-row">
+                    <input
+                      type="text"
+                      placeholder="Ou digite uma instrução personalizada sobre esta página…"
+                      value={customActionInstruction}
+                      disabled={busy}
+                      onChange={(e) => setCustomActionInstruction(e.target.value)}
+                    />
+                    <button
+                      type="submit"
+                      className="primary-mono-btn"
+                      disabled={busy || !customActionInstruction.trim() || !providerCheck.ready}
+                    >
+                      Executar
+                    </button>
+                  </form>
+
+                  {(actionOutput || busy) && (
+                    <div className="ai-output-box">
+                      <div className="ai-provider-card-head">
+                        <strong>{actionTitle || 'Resultado da IA'}</strong>
+                        {busy && (
+                          <button type="button" className="spec-chip" onClick={stopGeneration}>
+                            Parar
+                          </button>
+                        )}
+                      </div>
+                      <pre className="ai-output-pre">{actionOutput || 'Gerando…'}</pre>
+                      {!busy && actionOutput.trim() && (
+                        <div className="ai-actions-row">
+                          <button
+                            type="button"
+                            className="spec-chip"
+                            onClick={() => void copyMarkdown(actionOutput)}
+                          >
+                            <CopyIcon size={12} />
+                            <span>Copiar</span>
+                          </button>
+                          {canEditActiveNote && (
+                            <>
+                              <button
+                                type="button"
+                                className="primary-mono-btn"
+                                onClick={() => {
+                                  onInsertIntoNote(actionOutput);
+                                  onNotify('Resultado inserido abaixo na página');
+                                  onClose();
+                                }}
+                              >
+                                <PlusIcon size={12} />
+                                <span>Inserir abaixo</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="spec-chip"
+                                onClick={() => {
+                                  void onReplaceNoteContent(actionOutput).then(() => {
+                                    onNotify('Conteúdo atualizado (versão anterior salva no histórico)');
+                                    onClose();
+                                  });
+                                }}
+                              >
+                                <CheckIcon size={12} />
+                                <span>Substituir página</span>
+                              </button>
+                            </>
+                          )}
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              className="spec-chip"
+                              onClick={() => {
+                                onCreateNoteFromAi(
+                                  `${actionTitle} — ${activeNote.title.trim() || 'Nota'}`,
+                                  actionOutput,
+                                );
+                                onClose();
+                              }}
+                            >
+                              <FilePlusIcon size={12} />
+                              <span>Criar nova página</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {tab === 'flashcards' && (
+            <div className="ai-scroll-panel">
+              <div className="ai-field-stack" style={{ marginTop: 0 }}>
+                <div className="ai-preset-row">
+                  {activeNote && (
+                    <button
+                      type="button"
+                      className={`spec-chip${fcSourceMode === 'note' ? ' is-active' : ''}`}
+                      onClick={() => setFcSourceMode('note')}
+                    >
+                      Fonte: Página atual
+                    </button>
+                  )}
+                  {effectiveFolderId && (
+                    <button
+                      type="button"
+                      className={`spec-chip${fcSourceMode === 'folder' ? ' is-active' : ''}`}
+                      onClick={() => setFcSourceMode('folder')}
+                    >
+                      Fonte: Projeto {effectiveFolderName ? `(${effectiveFolderName})` : ''}
+                    </button>
+                  )}
+                </div>
+
+                <div className="ai-input-row">
+                  <label className="ai-field" style={{ width: 150 }}>
+                    <span>Quantidade</span>
+                    <select
+                      value={fcCount}
+                      disabled={busy}
+                      onChange={(e) => setFcCount(Number(e.target.value))}
+                    >
+                      <option value={5}>5 flashcards</option>
+                      <option value={8}>8 flashcards</option>
+                      <option value={12}>12 flashcards</option>
+                      <option value={15}>15 flashcards</option>
+                    </select>
+                  </label>
+                  <label className="ai-field" style={{ flex: 1 }}>
+                    <span>Foco opcional (ex.: comandos, portas, definições)</span>
+                    <input
+                      type="text"
+                      value={fcGuidance}
+                      disabled={busy}
+                      placeholder="Opcional: direcione o estilo das perguntas"
+                      onChange={(e) => setFcGuidance(e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <div className="ai-actions-row">
+                  {busy ? (
+                    <button type="button" className="spec-chip" onClick={stopGeneration}>
+                      Parar geração
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-mono-btn"
+                      disabled={!providerCheck.ready || (!activeNote && !effectiveFolderId)}
+                      onClick={() => void handleGenerateFlashcards()}
+                    >
+                      <FlashcardsIcon size={14} />
+                      <span>Gerar flashcards com IA</span>
+                    </button>
+                  )}
+                  {!isLocal && activeNote?.lock && (
+                    <span className="ai-pill">
+                      <LockIcon size={12} /> Página com PIN
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {busy && fcRawOutput && (
+                <div className="ai-output-box">
+                  <pre className="ai-output-pre">{fcRawOutput}</pre>
+                </div>
+              )}
+
+              {fcDrafts.length > 0 && (
+                <>
+                  <div className="ai-actions-row" style={{ justifyContent: 'space-between' }}>
+                    <strong>
+                      {fcSelected.size} de {fcDrafts.length} flashcards selecionados
+                    </strong>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="primary-mono-btn"
+                        disabled={fcSelected.size === 0}
+                        onClick={() => {
+                          const chosen = fcDrafts.filter((_, idx) => fcSelected.has(idx));
+                          if (chosen.length === 0) return;
+                          onImportGeneratedFlashcards(
+                            chosen,
+                            effectiveFolderId,
+                            fcSourceMode === 'folder' && effectiveFolderName
+                              ? effectiveFolderName
+                              : activeNote?.title.trim() || 'Estudos',
+                          );
+                          onClose();
+                        }}
+                      >
+                        <CheckIcon size={14} />
+                        <span>Adicionar ao baralho FSRS</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="ai-fc-list">
+                    {fcDrafts.map((card, idx) => {
+                      const checked = fcSelected.has(idx);
+                      return (
+                        <label key={`${idx}-${card.front}`} className="ai-fc-item">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setFcSelected((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(idx)) next.delete(idx);
+                                else next.add(idx);
+                                return next;
+                              });
+                            }}
+                          />
+                          <div className="ai-fc-item-body">
+                            <strong>{card.front}</strong>
+                            <p>{card.back}</p>
+                            {card.tags.length > 0 && (
+                              <div className="ai-preset-row">
+                                {card.tags.map((t) => (
+                                  <span key={t} className="ai-pill">
+                                    #{t}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

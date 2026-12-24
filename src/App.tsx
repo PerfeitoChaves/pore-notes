@@ -116,10 +116,15 @@ import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
 } from './lib/studyPdfEvent';
+import type { AiStudioTab } from './components/AiAssistantModal';
+import type { AppSettingsSection } from './components/AppSettingsModal';
+import type { AiChatScope, GeneratedFlashcardDraft } from './lib/aiRag';
 import {
   STUDY_REMINDER_ITEM_ID,
   collectWorkspaceStudyCards,
   isCardDue,
+  parseFlashcardsData,
+  type ManualFlashcard,
 } from './lib/studySystem';
 import { reloadReadOnlyRecords } from './lib/persistence';
 import {
@@ -263,6 +268,10 @@ const WorkspaceSearchModal = lazyScreen(() =>
 );
 const WritingAssistantModal = lazyScreen(() =>
   import('./components/WritingAssistantModal').then((m) => ({ default: m.WritingAssistantModal })),
+  'on-demand',
+);
+const AiAssistantModal = lazyScreen(() =>
+  import('./components/AiAssistantModal').then((m) => ({ default: m.AiAssistantModal })),
   'on-demand',
 );
 const ProactiveWritingOverlay = lazyScreen(() =>
@@ -439,9 +448,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [historyTargetId, setHistoryTargetId] = useState<string | null>(null);
   const [desktopSyncOpen, setDesktopSyncOpen] = useState(false);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
+  const [appSettingsSection, setAppSettingsSection] = useState<AppSettingsSection>('appearance');
   const [graphOpen, setGraphOpen] = useState(false);
   const [workspaceSearchOpen, setWorkspaceSearchOpen] = useState(false);
   const [reviewerOpen, setReviewerOpen] = useState(false);
+  const [aiStudio, setAiStudio] = useState<{
+    open: boolean;
+    tab: AiStudioTab;
+    scope?: AiChatScope;
+  }>({ open: false, tab: 'chat' });
   const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
   const [studyRecallMode, setStudyRecallMode] = useState(false);
   const [studyPdfTarget, setStudyPdfTarget] = useState<StudyPdfTarget | null>(null);
@@ -474,6 +489,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     imageStudio: false,
     workspaceSearch: false,
     reviewer: false,
+    aiStudio: false,
     pageType: false,
     pin: false,
   });
@@ -631,6 +647,33 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setLazyLoaded((p) => (p.reviewer ? p : { ...p, reviewer: true }));
     }
   }, [reviewerOpen]);
+  useEffect(() => {
+    if (aiStudio.open) {
+      setLazyLoaded((p) => (p.aiStudio ? p : { ...p, aiStudio: true }));
+    }
+  }, [aiStudio.open]);
+  useEffect(() => {
+    const onOpenAiStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: AiStudioTab; scope?: AiChatScope } | undefined>)
+        .detail;
+      setAiStudio({
+        open: true,
+        tab: detail?.tab ?? 'chat',
+        scope: detail?.scope,
+      });
+    };
+    const onOpenAiSettings = () => {
+      setAiStudio((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setAppSettingsSection('ai');
+      setAppSettingsOpen(true);
+    };
+    window.addEventListener('pore:open-ai-studio', onOpenAiStudio);
+    window.addEventListener('pore:open-ai-settings', onOpenAiSettings);
+    return () => {
+      window.removeEventListener('pore:open-ai-studio', onOpenAiStudio);
+      window.removeEventListener('pore:open-ai-settings', onOpenAiSettings);
+    };
+  }, []);
   useEffect(() => {
     if (pageCreateTarget !== null) {
       setLazyLoaded((p) => (p.pageType ? p : { ...p, pageType: true }));
@@ -2165,6 +2208,209 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [createNewNote, setViewMode, showFeedback],
   );
 
+  const handleOpenAiStudio = useCallback(
+    (tab: AiStudioTab = 'chat', scope?: AiChatScope) => {
+      setAiStudio({ open: true, tab, scope });
+    },
+    [],
+  );
+
+  const handleToggleAiStudio = useCallback(() => {
+    setAiStudio((prev) => (prev.open ? { ...prev, open: false } : { open: true, tab: 'chat' }));
+  }, []);
+
+  const handleOpenAiSettings = useCallback(() => {
+    setAiStudio((prev) => (prev.open ? { ...prev, open: false } : prev));
+    setAppSettingsSection('ai');
+    setAppSettingsOpen(true);
+  }, []);
+
+  const handleInsertAiIntoNote = useCallback(
+    (markdown: string) => {
+      if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+        showFeedback('A página atual não pode ser editada agora');
+        return;
+      }
+      const trimmed = markdown.trim();
+      if (!trimmed) return;
+      const store = noteFallbackHistoryRef.current;
+      if (store.noteId !== activeNote.id) {
+        store.noteId = activeNote.id;
+        store.past = [];
+        store.future = [];
+      }
+      store.past.push({ title: activeNote.title, content: activeNote.content });
+      if (store.past.length > 40) store.past.shift();
+      store.future = [];
+      const nextContent = activeNote.content.trim()
+        ? `${activeNote.content.trimEnd()}\n\n${trimmed}`
+        : trimmed;
+      updateNote(activeNote.id, { content: nextContent });
+      showFeedback('Conteúdo da IA inserido na página');
+    },
+    [activeNote, isNoteLocked, readOnly, showFeedback, updateNote],
+  );
+
+  const handleReplaceNoteWithAi = useCallback(
+    async (markdown: string) => {
+      if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+        showFeedback('A página atual não pode ser editada agora');
+        return;
+      }
+      const trimmed = markdown.trim();
+      if (!trimmed) return;
+      try {
+        await saveNoteVersionSnapshot(activeNote, 'pre-restore');
+      } catch {
+        // Best-effort snapshot; fallback undo stack still captures previous content.
+      }
+      const store = noteFallbackHistoryRef.current;
+      if (store.noteId !== activeNote.id) {
+        store.noteId = activeNote.id;
+        store.past = [];
+        store.future = [];
+      }
+      store.past.push({ title: activeNote.title, content: activeNote.content });
+      if (store.past.length > 40) store.past.shift();
+      store.future = [];
+      updateNote(activeNote.id, { content: trimmed });
+      showFeedback('Página atualizada (snapshot salvo no histórico)');
+    },
+    [activeNote, isNoteLocked, readOnly, showFeedback, updateNote],
+  );
+
+  const handleCreateNoteFromAi = useCallback(
+    (title: string, content: string) => {
+      if (readOnly) {
+        showFeedback('Modo somente leitura: não dá para criar página');
+        return;
+      }
+      const folderId = activeFolderId ?? activeNote?.folderId ?? null;
+      createNewNote({
+        title: title.trim() || 'Nota da IA',
+        content,
+        pageType: 'note',
+        folderId,
+      });
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+      setViewMode('blocks');
+      setAiStudio((prev) => ({ ...prev, open: false }));
+      showFeedback(`Página "${title.trim() || 'Nota da IA'}" criada`);
+    },
+    [activeFolderId, activeNote?.folderId, createNewNote, readOnly, setViewMode, showFeedback],
+  );
+
+  const handleImportAiFlashcards = useCallback(
+    (
+      cards: GeneratedFlashcardDraft[],
+      targetFolderId: string | null,
+      sourceTitle: string,
+    ) => {
+      if (readOnly) {
+        showFeedback('Modo somente leitura: não dá para salvar flashcards');
+        return;
+      }
+      if (!cards.length) return;
+      const existingDeck = targetFolderId
+        ? notes.find(
+            (n) =>
+              !n.trashedAt &&
+              !n.archived &&
+              !n.lockedEdit &&
+              !isNoteLocked(n) &&
+              n.folderId === targetFolderId &&
+              getNotePageType(n) === 'flashcards',
+          )
+        : activeNote &&
+            !activeNote.lockedEdit &&
+            !isNoteLocked(activeNote) &&
+            getNotePageType(activeNote) === 'flashcards'
+          ? activeNote
+          : null;
+
+      const now = Date.now();
+      const baseData = existingDeck
+        ? parseFlashcardsData(existingDeck.content)
+        : { cards: [], includeFolderNotes: true };
+      const existingKeys = new Set(
+        baseData.cards.map((c) => c.front.trim().toLowerCase()),
+      );
+      const newCards: ManualFlashcard[] = [];
+      for (let i = 0; i < cards.length; i += 1) {
+        const draft = cards[i];
+        const front = draft.front.trim();
+        const back = draft.back.trim();
+        if (!front || !back) continue;
+        const key = front.toLowerCase();
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        const tagText = draft.tags
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .join(', ');
+        newCards.push({
+          id:
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `fc_ai_${now}_${i}`,
+          front,
+          back,
+          ...(tagText ? { tag: tagText } : {}),
+          createdAt: now + i,
+        });
+      }
+
+      if (newCards.length === 0) {
+        showFeedback('Todos os flashcards selecionados já existem no baralho');
+        return;
+      }
+
+      const serialized = JSON.stringify(
+        {
+          cards: [...baseData.cards, ...newCards],
+          includeFolderNotes: baseData.includeFolderNotes !== false,
+        },
+        null,
+        2,
+      );
+
+      if (existingDeck) {
+        updateNote(existingDeck.id, { content: serialized });
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+        handleSelectNote(existingDeck.id);
+      } else {
+        const title = sourceTitle.trim()
+          ? `Flashcards · ${sourceTitle.trim()}`
+          : 'Flashcards (IA)';
+        createNewNote({
+          pageType: 'flashcards',
+          title,
+          content: serialized,
+          folderId: targetFolderId,
+          categoryId: null,
+        });
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+      }
+      setAiStudio((prev) => ({ ...prev, open: false }));
+      showFeedback(
+        `${newCards.length} ${newCards.length === 1 ? 'flashcard adicionado' : 'flashcards adicionados'} ao baralho`,
+      );
+    },
+    [
+      activeNote,
+      createNewNote,
+      handleSelectNote,
+      isNoteLocked,
+      notes,
+      readOnly,
+      showFeedback,
+      updateNote,
+    ],
+  );
+
   const handleGlobalUndo = useCallback(() => {
     if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) return;
     if (editorHandleRef.current?.undo()) {
@@ -2607,6 +2853,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     validBackIndex,
     stageMotionKey,
     reviewerOpen,
+    aiStudioOpen: aiStudio.open,
     imageStudioOpen: Boolean(imageStudioTarget),
     workspaceSearchOpen,
     graphOpen,
@@ -2644,6 +2891,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     toggleReadWrite,
     toggleFocusMode,
     handleThemeToggle,
+    onToggleAiStudio: handleToggleAiStudio,
     setFocusMode,
     setSidebarOpen,
     setActiveFolderId,
@@ -3415,6 +3663,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               onUndo={handleGlobalUndo}
               onRedo={handleGlobalRedo}
               onOpenReviewer={() => setReviewerOpen(true)}
+              onOpenAiStudio={() => handleOpenAiStudio('chat')}
             />
           )}
 
@@ -3519,6 +3768,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onExportProject={(folderId) => void handleExportProject(folderId)}
                 onImportProjectHere={readOnly ? undefined : (parentId) => handleTriggerImportProject(parentId)}
                 onReviewFolderFlashcards={handleReviewFolderFlashcards}
+                onAskAiAboutFolder={(folderId) => {
+                  setActiveFolderId(folderId);
+                  handleOpenAiStudio('chat', 'folder');
+                }}
                 onOpenPageSettings={handleTogglePageQuickMenu}
               />
             ) : !activeNote ? (
@@ -4014,6 +4267,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           activeNote && handleOpenPageSettings(activeNote.id, 'general')
         }
         onOpenAppSettings={() => setAppSettingsOpen(true)}
+        onOpenAiStudio={(tab) => handleOpenAiStudio(tab ?? 'chat')}
+        onOpenAiSettings={handleOpenAiSettings}
         onOpenGraph={() => setGraphOpen(true)}
         onOpenSideBySide={handleToggleSideBySide}
         onChangeSurfaceTone={(tone) => handleChangeSurfaceTone(tone)}
@@ -4515,10 +4770,39 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         </Suspense>
       )}
 
+      {lazyLoaded.aiStudio && (
+        <Suspense fallback={null}>
+          <AiAssistantModal
+            open={aiStudio.open}
+            initialTab={aiStudio.tab}
+            initialScope={aiStudio.scope}
+            activeNote={myDayOpen || activeFolder || activeLocked ? null : activeNote}
+            activeFolderId={activeFolderId}
+            notes={activeNotes}
+            folders={activeFolders}
+            categories={categories}
+            unlockedIds={unlockedIds}
+            readOnly={readOnly || Boolean(!myDayOpen && !activeFolder && activeNote?.lockedEdit)}
+            onInsertIntoNote={handleInsertAiIntoNote}
+            onReplaceNoteContent={handleReplaceNoteWithAi}
+            onCreateNoteFromAi={handleCreateNoteFromAi}
+            onImportGeneratedFlashcards={handleImportAiFlashcards}
+            onSelectNote={(noteId) => {
+              setAiStudio((prev) => ({ ...prev, open: false }));
+              handleSelectNote(noteId);
+            }}
+            onOpenAiSettings={handleOpenAiSettings}
+            onNotify={showFeedback}
+            onClose={() => setAiStudio((prev) => ({ ...prev, open: false }))}
+          />
+        </Suspense>
+      )}
+
       {lazyLoaded.settings && (
         <Suspense fallback={null}>
           <AppSettingsModal
             open={appSettingsOpen}
+            initialSection={appSettingsSection}
             prefs={prefs}
             readOnly={readOnly}
             stats={{
@@ -4532,7 +4816,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             unlockedIds={unlockedIds}
             pwaCanInstall={pwaCanInstall}
             pwaInstalled={pwaInstalled}
-            onClose={() => setAppSettingsOpen(false)}
+            onClose={() => {
+              setAppSettingsOpen(false);
+              setAppSettingsSection('appearance');
+            }}
             onSelectNote={handleSelectNote}
             onEditMediaInNote={(targetNoteId, mediaUrl, alt) => {
               const targetNote = notes.find((n) => n.id === targetNoteId);
@@ -4563,6 +4850,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onImportVault={handleTriggerImport}
             driveStatus={driveStatus}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}
+            onOpenAiStudio={() => {
+              setAppSettingsOpen(false);
+              setAppSettingsSection('appearance');
+              handleOpenAiStudio('chat');
+            }}
             onInstallPwa={handleInstallPwa}
             onEmptyTrash={() => {
               if (

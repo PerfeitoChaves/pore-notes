@@ -12,7 +12,9 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CopyIcon,
+  PlusIcon,
   PromptIcon,
+  SparklesIcon,
 } from './Icons';
 
 interface PromptBlockViewProps {
@@ -24,6 +26,8 @@ interface PromptBlockViewProps {
   editable?: boolean;
   spellCheck?: boolean;
   autoFocusTitle?: boolean;
+  isNoteProtected?: boolean;
+  onInsertResponse?: (markdown: string) => void;
   onChange?: (patch: {
     title?: string;
     body?: string;
@@ -34,7 +38,7 @@ interface PromptBlockViewProps {
   onRemove?: () => void;
 }
 
-const PROMPT_MODELS = ['GPT-4o', 'Claude', 'Gemini', 'Midjourney', 'Llama', 'Outro'];
+const PROMPT_MODELS = ['Gemini', 'GPT-4o', 'Claude', 'Ollama', 'WebGPU', 'Llama', 'Outro'];
 const PROMPT_VAR_REGEX = /\{\{\s*([^{}\n]{1,40}?)\s*\}\}/g;
 
 export function PromptBlockView({
@@ -46,6 +50,8 @@ export function PromptBlockView({
   editable = false,
   spellCheck = true,
   autoFocusTitle = false,
+  isNoteProtected = false,
+  onInsertResponse,
   onChange,
   onRemove,
 }: PromptBlockViewProps) {
@@ -53,10 +59,17 @@ export function PromptBlockView({
   const [copied, setCopied] = useState(false);
   const [varValues, setVarValues] = useState<Record<string, string>>({});
   const [tagDraft, setTagDraft] = useState('');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiOutput, setAiOutput] = useState('');
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiCopied, setAiCopied] = useState(false);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   const titleRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const pendingFocusBodyRef = useRef(false);
+
+  useEffect(() => () => aiAbortRef.current?.abort(), []);
 
   useEffect(() => {
     setLocalCollapsed(initialCollapsed);
@@ -221,6 +234,72 @@ export function PromptBlockView({
 
   const showFooterMeta = Boolean(editable && onChange) || model.trim() !== '' || tags.length > 0;
 
+  const handleRunPromptAi = async () => {
+    if (aiBusy) {
+      aiAbortRef.current?.abort();
+      aiAbortRef.current = null;
+      setAiBusy(false);
+      return;
+    }
+    const promptText = compiledBody.trim();
+    if (!promptText) {
+      setAiError('Escreva um prompt antes de executar.');
+      return;
+    }
+    if (collapsed) toggleCollapsed();
+    setAiError(null);
+    setAiOutput('');
+    setAiBusy(true);
+
+    const ac = new AbortController();
+    aiAbortRef.current = ac;
+
+    try {
+      const [{ loadAiConfig, canSendNoteToAi, isAiProviderConfigured }, { streamAiChat }] =
+        await Promise.all([import('../lib/aiSettings'), import('../lib/aiClient')]);
+      const config = loadAiConfig();
+      const readyCheck = isAiProviderConfigured(config);
+      if (!readyCheck.ready) {
+        setAiError(readyCheck.reason || 'Configure um motor de IA em Configurações → IA.');
+        return;
+      }
+      if (isNoteProtected) {
+        const perm = canSendNoteToAi({ lock: true }, config);
+        if (!perm.allowed) {
+          setAiError(perm.reason || 'Página protegida por PIN.');
+          return;
+        }
+      }
+      await streamAiChat({
+        config,
+        messages: [
+          { role: 'system', content: config.systemPrompt },
+          { role: 'user', content: promptText },
+        ],
+        signal: ac.signal,
+        onToken: (delta) => setAiOutput((prev) => prev + delta),
+      });
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        setAiError(err instanceof Error ? err.message : 'Falha ao executar prompt com IA.');
+      }
+    } finally {
+      aiAbortRef.current = null;
+      setAiBusy(false);
+    }
+  };
+
+  const handleCopyAiOutput = async () => {
+    if (!aiOutput.trim()) return;
+    try {
+      await navigator.clipboard.writeText(aiOutput);
+      setAiCopied(true);
+      window.setTimeout(() => setAiCopied(false), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
   return (
     <div className={`pore-prompt-card${collapsed ? ' pore-prompt-card--collapsed' : ''}`}>
       <div className="pore-prompt-header">
@@ -295,6 +374,16 @@ export function PromptBlockView({
         )}
 
         <div className="pore-prompt-actions">
+          <button
+            type="button"
+            className={`pore-prompt-run-btn${aiBusy ? ' is-running' : ''}`}
+            onClick={() => void handleRunPromptAi()}
+            title={aiBusy ? 'Parar geração de IA' : 'Executar este prompt com a IA configurada'}
+            aria-label={aiBusy ? 'Parar IA' : 'Executar com IA'}
+          >
+            <SparklesIcon size={12} />
+            <span>{aiBusy ? 'Parar' : 'Executar'}</span>
+          </button>
           <button
             type="button"
             className="pore-prompt-icon-btn"
@@ -377,6 +466,65 @@ export function PromptBlockView({
           ) : (
             <div className="pore-prompt-readonly">
               {body.trim() ? body : 'Prompt vazio.'}
+            </div>
+          )}
+
+          {(aiOutput || aiError || aiBusy) && (
+            <div className="pore-prompt-ai-box" role="region" aria-label="Resposta da IA">
+              <div className="pore-prompt-ai-head">
+                <span>
+                  <SparklesIcon size={12} /> {aiBusy ? 'Gerando resposta…' : 'Resposta da IA'}
+                </span>
+                <div className="pore-prompt-ai-actions">
+                  {aiOutput.trim() && (
+                    <button
+                      type="button"
+                      className="pore-prompt-text-btn"
+                      onClick={() => void handleCopyAiOutput()}
+                    >
+                      {aiCopied ? 'Copiado' : 'Copiar'}
+                    </button>
+                  )}
+                  {editable && onInsertResponse && aiOutput.trim() && !aiBusy && (
+                    <button
+                      type="button"
+                      className="pore-prompt-text-btn"
+                      onClick={() => {
+                        onInsertResponse(aiOutput.trim());
+                        setAiOutput('');
+                      }}
+                    >
+                      <PlusIcon size={12} /> Inserir abaixo
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="pore-prompt-text-btn"
+                    onClick={() => {
+                      aiAbortRef.current?.abort();
+                      setAiBusy(false);
+                      setAiOutput('');
+                      setAiError(null);
+                    }}
+                  >
+                    Fechar
+                  </button>
+                </div>
+              </div>
+              {aiError ? (
+                <div className="pore-prompt-ai-error">
+                  <span>{aiError}</span>
+                  <button
+                    type="button"
+                    className="pore-prompt-text-btn"
+                    onClick={() => window.dispatchEvent(new CustomEvent('pore:open-ai-settings'))}
+                  >
+                    Configurar IA
+                  </button>
+                </div>
+              ) : (
+                <pre className="pore-prompt-ai-pre">{aiOutput || 'Conectando…'}</pre>
+              )}
             </div>
           )}
 

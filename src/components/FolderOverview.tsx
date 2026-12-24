@@ -82,6 +82,7 @@ interface FolderOverviewProps {
   onExportProject?: (folderId: string) => void;
   onImportProjectHere?: (parentFolderId: string) => void;
   onReviewFolderFlashcards?: (folderId: string) => void;
+  onAskAiAboutFolder?: (folderId: string) => void;
   onOpenPageSettings?: (noteId: string, rect: DOMRect) => void;
 }
 
@@ -108,6 +109,7 @@ export function FolderOverview({
   onExportProject,
   onImportProjectHere,
   onReviewFolderFlashcards,
+  onAskAiAboutFolder,
   onOpenPageSettings,
 }: FolderOverviewProps) {
   const [titleDraft, setTitleDraft] = useState(folder.name);
@@ -658,6 +660,20 @@ export function FolderOverview({
                       >
                         <SparklesIcon size={14} />
                         <span>Escolher ícone…</span>
+                      </button>
+                    )}
+                    {onAskAiAboutFolder && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onAskAiAboutFolder(folder.id);
+                        }}
+                      >
+                        <SparklesIcon size={14} />
+                        <span>Perguntar à IA sobre este projeto</span>
                       </button>
                     )}
                     {onExportProject && (

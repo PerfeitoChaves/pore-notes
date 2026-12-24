@@ -39,6 +39,7 @@ interface UseAppShortcutsAndBackOptions {
   stageMotionKey: string;
   // Overlay state
   reviewerOpen: boolean;
+  aiStudioOpen: boolean;
   imageStudioOpen: boolean;
   workspaceSearchOpen: boolean;
   graphOpen: boolean;
@@ -77,6 +78,7 @@ interface UseAppShortcutsAndBackOptions {
   toggleReadWrite: () => void;
   toggleFocusMode: () => void;
   handleThemeToggle: () => void;
+  onToggleAiStudio: () => void;
   // Setters
   setFocusMode: Dispatch<SetStateAction<boolean>>;
   setSidebarOpen: (open: boolean) => void;
@@ -128,6 +130,7 @@ export function useAppShortcutsAndBack({
   validBackIndex,
   stageMotionKey,
   reviewerOpen,
+  aiStudioOpen,
   imageStudioOpen,
   workspaceSearchOpen,
   graphOpen,
@@ -165,6 +168,7 @@ export function useAppShortcutsAndBack({
   toggleReadWrite,
   toggleFocusMode,
   handleThemeToggle,
+  onToggleAiStudio,
   setFocusMode,
   setSidebarOpen,
   setActiveFolderId,
@@ -496,6 +500,12 @@ export function useAppShortcutsAndBack({
         return;
       }
 
+      if (mod && e.shiftKey && !e.altKey && key === 'a') {
+        e.preventDefault();
+        onToggleAiStudio();
+        return;
+      }
+
       if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowLeft') {
         e.preventDefault();
         handleNavBack();
@@ -531,7 +541,7 @@ export function useAppShortcutsAndBack({
 
       if (e.key === 'Escape') {
         // Modals that manage their own Escape + busy guard handle themselves above.
-        if (conflictModalOpen || projectTransferModalOpen) {
+        if (conflictModalOpen || projectTransferModalOpen || aiStudioOpen) {
           return;
         }
         if (reviewerOpen) {
@@ -597,6 +607,7 @@ export function useAppShortcutsAndBack({
   }, [
     activeFolderId,
     activeNote,
+    aiStudioOpen,
     appSettingsOpen,
     backupModalOpen,
     conflictModalOpen,
@@ -624,6 +635,7 @@ export function useAppShortcutsAndBack({
     mediaModalOpen,
     myDayOpen,
     noteOnScreen,
+    onToggleAiStudio,
     pageCreateOpen,
     pageQuickMenuOpen,
     pageSettingsOpen,

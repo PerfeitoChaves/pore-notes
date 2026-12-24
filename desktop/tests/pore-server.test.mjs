@@ -140,4 +140,53 @@ describe('pore-server', () => {
     const badHostStatic = await get(port, '/', { Host: 'evil.example' });
     assert.equal(badHostStatic.status, 403);
   });
+
+  it('guards /__pore_ai/* against missing client header, foreign origins, and SSRF URLs', async () => {
+    const origin = `http://127.0.0.1:${port}`;
+    // Missing X-Pore-Client must be refused
+    const noClient = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' }),
+    });
+    assert.equal(noClient.status, 403);
+
+    // Foreign Origin must be refused
+    const badOrigin = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example',
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // Cloud metadata SSRF target must be rejected with 400
+    const ssrfRes = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://169.254.169.254/latest/meta-data' }),
+    });
+    assert.equal(ssrfRes.status, 400);
+    const ssrfJson = await ssrfRes.json();
+    assert.match(String(ssrfJson.error || ''), /bloqueado|segurança|inválid/i);
+
+    // Non-HTTPS cloud provider URL must be rejected with 400
+    const httpCloud = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'openai', baseUrl: 'http://api.openai.com/v1', apiKey: 'sk-test' }),
+    });
+    assert.equal(httpCloud.status, 400);
+  });
 });

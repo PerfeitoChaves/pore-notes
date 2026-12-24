@@ -1,0 +1,320 @@
+export type AiProviderId = 'gemini' | 'openai' | 'ollama' | 'lmstudio' | 'webgpu';
+
+export interface AiChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiConfig {
+  provider: AiProviderId;
+  // Google Gemini (@google/genai)
+  geminiApiKey: string;
+  geminiModel: string;
+  geminiEnterprise: boolean;
+  // OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, custom HTTPS)
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+  // Local Ollama
+  ollamaBaseUrl: string;
+  ollamaModel: string;
+  // Local LM Studio (OpenAI-compatible loopback/LAN)
+  lmstudioBaseUrl: string;
+  lmstudioModel: string;
+  // Embedded browser WebGPU (@mlc-ai/web-llm) or Chrome Built-in AI
+  webgpuModel: string;
+  webgpuPreferChromeBuiltin: boolean;
+  // Shared generation & privacy preferences
+  temperature: number;
+  systemPrompt: string;
+  allowLockedNotesOnCloud: boolean;
+}
+
+export interface WebGpuModelSpec {
+  id: string;
+  label: string;
+  sizeLabel: string;
+  vramHint: string;
+  note: string;
+}
+
+export interface OpenAiCompatPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  suggestedModels: string[];
+}
+
+export const AI_CONFIG_STORAGE_KEY = 'pore.ai.config.v1';
+export const AI_CONFIG_CHANGED_EVENT = 'pore-ai-config-changed';
+
+export const GEMINI_MODEL_OPTIONS = [
+  { id: 'gemini-helium', label: 'Gemini Helium (padrão, rápido e equilibrado)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (ultrarrápido e econômico)' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (raciocínio complexo e código)' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (raciocínio profundo e segurança)' },
+] as const;
+
+export const OPENAI_COMPAT_PRESETS: OpenAiCompatPreset[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    suggestedModels: ['gpt-4o-mini', 'gpt-4o', 'o4-mini'],
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    suggestedModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4o-mini', 'deepseek/deepseek-chat'],
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    suggestedModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+  },
+];
+
+export const WEBGPU_MODEL_CATALOG: WebGpuModelSpec[] = [
+  {
+    id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC',
+    label: 'Qwen 2.5 · 0.5B',
+    sizeLabel: '~380 MB',
+    vramHint: '≥ 1 GB VRAM',
+    note: 'Ultraleve — baixa rápido e testa em quase qualquer notebook',
+  },
+  {
+    id: 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+    label: 'Llama 3.2 · 1B',
+    sizeLabel: '~750 MB',
+    vramHint: '≥ 1,5 GB VRAM',
+    note: 'Rápido para resumos curtos e flashcards básicos',
+  },
+  {
+    id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+    label: 'Qwen 2.5 · 1.5B (Recomendado)',
+    sizeLabel: '~1,0 GB',
+    vramHint: '≥ 2 GB VRAM',
+    note: 'Ótimo equilíbrio entre velocidade, código e português',
+  },
+  {
+    id: 'gemma-2-2b-it-q4f16_1-MLC',
+    label: 'Gemma 2 · 2B',
+    sizeLabel: '~1,4 GB',
+    vramHint: '≥ 2,5 GB VRAM',
+    note: 'Excelente clareza para escrita e explicações didáticas',
+  },
+  {
+    id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
+    label: 'Qwen 2.5 · 3B',
+    sizeLabel: '~1,9 GB',
+    vramHint: '≥ 3,5 GB VRAM',
+    note: 'Maior qualidade offline no navegador (requer GPU dedicada ou Apple Silicon)',
+  },
+];
+
+export const DEFAULT_AI_SYSTEM_PROMPT =
+  'Você é o assistente de escrita e estudos integrado ao pore. Responda em português do Brasil de forma clara, direta e bem formatada em Markdown, preservando precisão técnica.';
+
+export function createDefaultAiConfig(): AiConfig {
+  return {
+    provider: 'gemini',
+    geminiApiKey: '',
+    geminiModel: 'gemini-helium',
+    geminiEnterprise: false,
+    openaiBaseUrl: 'https://api.openai.com/v1',
+    openaiApiKey: '',
+    openaiModel: 'gpt-4o-mini',
+    ollamaBaseUrl: 'http://127.0.0.1:11434',
+    ollamaModel: 'llama3.2',
+    lmstudioBaseUrl: 'http://127.0.0.1:1234/v1',
+    lmstudioModel: '',
+    webgpuModel: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
+    webgpuPreferChromeBuiltin: false,
+    temperature: 0.4,
+    systemPrompt: DEFAULT_AI_SYSTEM_PROMPT,
+    allowLockedNotesOnCloud: false,
+  };
+}
+
+export function normalizeAiConfig(raw: unknown): AiConfig {
+  const def = createDefaultAiConfig();
+  if (!raw || typeof raw !== 'object') return def;
+  const src = raw as Partial<AiConfig>;
+  const provider: AiProviderId =
+    src.provider === 'gemini' ||
+    src.provider === 'openai' ||
+    src.provider === 'ollama' ||
+    src.provider === 'lmstudio' ||
+    src.provider === 'webgpu'
+      ? src.provider
+      : def.provider;
+  const temp =
+    typeof src.temperature === 'number' && Number.isFinite(src.temperature)
+      ? Math.max(0, Math.min(1.5, Math.round(src.temperature * 10) / 10))
+      : def.temperature;
+
+  return {
+    provider,
+    geminiApiKey: typeof src.geminiApiKey === 'string' ? src.geminiApiKey : def.geminiApiKey,
+    geminiModel:
+      typeof src.geminiModel === 'string' && src.geminiModel.trim()
+        ? src.geminiModel.trim()
+        : def.geminiModel,
+    geminiEnterprise: Boolean(src.geminiEnterprise),
+    openaiBaseUrl:
+      typeof src.openaiBaseUrl === 'string' && src.openaiBaseUrl.trim()
+        ? src.openaiBaseUrl.trim()
+        : def.openaiBaseUrl,
+    openaiApiKey: typeof src.openaiApiKey === 'string' ? src.openaiApiKey : def.openaiApiKey,
+    openaiModel:
+      typeof src.openaiModel === 'string' && src.openaiModel.trim()
+        ? src.openaiModel.trim()
+        : def.openaiModel,
+    ollamaBaseUrl:
+      typeof src.ollamaBaseUrl === 'string' && src.ollamaBaseUrl.trim()
+        ? src.ollamaBaseUrl.trim()
+        : def.ollamaBaseUrl,
+    ollamaModel:
+      typeof src.ollamaModel === 'string' && src.ollamaModel.trim()
+        ? src.ollamaModel.trim()
+        : def.ollamaModel,
+    lmstudioBaseUrl:
+      typeof src.lmstudioBaseUrl === 'string' && src.lmstudioBaseUrl.trim()
+        ? src.lmstudioBaseUrl.trim()
+        : def.lmstudioBaseUrl,
+    lmstudioModel: typeof src.lmstudioModel === 'string' ? src.lmstudioModel.trim() : def.lmstudioModel,
+    webgpuModel:
+      typeof src.webgpuModel === 'string' && src.webgpuModel.trim()
+        ? src.webgpuModel.trim()
+        : def.webgpuModel,
+    webgpuPreferChromeBuiltin: Boolean(src.webgpuPreferChromeBuiltin),
+    temperature: temp,
+    systemPrompt:
+      typeof src.systemPrompt === 'string' && src.systemPrompt.trim()
+        ? src.systemPrompt
+        : def.systemPrompt,
+    allowLockedNotesOnCloud: Boolean(src.allowLockedNotesOnCloud),
+  };
+}
+
+export function loadAiConfig(): AiConfig {
+  try {
+    if (typeof localStorage === 'undefined') return createDefaultAiConfig();
+    const raw = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
+    if (!raw) return createDefaultAiConfig();
+    return normalizeAiConfig(JSON.parse(raw));
+  } catch {
+    return createDefaultAiConfig();
+  }
+}
+
+export function saveAiConfig(next: AiConfig): AiConfig {
+  const normalized = normalizeAiConfig(next);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent<AiConfig>(AI_CONFIG_CHANGED_EVENT, { detail: normalized }));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  return normalized;
+}
+
+export function isLocalAiProvider(provider: AiProviderId): boolean {
+  return provider === 'ollama' || provider === 'lmstudio' || provider === 'webgpu';
+}
+
+export function getAiProviderLabel(provider: AiProviderId): string {
+  switch (provider) {
+    case 'gemini':
+      return 'Google Gemini';
+    case 'openai':
+      return 'OpenAI / Compatível';
+    case 'ollama':
+      return 'Ollama (Local)';
+    case 'lmstudio':
+      return 'LM Studio (Local)';
+    case 'webgpu':
+      return 'WebGPU Embutido (Offline)';
+  }
+}
+
+export function getActiveAiModelName(config: AiConfig): string {
+  switch (config.provider) {
+    case 'gemini':
+      return config.geminiModel;
+    case 'openai':
+      return config.openaiModel;
+    case 'ollama':
+      return config.ollamaModel;
+    case 'lmstudio':
+      return config.lmstudioModel || 'modelo-carregado';
+    case 'webgpu': {
+      if (config.webgpuPreferChromeBuiltin) return 'Chrome Built-in AI';
+      const found = WEBGPU_MODEL_CATALOG.find((m) => m.id === config.webgpuModel);
+      return found ? found.label : config.webgpuModel;
+    }
+  }
+}
+
+export function isAiProviderConfigured(config: AiConfig): { ready: boolean; reason?: string } {
+  switch (config.provider) {
+    case 'gemini':
+      if (!config.geminiApiKey.trim()) {
+        return { ready: false, reason: 'Informe sua chave da API Gemini em Configurações → IA.' };
+      }
+      return { ready: true };
+    case 'openai':
+      if (!config.openaiApiKey.trim()) {
+        return { ready: false, reason: 'Informe a chave da API em Configurações → IA.' };
+      }
+      return { ready: true };
+    case 'ollama':
+      if (!config.ollamaBaseUrl.trim() || !config.ollamaModel.trim()) {
+        return { ready: false, reason: 'Configure o endereço e o modelo do Ollama em Configurações → IA.' };
+      }
+      return { ready: true };
+    case 'lmstudio':
+      if (!config.lmstudioBaseUrl.trim()) {
+        return { ready: false, reason: 'Configure o endereço do LM Studio em Configurações → IA.' };
+      }
+      return { ready: true };
+    case 'webgpu':
+      return { ready: true };
+  }
+}
+
+/**
+ * Privacy guard: PIN-protected notes stay strictly local unless the user
+ * explicitly enabled cloud processing for protected notes.
+ */
+export function canSendNoteToAi(
+  note: { lock?: unknown } | null | undefined,
+  config: AiConfig,
+): { allowed: boolean; reason?: string } {
+  if (!note?.lock) return { allowed: true };
+  if (isLocalAiProvider(config.provider) || config.allowLockedNotesOnCloud) {
+    return { allowed: true };
+  }
+  return {
+    allowed: false,
+    reason:
+      'Esta página tem proteção por PIN. Use um motor local (WebGPU, Ollama ou LM Studio) ou libere notas protegidas em Configurações → IA.',
+  };
+}

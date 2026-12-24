@@ -1,0 +1,528 @@
+import {
+  isAiProviderConfigured,
+  type AiChatMessage,
+  type AiConfig,
+} from './aiSettings';
+
+export interface AiQuickAction {
+  id: string;
+  label: string;
+  description: string;
+  instruction: string;
+}
+
+export const AI_QUICK_ACTIONS: AiQuickAction[] = [
+  {
+    id: 'summarize',
+    label: 'Resumir',
+    description: 'Síntese objetiva em tópicos principais',
+    instruction:
+      'Resuma o conteúdo abaixo em tópicos claros e concisos em Markdown, destacando apenas ideias-chave e decisões.',
+  },
+  {
+    id: 'improve',
+    label: 'Melhorar escrita',
+    description: 'Mais clareza, fluidez e correção gramatical',
+    instruction:
+      'Reescreva o texto abaixo melhorando clareza, coesão e gramática em português do Brasil, mantendo o sentido original e a formatação Markdown.',
+  },
+  {
+    id: 'explain',
+    label: 'Explicar simples',
+    description: 'Didático, como para iniciantes',
+    instruction:
+      'Explique os conceitos do conteúdo abaixo de forma didática e acessível para iniciantes, usando analogias práticas e exemplos curtos.',
+  },
+  {
+    id: 'checklist',
+    label: 'Virar checklist',
+    description: 'Extrair ações práticas `- [ ]`',
+    instruction:
+      'Transforme o conteúdo abaixo em uma lista prática de tarefas em Markdown (`- [ ] ...`) organizada por prioridade ou ordem lógica de execução.',
+  },
+  {
+    id: 'table',
+    label: 'Organizar em tabela',
+    description: 'Estruturar conceitos/comparações em tabela Markdown',
+    instruction:
+      'Organize as informações abaixo em uma tabela Markdown clara e bem estruturada, com colunas concisas.',
+  },
+  {
+    id: 'translate',
+    label: 'Traduzir PT ↔ EN',
+    description: 'Traduz automaticamente entre português e inglês',
+    instruction:
+      'Se o texto abaixo estiver majoritariamente em português, traduza-o naturalmente para inglês. Se estiver em inglês (ou outro idioma), traduza-o naturalmente para português do Brasil. Preserve a formatação Markdown.',
+  },
+];
+
+let proxySupportCache: boolean | null = null;
+
+async function hasLocalAiProxy(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  if (host !== '127.0.0.1' && host !== 'localhost') return false;
+  if (proxySupportCache !== null) return proxySupportCache;
+  try {
+    const res = await fetch('/__pore_ping', { method: 'HEAD' });
+    if (res.ok) {
+      proxySupportCache = true;
+      return true;
+    }
+    // Vite dev server exposes /__pore_ai/* even without /__pore_ping
+    if (import.meta.env.DEV) {
+      proxySupportCache = true;
+      return true;
+    }
+  } catch {
+    // Fallback to direct fetch
+  }
+  proxySupportCache = false;
+  return false;
+}
+
+function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxTokens?: number) {
+  switch (config.provider) {
+    case 'gemini':
+      return {
+        provider: 'gemini',
+        apiKey: config.geminiApiKey.trim(),
+        model: config.geminiModel.trim() || 'gemini-helium',
+        enterprise: config.geminiEnterprise,
+        temperature: config.temperature,
+        maxTokens,
+        messages,
+      };
+    case 'openai':
+      return {
+        provider: 'openai',
+        baseUrl: config.openaiBaseUrl.trim(),
+        apiKey: config.openaiApiKey.trim(),
+        model: config.openaiModel.trim(),
+        temperature: config.temperature,
+        maxTokens,
+        messages,
+      };
+    case 'ollama':
+      return {
+        provider: 'ollama',
+        baseUrl: config.ollamaBaseUrl.trim(),
+        model: config.ollamaModel.trim(),
+        temperature: config.temperature,
+        maxTokens,
+        messages,
+      };
+    case 'lmstudio':
+      return {
+        provider: 'lmstudio',
+        baseUrl: config.lmstudioBaseUrl.trim(),
+        model: config.lmstudioModel.trim() || 'local-model',
+        temperature: config.temperature,
+        maxTokens,
+        messages,
+      };
+    default:
+      return null;
+  }
+}
+
+async function streamViaLocalProxy(
+  config: AiConfig,
+  messages: AiChatMessage[],
+  signal: AbortSignal | undefined,
+  onToken: (delta: string) => void,
+  maxTokens?: number,
+): Promise<string> {
+  const payload = buildProxyPayload(config, messages, maxTokens);
+  if (!payload) throw new Error('Provedor inválido.');
+
+  const res = await fetch('/__pore_ai/stream', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Pore-Client': '1',
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(errJson?.error || `Falha no proxy local de IA (HTTP ${res.status}).`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let full = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || signal?.aborted) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let parsed: { t?: string; v?: string };
+      try {
+        parsed = JSON.parse(line) as { t?: string; v?: string };
+      } catch {
+        continue;
+      }
+      if (parsed.t === 'error') {
+        throw new Error(parsed.v || 'Erro no provedor de IA.');
+      }
+      if (parsed.t === 'token' && typeof parsed.v === 'string') {
+        full += parsed.v;
+        onToken(parsed.v);
+      }
+    }
+  }
+  return full;
+}
+
+async function streamDirectGemini(
+  config: AiConfig,
+  messages: AiChatMessage[],
+  signal: AbortSignal | undefined,
+  onToken: (delta: string) => void,
+  maxTokens?: number,
+): Promise<string> {
+  const { GoogleGenAI } = await import('@google/genai');
+  const apiKey = config.geminiApiKey.trim();
+  const ai = config.geminiEnterprise
+    ? new GoogleGenAI({ enterprise: true, apiKey })
+    : new GoogleGenAI({ apiKey });
+
+  const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content);
+  const contents = messages
+    .filter((m) => m.role !== 'system')
+    .map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    }));
+
+  const stream = await ai.models.generateContentStream({
+    model: config.geminiModel.trim() || 'gemini-helium',
+    contents,
+    config: {
+      ...(systemParts.length > 0 ? { systemInstruction: systemParts.join('\n\n') } : {}),
+      temperature: config.temperature,
+      ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
+      abortSignal: signal,
+    },
+  });
+
+  let full = '';
+  for await (const chunk of stream) {
+    if (signal?.aborted) break;
+    const delta = typeof chunk?.text === 'string' ? chunk.text : '';
+    if (delta) {
+      full += delta;
+      onToken(delta);
+    }
+  }
+  return full;
+}
+
+async function streamDirectOpenAiCompat(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  temperature: number,
+  messages: AiChatMessage[],
+  signal: AbortSignal | undefined,
+  onToken: (delta: string) => void,
+  maxTokens?: number,
+): Promise<string> {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+  const endpoint = cleanBase.endsWith('/chat/completions')
+    ? cleanBase
+    : `${cleanBase}/chat/completions`;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model: model.trim() || 'gpt-4o-mini',
+      messages,
+      temperature,
+      stream: true,
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
+    }),
+    signal,
+  });
+
+  if (!res.ok || !res.body) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt ? `HTTP ${res.status}: ${txt.slice(0, 220)}` : `Erro HTTP ${res.status}`);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let full = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || signal?.aborted) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      try {
+        const json = JSON.parse(data) as {
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+        };
+        const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content;
+        if (delta) {
+          full += delta;
+          onToken(delta);
+        }
+      } catch {
+        // Ignore keepalive
+      }
+    }
+  }
+  return full;
+}
+
+async function streamDirectOllama(
+  config: AiConfig,
+  messages: AiChatMessage[],
+  signal: AbortSignal | undefined,
+  onToken: (delta: string) => void,
+): Promise<string> {
+  const cleanBase = config.ollamaBaseUrl.trim().replace(/\/+$/, '');
+  const res = await fetch(`${cleanBase}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: config.ollamaModel.trim() || 'llama3.2',
+      messages,
+      stream: true,
+      options: { temperature: config.temperature },
+    }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`Não foi possível conectar ao Ollama em ${cleanBase} (HTTP ${res.status}).`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let full = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done || signal?.aborted) break;
+    buf += decoder.decode(value, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      try {
+        const json = JSON.parse(line) as { error?: string; message?: { content?: string } };
+        if (json.error) throw new Error(json.error);
+        if (json.message?.content) {
+          full += json.message.content;
+          onToken(json.message.content);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message && !line.startsWith('{')) continue;
+        if (err instanceof Error && line.includes('"error"')) throw err;
+      }
+    }
+  }
+  return full;
+}
+
+export async function streamAiChat(opts: {
+  messages: AiChatMessage[];
+  config: AiConfig;
+  signal?: AbortSignal;
+  maxTokens?: number;
+  onToken: (delta: string) => void;
+  onProgress?: (progress: number, text: string) => void;
+}): Promise<string> {
+  const { messages, config, signal, maxTokens, onToken, onProgress } = opts;
+  const check = isAiProviderConfigured(config);
+  if (!check.ready) {
+    throw new Error(check.reason || 'Configure um provedor de IA primeiro.');
+  }
+
+  if (config.provider === 'webgpu') {
+    const mod = await import('./aiWebGpu');
+    return mod.streamEmbeddedAiChat({ messages, config, signal, onToken, onProgress });
+  }
+
+  if (await hasLocalAiProxy()) {
+    return streamViaLocalProxy(config, messages, signal, onToken, maxTokens);
+  }
+
+  if (config.provider === 'gemini') {
+    return streamDirectGemini(config, messages, signal, onToken, maxTokens);
+  }
+  if (config.provider === 'ollama') {
+    return streamDirectOllama(config, messages, signal, onToken);
+  }
+  if (config.provider === 'lmstudio') {
+    return streamDirectOpenAiCompat(
+      config.lmstudioBaseUrl,
+      '',
+      config.lmstudioModel || 'local-model',
+      config.temperature,
+      messages,
+      signal,
+      onToken,
+      maxTokens,
+    );
+  }
+  return streamDirectOpenAiCompat(
+    config.openaiBaseUrl,
+    config.openaiApiKey,
+    config.openaiModel,
+    config.temperature,
+    messages,
+    signal,
+    onToken,
+    maxTokens,
+  );
+}
+
+export async function listProviderModels(config: AiConfig): Promise<string[]> {
+  if (config.provider === 'webgpu') {
+    return [config.webgpuModel];
+  }
+
+  if (await hasLocalAiProxy()) {
+    const payload = buildProxyPayload(config, []);
+    const res = await fetch('/__pore_ai/models', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Pore-Client': '1',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; models?: string[]; error?: string } | null;
+    if (!res.ok || !data?.ok) {
+      throw new Error(data?.error || `Falha ao listar modelos (HTTP ${res.status}).`);
+    }
+    return data.models ?? [];
+  }
+
+  if (config.provider === 'ollama') {
+    const clean = config.ollamaBaseUrl.trim().replace(/\/+$/, '');
+    const res = await fetch(`${clean}/api/tags`);
+    if (!res.ok) throw new Error(`Ollama retornou HTTP ${res.status}.`);
+    const data = (await res.json()) as { models?: Array<{ name?: string }> };
+    return (data.models ?? []).map((m) => m.name || '').filter(Boolean);
+  }
+
+  if (config.provider === 'lmstudio' || config.provider === 'openai') {
+    const base = (config.provider === 'lmstudio' ? config.lmstudioBaseUrl : config.openaiBaseUrl)
+      .trim()
+      .replace(/\/+$/, '');
+    const headers: Record<string, string> = {};
+    if (config.provider === 'openai' && config.openaiApiKey.trim()) {
+      headers.Authorization = `Bearer ${config.openaiApiKey.trim()}`;
+    }
+    const res = await fetch(base.endsWith('/models') ? base : `${base}/models`, { headers });
+    if (!res.ok) throw new Error(`Servidor retornou HTTP ${res.status}.`);
+    const data = (await res.json()) as { data?: Array<{ id?: string }> };
+    return (data.data ?? []).map((m) => m.id || '').filter(Boolean).slice(0, 80);
+  }
+
+  // Direct Gemini test via SDK
+  const { GoogleGenAI } = await import('@google/genai');
+  const apiKey = config.geminiApiKey.trim();
+  const ai = config.geminiEnterprise
+    ? new GoogleGenAI({ enterprise: true, apiKey })
+    : new GoogleGenAI({ apiKey });
+  const pager = await ai.models.list({ config: { pageSize: 20 } });
+  const out: string[] = [];
+  for await (const m of pager) {
+    const name = String(m?.name || '').replace(/^models\//, '');
+    if (name && /gemini/i.test(name)) out.push(name);
+    if (out.length >= 25) break;
+  }
+  return out;
+}
+
+export async function testAiConnection(
+  config: AiConfig,
+  onProgress?: (progress: number, text: string) => void,
+): Promise<{ ok: boolean; reply: string }> {
+  let reply = '';
+  const ac = new AbortController();
+  const timer = typeof window !== 'undefined' ? window.setTimeout(() => ac.abort(), 45_000) : null;
+  try {
+    reply = await streamAiChat({
+      config,
+      messages: [
+        { role: 'system', content: 'Responda apenas com "OK" em português.' },
+        { role: 'user', content: 'Teste de conexão.' },
+      ],
+      maxTokens: 24,
+      signal: ac.signal,
+      onToken: () => {},
+      onProgress,
+    });
+    return { ok: true, reply: reply.trim() || 'OK' };
+  } finally {
+    if (timer !== null) window.clearTimeout(timer);
+  }
+}
+
+export function buildQuickActionMessages(
+  action: AiQuickAction,
+  noteTitle: string,
+  sourceText: string,
+  systemPrompt: string,
+): AiChatMessage[] {
+  return [
+    { role: 'system', content: systemPrompt },
+    {
+      role: 'user',
+      content: `${action.instruction}\n\nPágina: ${noteTitle || 'Sem título'}\n\n---\n${sourceText.slice(0, 14_000)}`,
+    },
+  ];
+}
+
+export function buildFlashcardGeneratorMessages(opts: {
+  sourceLabel: string;
+  sourceText: string;
+  count: number;
+  extraGuidance?: string;
+}): AiChatMessage[] {
+  const { sourceLabel, sourceText, count, extraGuidance } = opts;
+  const clamped = Math.max(3, Math.min(20, count));
+  return [
+    {
+      role: 'system',
+      content:
+        'Você cria flashcards de alta qualidade para revisão espaçada (FSRS) em português do Brasil. Retorne EXCLUSIVAMENTE um array JSON válido no formato [{"front":"pergunta direta","back":"resposta clara e objetiva","tags":["tema"]}], sem texto fora do JSON.',
+    },
+    {
+      role: 'user',
+      content: [
+        `Gere ${clamped} flashcards focados nos conceitos mais importantes do material abaixo (${sourceLabel}).`,
+        'Cada frente deve fazer uma pergunta específica (ou cloze/definição) e cada verso deve ter resposta concisa e memorável.',
+        extraGuidance?.trim() ? `Instrução extra: ${extraGuidance.trim()}` : '',
+        '',
+        '---',
+        sourceText.slice(0, 14_000),
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    },
+  ];
+}
