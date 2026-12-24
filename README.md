@@ -13,7 +13,7 @@ Espaço de notas minimalista e monocromático (tema claro e escuro) construído 
 - **Páginas especializadas**: **Meu Dia (`Alt+H`)**, **Treinos & Rotina**, **Agenda**, **Quadro Kanban**, **Matriz de Foco**, **Checklist**, **Feed de Notas** e **Quadro Infinito**.
 - **Prévia de links**: cole uma URL numa linha vazia e ela vira um cartão com título, descrição, imagem e ícone do site (buscados sozinhos e guardados na nota); URLs soltas no texto viram links, e passar o mouse sobre qualquer link mostra uma prévia flutuante. A busca roda no servidor local (`/__pore_web/preview`, só endereços públicos) e fica em cache no aparelho.
 - **Assistente de Escrita Proativo (estilo QuillBot)**: sublinhado em tempo real para ortografia, gramática e estilo com popover de correção em 1 clique nas notas do `pore.` (`src/components/ProactiveWritingOverlay.tsx` + `src/lib/writingAssistant.ts`).
-- **Desktop Nativo, Pasta Local & Backup**: inicialização leve com *code-splitting*, espelhamento automático para pasta local no PC (`Ctrl+Shift+S`, `.md` + JSON), backups em `.json`, `.zip` com mídias ou `.pore` criptografado com senha, e modo leitura sincronizado para segunda aba.
+- **Desktop Nativo, Pasta Local, Projetos & Backup**: inicialização leve com *code-splitting*, espelhamento automático para pasta local no PC (`Ctrl+Shift+S`, `.md` + JSON), importação e exportação de projetos completos (`.pore-project.json` ou `.pore-project.zip` com pastas, categorias, subpáginas, Kanban, Agenda, Flashcards, Checklist, Base de Dados e mídias sem sobrescrever o restante do espaço), backups em `.json`, `.zip` com mídias ou `.pore` criptografado com senha, e modo leitura sincronizado para segunda aba.
 
 ## Segurança e recuperação
 

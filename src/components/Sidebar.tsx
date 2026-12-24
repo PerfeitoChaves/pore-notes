@@ -57,6 +57,7 @@ import {
   TodayIcon,
   TrashIcon,
   UnlockIcon,
+  UploadIcon,
 } from './Icons';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
 import { BookCover } from './BookCover';
@@ -127,6 +128,8 @@ interface SidebarProps {
   onDeleteFolder: (id: string) => void;
   onArchiveFolder: (id: string) => void;
   onUnarchiveFolder: (id: string) => void;
+  onImportProject?: (targetParentFolderId?: string | null) => void;
+  onExportProject?: (folderId: string) => void;
   onCreateCategory: (name: string, folderId?: string | null) => void;
   onRenameCategory: (id: string, name: string) => void;
   onToggleCategoryCollapse: (id: string) => void;
@@ -239,6 +242,8 @@ export function Sidebar({
   onDeleteFolder,
   onArchiveFolder,
   onUnarchiveFolder,
+  onImportProject,
+  onExportProject,
   onCreateCategory,
   onRenameCategory,
   onToggleCategoryCollapse,
@@ -910,6 +915,12 @@ export function Sidebar({
         icon: <LayersIcon size={14} />,
         onSelect: expandThen(() => startCreate('category', folder.id)),
       },
+      !readOnly &&
+        onImportProject && {
+          label: 'Importar projeto aqui…',
+          icon: <UploadIcon size={14} />,
+          onSelect: expandThen(() => onImportProject(folder.id)),
+        },
       { kind: 'separator' },
       !readOnly && {
         label: 'Renomear',
@@ -922,6 +933,11 @@ export function Sidebar({
           icon: <SparklesIcon size={14} />,
           onSelect: () => onOpenFolderIconPicker(folder.id),
         },
+      onExportProject && {
+        label: 'Exportar projeto',
+        icon: <DownloadIcon size={14} />,
+        onSelect: () => onExportProject(folder.id),
+      },
       {
         label: collapsed ? 'Expandir' : 'Recolher',
         onSelect: () => onToggleFolderCollapse(folder.id),
@@ -1555,6 +1571,20 @@ export function Sidebar({
                   <LayersIcon size={14} />
                   <span>Nova categoria</span>
                 </button>
+                {onImportProject && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="cascade-item"
+                    onClick={() => {
+                      setNewMenu(null);
+                      onImportProject();
+                    }}
+                  >
+                    <UploadIcon size={14} />
+                    <span>Importar projeto…</span>
+                  </button>
+                )}
               </>
             ) : (
               <>
@@ -1972,6 +2002,15 @@ export function Sidebar({
                               icon: <LayersIcon size={14} />,
                               onSelect: () => startCreate('category', null),
                             },
+                            ...(onImportProject
+                              ? [
+                                  {
+                                    label: 'Importar projeto…',
+                                    icon: <UploadIcon size={14} />,
+                                    onSelect: () => onImportProject(),
+                                  },
+                                ]
+                              : []),
                           ],
                     )}
                   >

@@ -7,6 +7,7 @@ import type { StoredMediaRecord } from '../lib/mediaStore';
 import type { StoredVersionSnapshot } from '../lib/versionHistory';
 import type { SessionNoteKey } from '../lib/noteLock';
 import type { ImportedVaultResult } from '../lib/vaultImporter';
+import type { PlannedProjectImport } from '../lib/projectArchive';
 import {
   planSampleNotebook,
   type SampleNotebookBundle,
@@ -19,6 +20,7 @@ import {
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
   encryptNoteMediaRecords,
+  putRawMediaRecords,
   reencryptNoteMediaRecords,
   revokeNoteMediaBlobUrls,
 } from '../lib/mediaStore';
@@ -1748,6 +1750,59 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  /**
+   * Merges a validated, remapped Pore project archive into the current workspace without touching
+   * existing folders or pages, storing bundled media first so references resolve immediately.
+   */
+  const importProjectPlan = useCallback(
+    async (
+      plan: PlannedProjectImport,
+    ): Promise<{
+      rootFolderId: string;
+      rootFolderName: string;
+      areaName?: string;
+      folderCount: number;
+      categoryCount: number;
+      noteCount: number;
+      mediaCount: number;
+      firstNoteId: string | null;
+    } | null> => {
+      if (readOnly || plan.folders.length === 0) return null;
+      if (plan.mediaRecords.length > 0) {
+        await putRawMediaRecords(plan.mediaRecords);
+      }
+      const expandId = plan.expandFolderId;
+      setFolders((prev) => [
+        ...(expandId
+          ? prev.map((f) => (f.id === expandId ? { ...f, collapsed: false } : f))
+          : prev),
+        ...plan.folders,
+      ]);
+      if (plan.categories.length > 0) {
+        setCategories((prev) => [...prev, ...plan.categories]);
+      }
+      if (plan.notes.length > 0) {
+        setNotes((prev) => [...plan.notes, ...prev]);
+      }
+      if (plan.firstNoteId) {
+        setActiveNoteId(plan.firstNoteId);
+      }
+      setSearchQuery('');
+      setSelectedTag(null);
+      return {
+        rootFolderId: plan.rootFolderId,
+        rootFolderName: plan.rootFolderName,
+        ...(plan.areaName ? { areaName: plan.areaName } : {}),
+        folderCount: plan.folders.length,
+        categoryCount: plan.categories.length,
+        noteCount: plan.notes.length,
+        mediaCount: plan.mediaRecords.length,
+        firstNoteId: plan.firstNoteId,
+      };
+    },
+    [readOnly],
+  );
+
   /* ───────────── Workspace Folders & Categories ───────────── */
 
   const createWorkspaceFolder = useCallback(
@@ -2261,6 +2316,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     duplicateNote,
     importNote,
     importVaultPayload,
+    importProjectPlan,
     addSampleNotebook,
     createWorkspaceFolder,
     renameWorkspaceFolder,
