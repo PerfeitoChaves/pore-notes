@@ -121,6 +121,11 @@ html[data-theme='dark'] .ai-pill--local {
   border-color: var(--icon-accent);
 }
 
+.ai-field input[type='range'],
+.ai-check input {
+  accent-color: var(--accent-solid);
+}
+
 .ai-check {
   display: flex;
   align-items: center;
