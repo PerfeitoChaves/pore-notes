@@ -264,7 +264,8 @@ function searchKey(text: string) {
 
 const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + K', desc: 'Abrir paleta de comandos e busca rápida' },
-  { keys: 'Ctrl + Shift + A', desc: 'Abrir Estúdio de IA (chat com notas, ações rápidas e flashcards)' },
+  { keys: 'Ctrl + J', desc: 'IA inline no texto / trecho selecionado (ou digite /ia)' },
+  { keys: 'Ctrl + Shift + A', desc: 'Abrir painel lateral da IA (chat RAG e flashcards)' },
   { keys: 'Ctrl + T / Ctrl + N', desc: 'Criar nova página (no navegador comum, use Alt + N)' },
   { keys: 'Ctrl + W', desc: 'Fechar a página aberta (no navegador comum, use Alt + W)' },
   { keys: 'Ctrl + Shift + T', desc: 'Reabrir aba fechada' },

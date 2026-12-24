@@ -274,6 +274,10 @@ const AiAssistantModal = lazyScreen(() =>
   import('./components/AiAssistantModal').then((m) => ({ default: m.AiAssistantModal })),
   'on-demand',
 );
+const PageAiPopover = lazyScreen(() =>
+  import('./components/PageAiPopover').then((m) => ({ default: m.PageAiPopover })),
+  'on-demand',
+);
 const ProactiveWritingOverlay = lazyScreen(() =>
   import('./components/ProactiveWritingOverlay').then((m) => ({
     default: m.ProactiveWritingOverlay,
@@ -457,6 +461,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     tab: AiStudioTab;
     scope?: AiChatScope;
   }>({ open: false, tab: 'chat' });
+  const [pageAiAnchor, setPageAiAnchor] = useState<{
+    noteId: string;
+    rect: DOMRect;
+  } | null>(null);
   const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
   const [studyRecallMode, setStudyRecallMode] = useState(false);
   const [studyPdfTarget, setStudyPdfTarget] = useState<StudyPdfTarget | null>(null);
@@ -490,6 +498,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     workspaceSearch: false,
     reviewer: false,
     aiStudio: false,
+    pageAi: false,
     pageType: false,
     pin: false,
   });
@@ -652,6 +661,16 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setLazyLoaded((p) => (p.aiStudio ? p : { ...p, aiStudio: true }));
     }
   }, [aiStudio.open]);
+  useEffect(() => {
+    if (pageAiAnchor) {
+      setLazyLoaded((p) => (p.pageAi ? p : { ...p, pageAi: true }));
+    }
+  }, [pageAiAnchor]);
+  useEffect(() => {
+    if (pageAiAnchor && pageAiAnchor.noteId !== activeNoteId) {
+      setPageAiAnchor(null);
+    }
+  }, [activeNoteId, pageAiAnchor]);
   useEffect(() => {
     const onOpenAiStudio = (event: Event) => {
       const detail = (event as CustomEvent<{ tab?: AiStudioTab; scope?: AiChatScope } | undefined>)
@@ -3471,7 +3490,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               setHistoryTargetId(null);
               setHistoryOpen(true);
             }}
-            onOpenAiStudio={() => handleOpenAiStudio('chat')}
+            isPageAiOpen={Boolean(activeNote && pageAiAnchor?.noteId === activeNote.id)}
+            onOpenPageAi={(rect) => {
+              if (!activeNote) return;
+              setPageQuickMenu(null);
+              setPageSettingsAnchor(null);
+              setPageAiAnchor((prev) =>
+                prev?.noteId === activeNote.id ? null : { noteId: activeNote.id, rect },
+              );
+            }}
             onNotify={showFeedback}
             isPageSettingsOpen={Boolean(
               activeNote &&
@@ -4142,6 +4169,33 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               </Suspense>
             </PageBoundary>
           ))}
+          {lazyLoaded.aiStudio && (
+            <Suspense fallback={null}>
+              <AiAssistantModal
+                open={aiStudio.open}
+                initialTab={aiStudio.tab}
+                initialScope={aiStudio.scope}
+                activeNote={myDayOpen || activeFolder || activeLocked ? null : activeNote}
+                activeFolderId={activeFolderId}
+                notes={activeNotes}
+                folders={activeFolders}
+                categories={categories}
+                unlockedIds={unlockedIds}
+                readOnly={readOnly || Boolean(!myDayOpen && !activeFolder && activeNote?.lockedEdit)}
+                onInsertIntoNote={handleInsertAiIntoNote}
+                onReplaceNoteContent={handleReplaceNoteWithAi}
+                onCreateNoteFromAi={handleCreateNoteFromAi}
+                onImportGeneratedFlashcards={handleImportAiFlashcards}
+                onSelectNote={(noteId) => {
+                  if (isMobileScreen) setAiStudio((prev) => ({ ...prev, open: false }));
+                  handleSelectNote(noteId);
+                }}
+                onOpenAiSettings={handleOpenAiSettings}
+                onNotify={showFeedback}
+                onClose={() => setAiStudio((prev) => ({ ...prev, open: false }))}
+              />
+            </Suspense>
+          )}
         </div>
 
         {isMobileScreen && !focusMode && !bookReading && (
@@ -4662,6 +4716,25 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDeleteNote={deleteNote}
       />
 
+      {lazyLoaded.pageAi && (
+        <Suspense fallback={null}>
+          <PageAiPopover
+            open={Boolean(pageAiAnchor && activeNote && pageAiAnchor.noteId === activeNote.id && !activeLocked)}
+            anchorRect={pageAiAnchor?.rect ?? null}
+            note={activeNote && !activeLocked ? activeNote : null}
+            targetFolderId={activeNote?.folderId ?? activeFolderId ?? null}
+            readOnly={readOnly || isEditLocked}
+            onInsertIntoNote={handleInsertAiIntoNote}
+            onCreateNoteFromAi={handleCreateNoteFromAi}
+            onImportGeneratedFlashcards={handleImportAiFlashcards}
+            onOpenSideChat={() => handleOpenAiStudio('chat')}
+            onOpenAiSettings={handleOpenAiSettings}
+            onNotify={showFeedback}
+            onClose={() => setPageAiAnchor(null)}
+          />
+        </Suspense>
+      )}
+
       {lazyLoaded.pageSettings && (
         <Suspense fallback={null}>
           <PageSettingsPopover
@@ -4767,34 +4840,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onUpdateContent={(content) => updateNote(activeNote.id, { content })}
             onNotify={showFeedback}
             onClose={() => setReviewerOpen(false)}
-          />
-        </Suspense>
-      )}
-
-      {lazyLoaded.aiStudio && (
-        <Suspense fallback={null}>
-          <AiAssistantModal
-            open={aiStudio.open}
-            initialTab={aiStudio.tab}
-            initialScope={aiStudio.scope}
-            activeNote={myDayOpen || activeFolder || activeLocked ? null : activeNote}
-            activeFolderId={activeFolderId}
-            notes={activeNotes}
-            folders={activeFolders}
-            categories={categories}
-            unlockedIds={unlockedIds}
-            readOnly={readOnly || Boolean(!myDayOpen && !activeFolder && activeNote?.lockedEdit)}
-            onInsertIntoNote={handleInsertAiIntoNote}
-            onReplaceNoteContent={handleReplaceNoteWithAi}
-            onCreateNoteFromAi={handleCreateNoteFromAi}
-            onImportGeneratedFlashcards={handleImportAiFlashcards}
-            onSelectNote={(noteId) => {
-              setAiStudio((prev) => ({ ...prev, open: false }));
-              handleSelectNote(noteId);
-            }}
-            onOpenAiSettings={handleOpenAiSettings}
-            onNotify={showFeedback}
-            onClose={() => setAiStudio((prev) => ({ ...prev, open: false }))}
           />
         </Suspense>
       )}

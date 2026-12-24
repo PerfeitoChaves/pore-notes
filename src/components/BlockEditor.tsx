@@ -1,5 +1,7 @@
 import {
+  Suspense,
   forwardRef,
+  lazy,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -12,6 +14,73 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+
+const InlineAiBar = lazy(() =>
+  import('./InlineAiBar').then((m) => ({ default: m.InlineAiBar })),
+);
+
+type InlineAiAutoRun = { label: string; instruction: string };
+
+type InlineAiAnchor =
+  | { mode: 'selection'; blockId: string; start: number; end: number; text: string; autoRun?: InlineAiAutoRun }
+  | { mode: 'group'; anchorBlockId: string; blockIds: string[]; text: string; autoRun?: InlineAiAutoRun }
+  | { mode: 'block'; blockId: string; autoRun?: InlineAiAutoRun };
+
+const SELECTION_AI_ITEMS: InlineAiAutoRun[] = [
+  {
+    label: 'Reescrever',
+    instruction:
+      'Reescreva o trecho selecionado com mais clareza, fluidez e naturalidade em português do Brasil, preservando o sentido original.',
+  },
+  {
+    label: 'Resumir',
+    instruction:
+      'Resuma o trecho selecionado de forma bem concisa e direta, mantendo apenas a ideia central.',
+  },
+  {
+    label: 'Explicar',
+    instruction:
+      'Explique o conteúdo do trecho selecionado de forma clara, simples e didática.',
+  },
+  {
+    label: 'Corrigir',
+    instruction:
+      'Corrija ortografia, pontuação e gramática do trecho selecionado mantendo o estilo original.',
+  },
+  {
+    label: 'Traduzir PT ↔ EN',
+    instruction:
+      'Se o trecho estiver em português, traduza naturalmente para inglês; se estiver em inglês ou outro idioma, traduza para português do Brasil.',
+  },
+];
+
+const BLOCK_AI_ITEMS: InlineAiAutoRun[] = [
+  {
+    label: 'Reescrever',
+    instruction:
+      'Reescreva o conteúdo selecionado com mais clareza, organização e fluidez em português do Brasil.',
+  },
+  {
+    label: 'Resumir',
+    instruction:
+      'Resuma o conteúdo selecionado em poucos pontos claros e objetivos em Markdown.',
+  },
+  {
+    label: 'Explicar',
+    instruction:
+      'Explique de forma didática e acessível o conceito tratado no conteúdo selecionado.',
+  },
+  {
+    label: 'Virar checklist',
+    instruction:
+      'Transforme o conteúdo selecionado em uma lista prática de tarefas em Markdown (`- [ ] ...`).',
+  },
+  {
+    label: 'Organizar em tabela',
+    instruction:
+      'Organize os pontos do conteúdo selecionado em uma tabela Markdown clara e objetiva.',
+  },
+];
 import {
   CALLOUT_KIND_OPTIONS,
   PAGE_COVER_OPTIONS,
@@ -286,8 +355,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
     const [selectionOverlay, setSelectionOverlay] = useState<SelectionOverlayState | null>(null);
     const [selectionMenu, setSelectionMenu] = useState<
-      'color' | 'highlight' | 'underline' | 'more' | null
+      'color' | 'highlight' | 'underline' | 'more' | 'ai' | null
     >(null);
+    const [groupAiMenuOpen, setGroupAiMenuOpen] = useState(false);
     const [draggingIds, setDraggingIds] = useState<string[]>([]);
     const [dropTarget, setDropTarget] = useState<{
       index: number;
@@ -307,6 +377,16 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [fileDropActive, setFileDropActive] = useState(false);
     const [autoFocusPromptId, setAutoFocusPromptId] = useState<string | null>(null);
     const [focusedRichBoxId, setFocusedRichBoxId] = useState<string | null>(null);
+    const [inlineAi, setInlineAi] = useState<InlineAiAnchor | null>(null);
+
+    useEffect(() => {
+      setInlineAi(null);
+      setGroupAiMenuOpen(false);
+    }, [note.id]);
+
+    useEffect(() => {
+      if (selectedBlockIds.length === 0) setGroupAiMenuOpen(false);
+    }, [selectedBlockIds.length]);
 
     const fileDragDepthRef = useRef(0);
     const lastPointerInsideRootRef = useRef(true);
@@ -627,7 +707,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return;
         const target = e.target as Element | null;
         if (!target || !(target instanceof Element)) return;
-        if (target.closest('.group-action-bar, .block-gutter, [role="menu"], [role="dialog"]')) return;
+        if (target.closest('.group-action-bar, .block-gutter, .ai-inline-bar, [role="menu"], [role="dialog"]')) return;
         // A press on a scrollbar scrolls; it is not a click away.
         if (target instanceof HTMLElement && e.offsetX > target.clientWidth && target.clientWidth > 0) return;
         setSelectedBlockIds([]);
@@ -639,6 +719,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const handleContainerKeyDownCapture = (e: KeyboardEvent<HTMLDivElement>) => {
       if (document.activeElement === titleRef.current) return;
       const activeEl = document.activeElement;
+      if (activeEl instanceof Element && activeEl.closest('.ai-inline-bar')) return;
       const isEditingField =
         activeEl instanceof HTMLInputElement ||
         activeEl instanceof HTMLTextAreaElement ||
@@ -1127,15 +1208,16 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         },
         {
           id: 'slash-ai',
-          label: 'Assistente de IA',
-          hint: 'Abrir Estúdio de IA (chat, resumo, flashcards)',
-          keywords: 'ia ai assistente chat gemini openai ollama webgpu resumir flashcards',
+          label: 'Escrever com IA (inline)',
+          hint: 'Continuar, resumir, criar tabela ou checklist aqui (Ctrl+J)',
+          keywords: 'ia ai assistente escrever continuar resumir tabela checklist gemini openai ollama webgpu',
           run: (blockId) => {
-            // Clear the typed `/ia` trigger cleanly before opening AI Studio
+            // Clear the typed `/ia` trigger cleanly and summon inline AI right at this block
             commitBlocks(
               blocks.map((b) => (b.id === blockId && b.type === 'line' ? { ...b, text: '' } : b)),
             );
-            window.dispatchEvent(new CustomEvent('pore:open-ai-studio'));
+            setSlashState(null);
+            setInlineAi({ mode: 'block', blockId });
           },
         },
         {
@@ -1678,6 +1760,24 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           applyInlineActionToFocused({ kind: 'wrap', prefix: '`' });
           return;
         }
+        if (key === 'j' && !e.shiftKey) {
+          e.preventDefault();
+          setSelectionMenu(null);
+          const selStart = e.currentTarget.selectionStart ?? 0;
+          const selEnd = e.currentTarget.selectionEnd ?? selStart;
+          if (selEnd > selStart && block.text.slice(selStart, selEnd).trim()) {
+            setInlineAi({
+              mode: 'selection',
+              blockId: block.id,
+              start: selStart,
+              end: selEnd,
+              text: block.text.slice(selStart, selEnd),
+            });
+          } else {
+            setInlineAi({ mode: 'block', blockId: block.id });
+          }
+          return;
+        }
       }
 
       // Enter splits line into next block (continuing lists)
@@ -2009,8 +2109,33 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
       // Several blocks selected: act on the whole group.
       if (selectedBlockIds.length > 1 && selectedBlockIds.includes(block.id)) {
+        const launchGroupAi = (autoRun?: InlineAiAutoRun) => {
+          const idSet = new Set(selectedBlockIds);
+          const selectedList = blocks.filter((b) => idSet.has(b.id));
+          if (selectedList.length === 0) return;
+          setInlineAi({
+            mode: 'group',
+            anchorBlockId: selectedList[selectedList.length - 1].id,
+            blockIds: selectedList.map((b) => b.id),
+            text: serializeBlocksToContent(selectedList),
+            autoRun,
+          });
+        };
         return [
           { kind: 'label', label: `${selectedBlockIds.length} blocos selecionados` },
+          {
+            label: 'IA',
+            icon: <SparklesIcon size={14} />,
+            submenu: [
+              ...BLOCK_AI_ITEMS.map((item) => ({
+                label: item.label,
+                onSelect: () => launchGroupAi(item),
+              })),
+              { kind: 'separator' as const },
+              { label: 'Instrução livre…', onSelect: () => launchGroupAi(undefined) },
+            ],
+          },
+          { kind: 'separator' },
           { label: 'Copiar como Markdown', onSelect: () => copyBlocksMarkdown(selectedBlockIds) },
           { label: 'Duplicar', icon: <CopyIcon size={14} />, onSelect: duplicateSelectedGroup },
           { label: 'Mover para cima', onSelect: () => moveSelectedGroup(-1) },
@@ -2030,6 +2155,34 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const isEditing = Boolean(ta && document.activeElement === ta);
         const hasSelection = Boolean(ta && isEditing && ta.selectionEnd > ta.selectionStart);
         const fmt = (action: InlineFormatAction) => () => applyInlineActionToFocused(action);
+        const launchLineAi = (autoRun?: InlineAiAutoRun) => {
+          if (hasSelection && ta) {
+            const selected = block.text.slice(ta.selectionStart, ta.selectionEnd);
+            if (selected.trim()) {
+              setInlineAi({
+                mode: 'selection',
+                blockId: block.id,
+                start: ta.selectionStart,
+                end: ta.selectionEnd,
+                text: selected,
+                autoRun,
+              });
+              return;
+            }
+          }
+          if (block.text.trim()) {
+            setInlineAi({
+              mode: 'selection',
+              blockId: block.id,
+              start: 0,
+              end: block.text.length,
+              text: block.text,
+              autoRun,
+            });
+          } else {
+            setInlineAi({ mode: 'block', blockId: block.id, autoRun });
+          }
+        };
         return [
           anchor && !isEditing && { kind: 'label', label: 'Link' },
           ...(anchor && !isEditing ? buildLinkMenu(anchor.href) : []),
@@ -2050,6 +2203,18 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             ],
           },
           hasSelection && { label: 'Criar link…', onSelect: () => onOpenMediaModal('link') },
+          (hasSelection || block.text.trim().length > 0) && {
+            label: 'IA',
+            icon: <SparklesIcon size={14} />,
+            submenu: [
+              ...SELECTION_AI_ITEMS.map((item) => ({
+                label: item.label,
+                onSelect: () => launchLineAi(item),
+              })),
+              { kind: 'separator' as const },
+              { label: 'Instrução livre…', shortcut: 'Ctrl+J', onSelect: () => launchLineAi(undefined) },
+            ],
+          },
           hasSelection && { kind: 'separator' },
           {
             label: 'Transformar em',
@@ -2337,7 +2502,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       // Only start marquee when clicking outside interactive inputs/blocks
       if (
         target.closest(
-          'input, textarea, button, select, a, .pore-table-editor, .pore-codeblock, .pore-postit, .pore-callout, .pore-gif-card, .subpage-card, .block-gutter, .slash-menu, .selection-toolbar, .group-action-bar',
+          'input, textarea, button, select, a, .pore-table-editor, .pore-codeblock, .pore-postit, .pore-callout, .pore-gif-card, .subpage-card, .block-gutter, .slash-menu, .selection-toolbar, .group-action-bar, .ai-inline-bar',
         )
       ) {
         return;
@@ -3008,6 +3173,82 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 >
                                   <LinkIcon size={12} />
                                 </button>
+                                <span className="selection-toolbar-sep" aria-hidden="true" />
+                                <div className="selection-toolbar-wrap">
+                                  <button
+                                    type="button"
+                                    className={`selection-toolbar-ai${
+                                      selectionMenu === 'ai' ? ' is-open' : ''
+                                    }`}
+                                    title="Ações de IA no trecho selecionado (Ctrl+J)"
+                                    aria-label="Editar trecho com IA"
+                                    aria-expanded={selectionMenu === 'ai'}
+                                    onClick={() =>
+                                      setSelectionMenu((m) => (m === 'ai' ? null : 'ai'))
+                                    }
+                                  >
+                                    <SparklesIcon size={12} />
+                                    <span>IA</span>
+                                  </button>
+                                  {selectionMenu === 'ai' && (
+                                    <div
+                                      className="selection-popover selection-popover--ai"
+                                      role="menu"
+                                      aria-label="Ações de IA"
+                                    >
+                                      <div className="selection-menu-list">
+                                        {SELECTION_AI_ITEMS.map((item) => (
+                                          <button
+                                            key={item.label}
+                                            type="button"
+                                            role="menuitem"
+                                            className="selection-menu-item"
+                                            onClick={() => {
+                                              const selected = block.text.slice(
+                                                selectionOverlay.start,
+                                                selectionOverlay.end,
+                                              );
+                                              if (!selected.trim()) return;
+                                              setSelectionMenu(null);
+                                              setInlineAi({
+                                                mode: 'selection',
+                                                blockId: block.id,
+                                                start: selectionOverlay.start,
+                                                end: selectionOverlay.end,
+                                                text: selected,
+                                                autoRun: item,
+                                              });
+                                            }}
+                                          >
+                                            <span>{item.label}</span>
+                                          </button>
+                                        ))}
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          className="selection-menu-item selection-menu-item--clear"
+                                          onClick={() => {
+                                            const selected = block.text.slice(
+                                              selectionOverlay.start,
+                                              selectionOverlay.end,
+                                            );
+                                            if (!selected.trim()) return;
+                                            setSelectionMenu(null);
+                                            setInlineAi({
+                                              mode: 'selection',
+                                              blockId: block.id,
+                                              start: selectionOverlay.start,
+                                              end: selectionOverlay.end,
+                                              text: selected,
+                                            });
+                                          }}
+                                        >
+                                          <span>Instrução livre…</span>
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
                               </div>
                             )}
 
@@ -3801,6 +4042,111 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       </div>
                     );
                   })()}
+
+                  {inlineAi &&
+                    ((inlineAi.mode === 'group' && inlineAi.anchorBlockId === block.id) ||
+                      (inlineAi.mode !== 'group' && inlineAi.blockId === block.id)) && (
+                      <Suspense fallback={null}>
+                        <InlineAiBar
+                          key={`${inlineAi.mode}:${inlineAi.autoRun?.label ?? 'custom'}:${block.id}`}
+                          mode={inlineAi.mode}
+                          noteTitle={note.title}
+                          selectedText={
+                            inlineAi.mode === 'block' ? undefined : inlineAi.text
+                          }
+                          blockCount={
+                            inlineAi.mode === 'group' ? inlineAi.blockIds.length : 1
+                          }
+                          surroundingBefore={serializeBlocksToContent(
+                            blocks.slice(Math.max(0, index - 8), index),
+                          )}
+                          surroundingAfter={serializeBlocksToContent(
+                            blocks.slice(index + 1, index + 6),
+                          )}
+                          isNoteProtected={Boolean(note.lock)}
+                          autoRun={inlineAi.autoRun}
+                          onReplace={(markdown) => {
+                            const clean = markdown.trim();
+                            if (!clean) return;
+                            if (inlineAi.mode === 'selection' && block.type === 'line') {
+                              const before = block.text.slice(0, inlineAi.start);
+                              const after = block.text.slice(inlineAi.end);
+                              if (!clean.includes('\n')) {
+                                commitBlocks(
+                                  blocks.map((b) =>
+                                    b.id === block.id && b.type === 'line'
+                                      ? { ...b, text: `${before}${clean}${after}` }
+                                      : b,
+                                  ),
+                                );
+                              } else {
+                                const parsed = parseContentToBlocks(clean);
+                                const replacement: EditorBlock[] = [
+                                  ...(before.trim() ? [createEmptyLineBlock(before.trimEnd())] : []),
+                                  ...parsed,
+                                  ...(after.trim() ? [createEmptyLineBlock(after.trimStart())] : []),
+                                ];
+                                commitBlocks([
+                                  ...blocks.slice(0, index),
+                                  ...replacement,
+                                  ...blocks.slice(index + 1),
+                                ]);
+                              }
+                              onNotify('Trecho atualizado com IA');
+                              return;
+                            }
+                            if (inlineAi.mode === 'group') {
+                              const idSet = new Set(inlineAi.blockIds);
+                              const firstIdx = blocks.findIndex((b) => idSet.has(b.id));
+                              if (firstIdx === -1) return;
+                              const parsed = parseContentToBlocks(clean);
+                              const remaining = blocks.filter((b) => !idSet.has(b.id));
+                              commitBlocks([
+                                ...remaining.slice(0, firstIdx),
+                                ...parsed,
+                                ...remaining.slice(firstIdx),
+                              ]);
+                              setSelectedBlockIds([]);
+                              onNotify('Blocos atualizados com IA');
+                              return;
+                            }
+                            // mode === 'block'
+                            const parsed = parseContentToBlocks(clean);
+                            if (parsed.length === 0) return;
+                            if (block.type === 'line' && !block.text.trim()) {
+                              commitBlocks([
+                                ...blocks.slice(0, index),
+                                ...parsed,
+                                ...blocks.slice(index + 1),
+                              ]);
+                            } else {
+                              commitBlocks([
+                                ...blocks.slice(0, index + 1),
+                                ...parsed,
+                                ...blocks.slice(index + 1),
+                              ]);
+                            }
+                            onNotify('Texto inserido com IA');
+                          }}
+                          onInsertBelow={(markdown) => {
+                            const parsed = parseContentToBlocks(markdown.trim());
+                            if (parsed.length === 0) return;
+                            commitBlocks([
+                              ...blocks.slice(0, index + 1),
+                              ...parsed,
+                              ...blocks.slice(index + 1),
+                            ]);
+                            setSelectedBlockIds([]);
+                            onNotify('Texto da IA inserido abaixo');
+                          }}
+                          onOpenAiSettings={() =>
+                            window.dispatchEvent(new CustomEvent('pore:open-ai-settings'))
+                          }
+                          onNotify={onNotify}
+                          onClose={() => setInlineAi(null)}
+                        />
+                      </Suspense>
+                    )}
                 </div>
               </div>
             );
@@ -3900,6 +4246,63 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               </span>{' '}
               {selectedBlockIds.length === 1 ? 'selecionado' : 'selecionados'}
             </span>
+            <div className="group-ai-wrap">
+              <button
+                type="button"
+                className={`group-action-ai${groupAiMenuOpen ? ' is-open' : ''}`}
+                onClick={() => setGroupAiMenuOpen((v) => !v)}
+                title="Ações de IA nos blocos selecionados"
+                aria-label="Editar blocos selecionados com IA"
+                aria-expanded={groupAiMenuOpen}
+              >
+                <SparklesIcon size={14} />
+                <span>IA</span>
+              </button>
+              {groupAiMenuOpen && (
+                <div className="group-ai-popover" role="menu" aria-label="Ações de IA nos blocos">
+                  {BLOCK_AI_ITEMS.map((item) => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        const idSet = new Set(selectedBlockIds);
+                        const selectedList = blocks.filter((b) => idSet.has(b.id));
+                        setGroupAiMenuOpen(false);
+                        if (selectedList.length === 0) return;
+                        setInlineAi({
+                          mode: 'group',
+                          anchorBlockId: selectedList[selectedList.length - 1].id,
+                          blockIds: selectedList.map((b) => b.id),
+                          text: serializeBlocksToContent(selectedList),
+                          autoRun: item,
+                        });
+                      }}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      const idSet = new Set(selectedBlockIds);
+                      const selectedList = blocks.filter((b) => idSet.has(b.id));
+                      setGroupAiMenuOpen(false);
+                      if (selectedList.length === 0) return;
+                      setInlineAi({
+                        mode: 'group',
+                        anchorBlockId: selectedList[selectedList.length - 1].id,
+                        blockIds: selectedList.map((b) => b.id),
+                        text: serializeBlocksToContent(selectedList),
+                      });
+                    }}
+                  >
+                    Instrução livre…
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               onClick={() => moveSelectedGroup(-1)}

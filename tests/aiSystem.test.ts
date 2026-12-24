@@ -87,11 +87,14 @@ describe('AI settings & privacy model', () => {
     assert.equal(canSendNoteToAi(protectedNote, localOllama).allowed, true);
   });
 
-  it('keeps verified MLC model IDs in the WebGPU catalog (no uppercase Gemma typo)', () => {
+  it('keeps verified MLC 1.5B–8B model IDs in the WebGPU catalog (no uppercase Gemma typo)', () => {
     const gemma = WEBGPU_MODEL_CATALOG.find((m) => m.id.toLowerCase().includes('gemma'));
     assert.ok(gemma);
     assert.equal(gemma.id, 'gemma-2-2b-it-q4f16_1-MLC');
-    assert.ok(WEBGPU_MODEL_CATALOG.length >= 4);
+    assert.ok(WEBGPU_MODEL_CATALOG.some((m) => m.id === 'Qwen2.5-7B-Instruct-q4f16_1-MLC'));
+    assert.ok(WEBGPU_MODEL_CATALOG.some((m) => m.id === 'Llama-3.1-8B-Instruct-q4f16_1-MLC'));
+    assert.ok(WEBGPU_MODEL_CATALOG.some((m) => m.id === 'DeepSeek-R1-Distill-Qwen-7B-q4f16_1-MLC'));
+    assert.ok(WEBGPU_MODEL_CATALOG.length >= 5);
   });
 });
 

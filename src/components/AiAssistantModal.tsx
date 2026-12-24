@@ -9,7 +9,6 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
-import { useFocusTrap } from '../hooks/useFocusTrap';
 import { usePresence } from '../hooks/usePresence';
 import {
   AI_QUICK_ACTIONS,
@@ -105,8 +104,8 @@ export function AiAssistantModal({
   onNotify,
   onClose,
 }: AiAssistantModalProps) {
-  const { mounted, stage } = usePresence(open, 200);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const { mounted, stage } = usePresence(open, 180);
+  const panelRef = useRef<HTMLElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -136,7 +135,6 @@ export function AiAssistantModal({
   const [fcDrafts, setFcDrafts] = useState<GeneratedFlashcardDraft[]>([]);
   const [fcSelected, setFcSelected] = useState<Set<number>>(() => new Set());
 
-  useFocusTrap(dialogRef, open);
   useBackLayer(open, () => {
     abortRef.current?.abort();
     onClose();
@@ -173,6 +171,10 @@ export function AiAssistantModal({
     if (!open) return;
     const onKey = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
+        const active = document.activeElement;
+        if (active instanceof Element && active.closest('.ai-inline-bar, .note-find-bar, .slash-menu')) {
+          return;
+        }
         e.stopPropagation();
         abortRef.current?.abort();
         onClose();
@@ -536,217 +538,208 @@ export function AiAssistantModal({
           ];
 
   return (
-    <div
-      className="page-settings-backdrop"
+    <aside
+      ref={panelRef}
+      className="ai-side-panel"
       data-motion={stage}
-      role="presentation"
-      onClick={() => {
-        abortRef.current?.abort();
-        onClose();
-      }}
+      role="dialog"
+      aria-modal="false"
+      aria-label="Estúdio de IA do pore."
     >
-      <div
-        ref={dialogRef}
-        className="ai-studio-modal"
-        data-motion={stage}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Estúdio de IA do pore."
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="ai-studio-header">
-          <div className="ai-studio-title-wrap">
-            <SparklesIcon size={16} />
-            <h2>Estúdio de IA</h2>
-            <span className={`ai-pill ${isLocal ? 'ai-pill--local' : 'ai-pill--cloud'}`}>
-              {isLocal ? 'Local · Offline' : getAiProviderLabel(config.provider)}
-            </span>
-            <span className="ai-pill" title="Modelo ativo">
-              {getActiveAiModelName(config)}
-            </span>
+      <header className="ai-studio-header">
+        <div className="ai-studio-title-wrap">
+          <SparklesIcon size={14} />
+          <h2>Assistente</h2>
+          <button
+            type="button"
+            className="ai-inline-model-btn"
+            title={`${getAiProviderLabel(config.provider)} · clique para configurar`}
+            onClick={() => {
+              abortRef.current?.abort();
+              onOpenAiSettings();
+            }}
+          >
+            <span className={`ai-inline-dot${isLocal ? ' is-local' : ''}`} aria-hidden="true" />
+            <span>{getActiveAiModelName(config)}</span>
+          </button>
+        </div>
+        <div className="ai-studio-header-right">
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Configurar IA"
+            title="Configurar IA"
+            onClick={() => {
+              abortRef.current?.abort();
+              onOpenAiSettings();
+            }}
+          >
+            <SettingsIcon size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Fechar Estúdio de IA"
+            title="Fechar (Esc)"
+            onClick={() => {
+              abortRef.current?.abort();
+              onClose();
+            }}
+          >
+            <CloseIcon size={14} />
+          </button>
+        </div>
+      </header>
+
+      <div className="ai-studio-tabs">
+        <div className="ai-studio-tab-btns" role="tablist" aria-label="Modos do Estúdio de IA">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'chat'}
+            className={`ai-studio-tab${tab === 'chat' ? ' is-active' : ''}`}
+            onClick={() => setTab('chat')}
+          >
+            <SparklesIcon size={12} />
+            <span>Chat</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'actions'}
+            className={`ai-studio-tab${tab === 'actions' ? ' is-active' : ''}`}
+            onClick={() => setTab('actions')}
+          >
+            <span>Página</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'flashcards'}
+            className={`ai-studio-tab${tab === 'flashcards' ? ' is-active' : ''}`}
+            onClick={() => setTab('flashcards')}
+          >
+            <FlashcardsIcon size={12} />
+            <span>Flashcards</span>
+          </button>
+        </div>
+
+        {tab === 'chat' && (
+          <div className="ai-preset-row" role="group" aria-label="Contexto do chat">
+            {activeNote && (
+              <button
+                type="button"
+                className={`spec-chip${scope === 'note' ? ' is-active' : ''}`}
+                onClick={() => setScope('note')}
+              >
+                Página
+              </button>
+            )}
+            {effectiveFolderId && (
+              <button
+                type="button"
+                className={`spec-chip${scope === 'folder' ? ' is-active' : ''}`}
+                onClick={() => setScope('folder')}
+                title={effectiveFolderName || 'Projeto atual'}
+              >
+                Projeto{effectiveFolderName ? `: ${effectiveFolderName.slice(0, 14)}` : ''}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`spec-chip${scope === 'workspace' ? ' is-active' : ''}`}
+              onClick={() => setScope('workspace')}
+            >
+              Espaço
+            </button>
+            <button
+              type="button"
+              className={`spec-chip${scope === 'free' ? ' is-active' : ''}`}
+              onClick={() => setScope('free')}
+            >
+              Livre
+            </button>
           </div>
-          <div className="ai-studio-header-right">
+        )}
+      </div>
+
+      {!providerCheck.ready && (
+        <div className="ai-setup-strip">
+          <span>Conecte um modelo forte ou use local:</span>
+          <div className="ai-setup-strip-actions">
+            <button
+              type="button"
+              className="primary-mono-btn ai-inline-go-btn"
+              onClick={onOpenAiSettings}
+            >
+              Configurar
+            </button>
             <button
               type="button"
               className="spec-chip"
               onClick={() => {
-                abortRef.current?.abort();
-                onClose();
-                onOpenAiSettings();
+                const next = saveAiConfig({ ...config, provider: 'webgpu' });
+                setConfig(next);
+                onNotify('Alternado para WebGPU Embutido (Offline)');
               }}
             >
-              <SettingsIcon size={12} />
-              <span>Configurar IA</span>
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Fechar Estúdio de IA"
-              onClick={() => {
-                abortRef.current?.abort();
-                onClose();
-              }}
-            >
-              <CloseIcon size={14} />
+              WebGPU
             </button>
           </div>
-        </header>
-
-        <div className="ai-studio-tabs">
-          <div className="ai-studio-tab-btns" role="tablist" aria-label="Modos do Estúdio de IA">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'chat'}
-              className={`ai-studio-tab${tab === 'chat' ? ' is-active' : ''}`}
-              onClick={() => setTab('chat')}
-            >
-              <SparklesIcon size={12} />
-              <span>Chat & Notas</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'actions'}
-              className={`ai-studio-tab${tab === 'actions' ? ' is-active' : ''}`}
-              onClick={() => setTab('actions')}
-            >
-              <span>Ações na página</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'flashcards'}
-              className={`ai-studio-tab${tab === 'flashcards' ? ' is-active' : ''}`}
-              onClick={() => setTab('flashcards')}
-            >
-              <FlashcardsIcon size={12} />
-              <span>Gerar Flashcards</span>
-            </button>
-          </div>
-
-          {tab === 'chat' && (
-            <div className="ai-preset-row" role="group" aria-label="Contexto do chat">
-              {activeNote && (
-                <button
-                  type="button"
-                  className={`spec-chip${scope === 'note' ? ' is-active' : ''}`}
-                  onClick={() => setScope('note')}
-                >
-                  Página atual
-                </button>
-              )}
-              {effectiveFolderId && (
-                <button
-                  type="button"
-                  className={`spec-chip${scope === 'folder' ? ' is-active' : ''}`}
-                  onClick={() => setScope('folder')}
-                  title={effectiveFolderName || 'Projeto atual'}
-                >
-                  Projeto{effectiveFolderName ? `: ${effectiveFolderName.slice(0, 18)}` : ''}
-                </button>
-              )}
-              <button
-                type="button"
-                className={`spec-chip${scope === 'workspace' ? ' is-active' : ''}`}
-                onClick={() => setScope('workspace')}
-              >
-                Todo o espaço
-              </button>
-              <button
-                type="button"
-                className={`spec-chip${scope === 'free' ? ' is-active' : ''}`}
-                onClick={() => setScope('free')}
-              >
-                Livre
-              </button>
-            </div>
-          )}
         </div>
+      )}
 
-        {!providerCheck.ready && (
-          <div className="ai-status-banner" style={{ margin: '10px 16px 0' }}>
-            <div>{providerCheck.reason}</div>
-            <div className="ai-actions-row">
-              <button
-                type="button"
-                className="primary-mono-btn"
-                onClick={() => {
-                  onClose();
-                  onOpenAiSettings();
-                }}
-              >
-                Configurar Gemini / OpenAI / Ollama
-              </button>
-              <button
-                type="button"
-                className="spec-chip"
-                onClick={() => {
-                  const next = saveAiConfig({ ...config, provider: 'webgpu' });
-                  setConfig(next);
-                  onNotify('Alternado para WebGPU Embutido (Offline)');
-                }}
-              >
-                Testar WebGPU Offline agora
-              </button>
-            </div>
+      {progressInfo && (
+        <div className="ai-progress-wrap" style={{ margin: '8px 12px 0' }} role="status">
+          <div className="ai-progress-track">
+            <span style={{ width: `${Math.round(progressInfo.pct * 100)}%` }} />
           </div>
-        )}
-
-        {progressInfo && (
-          <div className="ai-progress-wrap" style={{ margin: '10px 16px 0' }} role="status">
-            <div className="ai-progress-track">
-              <span style={{ width: `${Math.round(progressInfo.pct * 100)}%` }} />
-            </div>
-            <div className="ai-progress-label">
-              <span>{progressInfo.text}</span>
-              <strong>{Math.round(progressInfo.pct * 100)}%</strong>
-            </div>
+          <div className="ai-progress-label">
+            <span>{progressInfo.text}</span>
+            <strong>{Math.round(progressInfo.pct * 100)}%</strong>
           </div>
-        )}
+        </div>
+      )}
 
-        {error && (
-          <div className="ai-status-banner is-error" style={{ margin: '10px 16px 0' }} role="alert">
-            {error}
-          </div>
-        )}
+      {error && (
+        <div className="ai-status-banner is-error" style={{ margin: '8px 12px 0' }} role="alert">
+          {error}
+        </div>
+      )}
 
-        <div className="ai-studio-body">
-          {tab === 'chat' && (
-            <>
-              <div ref={feedRef} className="ai-chat-feed">
-                {turns.length === 0 ? (
-                  <div className="ai-chat-empty">
-                    <SparklesIcon size={20} />
-                    <strong>
-                      {scope === 'folder' && (activeFolder?.name || effectiveFolderName)
-                        ? `Converse com "${activeFolder?.name || effectiveFolderName}"`
-                        : scope === 'note' && activeNote
-                          ? `Converse sobre "${activeNote.title.trim() || 'Sem título'}"`
-                          : scope === 'workspace'
-                            ? 'Pergunte sobre qualquer nota do seu espaço'
-                            : 'Assistente livre de escrita e estudos'}
-                    </strong>
-                    <p>
-                      {isLocal
-                        ? 'Executando em modo local — suas notas permanecem privadas no seu dispositivo.'
-                        : 'Notas protegidas por PIN ficam bloqueadas automaticamente para nuvem.'}
-                    </p>
-                    <div className="ai-starter-chips">
-                      {starterPrompts.map((p) => (
-                        <button
-                          key={p}
-                          type="button"
-                          className="spec-chip"
-                          disabled={busy || !providerCheck.ready}
-                          onClick={() => void handleSendChat(p)}
-                        >
-                          {p}
-                        </button>
-                      ))}
-                    </div>
+      <div className="ai-studio-body">
+        {tab === 'chat' && (
+          <>
+            <div ref={feedRef} className="ai-chat-feed">
+              {turns.length === 0 ? (
+                <div className="ai-chat-empty">
+                  <strong>
+                    {scope === 'folder' && (activeFolder?.name || effectiveFolderName)
+                      ? `Pergunte sobre "${activeFolder?.name || effectiveFolderName}"`
+                      : scope === 'note' && activeNote
+                        ? `Converse sobre "${activeNote.title.trim() || 'Sem título'}"`
+                        : scope === 'workspace'
+                          ? 'Pesquise e converse com todo o espaço'
+                          : 'Assistente livre ao lado da sua nota'}
+                  </strong>
+                  <div className="ai-inline-tip">
+                    Para editar texto direto na página sem abrir o painel: selecione um trecho e clique em <strong>IA</strong>, digite <kbd>/ia</kbd> ou aperte <kbd>Ctrl+J</kbd>.
                   </div>
-                ) : (
+                  <div className="ai-starter-chips">
+                    {starterPrompts.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className="spec-chip"
+                        disabled={busy || !providerCheck.ready}
+                        onClick={() => void handleSendChat(p)}
+                      >
+                        {p}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
                   turns.map((turn) => (
                     <div key={turn.id} className={`ai-msg ai-msg--${turn.role}`}>
                       <div className="ai-msg-bubble">
@@ -823,7 +816,7 @@ export function AiAssistantModal({
                 <div className="ai-composer-row">
                   <textarea
                     rows={2}
-                    placeholder="Pergunte sobre suas notas, peça resumos ou tire uma dúvida… (Enter envia)"
+                    placeholder="Pergunte sobre suas notas… (Enter envia)"
                     value={promptInput}
                     disabled={busy}
                     onChange={(e) => setPromptInput(e.target.value)}
@@ -1118,8 +1111,7 @@ export function AiAssistantModal({
               )}
             </div>
           )}
-        </div>
       </div>
-    </div>
+    </aside>
   );
 }

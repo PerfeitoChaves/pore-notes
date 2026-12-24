@@ -1,9 +1,9 @@
-// End-to-end verification of Pore's Embedded AI Studio:
-// - Settings -> IA tab renders all 5 providers (Gemini, OpenAI, Ollama, LM Studio, WebGPU Offline)
-// - Chat & Notas (RAG) streams responses via /__pore_ai/stream, cites note sources, and inserts into the page
-// - Gerar Flashcards parses AI cards and adds them to an FSRS Flashcards deck
-// - Ctrl+Shift+A toggles AI Studio and Escape closes it
-// - Service Worker precache (dist/sw.js) excludes optional heavy AI runtimes (vendor-webllm / vendor-genai)
+// End-to-end verification of Pore's subtle text-integrated AI:
+// - Selecting text -> "IA" popover -> 1-click "Reescrever" auto-runs inline and replaces the text in place
+// - Selecting a block -> group bar "IA" popover exposes "Reescrever", "Resumir", "Explicar"
+// - Top-of-page sparkle icon opens subtle PageAiPopover ("Resumir página", "Explicar página", "Gerar flashcards")
+//   streaming results directly inside the compact popover without opening a modal or sidebar
+// - Service Worker precache (sw.js) excludes heavy optional AI runtimes (vendor-webllm / vendor-genai)
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,8 +11,7 @@ import { test } from 'node:test';
 import { buildApp, openApp, skip } from './app.mjs';
 import { newPage } from './new-page.mjs';
 
-test('AI Studio works end-to-end: Settings, RAG chat streaming, insert into note, and FSRS flashcards', { skip, timeout: 180000 }, async (t) => {
-  // Verify heavy on-demand AI vendor chunks are NOT in the SW precache manifest.
+test('Subtle inline AI selection menu and top-of-page AI popover work end-to-end', { skip, timeout: 180000 }, async (t) => {
   const builtDir = await buildApp();
   const swSource = readFileSync(join(builtDir, 'sw.js'), 'utf8');
   assert.ok(!swSource.includes('vendor-webllm'), 'sw.js must not precache vendor-webllm');
@@ -26,8 +25,6 @@ test('AI Studio works end-to-end: Settings, RAG chat streaming, insert into note
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
 
-  // Simulate desktop local proxy presence (`/__pore_ping`) and intercept `/__pore_ai/stream`
-  // with deterministic NDJSON responses so E2E never depends on external APIs.
   await context.route('**/__pore_ping', (route) => route.fulfill({ status: 200, body: 'ok' }));
   const capturedPayloads = [];
   await context.route('**/__pore_ai/stream', async (route) => {
@@ -37,6 +34,7 @@ test('AI Studio works end-to-end: Settings, RAG chat streaming, insert into note
     capturedPayloads.push(body);
     const joined = (body.messages || []).map((m) => m.content).join('\n');
     const isFlashcardReq = /flashcard|JSON/i.test(joined) && /front.*back/i.test(joined);
+    const isInlineEditReq = /Trecho selecionado para transformar/i.test(joined);
 
     const chunks = isFlashcardReq
       ? [
@@ -57,11 +55,17 @@ test('AI Studio works end-to-end: Settings, RAG chat streaming, insert into note
           },
           { t: 'done' },
         ]
-      : [
-          { t: 'token', v: 'Resumo rápido: ' },
-          { t: 'token', v: 'use prepared statements conforme [[Estudo OWASP]].' },
-          { t: 'done' },
-        ];
+      : isInlineEditReq
+        ? [
+            { t: 'token', v: 'SQL Injection ocorre quando entradas não validadas alteram queries SQL; ' },
+            { t: 'token', v: 'previna sempre com prepared statements.' },
+            { t: 'done' },
+          ]
+        : [
+            { t: 'token', v: '- SQL Injection compromete consultas não parametrizadas.\n' },
+            { t: 'token', v: '- Mitigação principal: prepared statements.' },
+            { t: 'done' },
+          ];
 
     await route.fulfill({
       status: 200,
@@ -73,64 +77,93 @@ test('AI Studio works end-to-end: Settings, RAG chat streaming, insert into note
   await page.goto(url, { waitUntil: 'networkidle' });
   const live = (selector) => page.locator(`${selector}:not(.stage-ghost *)`);
 
-  // Create a note to use as RAG & Flashcard context.
+  // Create a note with a draft sentence.
   await newPage(page);
   await page.keyboard.type('Estudo OWASP');
   await page.keyboard.press('Enter');
-  await page.keyboard.type('SQL Injection acontece quando entradas entram em queries SQL sem prepared statements.');
+  await page.keyboard.type('sql injection da ruim sem prepared statement');
 
-  // Open Settings (Ctrl+,) and switch to the IA tab.
+  // Switch provider to Ollama in Settings -> IA (ready without API key).
   await page.keyboard.press('Control+,');
   const settingsDialog = page.locator('.app-settings-modal');
   await settingsDialog.waitFor();
   await settingsDialog.getByRole('button', { name: /^IA$/ }).click();
-
   const providerGroup = settingsDialog.getByRole('radiogroup', { name: 'Provedor de IA' });
   await providerGroup.waitFor();
-  // Verify WebGPU Embutido panel exposes the verified catalog without crashing.
   await providerGroup.getByRole('radio', { name: /WebGPU Embutido/i }).click();
-  await settingsDialog.getByText('Qwen 2.5 · 1.5B').waitFor();
-
-  // Switch to Ollama (ready without API key, routes through /__pore_ai/stream).
+  await settingsDialog.getByText('Qwen 2.5 · 7B').waitFor();
   await providerGroup.getByRole('radio', { name: /Ollama/i }).click();
-  await settingsDialog.getByRole('button', { name: 'Abrir Estúdio de IA' }).click();
+  await page.keyboard.press('Escape');
+  await settingsDialog.waitFor({ state: 'detached' });
 
-  // AI Studio modal opens.
-  const aiDialog = page.getByRole('dialog', { name: 'Estúdio de IA do pore.' });
-  await aiDialog.waitFor();
+  // 1. Select text -> floating toolbar "IA" -> subtle submenu -> 1-click "Reescrever" auto-runs inline!
+  const firstLine = live('.block-row').first();
+  await firstLine.click();
+  const richLine = live('[data-rich-line]').first();
+  await richLine.waitFor();
+  await richLine.evaluate((el) => {
+    el.focus();
+    el.setSelectionRange(0, el.value.length);
+    el.dispatchEvent(new Event('select', { bubbles: true }));
+  });
 
-  // Send a RAG chat question about SQL Injection.
-  const chatInput = aiDialog.locator('textarea').first();
-  await chatInput.fill('Como evitar SQL Injection?');
-  await aiDialog.getByRole('button', { name: 'Enviar' }).click();
+  await live('.selection-toolbar-ai').click();
+  const selMenu = live('.selection-popover[aria-label="Ações de IA"]');
+  await selMenu.waitFor();
+  await selMenu.getByRole('menuitem', { name: 'Reescrever' }).click();
 
-  // Verify streamed reply and RAG citation chip appear.
-  await aiDialog.getByText('Resumo rápido: use prepared statements conforme [[Estudo OWASP]].').waitFor();
-  await aiDialog.locator('.ai-source-chip', { hasText: 'Estudo OWASP' }).first().waitFor();
+  // InlineAiBar auto-runs "Reescrever" directly without extra clicks.
+  const inlineBar = live('.ai-inline-bar');
+  await inlineBar.waitFor();
+  await inlineBar.getByText(/previna sempre com prepared statements/).waitFor();
+  await inlineBar.getByRole('button', { name: 'Substituir trecho' }).click();
+  await inlineBar.waitFor({ state: 'detached' });
 
-  // Insert AI response into the active note.
-  await aiDialog.getByRole('button', { name: /Inserir na página/i }).first().click();
+  await page.waitForFunction(() => {
+    const row = document.querySelector('.block-row:not(.stage-ghost *)');
+    return row && /previna sempre com prepared statements/.test(row.textContent || '');
+  });
 
-  // Switch to Gerar Flashcards tab, generate drafts, and save to an FSRS deck.
-  await aiDialog.getByRole('tab', { name: /Flashcards/i }).click();
-  await aiDialog.getByRole('button', { name: /Gerar flashcards com IA/i }).click();
-  await aiDialog.getByText('2 de 2 flashcards selecionados').waitFor();
-  await aiDialog.getByRole('button', { name: /Adicionar ao baralho FSRS/i }).click();
+  // 2. Select block via gutter dot -> group bar "IA" opens subtle menu ("Reescrever", "Resumir", "Explicar").
+  await firstLine.hover();
+  await firstLine.locator('.block-select-dot').click();
+  const groupBar = live('.group-action-bar');
+  await groupBar.waitFor();
+  await groupBar.locator('.group-action-ai').click();
+  const groupPopover = groupBar.locator('.group-ai-popover');
+  await groupPopover.waitFor();
+  await groupPopover.getByRole('menuitem', { name: 'Resumir' }).waitFor();
+  await groupPopover.getByRole('menuitem', { name: 'Explicar' }).waitFor();
+  // Drop block selection cleanly.
+  await page.keyboard.press('Escape');
 
-  // Modal closes and the newly created Flashcards deck opens with the cards.
-  await aiDialog.waitFor({ state: 'detached' });
+  // 3. Top-of-page sparkle button opens subtle PageAiPopover -> "Resumir página" streams right in place!
+  const topAiBtn = page.locator('[data-page-ai-trigger]');
+  await topAiBtn.waitFor();
+  await topAiBtn.click();
+
+  const pagePopover = page.locator('.ai-page-popover');
+  await pagePopover.waitFor();
+  await pagePopover.getByRole('menuitem', { name: /Explicar página/i }).waitFor();
+  await pagePopover.getByRole('menuitem', { name: /Resumir página/i }).click();
+
+  await pagePopover.getByText(/Mitigação principal: prepared statements/).waitFor();
+  await pagePopover.getByRole('button', { name: /Inserir na página/i }).click();
+  await pagePopover.waitFor({ state: 'detached' });
+
+  // 4. Generate flashcards directly from the top-of-page popover and save into FSRS deck!
+  await topAiBtn.click();
+  await pagePopover.waitFor();
+  await pagePopover.getByRole('menuitem', { name: /Gerar flashcards/i }).click();
+  await pagePopover.getByText('Como prevenir SQL Injection?').waitFor();
+  await pagePopover.getByRole('button', { name: /Adicionar 2 ao baralho/i }).click();
+  await pagePopover.waitFor({ state: 'detached' });
+
   await page.waitForFunction(() => {
     const title = document.querySelector('.spec-title-input:not(.stage-ghost *)');
     return title && /Flashcards · Estudo OWASP/.test(title.value);
   }, { timeout: 10000 });
-  await page.getByText('Como prevenir SQL Injection?').first().waitFor();
 
-  // Verify Ctrl+Shift+A opens AI Studio and Escape closes it.
-  await page.keyboard.press('Control+Shift+A');
-  await aiDialog.waitFor();
-  await page.keyboard.press('Escape');
-  await aiDialog.waitFor({ state: 'detached' });
-
-  assert.equal(capturedPayloads.length, 2, 'streamed once for RAG chat and once for flashcards');
+  assert.equal(capturedPayloads.length, 3, 'streamed for 1-click inline rewrite, page summary, and flashcards');
   assert.deepEqual(errors, [], `zero runtime page errors (got: ${errors.join('; ')})`);
 });

@@ -2495,6 +2495,24 @@ a:focus-visible {
   box-shadow: var(--shadow-floating);
 }
 
+.selection-popover--ai {
+  top: calc(100% + 6px);
+  bottom: auto;
+  left: auto;
+  right: 0;
+  transform: none;
+  min-width: 168px;
+  background-color: var(--bg-surface);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.selection-popover--ai .selection-menu-item {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 5px 8px;
+}
+
 .selection-dot-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -20083,4 +20101,73 @@ html[data-surface='jabuticaba'] .cal-now::before {
 html[data-theme='dark'] .pore-prompt-ai-error {
   color: #f87171;
 }
+
+.selection-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-hairline);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.selection-toolbar button.selection-toolbar-ai {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--icon-accent);
+}
+
+.selection-toolbar button.selection-toolbar-ai:hover {
+  background: color-mix(in srgb, var(--icon-accent) 14%, transparent);
+  color: var(--icon-accent);
+}
+
+.group-action-bar button.group-action-ai {
+  color: var(--icon-accent);
+  font-weight: 600;
+}
+
+.group-ai-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.group-ai-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, var(--border-hairline));
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-elevated, 0 12px 30px rgba(0, 0, 0, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.group-ai-popover button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-primary);
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-ai-popover button:hover {
+  background: var(--bg-hover);
+}
+
+
 

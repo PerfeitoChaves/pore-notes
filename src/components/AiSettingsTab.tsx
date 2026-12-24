@@ -5,6 +5,7 @@ import {
   AI_CONFIG_CHANGED_EVENT,
   DEFAULT_AI_SYSTEM_PROMPT,
   GEMINI_MODEL_OPTIONS,
+  OLLAMA_SUGGESTED_MODELS,
   OPENAI_COMPAT_PRESETS,
   WEBGPU_MODEL_CATALOG,
   isLocalAiProvider,
@@ -444,14 +445,27 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
             </label>
 
             <label className="ai-field">
-              <span>Modelo instalado (ex.: llama3.2, qwen2.5:7b, gemma3)</span>
+              <span>Modelo instalado (ex.: qwen2.5:7b, llama3.1:8b, deepseek-r1:8b)</span>
               <input
                 type="text"
                 value={config.ollamaModel}
-                placeholder="llama3.2"
+                placeholder="qwen2.5:7b"
                 onChange={(e) => update({ ollamaModel: e.target.value })}
               />
             </label>
+
+            <div className="ai-preset-row">
+              {OLLAMA_SUGGESTED_MODELS.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`spec-chip${config.ollamaModel === m ? ' is-active' : ''}`}
+                  onClick={() => update({ ollamaModel: m })}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
 
             <div className="ai-actions-row">
               <button

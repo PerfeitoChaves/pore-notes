@@ -497,6 +497,151 @@ export function buildQuickActionMessages(
   ];
 }
 
+export interface InlineAiPreset {
+  id: string;
+  label: string;
+  instruction: string;
+}
+
+export const INLINE_SELECTION_ACTIONS: InlineAiPreset[] = [
+  {
+    id: 'improve',
+    label: 'Melhorar escrita',
+    instruction:
+      'Reescreva o trecho selecionado com mais clareza, naturalidade e fluidez em português do Brasil, mantendo o mesmo significado e tom.',
+  },
+  {
+    id: 'fix',
+    label: 'Corrigir',
+    instruction:
+      'Corrija ortografia, pontuação e gramática do trecho selecionado fazendo apenas as alterações necessárias, preservando o estilo original.',
+  },
+  {
+    id: 'simplify',
+    label: 'Simplificar',
+    instruction:
+      'Torne o trecho selecionado mais simples, direto e fácil de entender, eliminando jargões desnecessários.',
+  },
+  {
+    id: 'expand',
+    label: 'Expandir',
+    instruction:
+      'Aprofunde e expanda o trecho selecionado acrescentando detalhes úteis, exemplos concretos ou explicações complementares coerentes com o restante da nota.',
+  },
+  {
+    id: 'summarize',
+    label: 'Resumir',
+    instruction:
+      'Condense o trecho selecionado em uma versão bem mais curta e direta, mantendo só o essencial.',
+  },
+  {
+    id: 'bullets',
+    label: 'Em tópicos',
+    instruction:
+      'Transforme o trecho selecionado em uma lista clara de tópicos Markdown (`- ...`).',
+  },
+  {
+    id: 'translate',
+    label: 'Traduzir PT↔EN',
+    instruction:
+      'Se o trecho estiver em português, traduza naturalmente para inglês; se estiver em inglês ou outro idioma, traduza naturalmente para português do Brasil.',
+  },
+];
+
+export const INLINE_DRAFT_ACTIONS: InlineAiPreset[] = [
+  {
+    id: 'continue',
+    label: 'Continuar escrevendo',
+    instruction:
+      'Continue o texto naturalmente a partir do ponto atual da nota, mantendo o mesmo tom, estrutura e nível técnico, sem repetir o que já foi escrito.',
+  },
+  {
+    id: 'summarize-note',
+    label: 'Resumir nota',
+    instruction:
+      'Escreva um resumo objetivo da nota em tópicos curtos em Markdown para inserir neste ponto.',
+  },
+  {
+    id: 'checklist',
+    label: 'Criar checklist',
+    instruction:
+      'Extraia ou proponha próximos passos práticos relacionados a esta nota como checklist Markdown (`- [ ] ...`).',
+  },
+  {
+    id: 'table',
+    label: 'Criar tabela',
+    instruction:
+      'Organize os conceitos principais da nota (ou do contexto ao redor) em uma tabela Markdown clara e concisa.',
+  },
+  {
+    id: 'explain',
+    label: 'Explicar com exemplo',
+    instruction:
+      'Adicione uma explicação didática com um exemplo prático curto sobre o tema tratado imediatamente acima.',
+  },
+];
+
+export const INLINE_REFINE_CHIPS = [
+  { label: 'Mais curto', instruction: 'Deixe a resposta anterior mais concisa e direta.' },
+  { label: 'Mais detalhado', instruction: 'Expanda a resposta anterior com mais profundidade e um exemplo prático.' },
+  { label: 'Em tópicos', instruction: 'Reorganize a resposta anterior como lista de tópicos Markdown.' },
+  { label: 'Tom mais técnico', instruction: 'Reescreva a resposta anterior com linguagem técnica mais precisa.' },
+] as const;
+
+/**
+ * Builds messages for inline text editing inside BlockEditor.
+ * Explicitly instructs the model to output ONLY the final Markdown with zero conversational wrapper
+ * so 1-click Replace / Insert Below drops cleanly into the document.
+ */
+export function buildInlineEditMessages(opts: {
+  instruction: string;
+  selectedText?: string;
+  noteTitle: string;
+  surroundingBefore?: string;
+  surroundingAfter?: string;
+  previousOutput?: string;
+  systemPrompt?: string;
+}): AiChatMessage[] {
+  const {
+    instruction,
+    selectedText,
+    noteTitle,
+    surroundingBefore,
+    surroundingAfter,
+    previousOutput,
+    systemPrompt,
+  } = opts;
+
+  const baseSystem = [
+    systemPrompt?.trim() ||
+      'Você é um editor de texto embutido no pore. Escreva em português do Brasil com alta precisão.',
+    'REGRA ESTRITA DE SAÍDA: Retorne EXCLUSIVAMENTE o texto/Markdown final pronto para ser inserido ou substituir o trecho na nota. NÃO inclua saudações, comentários, explicações antes/depois, nem cercas ```markdown envolvendo tudo.',
+  ].join('\n\n');
+
+  const parts: string[] = [];
+  if (noteTitle.trim()) {
+    parts.push(`Título da nota: ${noteTitle.trim()}`);
+  }
+  if (surroundingBefore?.trim()) {
+    parts.push(`Contexto anterior:\n${surroundingBefore.trim().slice(-2400)}`);
+  }
+  if (selectedText?.trim()) {
+    parts.push(`Trecho selecionado para transformar:\n"""\n${selectedText.trim().slice(0, 6000)}\n"""`);
+  }
+  if (surroundingAfter?.trim()) {
+    parts.push(`Contexto seguinte:\n${surroundingAfter.trim().slice(0, 1400)}`);
+  }
+  if (previousOutput?.trim()) {
+    parts.push(`Rascunho anterior da IA:\n"""\n${previousOutput.trim().slice(0, 6000)}\n"""`);
+  }
+  parts.push(`Instrução: ${instruction.trim()}`);
+
+  return [
+    { role: 'system', content: baseSystem },
+    { role: 'user', content: parts.join('\n\n') },
+  ];
+}
+
 export function buildFlashcardGeneratorMessages(opts: {
   sourceLabel: string;
   sourceText: string;
