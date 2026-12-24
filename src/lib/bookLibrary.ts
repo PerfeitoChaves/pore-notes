@@ -6,10 +6,14 @@
 
 import type { Note } from '../types/note.ts';
 import {
-  bookProgress,
   estimateSecondsLeft,
+  getBookFormat,
+  getBookProgress,
   getBookSearchText,
+  getBookTotalWeight,
   parseBookData,
+  stripBookExtension,
+  type BookFormat,
 } from './bookData.ts';
 import { matchesSearch } from './search.ts';
 
@@ -18,6 +22,7 @@ export type BookShelfSort = 'recent' | 'title' | 'author' | 'progress' | 'added'
 
 export interface BookShelfItem {
   noteId: string;
+  format: BookFormat;
   title: string;
   author: string;
   coverSrc: string;
@@ -86,14 +91,13 @@ export function getBookSummaryFromNote(
   if ((note.pageType ?? 'note') !== 'book') return null;
   if (note.lock && !unlockedIds.has(note.id)) return null;
   const data = parseBookData(note.content);
-  const spineCount = data.spineWeights.length;
   const hasFile = Boolean(data.src);
-  const progress = hasFile && spineCount > 0 ? bookProgress(data.spineWeights, spineCount, data.location) : 0;
+  const progress = hasFile ? getBookProgress(data) : 0;
   const finished = hasFile && (Boolean(data.stats.finishedAt) || progress >= 0.995);
   return {
     noteId: note.id,
     coverSrc: data.coverSrc,
-    title: note.title.trim() || data.title.trim() || data.fileName.replace(/\.epub$/i, '') || 'Livro',
+    title: note.title.trim() || data.title.trim() || stripBookExtension(data.fileName) || 'Livro',
     author: data.author.trim(),
     progress,
     hasFile,
@@ -113,8 +117,7 @@ export function listWorkspaceBooks(
 
     const data = parseBookData(note.content);
     const hasFile = Boolean(data.src);
-    const spineCount = data.spineWeights.length;
-    const progress = hasFile && spineCount > 0 ? bookProgress(data.spineWeights, spineCount, data.location) : 0;
+    const progress = hasFile ? getBookProgress(data) : 0;
 
     let status: BookShelfItem['status'];
     if (!hasFile) {
@@ -127,7 +130,7 @@ export function listWorkspaceBooks(
       status = 'unread';
     }
 
-    const totalWeight = data.spineWeights.reduce((a, b) => a + Math.max(0, b), 0);
+    const totalWeight = getBookTotalWeight(data);
     const secondsLeft =
       hasFile && status !== 'finished'
         ? estimateSecondsLeft(data.stats, totalWeight * (1 - progress))
@@ -136,7 +139,7 @@ export function listWorkspaceBooks(
     const title =
       note.title.trim() ||
       data.title.trim() ||
-      data.fileName.replace(/\.epub$/i, '') ||
+      stripBookExtension(data.fileName) ||
       'Livro sem título';
 
     const searchText = [
@@ -151,6 +154,7 @@ export function listWorkspaceBooks(
 
     out.push({
       noteId: note.id,
+      format: getBookFormat(data),
       title,
       author: data.author.trim(),
       coverSrc: data.coverSrc,

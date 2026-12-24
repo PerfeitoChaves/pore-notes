@@ -468,4 +468,58 @@ describe('bundled study plan project: Cibersegurança do Zero', () => {
       assert.ok(card.front.length < 160, `pergunta longa demais: ${card.front}`);
     }
   });
+
+  it('encrypts and decrypts password-protected project archives (POREPRJ1) and rejects wrong passwords', async () => {
+    const {
+      buildProjectZipBytes,
+      decryptProjectBytes,
+      encryptProjectZipBytes,
+      isEncryptedProjectBytes,
+      isProjectFilename,
+    } = await import('../src/lib/projectArchive.ts');
+
+    assert.equal(isProjectFilename('curso.pore-project.json'), true);
+    assert.equal(isProjectFilename('curso.pore-project.zip'), true);
+    assert.equal(isProjectFilename('curso.pore-project.pore'), true);
+    assert.equal(isProjectFilename('curso.poreproject'), true);
+    assert.equal(isProjectFilename('nota.md'), false);
+
+    const payload = {
+      app: 'pore.' as const,
+      kind: 'project' as const,
+      version: 1 as const,
+      exportedAt: 1700000000000,
+      rootFolderId: 'f1',
+      firstNoteId: 'n1',
+      folders: [{ id: 'f1', name: 'Projeto Secreto', parentId: null, order: 0 }],
+      categories: [],
+      notes: [
+        {
+          id: 'n1',
+          title: 'Plano Privado',
+          content: 'Conteúdo protegido',
+          pageType: 'note' as const,
+          folderId: 'f1',
+          categoryId: null,
+          parentId: null,
+          pinned: false,
+          createdAt: 1700000000000,
+          updatedAt: 1700000000000,
+        },
+      ],
+    };
+
+    const zipped = await buildProjectZipBytes(payload, {});
+    // Use lower iteration count in unit test for fast execution while verifying full AES-GCM envelope.
+    const encrypted = await encryptProjectZipBytes(zipped, 'senha-super-segura', 10_000);
+    assert.equal(isEncryptedProjectBytes(encrypted), true);
+
+    const wrong = await decryptProjectBytes(encrypted, 'senha-errada');
+    assert.equal(wrong, null);
+
+    const decrypted = await decryptProjectBytes(encrypted, 'senha-super-segura');
+    assert.ok(decrypted, 'decrypts cleanly with correct password');
+    assert.equal(decrypted.folders[0].name, 'Projeto Secreto');
+    assert.equal(decrypted.notes[0].title, 'Plano Privado');
+  });
 });

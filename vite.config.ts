@@ -254,7 +254,8 @@ export default defineConfig({
             normalized.includes('/src/lib/mediaStore.ts') ||
             normalized.includes('/src/lib/noteLock.ts') ||
             normalized.includes('/src/lib/persistence.ts') ||
-            normalized.includes('/src/lib/versionHistory.ts')
+            normalized.includes('/src/lib/versionHistory.ts') ||
+            normalized.includes('/src/data/seedNotes.ts')
           ) {
             return 'pore-storage-sync';
           }

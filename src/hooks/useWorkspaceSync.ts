@@ -1,0 +1,473 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useDriveSync, type DriveStatus } from './useDriveSync';
+import type { SyncAdapter } from '../lib/driveSync';
+import { getSafeActivityNoteLabel, recordActivity } from '../lib/activityLog';
+import {
+  getSavedMirrorDirectory,
+  isManagedDesktopServerSession,
+  syncWorkspaceToDirectory,
+} from '../lib/desktopSync';
+import { drainQuickCaptures, hasVaultFailure } from '../lib/persistence';
+import {
+  formatRelativeTime,
+  normalizeNote,
+  normalizeWorkspaceStructure,
+} from '../lib/storage';
+import {
+  VERSION_CONFLICTS_EVENT,
+  deleteVersionSnapshot,
+  listPendingDriveConflicts,
+  saveNoteVersionSnapshot,
+  type DecodedVersionSnapshot,
+} from '../lib/versionHistory';
+import type {
+  Note,
+  PageType,
+  UserPrefs,
+  WorkspaceCategory,
+  WorkspaceFolder,
+  WorkspaceStructure,
+} from '../types/note';
+
+interface UseWorkspaceSyncOptions {
+  readOnly: boolean;
+  notes: Note[];
+  folders: WorkspaceFolder[];
+  categories: WorkspaceCategory[];
+  prefs: UserPrefs;
+  unlockedIds: Set<string>;
+  getBackupSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
+  applyRemoteChanges: SyncAdapter['apply'];
+  createNewNote: (
+    opts?: {
+      pageType?: PageType;
+      title?: string;
+      icon?: string;
+      content?: string;
+      folderId?: string | null;
+      categoryId?: string | null;
+    },
+    id?: string,
+  ) => Note | null;
+  updateNote: (id: string, patch: Partial<Note>) => void;
+  pushFallbackHistorySnap: (target: { id: string; title: string; content: string }) => void;
+  showFeedback: (message: string, durationMs?: number) => void;
+}
+
+export interface ConflictToastState {
+  count: number;
+  noteId: string | null;
+  message: string;
+}
+
+export interface UseWorkspaceSyncResult {
+  vaultFailed: boolean;
+  mirrorWarning: string;
+  lastSyncedAt: number | null;
+  lastSyncCount: number | null;
+  refreshMirrorConnection: () => Promise<void>;
+  handleSyncDirectoryNow: () => Promise<{
+    ok: boolean;
+    writtenCount: number;
+    preserved?: boolean;
+    syncedAt?: number;
+    error?: string;
+  }>;
+  driveStatus: DriveStatus;
+  driveSyncNow: (opts?: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
+  refreshDrive: () => void;
+  driveCloudTitle: string;
+  pendingDriveConflicts: DecodedVersionSnapshot[];
+  conflictModalOpen: boolean;
+  conflictModalNoteId: string | null;
+  openConflictResolver: (noteId?: string) => void;
+  closeConflictResolver: () => void;
+  conflictToast: ConflictToastState | null;
+  dismissConflictToast: () => void;
+  handleResolveDriveConflict: (resolution: {
+    snapshotId: string;
+    noteId: string;
+    choice: 'local' | 'cloud' | 'merge';
+    title: string;
+    content: string;
+  }) => Promise<void>;
+}
+
+/**
+ * Coordinates workspace persistence and synchronization side-effects:
+ * - Native vault health indicator and managed desktop heartbeat
+ * - Local folder mirror auto-sync and quick-capture draining
+ * - Google Drive incremental sync adapter and visual conflict resolution queue
+ */
+export function useWorkspaceSync({
+  readOnly,
+  notes,
+  folders,
+  categories,
+  prefs,
+  unlockedIds,
+  getBackupSnapshot,
+  applyRemoteChanges,
+  createNewNote,
+  updateNote,
+  pushFallbackHistorySnap,
+  showFeedback,
+}: UseWorkspaceSyncOptions): UseWorkspaceSyncResult {
+  const [mirrorConnected, setMirrorConnected] = useState(false);
+  const [vaultFailed, setVaultFailed] = useState(hasVaultFailure);
+  const [mirrorWarning, setMirrorWarning] = useState('');
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [lastSyncCount, setLastSyncCount] = useState<number | null>(null);
+  const drainingCapturesRef = useRef(false);
+
+  const [rawConflicts, setRawConflicts] = useState<DecodedVersionSnapshot[]>([]);
+  const [conflictModalOpen, setConflictModalOpen] = useState(false);
+  const [conflictModalNoteId, setConflictModalNoteId] = useState<string | null>(null);
+  const [conflictToast, setConflictToast] = useState<ConflictToastState | null>(null);
+  const conflictToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const refresh = () => setVaultFailed(hasVaultFailure());
+    refresh();
+    window.addEventListener('pore:vault-status', refresh);
+    return () => window.removeEventListener('pore:vault-status', refresh);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (conflictToastTimerRef.current !== null) {
+        window.clearTimeout(conflictToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const refreshMirrorConnection = useCallback(async () => {
+    const info = await getSavedMirrorDirectory();
+    setMirrorConnected(Boolean(info.handle && info.permission === 'granted'));
+    if (!info.handle) setMirrorWarning('');
+  }, []);
+
+  useEffect(() => {
+    void refreshMirrorConnection();
+  }, [refreshMirrorConnection]);
+
+  const handleSyncDirectoryNow = useCallback(async () => {
+    const snap = await getBackupSnapshot();
+    const res = await syncWorkspaceToDirectory({
+      notes: snap.notes,
+      structure: snap.structure,
+      prefs,
+    });
+    setMirrorWarning(
+      !res.ok
+        ? 'Falha ao espelhar na pasta'
+        : res.preserved
+          ? 'Arquivos externos preservados'
+          : '',
+    );
+    if (res.ok) {
+      setLastSyncedAt(res.syncedAt);
+      setLastSyncCount(res.writtenCount);
+    }
+    return res;
+  }, [getBackupSnapshot, prefs]);
+
+  useEffect(() => {
+    if (readOnly || !mirrorConnected) return;
+    const timer = window.setTimeout(() => {
+      void handleSyncDirectoryNow().catch(() => setMirrorWarning('Falha ao espelhar na pasta'));
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
+
+  // Keep the managed desktop server aware of the active window lifecycle
+  useEffect(() => {
+    if (!isManagedDesktopServerSession()) return;
+    const ping = () => {
+      void fetch('/__pore_heartbeat', {
+        method: 'POST',
+        headers: { 'X-Pore-Client': '1' },
+        keepalive: true,
+      }).catch(() => {});
+    };
+    ping();
+    const timer = window.setInterval(ping, 10_000);
+    const handleBye = () => {
+      try {
+        navigator.sendBeacon?.('/__pore_bye');
+      } catch {
+        // Ignore beacon errors
+      }
+    };
+    window.addEventListener('pagehide', handleBye);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', handleBye);
+    };
+  }, []);
+
+  // Drain pending quick captures queued by the desktop server (tray / --capture hotkey)
+  useEffect(() => {
+    if (readOnly) return;
+    let disposed = false;
+
+    const pullCaptures = async () => {
+      if (drainingCapturesRef.current || disposed) return;
+      drainingCapturesRef.current = true;
+      try {
+        const items = await drainQuickCaptures();
+        if (disposed || items.length === 0) return;
+        let importedCount = 0;
+        for (const item of items) {
+          const rawTitle = (item.title ?? '').trim();
+          const rawContent = (item.content ?? '').trim();
+          if (!rawTitle && !rawContent) continue;
+          const title =
+            rawTitle ||
+            `Captura rápida · ${new Date(item.createdAt || Date.now()).toLocaleTimeString('pt-BR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`;
+          createNewNote(
+            {
+              pageType: 'note',
+              title,
+              icon: ':icon:bolt:',
+              content: rawContent,
+            },
+            item.id,
+          );
+          importedCount += 1;
+        }
+        if (importedCount > 0) {
+          recordActivity({
+            category: 'workspace',
+            action: `${importedCount} captura(s) rápida(s) importada(s)`,
+          });
+          showFeedback(
+            importedCount === 1
+              ? '1 captura rápida importada'
+              : `${importedCount} capturas rápidas importadas`,
+          );
+        }
+      } finally {
+        drainingCapturesRef.current = false;
+      }
+    };
+
+    void pullCaptures();
+    const handleFocus = () => {
+      void pullCaptures();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void pullCaptures();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [createNewNote, readOnly, showFeedback]);
+
+  const driveAdapter = useMemo<SyncAdapter>(
+    () => ({
+      getSnapshot: getBackupSnapshot,
+      apply: applyRemoteChanges,
+      keepConflictCopy: async (note, meta) => {
+        const reason = meta?.isSeed ? 'pre-restore' : 'drive-conflict';
+        const saved = await saveNoteVersionSnapshot(note, reason, true, {
+          conflictSide: meta?.side,
+          noteUpdatedAt: note.updatedAt,
+        });
+        if (!saved) {
+          throw new Error('Conflito pendente. Não foi possível preservar as duas versões.');
+        }
+      },
+      normalize: normalizeNote,
+      normalizeStructure: normalizeWorkspaceStructure,
+    }),
+    [getBackupSnapshot, applyRemoteChanges],
+  );
+
+  const {
+    status: driveStatus,
+    syncNow: driveSyncNow,
+    refresh: refreshDrive,
+  } = useDriveSync(driveAdapter, notes, folders, categories, readOnly);
+
+  const refreshPendingConflicts = useCallback(async () => {
+    const list = await listPendingDriveConflicts();
+    setRawConflicts(list);
+    return list;
+  }, []);
+
+  useEffect(() => {
+    void refreshPendingConflicts();
+  }, [refreshPendingConflicts, unlockedIds, driveStatus.lastResult]);
+
+  useEffect(() => {
+    const onChanged = () => {
+      void refreshPendingConflicts();
+    };
+    window.addEventListener(VERSION_CONFLICTS_EVENT, onChanged);
+    return () => window.removeEventListener(VERSION_CONFLICTS_EVENT, onChanged);
+  }, [refreshPendingConflicts]);
+
+  const pendingDriveConflicts = useMemo(() => {
+    const existingIds = new Set(notes.filter((n) => !n.trashedAt).map((n) => n.id));
+    return rawConflicts.filter((snap) => existingIds.has(snap.noteId));
+  }, [notes, rawConflicts]);
+
+  const dismissConflictToast = useCallback(() => {
+    if (conflictToastTimerRef.current !== null) {
+      window.clearTimeout(conflictToastTimerRef.current);
+      conflictToastTimerRef.current = null;
+    }
+    setConflictToast(null);
+  }, []);
+
+  // Notify with an actionable "Comparar" toast when Drive sync detects conflicting edits.
+  const lastDriveResult = driveStatus.lastResult;
+  useEffect(() => {
+    const n = lastDriveResult?.conflicts ?? 0;
+    if (n <= 0) return;
+    let cancelled = false;
+    void refreshPendingConflicts().then((latest) => {
+      if (cancelled) return;
+      const firstNoteId = latest[0]?.noteId ?? null;
+      const message =
+        n === 1
+          ? 'Uma página mudou em dois aparelhos — compare as versões lado a lado.'
+          : `${n} páginas mudaram em dois aparelhos — compare as versões lado a lado.`;
+      if (conflictToastTimerRef.current !== null) {
+        window.clearTimeout(conflictToastTimerRef.current);
+      }
+      setConflictToast({ count: n, noteId: firstNoteId, message });
+      conflictToastTimerRef.current = window.setTimeout(() => {
+        setConflictToast(null);
+        conflictToastTimerRef.current = null;
+      }, 10_000);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [lastDriveResult, refreshPendingConflicts]);
+
+  const openConflictResolver = useCallback(
+    (noteId?: string) => {
+      dismissConflictToast();
+      setConflictModalNoteId(noteId ?? null);
+      setConflictModalOpen(true);
+    },
+    [dismissConflictToast],
+  );
+
+  const closeConflictResolver = useCallback(() => {
+    setConflictModalOpen(false);
+    setConflictModalNoteId(null);
+  }, []);
+
+  const handleResolveDriveConflict = useCallback(
+    async (resolution: {
+      snapshotId: string;
+      noteId: string;
+      choice: 'local' | 'cloud' | 'merge';
+      title: string;
+      content: string;
+    }) => {
+      if (readOnly) return;
+      const target = notes.find((n) => n.id === resolution.noteId);
+      if (target && !target.lockedEdit) {
+        const changed = target.title !== resolution.title || target.content !== resolution.content;
+        if (changed) {
+          pushFallbackHistorySnap(target);
+          updateNote(target.id, {
+            title: resolution.title,
+            content: resolution.content,
+          });
+        }
+        recordActivity({
+          category: 'note',
+          action:
+            resolution.choice === 'merge'
+              ? 'Conflito do Drive resolvido (mesclado)'
+              : resolution.choice === 'local'
+                ? 'Conflito do Drive resolvido (versão local mantida)'
+                : 'Conflito do Drive resolvido (versão da nuvem mantida)',
+          noteId: target.id,
+          noteTitle: getSafeActivityNoteLabel(target, unlockedIds),
+        });
+      }
+      await deleteVersionSnapshot(resolution.snapshotId);
+      const remaining = await refreshPendingConflicts();
+      const validIds = new Set(notes.filter((n) => !n.trashedAt).map((n) => n.id));
+      const stillOpen = remaining.filter((item) => validIds.has(item.noteId));
+      if (stillOpen.length === 0) {
+        setConflictModalOpen(false);
+        setConflictModalNoteId(null);
+      }
+      showFeedback(
+        resolution.choice === 'merge'
+          ? 'Conflito resolvido — versão mesclada salva'
+          : resolution.choice === 'local'
+            ? 'Conflito resolvido — versão deste aparelho mantida'
+            : 'Conflito resolvido — versão da nuvem mantida',
+      );
+    },
+    [
+      notes,
+      pushFallbackHistorySnap,
+      readOnly,
+      refreshPendingConflicts,
+      showFeedback,
+      unlockedIds,
+      updateNote,
+    ],
+  );
+
+  const driveCloudTitle = useMemo(() => {
+    const base =
+      driveStatus.phase === 'syncing'
+        ? 'Sincronizando com o Google Drive…'
+        : driveStatus.phase === 'needs-auth'
+          ? 'Google Drive: entre de novo para continuar'
+          : driveStatus.phase === 'error'
+            ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
+            : driveStatus.pending
+              ? 'Google Drive: alterações aguardando envio'
+              : driveStatus.lastSyncAt
+                ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+                : 'Google Drive';
+    if (pendingDriveConflicts.length > 0) {
+      return `${base} · ${pendingDriveConflicts.length} ${
+        pendingDriveConflicts.length === 1 ? 'conflito pendente' : 'conflitos pendentes'
+      }`;
+    }
+    return base;
+  }, [driveStatus, pendingDriveConflicts.length]);
+
+  return {
+    vaultFailed,
+    mirrorWarning,
+    lastSyncedAt,
+    lastSyncCount,
+    refreshMirrorConnection,
+    handleSyncDirectoryNow,
+    driveStatus,
+    driveSyncNow,
+    refreshDrive,
+    driveCloudTitle,
+    pendingDriveConflicts,
+    conflictModalOpen,
+    conflictModalNoteId,
+    openConflictResolver,
+    closeConflictResolver,
+    conflictToast,
+    dismissConflictToast,
+    handleResolveDriveConflict,
+  };
+}

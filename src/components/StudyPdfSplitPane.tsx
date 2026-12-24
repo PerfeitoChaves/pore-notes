@@ -1,5 +1,13 @@
+import '../styles/media-library.css';
+import '../styles/study-screens.css';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { resolveSrcToBlob, saveMediaFile } from '../lib/mediaStore';
+import {
+  readSavedPdfPage,
+  savePdfPageProgress,
+  STUDY_UPDATED_EVENT,
+  type StudyUpdateSource,
+} from '../lib/studySystem';
 import {
   CloseIcon,
   FlashcardsIcon,
@@ -8,45 +16,15 @@ import {
   UploadIcon,
 } from './Icons';
 
+import {
+  OPEN_STUDY_PDF_EVENT,
+  dispatchOpenStudyPdf,
+  type StudyPdfTarget,
+} from '../lib/studyPdfEvent';
+
 const PdfReader = lazy(() => import('./readers/PdfReader').then((m) => ({ default: m.PdfReader })));
 
-export const OPEN_STUDY_PDF_EVENT = 'pore-open-study-pdf';
-
-export interface StudyPdfTarget {
-  src: string;
-  name: string;
-}
-
-const PDF_PAGES_KEY = 'pore.study.pdfPages.v1';
-
-/** Last page read in each PDF, so reopening one resumes where you stopped. */
-function readSavedPdfPage(src: string): number {
-  try {
-    const map = JSON.parse(localStorage.getItem(PDF_PAGES_KEY) ?? '{}') as Record<string, number>;
-    const page = map[src];
-    return typeof page === 'number' && page >= 1 ? Math.floor(page) : 1;
-  } catch {
-    return 1;
-  }
-}
-
-function savePdfPage(src: string, page: number): void {
-  try {
-    const map = JSON.parse(localStorage.getItem(PDF_PAGES_KEY) ?? '{}') as Record<string, number>;
-    delete map[src];
-    map[src] = page;
-    const entries = Object.entries(map).slice(-60); // keep the most recent PDFs
-    localStorage.setItem(PDF_PAGES_KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // ignore
-  }
-}
-
-export function dispatchOpenStudyPdf(target: StudyPdfTarget): void {
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<StudyPdfTarget>(OPEN_STUDY_PDF_EVENT, { detail: target }));
-  }
-}
+export { OPEN_STUDY_PDF_EVENT, dispatchOpenStudyPdf, type StudyPdfTarget };
 
 interface StudyPdfSplitPaneProps {
   target: StudyPdfTarget;
@@ -73,13 +51,58 @@ export function StudyPdfSplitPane({
   // must not carry the old page number into the new file and its citations.
   const [page, setPage] = useState(() => readSavedPdfPage(target.src));
   const [pageSrc, setPageSrc] = useState(target.src);
+  const pageCountRef = useRef<number | undefined>(undefined);
+  const dirtyPageRef = useRef<{ src: string; page: number; total?: number } | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+
+  const flushPageProgress = () => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pending = dirtyPageRef.current;
+    if (!pending) return;
+    dirtyPageRef.current = null;
+    savePdfPageProgress(pending.src, pending.page, pending.total);
+  };
+
   if (pageSrc !== target.src) {
+    flushPageProgress();
+    pageCountRef.current = undefined;
     setPageSrc(target.src);
     setPage(readSavedPdfPage(target.src));
   }
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    dirtyPageRef.current = { src: target.src, page: nextPage, total: pageCountRef.current };
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(flushPageProgress, 800);
+  };
+
   useEffect(() => {
-    savePdfPage(pageSrc, page);
-  }, [pageSrc, page]);
+    const onHide = () => flushPageProgress();
+    window.addEventListener('pagehide', onHide);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', onHide);
+      document.removeEventListener('visibilitychange', onHide);
+      flushPageProgress();
+    };
+  }, []);
+
+  // Follow updates pulled from Google Drive while the study pane is open.
+  useEffect(() => {
+    const onStudyUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ source?: StudyUpdateSource }>).detail;
+      if (detail?.source !== 'sync') return;
+      const synced = readSavedPdfPage(target.src);
+      setPage((prev) => (prev === synced ? prev : synced));
+    };
+    window.addEventListener(STUDY_UPDATED_EVENT, onStudyUpdated);
+    return () => window.removeEventListener(STUDY_UPDATED_EVENT, onStudyUpdated);
+  }, [target.src]);
+
   const [captureMode, setCaptureMode] = useState<'quote' | 'card'>('quote');
   const [excerptText, setExcerptText] = useState('');
   const [answerText, setAnswerText] = useState('');
@@ -231,7 +254,10 @@ export function StudyPdfSplitPane({
           <PdfReader
             file={file}
             page={page}
-            onPage={setPage}
+            onPage={handlePageChange}
+            onDocumentLoaded={(doc) => {
+              pageCountRef.current = doc.numPages;
+            }}
             onSelectText={canAppendToNote ? takeSelection : undefined}
           />
         </Suspense>

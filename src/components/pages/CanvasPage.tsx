@@ -1,3 +1,4 @@
+import '../../styles/canvas.css';
 import {
   useEffect,
   useRef,

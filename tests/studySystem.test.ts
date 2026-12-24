@@ -85,6 +85,42 @@ describe('merging study progress from two devices', () => {
     assert.ok(isStudySyncDataEmpty({ inline: {}, sessions: [], reviewDays: [] }));
     assert.ok(!isStudySyncDataEmpty(d));
   });
+
+  it('merges synced PDF reading pages commutatively and migrates legacy numbers', () => {
+    const legacy = normalizeStudySyncData({
+      inline: {},
+      sessions: [],
+      reviewDays: [],
+      pdfPages: { 'media:book-a': 14, 'media:bad': 0 },
+    })!;
+    assert.deepEqual(legacy.pdfPages, { 'media:book-a': { page: 14, at: 0 } });
+    assert.ok(!isStudySyncDataEmpty(legacy));
+
+    const devA: StudySyncData = {
+      inline: {},
+      sessions: [],
+      reviewDays: [],
+      pdfPages: {
+        'media:book-a': { page: 14, total: 100, at: 1000 },
+        'media:book-b': { page: 5, total: 40, at: 2000 },
+      },
+    };
+    const devB: StudySyncData = {
+      inline: {},
+      sessions: [],
+      reviewDays: [],
+      pdfPages: {
+        'media:book-a': { page: 28, total: 100, at: 3000 },
+        'media:book-c': { page: 9, at: 2500 },
+      },
+    };
+    const ab = mergeStudySyncData(devA, devB);
+    const ba = mergeStudySyncData(devB, devA);
+    assert.deepEqual(ab, ba);
+    assert.deepEqual(ab.pdfPages?.['media:book-a'], { page: 28, total: 100, at: 3000 });
+    assert.deepEqual(ab.pdfPages?.['media:book-b'], { page: 5, total: 40, at: 2000 });
+    assert.deepEqual(ab.pdfPages?.['media:book-c'], { page: 9, at: 2500 });
+  });
 });
 
 describe('deck cards', () => {

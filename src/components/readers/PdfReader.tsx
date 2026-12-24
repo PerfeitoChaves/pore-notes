@@ -1,3 +1,4 @@
+import '../../styles/media-library.css';
 import {
   memo,
   useCallback,
@@ -61,6 +62,8 @@ interface PdfReaderProps {
   /** The page to be on; the reader says so when a scroll changes it. */
   page?: number;
   onPage?: (page: number) => void;
+  /** Called once the PDF document proxy is opened (for page count and outline). */
+  onDocumentLoaded?: (doc: PDFDocumentProxy) => void;
   /** Words selected on a page. */
   onSelectText?: (text: string) => void;
   /** Takes the keyboard once open, so the arrows and Page Down scroll it. */
@@ -81,11 +84,13 @@ export function PdfReader(props: PdfReaderProps) {
   return <PdfFile key={props.file.key} {...props} />;
 }
 
-function PdfFile({ file, ...rest }: PdfReaderProps) {
+function PdfFile({ file, onDocumentLoaded, ...rest }: PdfReaderProps) {
   const [opened, setOpened] = useState<{ doc: PDFDocumentProxy; first: Size; blob: Blob } | null>(null);
   const [problem, setProblem] = useState<'locked' | 'wrong' | 'broken' | null>(null);
   const [password, setPassword] = useState<string>();
   const load = useRef(file.load);
+  const onDocLoadedRef = useRef(onDocumentLoaded);
+  onDocLoadedRef.current = onDocumentLoaded;
 
   useEffect(() => {
     let gone = false;
@@ -99,7 +104,10 @@ function PdfFile({ file, ...rest }: PdfReaderProps) {
         close = open.close;
         if (gone) return open.close();
         const { width, height } = (await open.doc.getPage(1)).getViewport({ scale: 1 });
-        if (!gone) setOpened({ doc: open.doc, first: { width, height }, blob });
+        if (!gone) {
+          setOpened({ doc: open.doc, first: { width, height }, blob });
+          onDocLoadedRef.current?.(open.doc);
+        }
       } catch (err) {
         if (!gone) setProblem(err instanceof PdfLocked ? (err.wrong ? 'wrong' : 'locked') : 'broken');
       }
@@ -161,7 +169,7 @@ function PdfPages({
   onPage,
   onSelectText,
   autoFocus,
-}: Omit<PdfReaderProps, 'file'> & { doc: PDFDocumentProxy; first: Size; blob: Blob; name: string }) {
+}: Omit<PdfReaderProps, 'file' | 'onDocumentLoaded'> & { doc: PDFDocumentProxy; first: Size; blob: Blob; name: string }) {
   const count = doc.numPages;
   const scrollRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);

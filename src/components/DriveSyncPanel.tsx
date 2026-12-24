@@ -29,12 +29,16 @@ function describeResult(status: DriveStatus): string {
 
 export function DriveSyncPanel({
   status,
+  pendingConflictsCount = 0,
   onSyncNow,
   onChanged,
+  onOpenConflictResolver,
 }: {
   status: DriveStatus;
+  pendingConflictsCount?: number;
   onSyncNow: (opts: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
   onChanged: () => void;
+  onOpenConflictResolver?: () => void;
 }) {
   const enabled = status.phase !== 'off';
   const [busy, setBusy] = useState(false);
@@ -258,9 +262,29 @@ export function DriveSyncPanel({
             />
           ) : (
             <>
+              {pendingConflictsCount > 0 && onOpenConflictResolver && (
+                <div className="drive-conflict-card" role="alert">
+                  <span>
+                    <strong>
+                      {pendingConflictsCount === 1
+                        ? '1 conflito aguardando comparação'
+                        : `${pendingConflictsCount} conflitos aguardando comparação`}
+                    </strong>
+                    <span>Compare local e nuvem lado a lado e remova a cópia em 1 clique.</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="drive-btn drive-btn--primary"
+                    onClick={onOpenConflictResolver}
+                  >
+                    Comparar e resolver
+                  </button>
+                </div>
+              )}
+
               <p className="drive-hint">
                 Cada mudança sobe em segundos. Se a mesma nota mudar em dois aparelhos, fica a edição mais recente, e
-                a outra vai para o histórico de versões.
+                a outra vai para o comparador de conflitos e histórico de versões.
               </p>
               {error && (
                 <p className="drive-error" role="alert">

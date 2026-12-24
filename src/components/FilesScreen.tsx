@@ -1,3 +1,4 @@
+import '../styles/media-library.css';
 import {
   useCallback,
   useEffect,
@@ -84,17 +85,18 @@ interface FileProps {
 function factsOf({ item, book, onOpen, onSelectNote, onOpenPage, onNotify }: FileProps) {
   const group = fileGroupOf(item);
   const first = item.referencedByNotes[0];
+  const isBook = group === 'books' || Boolean(book);
   // A book opens in the reader; a protected file, on the page that asks for the PIN.
-  const note = first && (group === 'books' || item.encrypted) ? first.id : undefined;
+  const note = first && (isBook || item.encrypted) ? first.id : undefined;
   const open = note ? () => onSelectNote(note) : onOpen;
   const verb =
-    group === 'books' ? 'Ler' : note ? 'Abrir a página' : group === 'audio' || group === 'video' ? 'Tocar' : 'Ver';
+    isBook ? 'Ler' : note ? 'Abrir a página' : group === 'audio' || group === 'video' ? 'Tocar' : 'Ver';
   return {
     group,
     note,
     open,
     verb,
-    title: book?.title && group === 'books' ? book.title : item.name,
+    title: book?.title && isBook ? book.title : item.name,
     entries: (): (MenuEntry | false | null)[] => [
       { label: verb, icon: <EyeIcon size={14} />, onSelect: open },
       !note && pageEntries(item, onOpenPage),
@@ -396,8 +398,14 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
     [all, query, active, sort],
   );
   const viewable = useMemo(
-    () => visible.filter((item) => !item.encrypted && fileGroupOf(item) !== 'books'),
-    [visible],
+    () =>
+      visible.filter(
+        (item) =>
+          !item.encrypted &&
+          fileGroupOf(item) !== 'books' &&
+          !item.referencedByNotes.some((ref) => books.has(ref.id)),
+      ),
+    [books, visible],
   );
   const openIndex = openId ? viewable.findIndex((item) => item.id === openId) : -1;
   const total = kinds.reduce((sum, kind) => sum + kind.bytes, 0);

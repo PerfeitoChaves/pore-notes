@@ -1,3 +1,4 @@
+import '../styles/lazy-modals.css';
 import {
   useCallback,
   useEffect,

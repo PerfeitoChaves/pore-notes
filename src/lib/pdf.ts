@@ -76,18 +76,109 @@ export function drawPdfPage(page: PDFPageProxy, width: number, sharpness = windo
   return { canvas, done: task.promise, cancel: () => task.cancel() };
 }
 
+export interface PdfOutlineItem {
+  label: string;
+  page: number;
+  depth: number;
+}
+
+export interface PdfBookMetadata {
+  title: string;
+  author: string;
+  pageCount: number;
+  coverBlob: Blob | null;
+}
+
+async function renderFirstPageCover(doc: PDFDocumentProxy, width: number): Promise<Blob | null> {
+  if (doc.numPages < 1) return null;
+  const { canvas, done } = drawPdfPage(await doc.getPage(1), width, 1);
+  await done;
+  const picture = await new Promise<Blob | null>((ready) => canvas.toBlob(ready, 'image/webp', 0.85));
+  canvas.width = 0;
+  return picture;
+}
+
 /** The first page as a small picture, for lists. Null for a PDF with a password. */
 export async function pdfCover(blob: Blob, width: number): Promise<Blob | null> {
   const { doc, close } = await openPdf(blob);
   try {
-    const { canvas, done } = drawPdfPage(await doc.getPage(1), width, 1);
-    await done;
-    const picture = await new Promise<Blob | null>((ready) => canvas.toBlob(ready, 'image/webp', 0.85));
-    canvas.width = 0;
-    return picture;
+    return await renderFirstPageCover(doc, width);
   } finally {
     close();
   }
+}
+
+/** Opens a PDF once to read title, author, page count, and render a cover thumbnail from page 1. */
+export async function inspectPdfBook(blob: Blob, coverWidth = 600): Promise<PdfBookMetadata> {
+  try {
+    const { doc, close } = await openPdf(blob);
+    try {
+      let title = '';
+      let author = '';
+      try {
+        const meta = await doc.getMetadata();
+        const info = (meta?.info ?? {}) as Record<string, unknown>;
+        if (typeof info.Title === 'string') title = info.Title.trim();
+        if (typeof info.Author === 'string') author = info.Author.trim();
+      } catch {
+        // Metadata dictionary is optional in PDFs.
+      }
+      let coverBlob: Blob | null = null;
+      try {
+        coverBlob = await renderFirstPageCover(doc, coverWidth);
+      } catch {
+        coverBlob = null;
+      }
+      return { title, author, pageCount: doc.numPages, coverBlob };
+    } finally {
+      close();
+    }
+  } catch (err) {
+    if (err instanceof PdfLocked) {
+      return { title: '', author: '', pageCount: 0, coverBlob: null };
+    }
+    throw err;
+  }
+}
+
+/** Reads the PDF's outline (table of contents) flattened with 1-based page numbers. */
+export async function readPdfOutline(doc: PDFDocumentProxy): Promise<PdfOutlineItem[]> {
+  const raw = await doc.getOutline().catch(() => null);
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const out: PdfOutlineItem[] = [];
+
+  type RawOutlineNode = { title?: string; dest?: unknown; items?: RawOutlineNode[] };
+  const resolvePage = async (dest: unknown): Promise<number | null> => {
+    try {
+      const target = typeof dest === 'string' ? await doc.getDestination(dest) : (dest as unknown[]);
+      const ref = Array.isArray(target) ? target[0] : null;
+      if (typeof ref === 'number' && Number.isFinite(ref)) return Math.min(doc.numPages, Math.max(1, ref + 1));
+      if (ref && typeof ref === 'object') {
+        const idx = await doc.getPageIndex(ref as never);
+        if (Number.isFinite(idx) && idx >= 0) return Math.min(doc.numPages, idx + 1);
+      }
+    } catch {
+      // Unresolvable outline destination.
+    }
+    return null;
+  };
+
+  const walk = async (nodes: RawOutlineNode[], depth: number) => {
+    for (const node of nodes) {
+      if (out.length >= 400) return;
+      const label = typeof node.title === 'string' ? node.title.replace(/\s+/g, ' ').trim() : '';
+      if (label && node.dest) {
+        const page = await resolvePage(node.dest);
+        if (page !== null) out.push({ label, page, depth: Math.min(depth, 4) });
+      }
+      if (Array.isArray(node.items) && node.items.length > 0) {
+        await walk(node.items, depth + 1);
+      }
+    }
+  };
+
+  await walk(raw as RawOutlineNode[], 0);
+  return out;
 }
 
 /* ── Words ── */

@@ -1,4 +1,13 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import {
+  ARCHIVE_PBKDF2_ITERATIONS,
+  ENCRYPTED_MAGIC,
+  decryptArchiveEnvelope,
+  encryptArchiveEnvelope,
+  isEncryptedArchiveBytes,
+  isZipMagic,
+  toArrayBuffer,
+} from './archiveCrypto';
 import { sha256, verifyArchive } from './archiveIntegrity';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
 import { isSvgMedia, listAllRawMediaRecords, sanitizeSvgBlob, type StoredMediaRecord } from './mediaStore';
@@ -96,8 +105,6 @@ function runArchiveWorker<T>(job: ArchiveWorkerJob, buffers: Transferable[]): Pr
   });
 }
 
-const ENCRYPTED_MAGIC = 'POREENC1';
-const BACKUP_PBKDF2_ITERATIONS = 600_000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 250 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 5_000;
 
@@ -164,60 +171,6 @@ function getLocalDateStamp(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer;
-}
-
-async function deriveBackupAesKey(
-  password: string,
-  salt: Uint8Array,
-  iterations: number,
-): Promise<CryptoKey> {
-  if (!isWebCryptoAvailable()) {
-    throw new Error('Web Crypto indisponível para criptografar o backup.');
-  }
-  const encoder = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    encoder.encode(password),
-    'PBKDF2',
-    false,
-    ['deriveKey'],
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: 'PBKDF2',
-      salt: toArrayBuffer(salt),
-      iterations,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt', 'decrypt'],
-  );
-}
-
-function hasMagic(bytes: Uint8Array, ascii: string): boolean {
-  if (bytes.length < ascii.length) return false;
-  for (let i = 0; i < ascii.length; i += 1) {
-    if (bytes[i] !== ascii.charCodeAt(i)) return false;
-  }
-  return true;
-}
-
-function isZipMagic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 4 &&
-    bytes[0] === 0x50 &&
-    bytes[1] === 0x4b &&
-    bytes[2] === 0x03 &&
-    bytes[3] === 0x04
-  );
 }
 
 /**
@@ -334,29 +287,10 @@ export async function createBackupBlob(params: {
   if (!isWebCryptoAvailable()) {
     throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
   }
-  const salt = new Uint8Array(16);
-  const iv = new Uint8Array(12);
-  crypto.getRandomValues(salt);
-  crypto.getRandomValues(iv);
-
-  const key = await deriveBackupAesKey(password, salt, BACKUP_PBKDF2_ITERATIONS);
-  const cipherBuf = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-    key,
-    toArrayBuffer(zipped),
-  );
-  const cipherBytes = new Uint8Array(cipherBuf);
-
-  const headerSize = ENCRYPTED_MAGIC.length + 4 + salt.length + iv.length;
-  const out = new Uint8Array(headerSize + cipherBytes.length);
-  for (let i = 0; i < ENCRYPTED_MAGIC.length; i += 1) {
-    out[i] = ENCRYPTED_MAGIC.charCodeAt(i);
-  }
-  const view = new DataView(out.buffer);
-  view.setUint32(ENCRYPTED_MAGIC.length, BACKUP_PBKDF2_ITERATIONS, false);
-  out.set(salt, ENCRYPTED_MAGIC.length + 4);
-  out.set(iv, ENCRYPTED_MAGIC.length + 4 + salt.length);
-  out.set(cipherBytes, headerSize);
+  const out = await encryptArchiveEnvelope(zipped, password, {
+    magic: ENCRYPTED_MAGIC,
+    iterations: ARCHIVE_PBKDF2_ITERATIONS,
+  });
 
   return {
     blob: new Blob([toArrayBuffer(out)], { type: 'application/octet-stream' }),
@@ -459,10 +393,7 @@ export async function inspectBackupFile(
     const buffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
     const bytes = new Uint8Array(buffer);
 
-    if (hasMagic(bytes, ENCRYPTED_MAGIC)) {
-      if (bytes.length <= ENCRYPTED_MAGIC.length + 4 + 16 + 12) {
-        return { kind: 'invalid' };
-      }
+    if (isEncryptedArchiveBytes(bytes, ENCRYPTED_MAGIC)) {
       return { kind: 'encrypted', buffer };
     }
 
@@ -493,32 +424,9 @@ export async function decryptEncryptedBackup(
   password: string,
 ): Promise<RestorableBackup | null> {
   if (!isWebCryptoAvailable() || !password) return null;
-  try {
-    const bytes = new Uint8Array(buffer);
-    if (!hasMagic(bytes, ENCRYPTED_MAGIC)) return null;
-    const minLen = ENCRYPTED_MAGIC.length + 4 + 16 + 12 + 1;
-    if (bytes.length < minLen) return null;
-
-    const view = new DataView(buffer);
-    const iterations = view.getUint32(ENCRYPTED_MAGIC.length, false);
-    if (iterations < 10_000 || iterations > 5_000_000) return null;
-
-    const saltStart = ENCRYPTED_MAGIC.length + 4;
-    const ivStart = saltStart + 16;
-    const cipherStart = ivStart + 12;
-
-    const salt = bytes.subarray(saltStart, ivStart);
-    const iv = bytes.subarray(ivStart, cipherStart);
-    const cipherBytes = bytes.subarray(cipherStart);
-
-    const key = await deriveBackupAesKey(password, salt, iterations);
-    const plainZipBuf = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-      key,
-      toArrayBuffer(cipherBytes),
-    );
-    return parseZipBackupBytes(new Uint8Array(plainZipBuf));
-  } catch {
-    return null;
-  }
+  const plainBytes = await decryptArchiveEnvelope(buffer, password, {
+    acceptedMagics: [ENCRYPTED_MAGIC],
+  });
+  if (!plainBytes) return null;
+  return parseZipBackupBytes(plainBytes);
 }

@@ -55,9 +55,9 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
   },
   {
     type: 'book',
-    label: 'Livro (EPUB)',
+    label: 'Livro (EPUB / PDF)',
     shortLabel: 'Livro',
-    description: 'Leitor de EPUB com progresso, marcadores, régua, fontes e temas',
+    description: 'Leitor de EPUB e PDF com progresso, marcadores, fichamento, fontes e temas',
     defaultTitle: 'Livro',
   },
   {

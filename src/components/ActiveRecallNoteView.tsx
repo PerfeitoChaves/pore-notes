@@ -1,3 +1,4 @@
+import '../styles/study-screens.css';
 import { useMemo, useState } from 'react';
 import { parseInline } from '../lib/markdown';
 import {

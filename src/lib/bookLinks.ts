@@ -5,7 +5,7 @@
  */
 
 import type { BookMark } from './bookAnnotations.ts';
-import { bookProgress, estimateSecondsLeft, parseBookData } from './bookData.ts';
+import { estimateSecondsLeft, getBookProgress, getBookTotalWeight, parseBookData } from './bookData.ts';
 
 /** `[[Title]]` for a page title, or '' when the title cannot be linked. */
 export function wikiLinkTo(title: string): string {
@@ -121,10 +121,9 @@ export function listReadingNow(
   for (const page of pages) {
     const data = parseBookData(page.content);
     if (!data.src || !data.stats.lastReadAt) continue;
-    const spineCount = data.spineWeights.length;
-    const progress = bookProgress(data.spineWeights, spineCount, data.location);
+    const progress = getBookProgress(data);
     if (data.stats.finishedAt || progress >= 0.995) continue;
-    const total = data.spineWeights.reduce((a, b) => a + Math.max(0, b), 0);
+    const total = getBookTotalWeight(data);
     out.push({
       noteId: page.id,
       title: page.title.trim() || data.title || 'Livro',

@@ -1,5 +1,7 @@
+import '../styles/media-library.css';
+import '../styles/books-shelf.css';
 import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { formatDuration } from '../lib/bookData';
+import { BOOK_FILE_ACCEPT, formatDuration, isBookFile } from '../lib/bookData';
 import {
   countBookStatuses,
   filterBooks,
@@ -40,7 +42,7 @@ const STATUS_OPTIONS: { id: BookShelfStatus; label: string }[] = [
   { id: 'reading', label: 'Lendo' },
   { id: 'unread', label: 'Não iniciados' },
   { id: 'finished', label: 'Concluídos' },
-  { id: 'no-file', label: 'Sem EPUB' },
+  { id: 'no-file', label: 'Sem arquivo' },
 ];
 
 const SORT_LABELS: Record<BookShelfSort, string> = {
@@ -56,9 +58,10 @@ function plural(n: number, one: string, many: string) {
 }
 
 function statusBadgeLabel(item: BookShelfItem): string | null {
-  if (!item.hasFile) return 'Sem EPUB';
+  if (!item.hasFile) return 'Sem arquivo';
   if (item.status === 'finished') return 'Concluído';
   if (item.progress > 0) return `${Math.round(item.progress * 100)}%`;
+  if (item.format === 'pdf') return 'PDF';
   return null;
 }
 
@@ -98,7 +101,7 @@ export function BooksScreen({
   );
 
   const summary = useMemo(() => {
-    if (allBooks.length === 0) return 'Sua estante de livros e leituras em EPUB';
+    if (allBooks.length === 0) return 'Sua estante de livros e leituras em EPUB e PDF';
     const parts = [plural(allBooks.length, 'livro', 'livros')];
     if (counts.reading > 0) parts.push(`${counts.reading} em leitura`);
     if (counts.finished > 0) parts.push(plural(counts.finished, 'concluído', 'concluídos'));
@@ -106,12 +109,10 @@ export function BooksScreen({
   }, [allBooks.length, counts.finished, counts.reading]);
 
   const handleFilesSelected = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []).filter(
-      (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
-    );
+    const files = Array.from(e.target.files ?? []).filter(isBookFile);
     e.target.value = '';
     if (files.length === 0) {
-      onNotify?.('Escolha arquivos .epub');
+      onNotify?.('Escolha arquivos .epub ou .pdf');
       return;
     }
     onImportEpubFiles(files);
@@ -121,11 +122,9 @@ export function BooksScreen({
     e.preventDefault();
     setDragOver(false);
     if (readOnly) return;
-    const files = Array.from(e.dataTransfer.files).filter(
-      (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
-    );
+    const files = Array.from(e.dataTransfer.files).filter(isBookFile);
     if (files.length === 0) {
-      onNotify?.('Solte arquivos .epub para importar na estante');
+      onNotify?.('Solte arquivos .epub ou .pdf para importar na estante');
       return;
     }
     onImportEpubFiles(files);
@@ -178,7 +177,7 @@ export function BooksScreen({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <UploadIcon size={14} />
-                <span>Importar EPUB</span>
+                <span>Importar livro</span>
               </button>
             </div>
           )}
@@ -308,8 +307,8 @@ export function BooksScreen({
             </span>
             <strong>Nenhum livro na estante ainda</strong>
             <span>
-              Importe seus arquivos <strong>.epub</strong>, arraste para esta tela ou busque livros
-              online para montar sua biblioteca com capas e anotações.
+              Importe seus arquivos <strong>.epub</strong> ou <strong>.pdf</strong>, arraste para esta
+              tela ou busque livros online para montar sua biblioteca com capas e anotações.
             </span>
             {!readOnly && (
               <div className="books-empty-actions">
@@ -319,7 +318,7 @@ export function BooksScreen({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <UploadIcon size={14} />
-                  <span>Importar EPUB</span>
+                  <span>Importar livro</span>
                 </button>
                 <button
                   type="button"
@@ -390,7 +389,7 @@ export function BooksScreen({
                   >
                     <strong title={item.title}>{item.title}</strong>
                     <span title={item.author || undefined}>
-                      {item.author || (item.hasFile ? 'Autor não informado' : 'Sem EPUB')}
+                      {item.author || (item.hasFile ? (item.format === 'pdf' ? 'PDF' : 'Autor não informado') : 'Sem arquivo')}
                     </span>
                   </button>
                 </article>
@@ -419,6 +418,7 @@ export function BooksScreen({
                       <strong>{item.title}</strong>
                       <span className="books-list-sub">
                         {[
+                          item.format === 'pdf' ? 'PDF' : '',
                           item.author || 'Autor não informado',
                           item.publishedYear,
                           item.marksCount > 0
@@ -434,7 +434,7 @@ export function BooksScreen({
                   <div className="books-list-right">
                     <span className="books-list-status">
                       {!item.hasFile
-                        ? 'Sem EPUB'
+                        ? 'Sem arquivo'
                         : item.status === 'finished'
                           ? 'Concluído'
                           : pct > 0
@@ -462,7 +462,7 @@ export function BooksScreen({
           <div className="books-drop-overlay-card">
             <UploadIcon size={28} />
             <strong>Solte para importar na estante</strong>
-            <span>Arquivos .epub serão adicionados automaticamente com suas capas.</span>
+            <span>Arquivos .epub e .pdf serão adicionados automaticamente com suas capas.</span>
           </div>
         </div>
       )}
@@ -471,7 +471,7 @@ export function BooksScreen({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".epub,application/epub+zip"
+        accept={BOOK_FILE_ACCEPT}
         hidden
         onChange={handleFilesSelected}
       />

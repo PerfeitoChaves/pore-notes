@@ -29,8 +29,10 @@ interface DesktopSyncModalProps {
   onFolderChanged: () => void;
   onClose: () => void;
   driveStatus: DriveStatus;
+  pendingConflictsCount?: number;
   onDriveSyncNow: (opts: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
   onDriveChanged: () => void;
+  onOpenConflictResolver?: () => void;
 }
 
 export function DesktopSyncModal({
@@ -41,8 +43,10 @@ export function DesktopSyncModal({
   onFolderChanged,
   onClose,
   driveStatus,
+  pendingConflictsCount = 0,
   onDriveSyncNow,
   onDriveChanged,
+  onOpenConflictResolver,
 }: DesktopSyncModalProps) {
   const { mounted, stage } = usePresence(open, 210);
   const [folderName, setFolderName] = useState<string | null>(null);
@@ -165,7 +169,20 @@ export function DesktopSyncModal({
         </div>
 
         <div className="backup-modal-body">
-          <DriveSyncPanel status={driveStatus} onSyncNow={onDriveSyncNow} onChanged={onDriveChanged} />
+          <DriveSyncPanel
+            status={driveStatus}
+            pendingConflictsCount={pendingConflictsCount}
+            onSyncNow={onDriveSyncNow}
+            onChanged={onDriveChanged}
+            onOpenConflictResolver={
+              onOpenConflictResolver
+                ? () => {
+                    onClose();
+                    onOpenConflictResolver();
+                  }
+                : undefined
+            }
+          />
 
           {!isAndroidRuntime && !isDesktopRuntime && (
             <div className="desktop-sync-card">

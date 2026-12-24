@@ -39,6 +39,13 @@ test('Project import and export work end-to-end without overwriting workspace no
   ]);
   await chooser.setFiles(CYBER_PROJECT);
 
+  // Confirm inside the new Import Preview modal.
+  const importDialog = page.getByRole('dialog', { name: 'Importar projeto' });
+  await importDialog.waitFor();
+  await importDialog.getByText('Cibersegurança do Zero').waitFor();
+  await importDialog.getByText('19 páginas').waitFor();
+  await importDialog.getByRole('button', { name: 'Importar projeto' }).click();
+
   // Opens firstNoteId ("Comece aqui") and shows the imported area/project in the sidebar.
   await page.waitForFunction(() => {
     const el = document.querySelector('.title-input:not(.stage-ghost *)');
@@ -61,14 +68,26 @@ test('Project import and export work end-to-end without overwriting workspace no
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('.sidebar-list').getByText('Cibersegurança do Zero', { exact: true }).first().waitFor();
 
-  // Open FolderOverview for Cibersegurança do Zero and export it as a portable project file.
+  // Open FolderOverview for Cibersegurança do Zero and verify live project progress bar.
   await page.locator('.sidebar-list').getByText('Cibersegurança do Zero', { exact: true }).first().click();
+  const progressBar = live('.folder-progress-bar');
+  await progressBar.waitFor();
+  await progressBar.getByText(/Checklists:/).waitFor();
+  await progressBar.getByText(/Kanban:/).waitFor();
+  await progressBar.getByRole('button', { name: 'Revisar flashcards deste projeto' }).waitFor();
+
+  // Export via the new Export Options modal.
   await page.locator('button[aria-label="Opções do projeto"]').waitFor();
   await page.locator('button[aria-label="Opções do projeto"]').click();
+  await page.getByRole('menuitem', { name: 'Exportar projeto' }).click();
+
+  const exportDialog = page.getByRole('dialog', { name: 'Exportar projeto' });
+  await exportDialog.waitFor();
+  await exportDialog.getByText('19 páginas').waitFor();
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
-    page.getByRole('menuitem', { name: 'Exportar projeto' }).click(),
+    exportDialog.getByRole('button', { name: 'Exportar projeto' }).click(),
   ]);
   assert.match(download.suggestedFilename(), /^ciberseguranca-do-zero\.pore-project\.json$/);
   const downloadedPath = await download.path();
@@ -80,6 +99,16 @@ test('Project import and export work end-to-end without overwriting workspace no
   assert.equal(exportedJson.notes.length, 19);
   assert.equal(exportedJson.categories.length, 4);
 
+  // One-click study shortcut opens the project's Flashcards deck directly.
+  await progressBar.getByRole('button', { name: 'Revisar flashcards deste projeto' }).click();
+  await live('.fc-page .spec-title-input').waitFor();
+  const deckTitle = await live('.fc-page .spec-title-input').inputValue();
+  assert.match(deckTitle, /Flashcards/i);
+  await live('.fc-page').getByRole('tab', { name: 'Anki / Lote' }).click().catch(async () => {
+    await live('.fc-page').getByText('Anki / Lote', { exact: true }).click();
+  });
+  await live('.fc-anki-grid').waitFor();
+
   // Re-import the exported project via the Sidebar Pastas "+" menu and verify it lands cleanly.
   await page.locator('button[aria-label="Nova pasta ou categoria"]').click();
   const [reimportChooser] = await Promise.all([
@@ -87,6 +116,10 @@ test('Project import and export work end-to-end without overwriting workspace no
     page.getByRole('menuitem', { name: 'Importar projeto…' }).click(),
   ]);
   await reimportChooser.setFiles(downloadedPath);
+
+  const reimportDialog = page.getByRole('dialog', { name: 'Importar projeto' });
+  await reimportDialog.waitFor();
+  await reimportDialog.getByRole('button', { name: 'Importar projeto' }).click();
 
   await page.waitForFunction(() => {
     const el = document.querySelector('.title-input:not(.stage-ghost *)');

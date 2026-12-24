@@ -45,9 +45,33 @@ export interface BookStats {
   lastReadAt: number | null;
 }
 
+export type BookFormat = 'epub' | 'pdf';
+
+export const BOOK_FILE_ACCEPT = '.epub,.pdf,application/epub+zip,application/pdf';
+
+export function isPdfFile(file: { name: string; type?: string }): boolean {
+  return /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+}
+
+export function isEpubFile(file: { name: string; type?: string }): boolean {
+  return /\.epub$/i.test(file.name) || file.type === 'application/epub+zip';
+}
+
+export function isBookFile(file: { name: string; type?: string }): boolean {
+  return isEpubFile(file) || isPdfFile(file);
+}
+
+export function stripBookExtension(fileName: string): string {
+  return fileName.replace(/\.(epub|pdf)$/i, '');
+}
+
 export interface BookData {
   version: 1;
-  /** `media:<id>` reference to the EPUB file, or '' before a book is chosen. */
+  /** Book file format; omitted defaults to EPUB for backwards compatibility. */
+  format?: BookFormat;
+  /** Total pages for PDF books (omitted for EPUBs). */
+  pageCount?: number;
+  /** `media:<id>` reference to the EPUB or PDF file, or '' before a book is chosen. */
   src: string;
   fileName: string;
   fileSize: number;
@@ -71,6 +95,14 @@ export interface BookData {
   /** The page holding this book's reading notes, or '' before one is made. */
   notesNoteId: string;
   stats: BookStats;
+}
+
+export function isPdfBook(data: Pick<BookData, 'format' | 'fileName'>): boolean {
+  return data.format === 'pdf' || /\.pdf$/i.test(data.fileName);
+}
+
+export function getBookFormat(data: Pick<BookData, 'format' | 'fileName'>): BookFormat {
+  return isPdfBook(data) ? 'pdf' : 'epub';
 }
 
 export function createDefaultBookData(): BookData {
@@ -160,8 +192,14 @@ export function parseBookData(raw: string): BookData {
       })
     : [];
 
+  const format: BookFormat | undefined = parsed.format === 'pdf' ? 'pdf' : undefined;
+  const rawPageCount = num(parsed.pageCount, 0);
+  const pageCount = rawPageCount > 0 ? Math.floor(rawPageCount) : undefined;
+
   return {
     version: 1,
+    ...(format ? { format } : {}),
+    ...(pageCount !== undefined ? { pageCount } : {}),
     src: str(parsed.src),
     fileName: str(parsed.fileName),
     fileSize: Math.max(0, num(parsed.fileSize)),
@@ -330,15 +368,45 @@ export function readingStreak(days: Record<string, number>, now: number): number
   return streak;
 }
 
+/** Share of the book read, supporting both EPUB spine weights and PDF page counts. */
+export function getBookProgress(data: BookData): number {
+  if (!data.src) return 0;
+  if (isPdfBook(data)) {
+    const total = data.pageCount ?? 0;
+    if (total <= 0) return 0;
+    if (total === 1) return data.stats.finishedAt || data.location.fraction >= 1 ? 1 : 0;
+    const pageIdx = Math.min(total - 1, Math.max(0, data.location.spineIndex));
+    if (pageIdx >= total - 1 && data.location.fraction >= 1) return 1;
+    return clamp01(pageIdx / (total - 1));
+  }
+  return data.spineWeights.length > 0
+    ? bookProgress(data.spineWeights, data.spineWeights.length, data.location)
+    : 0;
+}
+
+/** Total reading weight: page count for PDFs, byte sum of spine items for EPUBs. */
+export function getBookTotalWeight(data: BookData): number {
+  if (isPdfBook(data)) return Math.max(0, data.pageCount ?? 0);
+  return data.spineWeights.reduce((a, b) => a + Math.max(0, b), 0);
+}
+
+/** Current page and total pages (exact for PDFs, estimated for EPUBs). */
+export function getBookPageInfo(data: BookData): { page: number; total: number } {
+  if (isPdfBook(data)) {
+    const total = Math.max(1, data.pageCount ?? 1);
+    const page = Math.min(total, Math.max(1, data.location.spineIndex + 1));
+    return { page, total };
+  }
+  return estimateCurrentBookPage(data.spineWeights, data.spineWeights.length, data.location);
+}
+
 export function getBookExcerpt(data: BookData): string {
   if (!data.src) {
-    if (data.author) return `${data.author} · Sem EPUB ainda`;
-    if (data.title || data.coverSrc) return 'Sem EPUB ainda · envie um arquivo';
-    return 'Nenhum livro ainda · envie um EPUB';
+    if (data.author) return `${data.author} · Sem arquivo ainda`;
+    if (data.title || data.coverSrc) return 'Sem arquivo ainda · envie um EPUB ou PDF';
+    return 'Nenhum livro ainda · envie um EPUB ou PDF';
   }
-  const pct = Math.round(
-    bookProgress(data.spineWeights, data.spineWeights.length, data.location) * 100,
-  );
+  const pct = Math.round(getBookProgress(data) * 100);
   const status = data.stats.finishedAt ? 'Concluído' : pct > 0 ? `${pct}% lido` : 'Não iniciado';
   return data.author ? `${data.author} · ${status}` : status;
 }
@@ -361,19 +429,21 @@ export function getBookSearchText(data: BookData): string {
 
 export function exportBookToMarkdown(data: BookData): string {
   if (!data.src) return '_Nenhum livro enviado._';
-  const pct = Math.round(
-    bookProgress(data.spineWeights, data.spineWeights.length, data.location) * 100,
-  );
+  const pct = Math.round(getBookProgress(data) * 100);
   const lines = [
     `**${data.title || data.fileName}**${data.author ? ` — ${data.author}` : ''}`,
     '',
     `- Progresso: ${pct}%`,
     `- Tempo de leitura: ${formatDuration(data.stats.totalSeconds)}`,
   ];
+  if (isPdfBook(data) && data.pageCount) {
+    lines.push(`- Página atual: ${Math.min(data.pageCount, data.location.spineIndex + 1)} de ${data.pageCount}`);
+  }
   if (data.bookmarks.length > 0) {
     lines.push('', '### Marcadores', '');
     for (const b of data.bookmarks) {
-      lines.push(`- ${b.chapter ? `${b.chapter}: ` : ''}${b.label || 'marcador'}`);
+      const place = b.chapter || (isPdfBook(data) ? `Página ${b.spineIndex + 1}` : '');
+      lines.push(`- ${place ? `${place}: ` : ''}${b.label || 'marcador'}`);
     }
   }
   const notes = annotationsToMarkdown(data.marks, data.pins);

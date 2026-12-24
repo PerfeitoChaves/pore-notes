@@ -1,3 +1,4 @@
+import '../styles/app-settings.css';
 import { DiagnosticsCard } from './DiagnosticsCard';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {

@@ -27,7 +27,7 @@ import {
   SplitPaneIcon,
   VideoIcon,
 } from './Icons';
-import { dispatchOpenStudyPdf } from './StudyPdfSplitPane';
+import { dispatchOpenStudyPdf } from '../lib/studyPdfEvent';
 
 const SIZE_LABELS: { id: GifSize; label: string }[] = [
   { id: 'sm', label: 'P' },
