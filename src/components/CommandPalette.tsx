@@ -111,6 +111,7 @@ interface CommandPaletteProps {
   folders: WorkspaceFolder[];
   categories: WorkspaceCategory[];
   activeNote: Note | null;
+  activeFolder?: WorkspaceFolder | null;
   unlockedIds: Set<string>;
   isActiveProtected: boolean;
   isActiveLocked: boolean;
@@ -165,6 +166,8 @@ interface CommandPaletteProps {
   driveOn?: boolean;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  onImportProject?: () => void;
+  onExportProject?: (folderId: string) => void;
   trashedCount?: number;
   onEmptyTrash?: () => void;
   onToggleLockOnHide?: () => void;
@@ -260,6 +263,7 @@ export function CommandPalette({
   folders,
   categories,
   activeNote,
+  activeFolder = null,
   unlockedIds,
   isActiveProtected,
   isActiveLocked,
@@ -310,6 +314,8 @@ export function CommandPalette({
   driveOn = false,
   onExportBackup,
   onImportBackup,
+  onImportProject,
+  onExportProject,
   trashedCount = 0,
   onEmptyTrash,
   onToggleLockOnHide,
@@ -608,6 +614,37 @@ export function CommandPalette({
           ]
         : []),
       ...(!readOnly ? modeEntries : []),
+      ...(!readOnly && onImportProject
+        ? [
+            {
+              id: 'action-project-import',
+              section: 'Ações' as const,
+              label: 'Importar projeto (.json / .zip / .poreproject)',
+              keywords: 'importar projeto pasta caderno plano estudos json zip poreproject',
+              icon: 'upload' as const,
+              run: onImportProject,
+            },
+          ]
+        : []),
+      ...(() => {
+        if (!onExportProject) return [];
+        const exportFolder =
+          activeFolder ??
+          (activeNote?.folderId
+            ? folders.find((f) => f.id === activeNote.folderId && !f.archived) ?? null
+            : null);
+        if (!exportFolder) return [];
+        return [
+          {
+            id: 'action-project-export',
+            section: 'Ações' as const,
+            label: `Exportar projeto: ${exportFolder.name}`,
+            keywords: `exportar projeto pasta caderno compartilhar json zip poreproject ${exportFolder.name}`,
+            icon: 'download' as const,
+            run: () => onExportProject(exportFolder.id),
+          },
+        ];
+      })(),
       ...(!readOnly
         ? [
             {
@@ -1361,6 +1398,7 @@ export function CommandPalette({
     folders,
     categories,
     activeNote,
+    activeFolder,
     unlockedIds,
     isActiveProtected,
     isActiveLocked,
@@ -1426,6 +1464,8 @@ export function CommandPalette({
     driveOn,
     onExportBackup,
     onImportBackup,
+    onImportProject,
+    onExportProject,
     pwaCanInstall,
     onInstallPwa,
     onSelectNote,

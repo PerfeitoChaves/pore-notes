@@ -373,6 +373,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     exportNotesBatch,
     duplicateNote,
     importVaultPayload,
+    importProjectPlan,
     addSampleNotebook,
     createWorkspaceFolder,
     renameWorkspaceFolder,
@@ -552,6 +553,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const archiveTimerRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
+  const projectInputRef = useRef<HTMLInputElement>(null);
+  const projectImportParentRef = useRef<string | null | undefined>(undefined);
   const lastActivityRef = useRef<number>(Date.now());
   const editorHandleRef = useRef<EditorCommandHandle>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
@@ -1293,6 +1296,103 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [getBackupSnapshot, prefs, showFeedback],
   );
 
+  const applyParsedProject = useCallback(
+    async (
+      parsed: Awaited<ReturnType<(typeof import('./lib/projectArchive'))['inspectProjectFile']>>,
+      targetParentFolderId?: string | null,
+    ): Promise<boolean> => {
+      if (readOnly || !parsed) return false;
+      const { planProjectImport } = await import('./lib/projectArchive');
+      const plan = planProjectImport(parsed, folders, {
+        ...(targetParentFolderId !== undefined ? { targetParentFolderId } : {}),
+      });
+      const result = await importProjectPlan(plan);
+      if (!result) return false;
+      setMyDayOpen(false);
+      setActiveFolderId(result.firstNoteId ? null : result.rootFolderId);
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+      const location = result.areaName
+        ? `${result.areaName} › ${result.rootFolderName}`
+        : result.rootFolderName;
+      const pagePart =
+        result.noteCount === 1 ? '1 página' : `${result.noteCount} páginas`;
+      const mediaPart =
+        result.mediaCount > 0
+          ? ` · ${result.mediaCount} ${result.mediaCount === 1 ? 'mídia' : 'mídias'}`
+          : '';
+      showFeedback(`Projeto "${location}" importado (${pagePart}${mediaPart})`, 3400);
+      return true;
+    },
+    [folders, importProjectPlan, readOnly, setSidebarOpen, showFeedback],
+  );
+
+  const handleTriggerImportProject = useCallback(
+    (targetParentFolderId?: string | null) => {
+      if (readOnly) return;
+      projectImportParentRef.current = targetParentFolderId;
+      projectInputRef.current?.click();
+    },
+    [readOnly],
+  );
+
+  const handleProjectFileChange = useCallback(
+    async (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      const targetParentFolderId = projectImportParentRef.current;
+      projectImportParentRef.current = undefined;
+      if (!file) return;
+      try {
+        const { inspectProjectFile } = await import('./lib/projectArchive');
+        const parsed = await inspectProjectFile(file);
+        if (!parsed) {
+          showFeedback('Arquivo de projeto inválido');
+          return;
+        }
+        await applyParsedProject(parsed, targetParentFolderId);
+      } catch (err) {
+        showFeedback(err instanceof Error ? err.message : 'Falha ao importar projeto');
+      }
+    },
+    [applyParsedProject, showFeedback],
+  );
+
+  const handleExportProject = useCallback(
+    async (folderId: string) => {
+      try {
+        const snapshot = await getBackupSnapshot();
+        const target = snapshot.structure.folders.find((f) => f.id === folderId && !f.archived);
+        if (!target) {
+          showFeedback('Projeto não encontrado');
+          return;
+        }
+        const { createProjectArchiveBlob } = await import('./lib/projectArchive');
+        const { blob, filename, noteCount, mediaCount } = await createProjectArchiveBlob({
+          rootFolderId: folderId,
+          folders: snapshot.structure.folders,
+          categories: snapshot.structure.categories,
+          notes: snapshot.notes,
+        });
+        const ok = await downloadBlob(blob, filename);
+        if (!ok) {
+          showFeedback('Não foi possível salvar o projeto');
+          return;
+        }
+        const pagePart = noteCount === 1 ? '1 página' : `${noteCount} páginas`;
+        const mediaPart =
+          mediaCount > 0
+            ? ` · ${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`
+            : '';
+        showFeedback(`Projeto "${target.name}" exportado (${pagePart}${mediaPart})`, 3200);
+      } catch (err) {
+        showFeedback(err instanceof Error ? err.message : 'Falha ao exportar projeto');
+      }
+    },
+    [getBackupSnapshot, showFeedback],
+  );
+
   const handleTriggerImportBackup = useCallback(() => {
     if (readOnly) return;
     backupInputRef.current?.click();
@@ -1307,6 +1407,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         const { inspectBackupFile } = await import('./lib/backupArchive');
         const res = await inspectBackupFile(file);
         if (res.kind === 'invalid') {
+          const { inspectProjectFile } = await import('./lib/projectArchive');
+          const project = await inspectProjectFile(file);
+          if (project) {
+            await applyParsedProject(project);
+            return;
+          }
           showFeedback('Arquivo de backup inválido');
           return;
         }
@@ -1319,7 +1425,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         showFeedback('Falha ao ler arquivo de backup');
       }
     },
-    [showFeedback],
+    [applyParsedProject, showFeedback],
   );
 
   const confirmRestoreBackup = useCallback(
@@ -2319,6 +2425,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       e.target.value = '';
       if (files.length === 0) return;
       try {
+        if (files.length === 1 && /\.(json|poreproject|zip)$/i.test(files[0].name)) {
+          const { inspectProjectFile } = await import('./lib/projectArchive');
+          const project = await inspectProjectFile(files[0]);
+          if (project) {
+            await applyParsedProject(project);
+            return;
+          }
+        }
         const { parseVaultImportFiles } = await import('./lib/vaultImporter');
         const parsed = await parseVaultImportFiles(files);
         if (parsed.notes.length === 0) {
@@ -2340,7 +2454,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         showFeedback('Falha ao importar arquivos');
       }
     },
-    [importVaultPayload, prefs.viewMode, setViewMode, showFeedback],
+    [applyParsedProject, importVaultPayload, prefs.viewMode, setViewMode, showFeedback],
   );
 
   const handleToggleTask = useCallback(
@@ -3959,6 +4073,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDeleteFolder={handleDeleteWorkspaceFolder}
         onArchiveFolder={handleArchiveFolderWithUndo}
         onUnarchiveFolder={handleUnarchiveFolder}
+        onImportProject={readOnly ? undefined : handleTriggerImportProject}
+        onExportProject={(folderId) => void handleExportProject(folderId)}
         onCreateCategory={(name, folderId) => createWorkspaceCategory(name, folderId)}
         onRenameCategory={renameWorkspaceCategory}
         onToggleCategoryCollapse={toggleWorkspaceCategoryCollapse}
@@ -4318,6 +4434,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onDeleteNote={deleteNote}
                 onArchiveFolder={handleArchiveFolderWithUndo}
                 onDeleteFolder={handleDeleteWorkspaceFolder}
+                onExportProject={(folderId) => void handleExportProject(folderId)}
+                onImportProjectHere={readOnly ? undefined : (parentId) => handleTriggerImportProject(parentId)}
                 onOpenPageSettings={handleTogglePageQuickMenu}
               />
             ) : !activeNote ? (
@@ -4727,6 +4845,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         folders={activeFolders}
         categories={categories}
         activeNote={activeNote}
+        activeFolder={activeFolder}
         unlockedIds={unlockedIds}
         isActiveProtected={activeProtected}
         isActiveLocked={activeLocked}
@@ -4790,6 +4909,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         driveOn={driveStatus.phase !== 'off'}
         onExportBackup={handleExportBackup}
         onImportBackup={handleTriggerImportBackup}
+        onImportProject={readOnly ? undefined : () => handleTriggerImportProject()}
+        onExportProject={(folderId) => void handleExportProject(folderId)}
         trashedCount={trashedNotes.length}
         onEmptyTrash={() => {
           if (
@@ -5043,6 +5164,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         hidden
         onChange={(e) => void handleBackupFileChange(e)}
       />
+      <input
+        ref={projectInputRef}
+        type="file"
+        accept=".poreproject,.json,.zip,application/json,application/zip,application/octet-stream"
+        hidden
+        onChange={(e) => void handleProjectFileChange(e)}
+      />
 
       {lazyLoaded.backup && (
         <Suspense fallback={null}>
@@ -5293,6 +5421,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onLockAll={handleLockAllWithFeedback}
             onExportBackup={handleExportBackup}
             onImportBackup={handleTriggerImportBackup}
+            onImportProject={readOnly ? undefined : () => handleTriggerImportProject()}
             onImportVault={handleTriggerImport}
             driveStatus={driveStatus}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}

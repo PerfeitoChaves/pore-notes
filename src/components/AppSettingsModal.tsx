@@ -107,6 +107,7 @@ interface AppSettingsModalProps {
   onLockAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  onImportProject?: () => void;
   onImportVault?: () => void;
   driveStatus: DriveStatus;
   onOpenDesktopSync: () => void;
@@ -240,6 +241,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
   ['data', 'googleAccount', 'Entrar com o Google', 'conta login drive nuvem sincronização celular pc'],
   ['data', 'dataSync', 'Sincronização e backup', 'dados nuvem importar exportar drive pasta lixeira'],
+  ['data', 'importProject', 'Importar projeto', 'projeto pasta caderno plano json zip poreproject exportar'],
   ['data', 'exportPrefs', 'Exportar configurações', 'arquivo copiar outro computador leitor'],
   ['data', 'importPrefs', 'Importar configurações', 'arquivo restaurar leitor'],
   ['data', 'resetAllPrefs', 'Restaurar todos os padrões', 'reset tudo privacidade leitor'],
@@ -329,6 +331,7 @@ export function AppSettingsModal({
   onLockAll,
   onExportBackup,
   onImportBackup,
+  onImportProject,
   onImportVault,
   driveStatus,
   onOpenDesktopSync,
@@ -1678,6 +1681,21 @@ export function AppSettingsModal({
                     >
                       <UploadIcon size={14} />
                       <span>Importar backup (.json / .zip / .pore)</span>
+                    </button>
+                  )}
+
+                  {!readOnly && onImportProject && (
+                    <button
+                      type="button"
+                      className={`cascade-item${hitClass('importProject')}`}
+                      {...settingRowProps('importProject')}
+                      onClick={() => {
+                        onClose();
+                        onImportProject();
+                      }}
+                    >
+                      <UploadIcon size={14} />
+                      <span>Importar projeto (.json / .zip / .poreproject)</span>
                     </button>
                   )}
 

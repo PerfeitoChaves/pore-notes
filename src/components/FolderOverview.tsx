@@ -30,6 +30,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  DownloadIcon,
   EditIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -43,6 +44,7 @@ import {
   SparklesIcon,
   TrashIcon,
   UnlockIcon,
+  UploadIcon,
 } from './Icons';
 import { EmptyStateArt } from './EmptyStateArt';
 import { NoteIcon } from './NoteIcon';
@@ -72,6 +74,8 @@ interface FolderOverviewProps {
   onDeleteNote: (id: string) => void;
   onArchiveFolder: (id: string) => void;
   onDeleteFolder: (id: string) => void;
+  onExportProject?: (folderId: string) => void;
+  onImportProjectHere?: (parentFolderId: string) => void;
   onOpenPageSettings?: (noteId: string, rect: DOMRect) => void;
 }
 
@@ -95,6 +99,8 @@ export function FolderOverview({
   onDeleteNote,
   onArchiveFolder,
   onDeleteFolder,
+  onExportProject,
+  onImportProjectHere,
   onOpenPageSettings,
 }: FolderOverviewProps) {
   const [titleDraft, setTitleDraft] = useState(folder.name);
@@ -558,6 +564,20 @@ export function FolderOverview({
                       <FolderPlusIcon size={14} />
                       <span>Nova subpasta</span>
                     </button>
+                    {onImportProjectHere && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onImportProjectHere(folder.id);
+                        }}
+                      >
+                        <UploadIcon size={14} />
+                        <span>Importar projeto aqui…</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -610,6 +630,20 @@ export function FolderOverview({
                       >
                         <SparklesIcon size={14} />
                         <span>Escolher ícone…</span>
+                      </button>
+                    )}
+                    {onExportProject && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onExportProject(folder.id);
+                        }}
+                      >
+                        <DownloadIcon size={14} />
+                        <span>Exportar projeto</span>
                       </button>
                     )}
                     <button
