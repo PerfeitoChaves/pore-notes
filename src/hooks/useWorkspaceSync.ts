@@ -379,29 +379,33 @@ export function useWorkspaceSync({
       title: string;
       content: string;
     }) => {
-      if (readOnly) return;
       const target = notes.find((n) => n.id === resolution.noteId);
-      if (target && !target.lockedEdit) {
-        const changed = target.title !== resolution.title || target.content !== resolution.content;
-        if (changed) {
-          pushFallbackHistorySnap(target);
-          updateNote(target.id, {
-            title: resolution.title,
-            content: resolution.content,
-          });
-        }
-        recordActivity({
-          category: 'note',
-          action:
-            resolution.choice === 'merge'
-              ? 'Conflito do Drive resolvido (mesclado)'
-              : resolution.choice === 'local'
-                ? 'Conflito do Drive resolvido (versão local mantida)'
-                : 'Conflito do Drive resolvido (versão da nuvem mantida)',
-          noteId: target.id,
-          noteTitle: getSafeActivityNoteLabel(target, unlockedIds),
+      if (readOnly || !target) return;
+      const changed = target.title !== resolution.title || target.content !== resolution.content;
+      // The version not chosen is deleted below: never while the page cannot take the chosen one.
+      if (changed && target.lockedEdit) {
+        throw new Error(
+          'A edição desta página está travada. Destrave e escolha de novo: as duas versões continuam guardadas.',
+        );
+      }
+      if (changed) {
+        pushFallbackHistorySnap(target);
+        updateNote(target.id, {
+          title: resolution.title,
+          content: resolution.content,
         });
       }
+      recordActivity({
+        category: 'note',
+        action:
+          resolution.choice === 'merge'
+            ? 'Conflito do Drive resolvido (mesclado)'
+            : resolution.choice === 'local'
+              ? 'Conflito do Drive resolvido (versão local mantida)'
+              : 'Conflito do Drive resolvido (versão da nuvem mantida)',
+        noteId: target.id,
+        noteTitle: getSafeActivityNoteLabel(target, unlockedIds),
+      });
       await deleteVersionSnapshot(resolution.snapshotId);
       const remaining = await refreshPendingConflicts();
       const validIds = new Set(notes.filter((n) => !n.trashedAt).map((n) => n.id));

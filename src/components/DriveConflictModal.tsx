@@ -11,7 +11,7 @@ import {
 import { exportPageToMarkdown, getNotePageType, getPageTypeMeta } from '../lib/pageTypes';
 import type { DecodedVersionSnapshot } from '../lib/versionHistory';
 import type { Note } from '../types/note';
-import { CheckIcon, CloseIcon, LockIcon, RefreshCwIcon, TrashIcon } from './Icons';
+import { CheckIcon, CloseIcon, LockIcon, RefreshCwIcon, TrashIcon, UnlockIcon } from './Icons';
 
 interface DriveConflictModalProps {
   open: boolean;
@@ -27,6 +27,7 @@ interface DriveConflictModalProps {
     title: string;
     content: string;
   }) => Promise<void>;
+  onUnlockEdit: (noteId: string) => void;
   onJumpToNote?: (noteId: string) => void;
   onClose: () => void;
 }
@@ -54,6 +55,7 @@ export function DriveConflictModal({
   unlockedIds,
   readOnly = false,
   onResolve,
+  onUnlockEdit,
   onJumpToNote,
   onClose,
 }: DriveConflictModalProps) {
@@ -179,6 +181,7 @@ export function DriveConflictModal({
     [displayCloudText, displayLocalText],
   );
 
+  // Only another text starts over: unlocking the page must not undo what was merged by hand.
   useEffect(() => {
     if (!sides) return;
     setMergeMode(false);
@@ -187,7 +190,7 @@ export function DriveConflictModal({
     setError(null);
     setMergedTitle(sides.winner === 'cloud' ? sides.cloud.title : sides.local.title);
     setMergedContent(buildMergedText(comparison, {}, 'both'));
-  }, [currentConflict?.id, sides]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [currentConflict?.id, comparison, sides?.local.title, sides?.cloud.title]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSelectHunk = (hunkIndex: number, choice: HunkChoice) => {
     setHunkChoices((prev) => {
@@ -316,6 +319,24 @@ export function DriveConflictModal({
               </div>
             ) : (
               <>
+                {currentNote.lockedEdit && !readOnly && (
+                  <div className="conflict-edit-lock">
+                    <LockIcon size={14} />
+                    <span>A edição desta página está travada: destrave para trocar o texto dela.</span>
+                    <button
+                      type="button"
+                      className="spec-chip"
+                      onClick={() => {
+                        setError(null);
+                        onUnlockEdit(currentNote.id);
+                      }}
+                    >
+                      <UnlockIcon size={12} />
+                      <span>Destravar edição</span>
+                    </button>
+                  </div>
+                )}
+
                 <div className="conflict-meta-grid">
                   <div className={`conflict-side-head${sides.winner === 'local' ? ' is-winner' : ''}`}>
                     <span className="conflict-side-badge">Local</span>

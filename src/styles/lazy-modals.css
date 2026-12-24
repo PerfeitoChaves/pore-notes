@@ -835,6 +835,19 @@
   color: #2563eb;
 }
 
+.conflict-edit-lock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.conflict-edit-lock > span {
+  flex: 1 1 200px;
+}
+
 .conflict-structured-note {
   margin: 0;
   padding: 8px 10px;
