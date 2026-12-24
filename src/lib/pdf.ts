@@ -4,6 +4,7 @@
  * thumbnail, be searched and be followed by the study panel.
  */
 import type { PDFDocumentProxy, PDFPageProxy, PDFWorker } from 'pdfjs-dist';
+import { sha256 } from './archiveIntegrity';
 
 export type { PDFDocumentProxy, PDFPageProxy };
 type PdfLib = typeof import('pdfjs-dist');
@@ -87,6 +88,8 @@ export interface PdfBookMetadata {
   author: string;
   pageCount: number;
   coverBlob: Blob | null;
+  /** Of the file's bytes: only the very same file has it. */
+  fileHash: string;
 }
 
 async function renderFirstPageCover(doc: PDFDocumentProxy, width: number): Promise<Blob | null> {
@@ -110,6 +113,7 @@ export async function pdfCover(blob: Blob, width: number): Promise<Blob | null> 
 
 /** Opens a PDF once to read title, author, page count, and render a cover thumbnail from page 1. */
 export async function inspectPdfBook(blob: Blob, coverWidth = 600): Promise<PdfBookMetadata> {
+  const fileHash = await sha256(await blob.arrayBuffer());
   try {
     const { doc, close } = await openPdf(blob);
     try {
@@ -129,13 +133,13 @@ export async function inspectPdfBook(blob: Blob, coverWidth = 600): Promise<PdfB
       } catch {
         coverBlob = null;
       }
-      return { title, author, pageCount: doc.numPages, coverBlob };
+      return { title, author, pageCount: doc.numPages, coverBlob, fileHash };
     } finally {
       close();
     }
   } catch (err) {
     if (err instanceof PdfLocked) {
-      return { title: '', author: '', pageCount: 0, coverBlob: null };
+      return { title: '', author: '', pageCount: 0, coverBlob: null, fileHash };
     }
     throw err;
   }

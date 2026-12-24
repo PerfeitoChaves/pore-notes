@@ -75,6 +75,8 @@ export interface BookData {
   src: string;
   fileName: string;
   fileSize: number;
+  /** Tells a PDF from any other when its file is sent again (an EPUB is told by its `spineWeights`). */
+  fileHash?: string;
   /** `media:<id>` reference to the cover image saved on import (or an https:// cover URL), or ''. */
   coverSrc: string;
   title: string;
@@ -203,6 +205,7 @@ export function parseBookData(raw: string): BookData {
     src: str(parsed.src),
     fileName: str(parsed.fileName),
     fileSize: Math.max(0, num(parsed.fileSize)),
+    ...(str(parsed.fileHash) ? { fileHash: str(parsed.fileHash) } : {}),
     coverSrc: str(parsed.coverSrc),
     title: str(parsed.title),
     author: str(parsed.author),

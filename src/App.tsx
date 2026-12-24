@@ -1023,6 +1023,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               src: `media:${saved.id}`,
               fileName: file.name,
               fileSize: file.size,
+              fileHash: meta.fileHash,
               coverSrc,
               title,
               author: meta.author,

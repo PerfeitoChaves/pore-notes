@@ -196,8 +196,8 @@ function PdfPages({
 
   /** The point that stays put while pages change size: part of a page, and where on screen it is. */
   const anchor = useRef({ page: current, part: 0, y: 8, across: 0.5, x: 0 });
-  /** The page somebody asked for: near the end it cannot reach the top of the view. */
-  const asked = useRef<{ page: number; top: number } | null>(null);
+  /** The page somebody asked for, as opening at it does: near the end it cannot reach the top of the view. */
+  const asked = useRef<{ page: number; top: number } | null>({ page: current, top: 0 });
   const said = useRef(current);
   const layout = useRef({ tops, heightOf, onPage });
   layout.current = { tops, heightOf, onPage };

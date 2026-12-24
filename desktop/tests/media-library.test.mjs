@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { crc32, deflateSync } from 'node:zlib';
 import { strToU8, zipSync } from 'fflate';
 import { openApp, skip } from './app.mjs';
+import { pdf } from './book.mjs';
 
 /** A plain picture of the given size, as a file to upload. */
 function png(name, width, height, [r, g, b]) {
@@ -26,30 +27,6 @@ function png(name, width, height, [r, g, b]) {
     chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array(height).fill(row)))), chunk('IEND', Buffer.alloc(0)),
   ]);
   return { name, mimeType: 'image/png', buffer };
-}
-
-/** A PDF with one line of text on each page. */
-function pdf(name, lines) {
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Count ${lines.length} /Kids [${lines.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] >>`,
-    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-  ];
-  lines.forEach((line, i) => {
-    const text = `BT /F1 24 Tf 72 700 Td (${line}) Tj ET`;
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`,
-      `<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
-  });
-  let out = '%PDF-1.4\n';
-  const at = objects.map((body, i) => {
-    const start = out.length;
-    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
-    return start;
-  });
-  const xref = out.length;
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`
-    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
-  return { name, mimeType: 'application/pdf', buffer: Buffer.from(out) };
 }
 
 const MANUAL = pdf('manual.pdf', ['Capa', 'Primeiros passos', 'Rede sem fio', 'Rede com cabo', 'Garantia', 'Contato']);

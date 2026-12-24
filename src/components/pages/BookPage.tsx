@@ -657,11 +657,8 @@ export function BookPage({
           const pdfBlob = new Blob([file], { type: 'application/pdf' });
           const meta = await inspectPdfBook(pdfBlob, 600);
           const before = dataRef.current;
-          const sameBook =
-            Boolean(before.src) &&
-            isPdfBook(before) &&
-            (meta.pageCount === 0 || before.pageCount === meta.pageCount) &&
-            before.fileSize === file.size;
+          // The same file sent again (it was missing on this device): everything in it still fits.
+          const sameBook = Boolean(before.src) && isPdfBook(before) && before.fileHash === meta.fileHash;
           const savedMarks = before.marks.length + before.pins.length + before.bookmarks.length;
           const started = before.location.spineIndex > 0 || before.location.fraction > 0;
           if (before.src && !sameBook && (savedMarks > 0 || started)) {
@@ -712,6 +709,7 @@ export function BookPage({
               src,
               fileName: file.name,
               fileSize: file.size,
+              fileHash: meta.fileHash,
               coverSrc: resolvedCover,
               title: resolvedTitle,
               author: resolvedAuthor,
@@ -826,9 +824,9 @@ export function BookPage({
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    const file = Array.from(e.dataTransfer.files).find((f) => /\.epub$/i.test(f.name));
+    const file = Array.from(e.dataTransfer.files).find(isBookFile);
     if (file) void importFile(file);
-    else onNotify?.('Solte um arquivo .epub');
+    else onNotify?.('Solte um arquivo .epub ou .pdf');
   };
 
   const lastActivityRef = useRef(Date.now());
