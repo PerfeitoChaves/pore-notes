@@ -11,7 +11,20 @@ const VERSION_STORE_NAME = 'snapshots';
 const VERSION_DB_VERSION = 1;
 const MAX_SNAPSHOTS_PER_NOTE = 25;
 
-export type VersionSnapshotReason = 'auto' | 'manual' | 'pre-restore' | 'pre-image-edit';
+export type VersionSnapshotReason =
+  | 'auto'
+  | 'manual'
+  | 'pre-restore'
+  | 'pre-image-edit'
+  | 'drive-conflict';
+
+export const VERSION_CONFLICTS_EVENT = 'pore-drive-conflicts-changed';
+
+function emitDriveConflictsChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(VERSION_CONFLICTS_EVENT));
+  }
+}
 
 export interface StoredVersionSnapshot {
   id: string;
@@ -23,6 +36,10 @@ export interface StoredVersionSnapshot {
   title: string;
   content: string;
   lock?: NoteLockPayload;
+  /** Which side of a Google Drive conflict this preserved copy holds. */
+  conflictSide?: 'local' | 'remote';
+  /** Original `note.updatedAt` of the losing copy when a conflict occurred. */
+  noteUpdatedAt?: number;
 }
 
 export interface DecodedVersionSnapshot {
@@ -35,6 +52,8 @@ export interface DecodedVersionSnapshot {
   title: string;
   content: string;
   lockedUnavailable: boolean;
+  conflictSide?: 'local' | 'remote';
+  noteUpdatedAt?: number;
 }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -112,6 +131,7 @@ export async function saveNoteVersionSnapshot(
   note: Note,
   reason: VersionSnapshotReason = 'auto',
   serialized = false,
+  meta?: { conflictSide?: 'local' | 'remote'; noteUpdatedAt?: number },
 ): Promise<boolean> {
   try {
     const database = await openVersionDb();
@@ -148,14 +168,18 @@ export async function saveNoteVersionSnapshot(
       title: storedTitle,
       content: storedContent,
       ...(storedLock ? { lock: storedLock } : {}),
+      ...(meta?.conflictSide ? { conflictSide: meta.conflictSide } : {}),
+      ...(typeof meta?.noteUpdatedAt === 'number' ? { noteUpdatedAt: meta.noteUpdatedAt } : {}),
     };
 
+    // Never auto-prune unresolved Google Drive conflict copies.
+    const prunable = existing.filter((item) => item.reason !== 'drive-conflict');
     const toDelete =
-      existing.length >= MAX_SNAPSHOTS_PER_NOTE
-        ? existing.slice(MAX_SNAPSHOTS_PER_NOTE - 1).map((item) => item.id)
+      prunable.length >= MAX_SNAPSHOTS_PER_NOTE
+        ? prunable.slice(MAX_SNAPSHOTS_PER_NOTE - 1).map((item) => item.id)
         : [];
 
-    return await new Promise<boolean>((resolve) => {
+    const saved = await new Promise<boolean>((resolve) => {
       const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
       const store = tx.objectStore(VERSION_STORE_NAME);
       store.put(snap);
@@ -166,6 +190,10 @@ export async function saveNoteVersionSnapshot(
       tx.onerror = () => resolve(false);
       tx.onabort = () => resolve(false);
     });
+    if (saved && reason === 'drive-conflict') {
+      emitDriveConflictsChanged();
+    }
+    return saved;
   } catch {
     return false;
   }
@@ -255,12 +283,86 @@ export async function listNoteVersionSnapshots(
         title,
         content,
         lockedUnavailable,
+        ...(item.conflictSide ? { conflictSide: item.conflictSide } : {}),
+        ...(typeof item.noteUpdatedAt === 'number' ? { noteUpdatedAt: item.noteUpdatedAt } : {}),
       });
     }
 
     return out;
   } catch {
     return [];
+  }
+}
+
+/**
+ * Lists all unresolved Google Drive conflict snapshots across the workspace (newest first).
+ */
+export async function listPendingDriveConflicts(): Promise<DecodedVersionSnapshot[]> {
+  try {
+    const database = await openVersionDb();
+    const allRaw = await new Promise<StoredVersionSnapshot[]>((resolve, reject) => {
+      const tx = database.transaction(VERSION_STORE_NAME, 'readonly');
+      const req = tx.objectStore(VERSION_STORE_NAME).getAll();
+      req.onsuccess = () => resolve((req.result as StoredVersionSnapshot[] | undefined) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+    const conflictRaw = allRaw
+      .filter((item) => item.reason === 'drive-conflict')
+      .sort((a, b) => b.createdAt - a.createdAt);
+
+    const out: DecodedVersionSnapshot[] = [];
+    for (const item of conflictRaw) {
+      let title = item.title;
+      let content = item.content;
+      let wordCount = item.wordCount;
+      let lockedUnavailable = false;
+      if (item.lock) {
+        const decrypted = await decryptSnapshotWithSessionKey(item.lock, item.noteId);
+        if (decrypted) {
+          title = decrypted.title;
+          content = decrypted.content;
+          wordCount = countWords(decrypted.title, decrypted.content);
+        } else {
+          lockedUnavailable = true;
+          wordCount = 0;
+        }
+      }
+      out.push({
+        id: item.id,
+        noteId: item.noteId,
+        createdAt: item.createdAt,
+        reason: item.reason,
+        pageType: item.pageType ?? 'note',
+        wordCount,
+        title,
+        content,
+        lockedUnavailable,
+        ...(item.conflictSide ? { conflictSide: item.conflictSide } : {}),
+        ...(typeof item.noteUpdatedAt === 'number' ? { noteUpdatedAt: item.noteUpdatedAt } : {}),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Deletes a single version snapshot (used when resolving and dismissing a Drive conflict copy). */
+export async function deleteVersionSnapshot(snapshotId: string): Promise<boolean> {
+  if (!snapshotId) return false;
+  try {
+    const database = await openVersionDb();
+    const ok = await new Promise<boolean>((resolve) => {
+      const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
+      tx.objectStore(VERSION_STORE_NAME).delete(snapshotId);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
+    });
+    if (ok) emitDriveConflictsChanged();
+    return ok;
+  } catch {
+    return false;
   }
 }
 

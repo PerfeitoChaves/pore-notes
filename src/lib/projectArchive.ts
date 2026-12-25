@@ -17,10 +17,30 @@ import type {
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note.ts';
+import {
+  ENCRYPTED_MAGIC,
+  PROJECT_ENCRYPTED_MAGIC,
+  decryptArchiveEnvelope,
+  encryptArchiveEnvelope,
+  isArchiveWebCryptoAvailable,
+  isEncryptedArchiveBytes,
+  isZipMagic,
+  toArrayBuffer,
+} from './archiveCrypto.ts';
 import { sha256, verifyArchive } from './archiveIntegrity.ts';
 import { isSvgMedia } from './mediaSafety.ts';
 import type { StoredMediaRecord } from './mediaStore.ts';
 import { VALID_FONTS, VALID_PAGE_WIDTHS } from './userPrefs.ts';
+
+export const PROJECT_FILE_EXTENSION_RE = /(?:\.pore-project\.(?:json|zip|pore)|\.poreproject)$/i;
+
+export function isProjectFilename(name: string): boolean {
+  return PROJECT_FILE_EXTENSION_RE.test(name.trim());
+}
+
+export function isEncryptedProjectBytes(bytes: Uint8Array): boolean {
+  return isEncryptedArchiveBytes(bytes, PROJECT_ENCRYPTED_MAGIC);
+}
 
 const PROJECT_APP_ID = 'pore.' as const;
 const PROJECT_KIND = 'project' as const;
@@ -94,6 +114,16 @@ export interface ParsedProjectArchive {
   mediaRecords: StoredMediaRecord[];
 }
 
+export interface ProjectExportPreview {
+  rootFolderName: string;
+  folderCount: number;
+  categoryCount: number;
+  noteCount: number;
+  mediaCount: number;
+  totalMediaBytes: number;
+  lockedNotesCount: number;
+}
+
 export interface PlannedProjectImport {
   /** Folders to append to the workspace (optional new area folder + imported project subtree). */
   folders: WorkspaceFolder[];
@@ -125,22 +155,6 @@ function makePrefixedId(prefix: string): string {
 
 function makeMediaId(): string {
   return `media_${randomUuid().replace(/-/g, '').slice(0, 16)}`;
-}
-
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return copy.buffer;
-}
-
-function isZipMagic(bytes: Uint8Array): boolean {
-  return (
-    bytes.length >= 4 &&
-    bytes[0] === 0x50 &&
-    bytes[1] === 0x4b &&
-    bytes[2] === 0x03 &&
-    bytes[3] === 0x04
-  );
 }
 
 export function slugifyProjectFilename(name: string): string {
@@ -1064,6 +1078,74 @@ export function planProjectImport(
 }
 
 /**
+ * Pure helper: encrypts a project ZIP archive into a password-protected `POREPRJ1` envelope.
+ */
+export async function encryptProjectZipBytes(
+  zipped: Uint8Array,
+  password: string,
+  iterations?: number,
+): Promise<Uint8Array> {
+  if (!isArchiveWebCryptoAvailable()) {
+    throw new Error('Criptografia indisponível: acesse via HTTPS ou localhost.');
+  }
+  return encryptArchiveEnvelope(zipped, password, {
+    magic: PROJECT_ENCRYPTED_MAGIC,
+    ...(iterations ? { iterations } : {}),
+  });
+}
+
+/**
+ * Pure helper: decrypts a `POREPRJ1` (or `POREENC1`) password-protected project archive and parses it.
+ */
+export async function decryptProjectBytes(
+  input: ArrayBuffer | Uint8Array,
+  password: string,
+  options?: { sanitizeSvg?: (blob: Blob) => Promise<Blob> },
+): Promise<ParsedProjectArchive | null> {
+  const plainBytes = await decryptArchiveEnvelope(input, password, {
+    acceptedMagics: [PROJECT_ENCRYPTED_MAGIC, ENCRYPTED_MAGIC],
+  });
+  if (!plainBytes) return null;
+  return inspectProjectBytes(plainBytes, options);
+}
+
+/**
+ * Browser helper: inspects a Blob/File/ArrayBuffer as a Pore project, returning whether it is
+ * ready, password-encrypted, or invalid.
+ */
+export async function inspectProjectFileDetailed(
+  input: Blob | ArrayBuffer,
+): Promise<
+  | { kind: 'encrypted'; buffer: ArrayBuffer }
+  | { kind: 'ready'; parsed: ParsedProjectArchive }
+  | { kind: 'invalid' }
+> {
+  try {
+    const buffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    if (isEncryptedProjectBytes(bytes) || isEncryptedArchiveBytes(bytes, ENCRYPTED_MAGIC)) {
+      return { kind: 'encrypted', buffer };
+    }
+    const { sanitizeSvgBlob } = await import('./mediaStore');
+    const parsed = await inspectProjectBytes(buffer, { sanitizeSvg: sanitizeSvgBlob });
+    return parsed ? { kind: 'ready', parsed } : { kind: 'invalid' };
+  } catch {
+    return { kind: 'invalid' };
+  }
+}
+
+/**
+ * Browser helper: decrypts an encrypted Pore project archive with SVG sanitization.
+ */
+export async function decryptProjectFile(
+  buffer: ArrayBuffer,
+  password: string,
+): Promise<ParsedProjectArchive | null> {
+  const { sanitizeSvgBlob } = await import('./mediaStore');
+  return decryptProjectBytes(buffer, password, { sanitizeSvg: sanitizeSvgBlob });
+}
+
+/**
  * Browser helper: inspects a Blob/File/ArrayBuffer as a Pore project, applying SVG sanitization.
  */
 export async function inspectProjectFile(
@@ -1075,8 +1157,49 @@ export async function inspectProjectFile(
 }
 
 /**
+ * Browser helper: computes subtree stats (notes, subfolders, media count & size) before exporting.
+ */
+export async function previewProjectExportSubtree(params: {
+  rootFolderId: string;
+  folders: readonly WorkspaceFolder[];
+  categories: readonly WorkspaceCategory[];
+  notes: readonly Note[];
+}): Promise<ProjectExportPreview | null> {
+  const subtree = extractProjectSubtree(params);
+  if (!subtree) return null;
+  const referencedMediaIds = collectProjectMediaIds(subtree.notes);
+  const exportedNoteIds = new Set(subtree.notes.map((n) => n.id));
+  const lockedNotesCount = subtree.notes.filter((n) => Boolean(n.lock)).length;
+
+  let mediaCount = 0;
+  let totalMediaBytes = 0;
+  if (referencedMediaIds.size > 0 || lockedNotesCount > 0) {
+    const { listAllRawMediaRecords } = await import('./mediaStore');
+    const allMedia = await listAllRawMediaRecords();
+    for (const rec of allMedia) {
+      const ownedByExported =
+        (rec.ownerNoteId && exportedNoteIds.has(rec.ownerNoteId)) ||
+        (rec.encrypted?.noteId && exportedNoteIds.has(rec.encrypted.noteId));
+      if (!referencedMediaIds.has(rec.id) && !ownedByExported) continue;
+      mediaCount += 1;
+      totalMediaBytes += Math.max(0, rec.size || rec.blob?.size || rec.encrypted?.ciphertext.byteLength || 0);
+    }
+  }
+
+  return {
+    rootFolderName: subtree.folders[0].name,
+    folderCount: subtree.folders.length,
+    categoryCount: subtree.categories.length,
+    noteCount: subtree.notes.length,
+    mediaCount,
+    totalMediaBytes,
+    lockedNotesCount,
+  };
+}
+
+/**
  * Browser helper: exports a single folder (with its subfolders, categories, pages, subpages, and
- * any referenced local media) as a portable `.pore-project.json` or `.pore-project.zip`.
+ * optional local media / password encryption) as `.pore-project.json`, `.pore-project.zip`, or `.pore-project.pore`.
  */
 export async function createProjectArchiveBlob(params: {
   rootFolderId: string;
@@ -1084,12 +1207,15 @@ export async function createProjectArchiveBlob(params: {
   categories: readonly WorkspaceCategory[];
   notes: readonly Note[];
   area?: PoreProjectArea;
+  includeMedia?: boolean;
+  password?: string;
 }): Promise<{
   blob: Blob;
   filename: string;
   folderCount: number;
   noteCount: number;
   mediaCount: number;
+  encrypted: boolean;
 }> {
   const subtree = extractProjectSubtree({
     rootFolderId: params.rootFolderId,
@@ -1101,6 +1227,8 @@ export async function createProjectArchiveBlob(params: {
     throw new Error('Projeto não encontrado para exportação.');
   }
 
+  const includeMedia = params.includeMedia !== false;
+  const password = params.password?.trim() || '';
   const rootFolder = subtree.folders[0];
   const slug = slugifyProjectFilename(rootFolder.name);
 
@@ -1111,7 +1239,7 @@ export async function createProjectArchiveBlob(params: {
   const mediaManifest: PoreProjectMediaManifestItem[] = [];
   const mediaBins: Record<string, Uint8Array> = {};
 
-  if (referencedMediaIds.size > 0 || hasLockedNotes) {
+  if (includeMedia && (referencedMediaIds.size > 0 || hasLockedNotes)) {
     const { listAllRawMediaRecords } = await import('./mediaStore');
     const allMedia = await listAllRawMediaRecords();
     for (const rec of allMedia) {
@@ -1164,6 +1292,19 @@ export async function createProjectArchiveBlob(params: {
     ...(mediaManifest.length > 0 ? { mediaManifest } : {}),
   };
 
+  if (password) {
+    const zipped = await buildProjectZipBytes(payload, mediaBins);
+    const encrypted = await encryptProjectZipBytes(zipped, password);
+    return {
+      blob: new Blob([toArrayBuffer(encrypted)], { type: 'application/octet-stream' }),
+      filename: `${slug}.pore-project.pore`,
+      folderCount: subtree.folders.length,
+      noteCount: subtree.notes.length,
+      mediaCount: mediaManifest.length,
+      encrypted: true,
+    };
+  }
+
   if (mediaManifest.length === 0) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json;charset=utf-8',
@@ -1174,6 +1315,7 @@ export async function createProjectArchiveBlob(params: {
       folderCount: subtree.folders.length,
       noteCount: subtree.notes.length,
       mediaCount: 0,
+      encrypted: false,
     };
   }
 
@@ -1184,5 +1326,6 @@ export async function createProjectArchiveBlob(params: {
     folderCount: subtree.folders.length,
     noteCount: subtree.notes.length,
     mediaCount: mediaManifest.length,
+    encrypted: false,
   };
 }

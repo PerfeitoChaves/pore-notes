@@ -1,3 +1,4 @@
+import '../styles/lazy-modals.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { usePresence } from '../hooks/usePresence';

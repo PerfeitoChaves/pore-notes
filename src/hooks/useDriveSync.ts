@@ -93,7 +93,7 @@ export function useDriveSync(
         throw error;
       }
     },
-    keepConflictCopy: (note) => adapterRef.current.keepConflictCopy(note),
+    keepConflictCopy: (note, meta) => adapterRef.current.keepConflictCopy(note, meta),
     normalize: (raw) => adapterRef.current.normalize(raw),
     normalizeStructure: (raw) => adapterRef.current.normalizeStructure(raw),
   });

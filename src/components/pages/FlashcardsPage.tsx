@@ -1,5 +1,26 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { parseInline, parseMarkdown } from '../../lib/markdown';
+import '../../styles/study-screens.css';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
+import type { AnkiExportImage, AnkiImportResult } from '../../lib/ankiCodec';
+import { sha256 } from '../../lib/archiveIntegrity';
+import { parseInline, parseMarkdown, replaceImages } from '../../lib/markdown';
+import {
+  downloadBlob,
+  extractAllMediaIdsFromText,
+  getMediaRecord,
+  inferMimeFromFilename,
+  isSvgMedia,
+  sanitizeSvgBlob,
+  saveMediaFile,
+} from '../../lib/mediaStore';
 import {
   STUDY_UPDATED_EVENT,
   averageRetention,
@@ -28,6 +49,7 @@ import { EmptyStateArt } from '../EmptyStateArt';
 import {
   CheckIcon,
   CloseIcon,
+  DownloadIcon,
   FileDocIcon,
   FilePlusIcon,
   FlashcardsIcon,
@@ -35,8 +57,10 @@ import {
   RepeatIcon,
   SearchIcon,
   TrashIcon,
+  UploadIcon,
 } from '../Icons';
 import { MarkdownInline } from '../MarkdownInline';
+import { ImageBlockView } from '../MediaBlockViews';
 import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
@@ -104,6 +128,11 @@ function ReviewForecast({ counts, nowMs }: { counts: number[]; nowMs: number }) 
 }
 type ScopeMode = 'deck-and-folder' | 'deck-only' | 'workspace';
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The list shows a card as it was written, but the address of a picture says nothing to anyone. */
+const nameImages = (text: string) => replaceImages(text, ({ alt }) => (alt ? `[imagem: ${alt}]` : '[imagem]'));
+
 function FlashcardRichText({
   markdown,
   allNotes,
@@ -156,6 +185,9 @@ function FlashcardRichText({
               ))}
             </Tag>
           );
+        }
+        if (b.type === 'gif') {
+          return <ImageBlockView key={idx} url={b.url} alt={b.alt} size={b.size} align={b.align} width={b.width} />;
         }
         if (b.type === 'paragraph') {
           return (
@@ -220,6 +252,13 @@ export function FlashcardsPage({
   const [tagDraft, setTagDraft] = useState('');
   const [query, setQuery] = useState('');
   const [bulkDraft, setBulkDraft] = useState('');
+
+  useEffect(() => {
+    setScope(note.folderId ? 'deck-and-folder' : 'workspace');
+    setTab('review');
+    setRevealed(false);
+    setStudyAllMode(false);
+  }, [note.id, note.folderId]);
 
   useEffect(() => {
     const bump = () => setRefreshTick((t) => t + 1);
@@ -434,6 +473,212 @@ export function FlashcardsPage({
     }));
   };
 
+  const [ankiPreview, setAnkiPreview] = useState<{
+    file: File;
+    result: AnkiImportResult;
+  } | null>(null);
+  const [ankiIncludeProgress, setAnkiIncludeProgress] = useState(true);
+  const [ankiDeduplicate, setAnkiDeduplicate] = useState(true);
+  const [ankiExportScope, setAnkiExportScope] = useState<'deck' | 'scoped'>('deck');
+  const [ankiBusy, setAnkiBusy] = useState(false);
+  const [ankiError, setAnkiError] = useState<string | null>(null);
+  const [ankiDragOver, setAnkiDragOver] = useState(false);
+  const ankiInputRef = useRef<HTMLInputElement>(null);
+
+  const inspectAnkiFile = async (file: File, includeProgress: boolean) => {
+    setAnkiError(null);
+    setAnkiBusy(true);
+    try {
+      const codec = await import('../../lib/ankiCodec');
+      const isApkg = /\.apkg$/i.test(file.name) || file.type === 'application/zip';
+      let result: AnkiImportResult;
+      if (isApkg) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        result = codec.parseAnkiApkgBytes(bytes, {
+          fileName: file.name,
+          includeProgress,
+        });
+      } else {
+        const text = await file.text();
+        result = codec.parseAnkiTsv(text, file.name);
+      }
+      if (result.cards.length === 0) {
+        setAnkiError('Nenhum cartão válido encontrado neste arquivo.');
+        setAnkiPreview(null);
+        return;
+      }
+      setAnkiPreview({ file, result });
+    } catch (err) {
+      setAnkiError(err instanceof Error ? err.message : 'Não foi possível ler o arquivo Anki.');
+      setAnkiPreview(null);
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
+
+  const handleAnkiFilePicked = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void inspectAnkiFile(file, ankiIncludeProgress);
+  };
+
+  const handleAnkiDrop = (e: DragEvent) => {
+    e.preventDefault();
+    setAnkiDragOver(false);
+    if (readOnly) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) void inspectAnkiFile(file, ankiIncludeProgress);
+  };
+
+  const handleConfirmAnkiImport = async () => {
+    if (readOnly || !ankiPreview) return;
+    setAnkiBusy(true);
+    setAnkiError(null);
+    try {
+      const codec = await import('../../lib/ankiCodec');
+      let result = ankiPreview.result;
+
+      // Re-parse .apkg if progress toggle changed or if embedded images need persisting into mediaStore.
+      if (result.format === 'apkg') {
+        // A picture this deck already has stays the one it has: that is how its card, sent again,
+        // is known for the same.
+        const known = new Map<string, string>();
+        if (result.images.size > 0) {
+          for (const id of extractAllMediaIdsFromText(JSON.stringify(data.cards))) {
+            const blob = (await getMediaRecord(id))?.blob;
+            if (blob) known.set(await sha256(await blob.arrayBuffer()), id);
+          }
+        }
+        const addresses = new Map<string, string>();
+        for (const [name, bytes] of result.images) {
+          const type = inferMimeFromFilename(name);
+          if (!type.startsWith('image/')) continue;
+          const file = new Blob([bytes.slice().buffer], { type });
+          const safe = isSvgMedia(type) ? await sanitizeSvgBlob(file) : file;
+          const hash = await sha256(await safe.arrayBuffer());
+          const id = known.get(hash) ?? (await saveMediaFile(safe, name, note.id)).id;
+          known.set(hash, id);
+          addresses.set(name, `media:${id}`);
+        }
+        const bytes = new Uint8Array(await ankiPreview.file.arrayBuffer());
+        result = codec.parseAnkiApkgBytes(bytes, {
+          fileName: ankiPreview.file.name,
+          includeProgress: ankiIncludeProgress,
+          resolveImage: (name) => addresses.get(name) ?? null,
+        });
+      }
+
+      const { added, duplicates } = codec.materializeImportedAnkiCards(
+        result.cards,
+        data.cards,
+        { deduplicate: ankiDeduplicate },
+      );
+
+      if (added.length === 0) {
+        onNotify?.(
+          duplicates > 0
+            ? duplicates === 1
+              ? 'Este cartão já existe neste deck'
+              : `Todos os ${duplicates} cartões já existem neste deck`
+            : 'Nenhum cartão novo para importar',
+        );
+        setAnkiPreview(null);
+        return;
+      }
+
+      commit((prev) => ({
+        ...prev,
+        cards: [...prev.cards, ...added],
+      }));
+      setAnkiPreview(null);
+      setTab('cards');
+      const dupMsg = duplicates > 0 ? ` (${duplicates} duplicados ignorados)` : '';
+      onNotify?.(`${count(added.length, 'cartão Anki importado', 'cartões Anki importados')}${dupMsg}`);
+    } catch (err) {
+      setAnkiError(err instanceof Error ? err.message : 'Falha ao importar cartões Anki.');
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
+
+  const handleExportAnki = async (format: 'apkg' | 'tsv') => {
+    const sourceCards =
+      ankiExportScope === 'scoped'
+        ? allScopedCards.map((c) => ({
+            front: c.front,
+            back: c.back,
+            tag: c.tag,
+            srs: c.srs,
+          }))
+        : data.cards.map((c) => ({
+            front: c.front,
+            back: c.back,
+            tag: c.tag,
+            srs: c.srs,
+          }));
+    if (sourceCards.length === 0) {
+      onNotify?.('Não há cartões neste escopo para exportar');
+      return;
+    }
+    setAnkiBusy(true);
+    try {
+      const codec = await import('../../lib/ankiCodec');
+      const deckTitle = note.title.trim() || 'Pore Flashcards';
+      const slug =
+        deckTitle
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'flashcards';
+
+      const imageIds = extractAllMediaIdsFromText(sourceCards.map((c) => `${c.front}\n${c.back}`).join('\n'));
+      const cardCount = count(sourceCards.length, 'cartão', 'cartões');
+
+      if (format === 'apkg') {
+        const images = new Map<string, AnkiExportImage>();
+        let missing = 0;
+        for (const id of imageIds) {
+          const record = await getMediaRecord(id);
+          if (!record?.blob) missing += 1;
+          else if (record.mime.startsWith('image/')) {
+            const bytes = new Uint8Array(await record.blob.arrayBuffer());
+            images.set(`media:${id}`, { name: record.name, mime: record.mime, bytes });
+          }
+        }
+        const bytes = codec.buildAnkiApkgBytes(deckTitle, sourceCards, { images });
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        const ok = await downloadBlob(
+          new Blob([copy.buffer], { type: 'application/octet-stream' }),
+          `${slug}.apkg`,
+        );
+        if (ok) {
+          const imageCount = images.size > 0 ? ` e ${count(images.size, 'imagem', 'imagens')}` : '';
+          const without =
+            missing === 0
+              ? ''
+              : missing === 1
+                ? '. Ficou de fora 1 imagem que não está neste aparelho'
+                : `. Ficaram de fora ${missing} imagens que não estão neste aparelho`;
+          onNotify?.(`Deck exportado em .apkg: ${cardCount}${imageCount}${without}`);
+        }
+      } else {
+        const tsv = codec.serializeAnkiTsv(sourceCards);
+        const ok = await downloadBlob(
+          new Blob([tsv], { type: 'text/tab-separated-values;charset=utf-8' }),
+          `${slug}.tsv`,
+        );
+        const without = imageIds.length > 0 ? ', sem as imagens: elas só vão no .apkg' : '';
+        if (ok) onNotify?.(`Deck exportado em .tsv: ${cardCount}${without}`);
+      }
+    } catch (err) {
+      onNotify?.(err instanceof Error ? err.message : 'Falha ao exportar baralho Anki');
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
+
   const handleBulkImport = (e: FormEvent) => {
     e.preventDefault();
     if (readOnly || !bulkDraft.trim()) return;
@@ -546,7 +791,7 @@ export function FlashcardsPage({
                 options={[
                   { value: 'review' as const, label: `Revisar (${dueCount})` },
                   { value: 'cards' as const, label: `Cartões (${allScopedCards.length})` },
-                  { value: 'bulk' as const, label: 'Importar lote' },
+                  { value: 'bulk' as const, label: 'Anki / Lote' },
                 ]}
                 value={tab}
                 onChange={setTab}
@@ -894,8 +1139,8 @@ export function FlashcardsPage({
                       </div>
                     </div>
                     <div className="fc-list-card-qa">
-                      <div className="fc-list-q">{c.front}</div>
-                      <div className="fc-list-a">{c.back}</div>
+                      <div className="fc-list-q">{nameImages(c.front)}</div>
+                      <div className="fc-list-a">{nameImages(c.back)}</div>
                     </div>
                   </article>
                 );
@@ -903,37 +1148,191 @@ export function FlashcardsPage({
             </div>
           </div>
         ) : (
-          <form className="fc-bulk-form" onSubmit={handleBulkImport}>
-            <p className="fc-bulk-help">
-              Cole múltiplos cartões (um por linha) usando <code>Pergunta &gt;&gt; Resposta</code> ou
-              exportação TSV do <strong>Anki / Quizlet</strong> (Frente + Tab + Verso):
-            </p>
-            <textarea
-              rows={9}
-              placeholder={
-                'O que significa idempotência em HTTP? >> Múltiplas requisições idênticas produzem o mesmo efeito no estado do servidor.\nTo come across >> Encontrar por acaso / parecer de certa forma\nDerivada de $\\ln(x)$ >> $\\frac{1}{x}$'
-              }
-              value={bulkDraft}
-              onChange={(e) => setBulkDraft(e.target.value)}
-            />
-            <div className="fc-bulk-actions">
-              <button
-                type="button"
-                className="spec-ghost-btn"
-                onClick={() => {
-                  setBulkDraft('');
-                  setTab('cards');
-                }}
-              >
-                <CloseIcon size={12} />
-                <span>Cancelar</span>
-              </button>
-              <button type="submit" className="spec-primary-btn" disabled={!bulkDraft.trim()}>
-                <CheckIcon size={14} />
-                <span>Importar cartões</span>
-              </button>
+          <div className="fc-bulk-wrap">
+            <div className="fc-anki-grid">
+              {!readOnly && (
+                <section className="fc-anki-card" aria-label="Importar baralho Anki">
+                  <h3>Importar baralho do Anki</h3>
+                  <p>
+                    Suporta pacotes <strong>.apkg</strong> (com imagens e histórico FSRS/Anki) ou texto{' '}
+                    <strong>.tsv / .txt</strong> com lacunas <code>{'{{c1::...}}'}</code> e LaTeX.
+                  </p>
+                  <div
+                    className={`fc-anki-dropzone${ankiDragOver ? ' is-drag' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => ankiInputRef.current?.click()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        ankiInputRef.current?.click();
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setAnkiDragOver(true);
+                    }}
+                    onDragLeave={() => setAnkiDragOver(false)}
+                    onDrop={handleAnkiDrop}
+                  >
+                    <UploadIcon size={20} />
+                    <span>
+                      {ankiBusy
+                        ? 'Lendo arquivo Anki…'
+                        : 'Clique ou arraste um arquivo .apkg, .tsv ou .txt'}
+                    </span>
+                  </div>
+                  <input
+                    ref={ankiInputRef}
+                    type="file"
+                    accept=".apkg,.tsv,.txt,.csv,text/tab-separated-values,text/plain,application/octet-stream,application/zip"
+                    hidden
+                    onChange={handleAnkiFilePicked}
+                  />
+
+                  <div className="fc-anki-options">
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={ankiIncludeProgress}
+                        disabled={ankiBusy}
+                        onChange={(e) => setAnkiIncludeProgress(e.target.checked)}
+                      />
+                      <span>Importar progresso de revisão (FSRS / Anki)</span>
+                    </label>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={ankiDeduplicate}
+                        disabled={ankiBusy}
+                        onChange={(e) => setAnkiDeduplicate(e.target.checked)}
+                      />
+                      <span>Ignorar cartões duplicados</span>
+                    </label>
+                  </div>
+
+                  {ankiError && (
+                    <p className="fc-anki-error" role="alert">
+                      {ankiError}
+                    </p>
+                  )}
+
+                  {ankiPreview && (
+                    <div className="fc-anki-preview">
+                      <strong>{ankiPreview.result.deckName}</strong>
+                      <span>
+                        {count(ankiPreview.result.cards.length, 'cartão pronto', 'cartões prontos')}
+                        {ankiPreview.result.images.size > 0
+                          ? ` · ${count(ankiPreview.result.images.size, 'imagem', 'imagens')}`
+                          : ''}
+                      </span>
+                      <div className="fc-anki-actions">
+                        <button
+                          type="button"
+                          className="spec-ghost-btn"
+                          disabled={ankiBusy}
+                          onClick={() => setAnkiPreview(null)}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          className="spec-primary-btn"
+                          disabled={ankiBusy}
+                          onClick={() => void handleConfirmAnkiImport()}
+                        >
+                          <CheckIcon size={14} />
+                          <span>{ankiBusy ? 'Importando…' : 'Confirmar importação'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              <section className="fc-anki-card" aria-label="Exportar baralho para o Anki">
+                <h3>Exportar para o Anki</h3>
+                <p>
+                  Exporte seus cartões em <strong>.apkg</strong> (abre direto no Anki Desktop e AnkiDroid, com as
+                  imagens e o agendamento FSRS) ou em <strong>.tsv</strong>, só o texto, para Anki e Quizlet.
+                </p>
+                <div className="fc-anki-options">
+                  <label>
+                    <input
+                      type="radio"
+                      name="ankiExportScope"
+                      checked={ankiExportScope === 'deck'}
+                      onChange={() => setAnkiExportScope('deck')}
+                    />
+                    <span>Somente este deck ({data.cards.length})</span>
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="ankiExportScope"
+                      checked={ankiExportScope === 'scoped'}
+                      onChange={() => setAnkiExportScope('scoped')}
+                    />
+                    <span>Todo o escopo atual ({allScopedCards.length}, incluindo inline)</span>
+                  </label>
+                </div>
+                <div className="fc-anki-actions">
+                  <button
+                    type="button"
+                    className="spec-primary-btn"
+                    disabled={ankiBusy || (ankiExportScope === 'deck' ? data.cards.length === 0 : allScopedCards.length === 0)}
+                    onClick={() => void handleExportAnki('apkg')}
+                  >
+                    <DownloadIcon size={14} />
+                    <span>Exportar .apkg</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="spec-ghost-btn"
+                    disabled={ankiBusy || (ankiExportScope === 'deck' ? data.cards.length === 0 : allScopedCards.length === 0)}
+                    onClick={() => void handleExportAnki('tsv')}
+                  >
+                    <DownloadIcon size={14} />
+                    <span>Exportar .tsv</span>
+                  </button>
+                </div>
+              </section>
             </div>
-          </form>
+
+            {!readOnly && (
+              <form className="fc-bulk-form" onSubmit={handleBulkImport}>
+                <p className="fc-bulk-help">
+                  Ou cole múltiplos cartões (um por linha) usando <code>Pergunta &gt;&gt; Resposta</code> ou
+                  colunas separadas por Tab:
+                </p>
+                <textarea
+                  rows={7}
+                  placeholder={
+                    'O que significa idempotência em HTTP? >> Múltiplas requisições idênticas produzem o mesmo efeito no estado do servidor.\nTo come across >> Encontrar por acaso / parecer de certa forma\nDerivada de $\\ln(x)$ >> $\\frac{1}{x}$'
+                  }
+                  value={bulkDraft}
+                  onChange={(e) => setBulkDraft(e.target.value)}
+                />
+                <div className="fc-bulk-actions">
+                  <button
+                    type="button"
+                    className="spec-ghost-btn"
+                    onClick={() => {
+                      setBulkDraft('');
+                      setTab('cards');
+                    }}
+                  >
+                    <CloseIcon size={12} />
+                    <span>Cancelar</span>
+                  </button>
+                  <button type="submit" className="spec-primary-btn" disabled={!bulkDraft.trim()}>
+                    <CheckIcon size={14} />
+                    <span>Importar cartões</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
         )}
 
         <SubpageFooterStrip

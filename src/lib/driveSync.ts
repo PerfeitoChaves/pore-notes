@@ -1180,7 +1180,10 @@ export interface SyncAdapter {
   apply: (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure;
     media: StoredMediaRecord[]; expected: Map<string, string>; expectedStructure: string }) => Promise<void>;
   /** Keeps the losing side of a conflict in the note's version history. */
-  keepConflictCopy: (note: Note) => Promise<void>;
+  keepConflictCopy: (
+    note: Note,
+    meta?: { side: 'local' | 'remote'; isSeed?: boolean },
+  ) => Promise<void>;
   normalize: (raw: unknown) => Note | null;
   normalizeStructure: (raw: unknown) => WorkspaceStructure | null;
 }
@@ -1581,10 +1584,10 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           const seed = !S && isUntouchedSeed(L);
           if (!seed) result.conflicts += 1;
           if (remote && (seed || remote.updatedAt > L.updatedAt)) {
-            await adapter.keepConflictCopy(L);
+            await adapter.keepConflictCopy(L, { side: 'local', isSeed: seed });
             pendingUpserts.push({ note: remote, rh, fileId: R.id });
           } else {
-            if (remote) await adapter.keepConflictCopy(remote);
+            if (remote) await adapter.keepConflictCopy(remote, { side: 'remote', isSeed: seed });
             await push(L, lh, R.id);
           }
         }

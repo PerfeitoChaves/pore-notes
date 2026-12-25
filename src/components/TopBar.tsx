@@ -26,6 +26,7 @@ import {
   SettingsIcon,
   CloudIcon,
   SidebarIcon,
+  SparklesIcon,
   SunIcon,
   UnlockIcon,
 } from './Icons';
@@ -78,6 +79,8 @@ interface TopBarProps {
   onGoForward?: () => void;
   onOpenGraph?: () => void;
   onOpenHistory?: () => void;
+  isPageAiOpen?: boolean;
+  onOpenPageAi?: (rect: DOMRect) => void;
   onNotify?: (msg: string) => void;
   isPageSettingsOpen?: boolean;
   onOpenPageSettings?: (rect: DOMRect) => void;
@@ -136,6 +139,8 @@ export function TopBar({
   onGoForward,
   onOpenGraph,
   onOpenHistory,
+  isPageAiOpen = false,
+  onOpenPageAi,
   onNotify,
   isPageSettingsOpen = false,
   onOpenPageSettings,
@@ -668,6 +673,20 @@ export function TopBar({
           </button>
         )}
         </div>
+
+        {!myDayOpen && !activeFolder && hasActiveNote && activeNote && !isLocked && onOpenPageAi && (
+          <button
+            type="button"
+            className={`icon-btn${isPageAiOpen ? ' icon-btn--active' : ''}`}
+            data-page-ai-trigger={activeNote.id}
+            onClick={(e) => onOpenPageAi(e.currentTarget.getBoundingClientRect())}
+            title="Ações de IA da página (Resumir, Explicar, Flashcards)"
+            aria-label="Ações de IA da página"
+            aria-expanded={isPageAiOpen}
+          >
+            <SparklesIcon size={16} />
+          </button>
+        )}
 
         {!myDayOpen && !activeFolder && hasActiveNote && activeNote && onOpenPageSettings && (
           <button

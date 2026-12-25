@@ -1,0 +1,382 @@
+/* Infinite Canvas (Miro-style) */
+.canvas-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  cursor: grab;
+}
+
+.canvas-viewport.canvas-tool--select {
+  cursor: default;
+}
+
+.canvas-viewport.canvas-tool--pan:active {
+  cursor: grabbing;
+}
+
+.canvas-viewport.canvas-tool--pen,
+.canvas-viewport.canvas-tool--connect {
+  cursor: crosshair;
+}
+
+.canvas-bg-capture {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.canvas-world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  z-index: 1;
+}
+
+.canvas-svg-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  color: var(--ink-primary);
+  pointer-events: none;
+}
+
+.canvas-edge-group {
+  pointer-events: auto;
+}
+
+.canvas-edge-handle {
+  fill: var(--bg-canvas);
+  stroke: var(--ink-primary);
+  stroke-width: 1.5;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.canvas-edge-group:hover .canvas-edge-handle {
+  opacity: 1;
+}
+
+.canvas-node {
+  position: absolute;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  z-index: 2;
+}
+
+.canvas-node--frame {
+  z-index: 1;
+  border-style: dashed;
+  background-color: rgba(128, 128, 128, 0.05);
+  box-shadow: none;
+}
+
+.canvas-node.is-selected {
+  box-shadow: 0 0 0 2px var(--ink-primary), 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.canvas-node.is-connect-src {
+  box-shadow: 0 0 0 2px var(--ink-primary);
+}
+
+.canvas-node-dragbar {
+  height: 24px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.canvas-node-kind {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  opacity: 0.65;
+}
+
+.canvas-node-del {
+  opacity: 0;
+  display: inline-flex;
+  align-items: center;
+  transition: opacity var(--dur-instant) ease;
+}
+
+.canvas-node:hover .canvas-node-del,
+.canvas-node.is-selected .canvas-node-del {
+  opacity: 0.8;
+}
+
+.canvas-sticky-body,
+.canvas-card-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  resize: none;
+  padding: 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: inherit;
+}
+
+.canvas-frame-title {
+  margin: 6px 10px;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.canvas-card-inner {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.canvas-card-title {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.canvas-card-body {
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.canvas-chk-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.canvas-chk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.canvas-chk-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12px;
+}
+
+.canvas-chk-input.is-done {
+  text-decoration: line-through;
+  color: var(--ink-muted);
+}
+
+.canvas-chk-add input {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  padding: 5px 0 2px;
+  font-size: 11.5px;
+  background: transparent;
+  outline: none;
+}
+
+.canvas-resize-handle {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+  border-right: 2px solid var(--ink-muted);
+  border-bottom: 2px solid var(--ink-muted);
+  opacity: 0.4;
+}
+
+.canvas-node:hover .canvas-resize-handle,
+.canvas-node.is-selected .canvas-resize-handle {
+  opacity: 0.9;
+}
+
+.canvas-hud {
+  position: absolute;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-floating);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
+}
+
+.canvas-hud--tl {
+  top: 14px;
+  left: 14px;
+}
+
+.canvas-hud--tr {
+  top: 14px;
+  right: 14px;
+}
+
+.canvas-hud--sel {
+  top: 58px;
+  left: 14px;
+}
+
+.canvas-hud-title {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  width: 160px;
+}
+
+.canvas-hud-stats,
+.canvas-zoom-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+/* Side by side on a phone: the zoom panel used to cover the button of the title one. */
+@media (max-width: 767px) {
+  .canvas-hud--tl {
+    right: 230px;
+    padding-right: 4px;
+  }
+
+  .canvas-hud-title {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+
+  .canvas-hud-stats {
+    display: none;
+  }
+}
+
+.canvas-swatch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.canvas-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+}
+
+.canvas-swatch.is-active {
+  box-shadow: 0 0 0 2px var(--ink-primary);
+}
+
+.canvas-connect-hint {
+  position: absolute;
+  bottom: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: var(--accent-solid);
+  color: var(--accent-contrast);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.canvas-dock {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-floating);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
+  max-width: calc(100% - 24px);
+  overflow-x: auto;
+}
+
+.canvas-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.canvas-dock-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.canvas-dock-btn.is-active {
+  background-color: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.canvas-dock-sep {
+  width: 1px;
+  height: 18px;
+  background-color: var(--border-hairline);
+  margin: 0 3px;
+  flex-shrink: 0;
+}

@@ -193,4 +193,21 @@ describe('bookLibrary', () => {
     assert.deepEqual(p1, p2);
     assert.ok(p1.bg.startsWith('#') && p1.ink.startsWith('#'));
   });
+
+  it('lists PDF books with accurate format and page-based progress', () => {
+    const pdfNote = makeBookNote('b-pdf', 'Redes e Segurança', {
+      format: 'pdf',
+      pageCount: 201,
+      src: 'media:pdf-net',
+      fileName: 'redes.pdf',
+      author: 'CERT.br',
+      location: { spineIndex: 100, fraction: 0 },
+      stats: { ...createDefaultBookData().stats, lastReadAt: 9000 },
+    });
+    const list = listWorkspaceBooks([pdfNote], new Set(['b-pdf']));
+    assert.equal(list.length, 1);
+    assert.equal(list[0].format, 'pdf');
+    assert.equal(list[0].status, 'reading');
+    assert.equal(list[0].progress, 0.5);
+  });
 });

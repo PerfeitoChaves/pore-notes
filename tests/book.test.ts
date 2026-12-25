@@ -166,6 +166,27 @@ describe('book data', () => {
     assert.equal(getBookExcerpt(data), 'Autora · Não iniciado');
     assert.equal(getBookExcerpt({ ...data, location: { spineIndex: 1, fraction: 0 } }), 'Autora · 50% lido');
   });
+
+  it('parses and tracks progress for native PDF books', () => {
+    const pdf = parseBookData(
+      JSON.stringify({
+        format: 'pdf',
+        pageCount: 101,
+        src: 'media:pdf-1',
+        fileName: 'ciberseguranca.pdf',
+        title: 'Segurança na Prática',
+        author: 'CERT.br',
+        location: { spineIndex: 50, fraction: 0 },
+      }),
+    );
+    assert.equal(pdf.format, 'pdf');
+    assert.equal(pdf.pageCount, 101);
+    assert.equal(getBookExcerpt(pdf), 'CERT.br · 50% lido');
+    assert.equal(
+      getBookExcerpt({ ...pdf, location: { spineIndex: 100, fraction: 1 } }),
+      'CERT.br · 100% lido',
+    );
+  });
 });
 
 describe('reader prefs', () => {

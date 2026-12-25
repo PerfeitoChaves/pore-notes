@@ -6,10 +6,8 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ChangeEvent,
 } from 'react';
-import type { BackupModalState } from './components/BackupModal';
 import { BlockEditor, type EditorCommandHandle } from './components/BlockEditor';
 import { EditorPane } from './components/EditorPane';
 import { EmptyStateArt } from './components/EmptyStateArt';
@@ -34,12 +32,14 @@ import {
   LockIcon,
   PinIcon,
   PlusIcon,
+  RefreshCwIcon,
   SearchIcon,
   SettingsIcon,
   SplitPaneIcon,
   TodayIcon,
   TrashIcon,
   UnlockIcon,
+  UploadIcon,
 } from './components/Icons';
 import { copyText, useFallbackContextMenu, type MenuEntry } from './components/ContextMenu';
 import { NoteIcon } from './components/NoteIcon';
@@ -68,20 +68,20 @@ import { UndoToast } from './components/UndoToast';
 import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
 import type { NoteTemplate } from './data/noteTemplates';
 import type { SampleNotebook } from './data/sampleNotebooks';
+import { useAppShortcutsAndBack } from './hooks/useAppShortcutsAndBack';
+import { useArchiveTransfers } from './hooks/useArchiveTransfers';
 import { useCalendarReminders } from './hooks/useCalendarReminders';
+import { useNavigationAndTabs } from './hooks/useNavigationAndTabs';
 import { useStudyReminders } from './hooks/useStudyReminders';
 import { useEdgeSwipe } from './hooks/useEdgeSwipe';
 import { useNotes } from './hooks/useNotes';
-import { useDriveSync } from './hooks/useDriveSync';
-import type { SyncAdapter } from './lib/driveSync';
+import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
 import { useKeySound } from './hooks/useKeySound';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
-import type { RestorableBackup } from './lib/backupArchive';
 import { createDefaultBookData, parseBookData } from './lib/bookData';
-import { saveReaderPrefs } from './lib/readerPrefs';
 import {
   createAttachmentBlock,
   createAudioBlock,
@@ -93,13 +93,8 @@ import {
   type EditorBlock,
 } from './lib/blocks';
 import { getSafeActivityNoteLabel, recordActivity } from './lib/activityLog';
-import {
-  getSavedMirrorDirectory,
-  isManagedDesktopServerSession,
-  syncWorkspaceToDirectory,
-} from './lib/desktopSync';
 import { toggleChecklistLine } from './lib/markdown';
-import { downloadBlob, saveMediaFile } from './lib/mediaStore';
+import { saveMediaFile } from './lib/mediaStore';
 import { dayPageTitle, findDayPage } from './lib/dayPage';
 import { fileToEditorBlock } from './lib/fileBlocks';
 import { revealMedia } from './lib/revealMedia';
@@ -120,44 +115,31 @@ import { collectCalendarPageItems } from './lib/calendar';
 import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
-} from './components/StudyPdfSplitPane';
+} from './lib/studyPdfEvent';
+import type { AiStudioTab } from './components/AiAssistantModal';
+import type { AppSettingsSection } from './components/AppSettingsModal';
+import type { AiChatScope, FlashcardSource, GeneratedFlashcardDraft } from './lib/aiRag';
 import {
   STUDY_REMINDER_ITEM_ID,
   collectWorkspaceStudyCards,
   isCardDue,
-  mergeStudySyncData,
-  readStudySyncData,
-  writeStudySyncData,
+  parseFlashcardsData,
+  type ManualFlashcard,
 } from './lib/studySystem';
-import { hasVaultFailure, drainQuickCaptures, reloadReadOnlyRecords } from './lib/persistence';
-import {
-  canHandleBack,
-  closeTopBackLayer,
-  hasBackLayer,
-  nextBackStep,
-  subscribeBackLayers,
-  type BackOverlay,
-  type BackState,
-} from './lib/backNavigation';
+import { reloadReadOnlyRecords } from './lib/persistence';
 import {
   base64ToBlob,
   drainInboundNativeActions,
   isNativeAndroid,
-  reportNativeBackHandling,
   subscribeInboundNativeActions,
   syncNativeHomeWidgets,
   type InboundNativeAction,
 } from './lib/poreNative';
 import {
   exportNoteAsMarkdown,
-  getDaysSinceBackup,
   getDescendantIds,
   getFolderPath,
   getNoteAncestors,
-  markBackupExported,
-  normalizeNote,
-  normalizeWorkspaceStructure,
-  formatRelativeTime,
 } from './lib/storage';
 import { onWorkspaceUpdated } from './lib/tabLock';
 import {
@@ -171,8 +153,6 @@ import {
 } from './lib/motion/runtime';
 import { StageTransition } from './components/StageTransition';
 import { lazyScreen, preloadScreens } from './lib/lazyScreen';
-import { cancelPeek, peekBack } from './lib/motion/pages';
-import { NO_HISTORY, neighbour, parsePlace, visit, type PlaceHistory } from './lib/placeHistory';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import type { Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
@@ -250,6 +230,14 @@ const MediaInsertModal = lazyScreen(() =>
 const BackupModal = lazyScreen(() =>
   import('./components/BackupModal').then((m) => ({ default: m.BackupModal })),
 );
+const ProjectTransferModal = lazyScreen(() =>
+  import('./components/ProjectTransferModal').then((m) => ({ default: m.ProjectTransferModal })),
+  'on-demand',
+);
+const DriveConflictModal = lazyScreen(() =>
+  import('./components/DriveConflictModal').then((m) => ({ default: m.DriveConflictModal })),
+  'on-demand',
+);
 const VersionHistoryModal = lazyScreen(() =>
   import('./components/VersionHistoryModal').then((m) => ({ default: m.VersionHistoryModal })),
 );
@@ -282,6 +270,14 @@ const WritingAssistantModal = lazyScreen(() =>
   import('./components/WritingAssistantModal').then((m) => ({ default: m.WritingAssistantModal })),
   'on-demand',
 );
+const AiAssistantModal = lazyScreen(() =>
+  import('./components/AiAssistantModal').then((m) => ({ default: m.AiAssistantModal })),
+  'on-demand',
+);
+const PageAiPopover = lazyScreen(() =>
+  import('./components/PageAiPopover').then((m) => ({ default: m.PageAiPopover })),
+  'on-demand',
+);
 const ProactiveWritingOverlay = lazyScreen(() =>
   import('./components/ProactiveWritingOverlay').then((m) => ({
     default: m.ProactiveWritingOverlay,
@@ -300,7 +296,6 @@ const PinModal = lazyScreen(() =>
 
 /** Show the backup reminder once the last export is at least this old. */
 const BACKUP_REMINDER_DAYS = 7;
-const HOUR_MS = 60 * 60 * 1000;
 
 const SIDE_VIEW_TITLES: Record<SideView, string> = {
   pages: 'Páginas',
@@ -318,9 +313,6 @@ type PageCreateTarget =
   | { kind: 'subpage'; parentId: string }
   | { kind: 'folder'; folderId: string }
   | { kind: 'category'; categoryId: string; folderId: string | null };
-
-/** For stores App reads but need not re-render for. */
-const subscribeNothing = () => () => {};
 
 export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const {
@@ -436,7 +428,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
   const myDayShown = myDayOpen && !libraryScreen;
-  const [backupModal, setBackupModal] = useState<BackupModalState>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
     open: boolean;
@@ -461,36 +452,28 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [historyTargetId, setHistoryTargetId] = useState<string | null>(null);
   const [desktopSyncOpen, setDesktopSyncOpen] = useState(false);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
+  const [appSettingsSection, setAppSettingsSection] = useState<AppSettingsSection>('appearance');
   const [graphOpen, setGraphOpen] = useState(false);
   const [workspaceSearchOpen, setWorkspaceSearchOpen] = useState(false);
   const [reviewerOpen, setReviewerOpen] = useState(false);
+  const [aiStudio, setAiStudio] = useState<{
+    open: boolean;
+    tab: AiStudioTab;
+    scope?: AiChatScope;
+  }>({ open: false, tab: 'chat' });
+  const [pageAiAnchor, setPageAiAnchor] = useState<{
+    noteId: string;
+    rect: Pick<DOMRect, 'right' | 'bottom'>;
+  } | null>(null);
   const [imageStudioTarget, setImageStudioTarget] = useState<ImageStudioTarget | null>(null);
-  const [secondaryNoteId, setSecondaryNoteId] = useState<string | null>(null);
-  const [secondaryPaneMode, setSecondaryPaneMode] = useState<'read' | 'edit'>('read');
   const [studyRecallMode, setStudyRecallMode] = useState(false);
   const [studyPdfTarget, setStudyPdfTarget] = useState<StudyPdfTarget | null>(null);
   const studyPdfPickerRef = useRef<HTMLInputElement>(null);
-  const [openTabIds, setOpenTabIds] = useState<string[]>([]);
-  const [navHistory, setNavHistory] = useState<PlaceHistory>(NO_HISTORY);
-  const isNavJumpRef = useRef(false);
-  const drainingCapturesRef = useRef(false);
-  const prevActiveTabIdRef = useRef<string | null>(null);
   const noteFallbackHistoryRef = useRef<{
     noteId: string | null;
     past: { title: string; content: string }[];
     future: { title: string; content: string }[];
   }>({ noteId: null, past: [], future: [] });
-  const [mirrorConnected, setMirrorConnected] = useState(false);
-  const [vaultFailed, setVaultFailed] = useState(hasVaultFailure);
-  const [mirrorWarning, setMirrorWarning] = useState('');
-  useEffect(() => {
-    const refresh = () => setVaultFailed(hasVaultFailure());
-    refresh();
-    window.addEventListener('pore:vault-status', refresh);
-    return () => window.removeEventListener('pore:vault-status', refresh);
-  }, []);
-  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
-  const [lastSyncCount, setLastSyncCount] = useState<number | null>(null);
   const [proactiveMounted, setProactiveMounted] = useState(false);
 
   useEffect(() => {
@@ -503,6 +486,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     gif: false,
     media: false,
     backup: false,
+    projectTransfer: false,
+    conflicts: false,
     history: false,
     desktop: false,
     settings: false,
@@ -512,6 +497,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     imageStudio: false,
     workspaceSearch: false,
     reviewer: false,
+    aiStudio: false,
+    pageAi: false,
     pageType: false,
     pin: false,
   });
@@ -551,10 +538,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const typingTimerRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const archiveTimerRef = useRef<number | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const backupInputRef = useRef<HTMLInputElement>(null);
-  const projectInputRef = useRef<HTMLInputElement>(null);
-  const projectImportParentRef = useRef<string | null | undefined>(undefined);
   const lastActivityRef = useRef<number>(Date.now());
   const editorHandleRef = useRef<EditorCommandHandle>(null);
   const stageWrapRef = useRef<HTMLDivElement>(null);
@@ -641,9 +624,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (mediaModalKind) setLazyLoaded((p) => (p.media ? p : { ...p, media: true }));
   }, [mediaModalKind]);
   useEffect(() => {
-    if (backupModal) setLazyLoaded((p) => (p.backup ? p : { ...p, backup: true }));
-  }, [backupModal]);
-  useEffect(() => {
     if (historyOpen) setLazyLoaded((p) => (p.history ? p : { ...p, history: true }));
   }, [historyOpen]);
   useEffect(() => {
@@ -677,6 +657,43 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }
   }, [reviewerOpen]);
   useEffect(() => {
+    if (aiStudio.open) {
+      setLazyLoaded((p) => (p.aiStudio ? p : { ...p, aiStudio: true }));
+    }
+  }, [aiStudio.open]);
+  useEffect(() => {
+    if (pageAiAnchor) {
+      setLazyLoaded((p) => (p.pageAi ? p : { ...p, pageAi: true }));
+    }
+  }, [pageAiAnchor]);
+  useEffect(() => {
+    if (pageAiAnchor && pageAiAnchor.noteId !== activeNoteId) {
+      setPageAiAnchor(null);
+    }
+  }, [activeNoteId, pageAiAnchor]);
+  useEffect(() => {
+    const onOpenAiStudio = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: AiStudioTab; scope?: AiChatScope } | undefined>)
+        .detail;
+      setAiStudio({
+        open: true,
+        tab: detail?.tab ?? 'chat',
+        scope: detail?.scope,
+      });
+    };
+    const onOpenAiSettings = () => {
+      setAiStudio((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setAppSettingsSection('ai');
+      setAppSettingsOpen(true);
+    };
+    window.addEventListener('pore:open-ai-studio', onOpenAiStudio);
+    window.addEventListener('pore:open-ai-settings', onOpenAiSettings);
+    return () => {
+      window.removeEventListener('pore:open-ai-studio', onOpenAiStudio);
+      window.removeEventListener('pore:open-ai-settings', onOpenAiSettings);
+    };
+  }, []);
+  useEffect(() => {
     if (pageCreateTarget !== null) {
       setLazyLoaded((p) => (p.pageType ? p : { ...p, pageType: true }));
     }
@@ -686,65 +703,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       setLazyLoaded((p) => (p.pin ? p : { ...p, pin: true }));
     }
   }, [pinModal]);
-
-  const refreshMirrorConnection = useCallback(async () => {
-    const info = await getSavedMirrorDirectory();
-    setMirrorConnected(Boolean(info.handle && info.permission === 'granted'));
-    if (!info.handle) setMirrorWarning('');
-  }, []);
-
-  useEffect(() => {
-    void refreshMirrorConnection();
-  }, [refreshMirrorConnection]);
-
-  const handleSyncDirectoryNow = useCallback(async () => {
-    const snap = await getBackupSnapshot();
-    const res = await syncWorkspaceToDirectory({
-      notes: snap.notes,
-      structure: snap.structure,
-      prefs,
-    });
-    setMirrorWarning(!res.ok ? 'Falha ao espelhar na pasta' : res.preserved ? 'Arquivos externos preservados' : '');
-    if (res.ok) {
-      setLastSyncedAt(res.syncedAt);
-      setLastSyncCount(res.writtenCount);
-    }
-    return res;
-  }, [getBackupSnapshot, prefs]);
-
-  useEffect(() => {
-    if (readOnly || !mirrorConnected) return;
-    const timer = window.setTimeout(() => {
-      void handleSyncDirectoryNow().catch(() => setMirrorWarning('Falha ao espelhar na pasta'));
-    }, 2500);
-    return () => window.clearTimeout(timer);
-  }, [readOnly, mirrorConnected, notes, folders, categories, prefs, handleSyncDirectoryNow]);
-
-  // Keep the managed desktop server aware of the active window lifecycle
-  useEffect(() => {
-    if (!isManagedDesktopServerSession()) return;
-    const ping = () => {
-      void fetch('/__pore_heartbeat', {
-        method: 'POST',
-        headers: { 'X-Pore-Client': '1' },
-        keepalive: true,
-      }).catch(() => {});
-    };
-    ping();
-    const timer = window.setInterval(ping, 10_000);
-    const handleBye = () => {
-      try {
-        navigator.sendBeacon?.('/__pore_bye');
-      } catch {
-        // Ignore beacon errors
-      }
-    };
-    window.addEventListener('pagehide', handleBye);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('pagehide', handleBye);
-    };
-  }, []);
 
   useEffect(() => {
     const handleResize = () => {
@@ -800,69 +758,68 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     }, durationMs);
   }, [dismissArchived]);
 
-  // Drain pending quick captures queued by the desktop server (tray / --capture hotkey)
+  const pushFallbackHistorySnap = useCallback(
+    (target: { id: string; title: string; content: string }) => {
+      const store = noteFallbackHistoryRef.current;
+      if (store.noteId !== target.id) {
+        store.noteId = target.id;
+        store.past = [];
+        store.future = [];
+      }
+      store.past.push({ title: target.title, content: target.content });
+      if (store.past.length > 40) store.past.shift();
+      store.future = [];
+    },
+    [],
+  );
+
+  const {
+    vaultFailed,
+    mirrorWarning,
+    lastSyncedAt,
+    lastSyncCount,
+    refreshMirrorConnection,
+    handleSyncDirectoryNow,
+    driveStatus,
+    driveSyncNow,
+    refreshDrive,
+    driveCloudTitle,
+    pendingDriveConflicts,
+    conflictModalOpen,
+    conflictModalNoteId,
+    openConflictResolver,
+    closeConflictResolver,
+    conflictToast,
+    dismissConflictToast,
+    handleResolveDriveConflict,
+  } = useWorkspaceSync({
+    readOnly,
+    notes,
+    folders,
+    categories,
+    prefs,
+    unlockedIds,
+    getBackupSnapshot,
+    applyRemoteChanges,
+    createNewNote,
+    updateNote,
+    pushFallbackHistorySnap,
+    showFeedback,
+  });
+
   useEffect(() => {
-    if (readOnly) return;
-    let disposed = false;
+    if (conflictModalOpen) {
+      setLazyLoaded((p) => (p.conflicts ? p : { ...p, conflicts: true }));
+    }
+  }, [conflictModalOpen]);
 
-    const pullCaptures = async () => {
-      if (drainingCapturesRef.current || disposed) return;
-      drainingCapturesRef.current = true;
-      try {
-        const items = await drainQuickCaptures();
-        if (disposed || items.length === 0) return;
-        let importedCount = 0;
-        for (const item of items) {
-          const rawTitle = (item.title ?? '').trim();
-          const rawContent = (item.content ?? '').trim();
-          if (!rawTitle && !rawContent) continue;
-          const title =
-            rawTitle ||
-            `Captura rápida · ${new Date(item.createdAt || Date.now()).toLocaleTimeString('pt-BR', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}`;
-          createNewNote({
-            pageType: 'note',
-            title,
-            icon: ':icon:bolt:',
-            content: rawContent,
-          }, item.id);
-          importedCount += 1;
-        }
-        if (importedCount > 0) {
-          recordActivity({
-            category: 'workspace',
-            action: `${importedCount} captura(s) rápida(s) importada(s)`,
-          });
-          showFeedback(
-            importedCount === 1
-              ? '1 captura rápida importada'
-              : `${importedCount} capturas rápidas importadas`,
-          );
-        }
-      } finally {
-        drainingCapturesRef.current = false;
-      }
-    };
-
-    void pullCaptures();
-    const handleFocus = () => {
-      void pullCaptures();
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void pullCaptures();
-      }
-    };
-    window.addEventListener('focus', handleFocus);
-    document.addEventListener('visibilitychange', handleVisibility);
-    return () => {
-      disposed = true;
-      window.removeEventListener('focus', handleFocus);
-      document.removeEventListener('visibilitychange', handleVisibility);
-    };
-  }, [createNewNote, readOnly, showFeedback]);
+  const unlockEdit = useCallback(
+    (id: string) => {
+      updateNote(id, { lockedEdit: false });
+      showFeedback('Edição destravada');
+    },
+    [showFeedback, updateNote],
+  );
 
   const queueArchiveToast = useCallback(
     (payload: { kind: 'note'; ids: string[]; message: string } | { kind: 'folder'; id: string; message: string }) => {
@@ -1054,22 +1011,91 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [setSidebarOpen],
   );
 
+  const {
+    openTabIds,
+    setOpenTabIds,
+    openTabs,
+    secondaryNoteId,
+    setSecondaryNoteId,
+    secondaryNote,
+    secondaryPaneMode,
+    setSecondaryPaneMode,
+    navHistory,
+    validBackIndex,
+    validForwardIndex,
+    handleSelectNote,
+    handleNavBack,
+    handleNavForward,
+    handleLeaveBook,
+    reopenTab,
+    handleCloseTab,
+    handleToggleSideBySide,
+    handleSwapPanes,
+  } = useNavigationAndTabs({
+    activeNotes,
+    folders,
+    activeNote,
+    activeNoteId,
+    activeFolderId,
+    myDayOpen,
+    libraryScreen,
+    setActiveNoteId,
+    setActiveFolderId,
+    setMyDayOpen,
+    setLibraryScreen,
+    setSidebarOpen,
+    handleOpenLibrary,
+    stageNavDirRef,
+    showFeedback,
+  });
+
   const handleImportEpubFiles = useCallback(
     async (files: File[], stay = false) => {
       if (readOnly || files.length === 0) return;
-      const valid = files.filter(
-        (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
-      );
+      const isPdf = (f: File) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+      const isEpub = (f: File) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
+      const valid = files.filter((f) => isEpub(f) || isPdf(f));
       if (valid.length === 0) {
-        showFeedback('Escolha arquivos .epub válidos');
+        showFeedback('Escolha arquivos .epub ou .pdf válidos');
         return;
       }
-      const { getEpubFileBytes, openEpub } = await import('./lib/epub');
+      const hasEpub = valid.some(isEpub);
+      const hasPdf = valid.some(isPdf);
+      const epubMod = hasEpub ? await import('./lib/epub') : null;
+      const pdfMod = hasPdf ? await import('./lib/pdf') : null;
       let importedCount = 0;
       for (const file of valid) {
         try {
           const noteId = crypto.randomUUID();
-          const opened = await openEpub(file);
+          if (isPdf(file)) {
+            const pdfBlob = new Blob([file], { type: 'application/pdf' });
+            const meta = await pdfMod!.inspectPdfBook(pdfBlob, 600);
+            const saved = await saveMediaFile(pdfBlob, file.name, noteId);
+            const baseName = file.name.replace(/\.pdf$/i, '');
+            let coverSrc = '';
+            if (meta.coverBlob) {
+              const cover = await saveMediaFile(meta.coverBlob, `capa-${baseName}.webp`, noteId);
+              coverSrc = `media:${cover.id}`;
+            }
+            const title = meta.title || baseName || 'Livro';
+            const content = JSON.stringify({
+              ...createDefaultBookData(),
+              format: 'pdf',
+              ...(meta.pageCount > 0 ? { pageCount: meta.pageCount } : {}),
+              src: `media:${saved.id}`,
+              fileName: file.name,
+              fileSize: file.size,
+              fileHash: meta.fileHash,
+              coverSrc,
+              title,
+              author: meta.author,
+            });
+            createNewNote({ pageType: 'book', title, content }, noteId);
+            importedCount += 1;
+            continue;
+          }
+
+          const opened = await epubMod!.openEpub(file);
           const saved = await saveMediaFile(
             new Blob([file], { type: 'application/epub+zip' }),
             file.name,
@@ -1077,7 +1103,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           );
           let coverSrc = '';
           if (opened.coverPath) {
-            const bytes = getEpubFileBytes(opened, opened.coverPath);
+            const bytes = epubMod!.getEpubFileBytes(opened, opened.coverPath);
             const type = opened.mediaTypes.get(opened.coverPath) ?? 'image/jpeg';
             if (bytes) {
               const cover = await saveMediaFile(
@@ -1263,189 +1289,52 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     });
   }, [lockAllNotes, showFeedback]);
 
-  const [daysSinceBackup, setDaysSinceBackup] = useState(() => getDaysSinceBackup());
+  const {
+    backupModal,
+    setBackupModal,
+    projectTransferModal,
+    setProjectTransferModal,
+    projectDropActive,
+    daysSinceBackup,
+    fileInputRef,
+    backupInputRef,
+    projectInputRef,
+    handleExportBackup,
+    handleConfirmBackupDownload,
+    handleRunExportBackup,
+    handleTriggerImportBackup,
+    handleBackupFileChange,
+    confirmRestoreBackup,
+    applyParsedProject,
+    handleTriggerImportProject,
+    handleProjectFileChange,
+    handleExportProject,
+    handleConfirmExportProject,
+    handleTriggerImport,
+    handleImportFileChange,
+  } = useArchiveTransfers({
+    readOnly,
+    folders,
+    prefs,
+    getBackupSnapshot,
+    importProjectPlan,
+    importVaultPayload,
+    restoreWorkspaceBackup,
+    applyPrefs,
+    setActiveFolderId,
+    setMyDayOpen,
+    setSidebarOpen,
+    showFeedback,
+  });
 
   useEffect(() => {
-    // The app may stay open for days; re-check hourly so the reminder shows up without a reload.
-    const timer = window.setInterval(() => setDaysSinceBackup(getDaysSinceBackup()), HOUR_MS);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const handleExportBackup = useCallback(() => {
-    setBackupModal({ kind: 'export' });
-  }, []);
-
-  const handleRunExportBackup = useCallback(
-    async (options: { includeMedia: boolean; password?: string }) => {
-      const { createBackupBlob } = await import('./lib/backupArchive');
-      const snap = await getBackupSnapshot();
-      const { blob, filename, mediaCount } = await createBackupBlob({
-        notes: snap.notes,
-        structure: snap.structure,
-        prefs,
-        includeMedia: options.includeMedia,
-        password: options.password,
-      });
-      const ok = await downloadBlob(blob, filename);
-      if (!ok) {
-        throw new Error('Não foi possível salvar o backup no dispositivo.');
-      }
-
-      showFeedback(`Download solicitado (${mediaCount} mídias)`);
-    },
-    [getBackupSnapshot, prefs, showFeedback],
-  );
-
-  const applyParsedProject = useCallback(
-    async (
-      parsed: Awaited<ReturnType<(typeof import('./lib/projectArchive'))['inspectProjectFile']>>,
-      targetParentFolderId?: string | null,
-    ): Promise<boolean> => {
-      if (readOnly || !parsed) return false;
-      const { planProjectImport } = await import('./lib/projectArchive');
-      const plan = planProjectImport(parsed, folders, {
-        ...(targetParentFolderId !== undefined ? { targetParentFolderId } : {}),
-      });
-      const result = await importProjectPlan(plan);
-      if (!result) return false;
-      setMyDayOpen(false);
-      setActiveFolderId(result.firstNoteId ? null : result.rootFolderId);
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false);
-      }
-      const location = result.areaName
-        ? `${result.areaName} › ${result.rootFolderName}`
-        : result.rootFolderName;
-      const pagePart =
-        result.noteCount === 1 ? '1 página' : `${result.noteCount} páginas`;
-      const mediaPart =
-        result.mediaCount > 0
-          ? ` · ${result.mediaCount} ${result.mediaCount === 1 ? 'mídia' : 'mídias'}`
-          : '';
-      showFeedback(`Projeto "${location}" importado (${pagePart}${mediaPart})`, 3400);
-      return true;
-    },
-    [folders, importProjectPlan, readOnly, setSidebarOpen, showFeedback],
-  );
-
-  const handleTriggerImportProject = useCallback(
-    (targetParentFolderId?: string | null) => {
-      if (readOnly) return;
-      projectImportParentRef.current = targetParentFolderId;
-      projectInputRef.current?.click();
-    },
-    [readOnly],
-  );
-
-  const handleProjectFileChange = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      const targetParentFolderId = projectImportParentRef.current;
-      projectImportParentRef.current = undefined;
-      if (!file) return;
-      try {
-        const { inspectProjectFile } = await import('./lib/projectArchive');
-        const parsed = await inspectProjectFile(file);
-        if (!parsed) {
-          showFeedback('Arquivo de projeto inválido');
-          return;
-        }
-        await applyParsedProject(parsed, targetParentFolderId);
-      } catch (err) {
-        showFeedback(err instanceof Error ? err.message : 'Falha ao importar projeto');
-      }
-    },
-    [applyParsedProject, showFeedback],
-  );
-
-  const handleExportProject = useCallback(
-    async (folderId: string) => {
-      try {
-        const snapshot = await getBackupSnapshot();
-        const target = snapshot.structure.folders.find((f) => f.id === folderId && !f.archived);
-        if (!target) {
-          showFeedback('Projeto não encontrado');
-          return;
-        }
-        const { createProjectArchiveBlob } = await import('./lib/projectArchive');
-        const { blob, filename, noteCount, mediaCount } = await createProjectArchiveBlob({
-          rootFolderId: folderId,
-          folders: snapshot.structure.folders,
-          categories: snapshot.structure.categories,
-          notes: snapshot.notes,
-        });
-        const ok = await downloadBlob(blob, filename);
-        if (!ok) {
-          showFeedback('Não foi possível salvar o projeto');
-          return;
-        }
-        const pagePart = noteCount === 1 ? '1 página' : `${noteCount} páginas`;
-        const mediaPart =
-          mediaCount > 0
-            ? ` · ${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`
-            : '';
-        showFeedback(`Projeto "${target.name}" exportado (${pagePart}${mediaPart})`, 3200);
-      } catch (err) {
-        showFeedback(err instanceof Error ? err.message : 'Falha ao exportar projeto');
-      }
-    },
-    [getBackupSnapshot, showFeedback],
-  );
-
-  const handleTriggerImportBackup = useCallback(() => {
-    if (readOnly) return;
-    backupInputRef.current?.click();
-  }, [readOnly]);
-
-  const handleBackupFileChange = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      e.target.value = '';
-      if (!file) return;
-      try {
-        const { inspectBackupFile } = await import('./lib/backupArchive');
-        const res = await inspectBackupFile(file);
-        if (res.kind === 'invalid') {
-          const { inspectProjectFile } = await import('./lib/projectArchive');
-          const project = await inspectProjectFile(file);
-          if (project) {
-            await applyParsedProject(project);
-            return;
-          }
-          showFeedback('Arquivo de backup inválido');
-          return;
-        }
-        if (res.kind === 'encrypted') {
-          setBackupModal({ kind: 'decrypt', buffer: res.buffer, filename: file.name });
-          return;
-        }
-        setBackupModal({ kind: 'confirm', parsed: res.parsed });
-      } catch {
-        showFeedback('Falha ao ler arquivo de backup');
-      }
-    },
-    [applyParsedProject, showFeedback],
-  );
-
-  const confirmRestoreBackup = useCallback(
-    async (parsed: RestorableBackup) => {
-      if (readOnly) return;
-      await restoreWorkspaceBackup(parsed);
-      if (parsed.study) {
-        writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
-      }
-      if (parsed.readerPrefs) {
-        saveReaderPrefs(parsed.readerPrefs);
-      }
-      applyPrefs({ ...parsed.prefs, onlineGrammar: false });
-      setActiveFolderId(null);
-      setMyDayOpen(false);
-      setBackupModal(null);
-      showFeedback('Backup restaurado com sucesso');
-    },
-    [applyPrefs, readOnly, restoreWorkspaceBackup, showFeedback],
-  );
+    if (backupModal) setLazyLoaded((p) => (p.backup ? p : { ...p, backup: true }));
+  }, [backupModal]);
+  useEffect(() => {
+    if (projectTransferModal) {
+      setLazyLoaded((p) => (p.projectTransfer ? p : { ...p, projectTransfer: true }));
+    }
+  }, [projectTransferModal]);
 
   // Live sync in read-only second tab
   useEffect(() => {
@@ -1646,19 +1535,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeNote?.id, handleCreateNote],
   );
 
-  const handleSelectNote = useCallback(
-    (id: string) => {
-      setMyDayOpen(false);
-      setActiveFolderId(null);
-      setActiveNoteId(id);
-      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev.slice(-11), id]));
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false);
-      }
-    },
-    [setActiveNoteId, setSidebarOpen],
-  );
-
   /** Opens a page at the block that shows a file (from the gallery and the files screen). */
   const stopRevealRef = useRef<(() => void) | null>(null);
   useEffect(() => () => stopRevealRef.current?.(), []);
@@ -1776,42 +1652,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     return () => window.clearTimeout(timer);
   }, [notes, unlockedIds, todayIso]);
 
-  const driveAdapter = useMemo<SyncAdapter>(
-    () => ({
-      getSnapshot: getBackupSnapshot,
-      apply: applyRemoteChanges,
-      keepConflictCopy: async (note) => {
-        if (!(await saveNoteVersionSnapshot(note, 'pre-restore', true))) {
-          throw new Error('Conflito pendente. Não foi possível preservar as duas versões.');
-        }
-      },
-      normalize: normalizeNote,
-      normalizeStructure: normalizeWorkspaceStructure,
-    }),
-    [getBackupSnapshot, applyRemoteChanges],
-  );
-  const { status: driveStatus, syncNow: driveSyncNow, refresh: refreshDrive } = useDriveSync(
-    driveAdapter,
-    notes,
-    folders,
-    categories,
-    readOnly,
-  );
-
-  // A page edited on two devices between syncs keeps the newest edit; say so, and where
-  // the other one went, instead of leaving it to the sync panel.
-  const lastDriveResult = driveStatus.lastResult;
-  useEffect(() => {
-    const n = lastDriveResult?.conflicts ?? 0;
-    if (n <= 0) return;
-    showFeedback(
-      n === 1
-        ? 'Uma página mudou em dois aparelhos: ficou a edição mais recente, a outra está no histórico da página'
-        : `${n} páginas mudaram em dois aparelhos: ficaram as edições mais recentes, as outras estão no histórico de cada página`,
-      7000,
-    );
-  }, [lastDriveResult, showFeedback]);
-
   /** Opens the first calendar page, creating one when none exists. */
   const handleOpenCalendar = useCallback(() => {
     const existing = notes.find(
@@ -1848,6 +1688,62 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       handleCreatePageOfType('flashcards', currentFolderId, null);
     }
   }, [activeFolderId, activeNote?.folderId, handleCreatePageOfType, handleSelectNote, notes]);
+
+  /** Opens a project folder's flashcards deck (or creates an empty folder-scoped deck to review its inline cards). */
+  const handleReviewFolderFlashcards = useCallback(
+    (folderId: string) => {
+      const folder = activeFolders.find((f) => f.id === folderId);
+      const subtreeIds = new Set<string>([folderId]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const f of activeFolders) {
+          if (f.parentId && subtreeIds.has(f.parentId) && !subtreeIds.has(f.id)) {
+            subtreeIds.add(f.id);
+            added = true;
+          }
+        }
+      }
+      const directDeck = notes.find(
+        (n) =>
+          !n.trashedAt &&
+          !n.archived &&
+          n.folderId === folderId &&
+          getNotePageType(n) === 'flashcards',
+      );
+      const subtreeDeck =
+        directDeck ??
+        notes.find(
+          (n) =>
+            !n.trashedAt &&
+            !n.archived &&
+            n.folderId != null &&
+            subtreeIds.has(n.folderId) &&
+            getNotePageType(n) === 'flashcards',
+        );
+
+      setMyDayOpen(false);
+      setActiveFolderId(null);
+      setStudyRecallMode(false);
+      if (subtreeDeck) {
+        handleSelectNote(subtreeDeck.id);
+        return;
+      }
+      if (readOnly) {
+        handleOpenOrCreateStudyDeck();
+        return;
+      }
+      const created = createNewNote({
+        pageType: 'flashcards',
+        title: folder ? `Flashcards · ${folder.name}` : 'Flashcards do projeto',
+        content: JSON.stringify({ cards: [], includeFolderNotes: true }),
+        folderId,
+        categoryId: null,
+      });
+      if (created) handleSelectNote(created.id);
+    },
+    [activeFolders, createNewNote, handleOpenOrCreateStudyDeck, handleSelectNote, notes, readOnly],
+  );
 
   /** Study reminder tapped: open the deck with the most due reviews, or any deck. */
   const handleOpenStudyReview = useCallback(
@@ -1886,20 +1782,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   useEffect(() => {
     setStudyRecallMode(false);
   }, [activeNoteId]);
-
-  // Keyboard shortcut Ctrl+Shift+R for Active Recall mode on notes
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'r') {
-        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
-          e.preventDefault();
-          setStudyRecallMode((prev) => !prev);
-        }
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [activeNote, isNoteLocked]);
 
   // A book's reading note: made on first use as a subpage of the book, opened
   // beside it, and extended with passages sent from the reader. Kept in a ref
@@ -2089,191 +1971,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     };
   }, []);
 
-  // Sync open tabs and navigation history whenever activeNoteId changes
-  useEffect(() => {
-    const activeIds = new Set(activeNotes.map((n) => n.id));
-    // Decide outside the state updater: updaters must stay pure (StrictMode runs
-    // them twice), and a just-created note may reach activeNotes a render later —
-    // only mark it as handled once it exists, so it still gets its tab.
-    let tabToAdd: string | null = null;
-    if (activeNoteId !== prevActiveTabIdRef.current) {
-      if (!activeNoteId) {
-        prevActiveTabIdRef.current = activeNoteId;
-      } else if (activeIds.has(activeNoteId)) {
-        prevActiveTabIdRef.current = activeNoteId;
-        tabToAdd = activeNoteId;
-      }
-    }
-    setOpenTabIds((prev) => {
-      const filtered = prev.filter((id) => activeIds.has(id));
-      if (tabToAdd && !filtered.includes(tabToAdd)) {
-        return [...filtered.slice(-11), tabToAdd];
-      }
-      return filtered.length !== prev.length ? filtered : prev;
-    });
-
-    if (secondaryNoteId && !activeIds.has(secondaryNoteId)) {
-      setSecondaryNoteId(null);
-    }
-  }, [activeNoteId, activeNotes, secondaryNoteId]);
-
-  /** What fills the stage right now. */
-  const place = myDayOpen
-    ? `screen:${libraryScreen ?? 'myday'}`
-    : activeFolderId && folders.some((f) => f.id === activeFolderId)
-      ? `folder:${activeFolderId}`
-      : activeNoteId
-        ? `note:${activeNoteId}`
-        : null;
-
-  useEffect(() => {
-    if (!place) return;
-    if (isNavJumpRef.current) {
-      isNavJumpRef.current = false;
-      return;
-    }
-    setNavHistory((prev) => visit(prev, place));
-  }, [place]);
-
-  const activeNoteIdSet = useMemo(() => new Set(activeNotes.map((n) => n.id)), [activeNotes]);
-
-  const placeExists = useCallback(
-    (candidate: string) => {
-      const { kind, id } = parsePlace(candidate);
-      if (kind === 'note') return activeNoteIdSet.has(id);
-      if (kind === 'folder') return folders.some((f) => f.id === id);
-      return true;
-    },
-    [activeNoteIdSet, folders],
-  );
-  const validBackIndex = useMemo(
-    () => neighbour(navHistory, 'back', place, placeExists),
-    [navHistory, place, placeExists],
-  );
-  const validForwardIndex = useMemo(
-    () => neighbour(navHistory, 'forward', place, placeExists),
-    [navHistory, place, placeExists],
-  );
-
-  const goToPlaceAt = useCallback(
-    (index: number, dir: 'back' | 'forward') => {
-      const target = navHistory.stack[index];
-      if (!target) return;
-      isNavJumpRef.current = true;
-      stageNavDirRef.current = { dir, at: performance.now() };
-      setNavHistory((prev) => ({ ...prev, index }));
-      const { kind, id } = parsePlace(target);
-      setActiveFolderId(kind === 'folder' ? id : null);
-      setLibraryScreen(id === 'books' || id === 'gallery' || id === 'files' ? id : null);
-      setMyDayOpen(kind === 'screen');
-      if (kind === 'note') setActiveNoteId(id);
-    },
-    [navHistory.stack, setActiveNoteId],
-  );
-  const handleNavBack = useCallback(() => goToPlaceAt(validBackIndex, 'back'), [goToPlaceAt, validBackIndex]);
-  const handleNavForward = useCallback(
-    () => goToPlaceAt(validForwardIndex, 'forward'),
-    [goToPlaceAt, validForwardIndex],
-  );
-
-  /** Out of a book: back to where it was opened from, or to the shelf. */
-  const handleLeaveBook = useCallback(() => {
-    if (validBackIndex >= 0) goToPlaceAt(validBackIndex, 'back');
-    else handleOpenLibrary('books');
-  }, [goToPlaceAt, handleOpenLibrary, validBackIndex]);
-
-  const openTabs = useMemo(() => {
-    const byId = new Map(activeNotes.map((n) => [n.id, n]));
-    return openTabIds
-      .map((id) => byId.get(id))
-      .filter((n): n is NonNullable<typeof n> => Boolean(n));
-  }, [activeNotes, openTabIds]);
-
-  const secondaryNote = useMemo(
-    () =>
-      secondaryNoteId ? activeNotes.find((n) => n.id === secondaryNoteId) ?? null : null,
-    [activeNotes, secondaryNoteId],
-  );
-
-  const closedTabs = useRef<string[]>([]);
-  const reopenTab = useCallback(() => {
-    while (closedTabs.current.length) {
-      const id = closedTabs.current.pop()!;
-      if (activeNotes.some(note => note.id === id) && !openTabIds.includes(id)) {
-        handleSelectNote(id);
-        return;
-      }
-    }
-    showFeedback('Nenhuma aba para reabrir');
-  }, [activeNotes, handleSelectNote, openTabIds, showFeedback]);
-
-  const handleCloseTab = useCallback(
-    (id: string) => {
-      if (openTabIds.includes(id) || activeNoteId === id) {
-        closedTabs.current = [...closedTabs.current.filter((t) => t !== id).slice(-19), id];
-      }
-      if (secondaryNoteId === id) {
-        setSecondaryNoteId(null);
-      }
-      const nextIds = openTabIds.filter((tabId) => tabId !== id);
-      setOpenTabIds(nextIds);
-      if (activeNoteId === id && nextIds.length > 0) {
-        const closedIdx = openTabIds.indexOf(id);
-        const fallbackId = nextIds[Math.max(0, Math.min(closedIdx, nextIds.length - 1))];
-        if (fallbackId) {
-          handleSelectNote(fallbackId);
-        }
-      } else if (activeNoteId === id) {
-        // Closing the last page shows Meu Dia, so Ctrl+W always visibly closes something.
-        setActiveFolderId(null);
-        setMyDayOpen(true);
-      }
-    },
-    [activeNoteId, handleSelectNote, openTabIds, secondaryNoteId],
-  );
-
-  const handleToggleSideBySide = useCallback(
-    (targetId: string) => {
-      if (secondaryNoteId === targetId) {
-        setSecondaryNoteId(null);
-        showFeedback('Painel lateral fechado');
-        return;
-      }
-      if (activeNote && targetId === activeNote.id) {
-        const fallback =
-          openTabs.find((t) => t.id !== activeNote.id) ??
-          activeNotes.find((n) => n.id !== activeNote.id);
-        if (!fallback) {
-          showFeedback('Crie ou selecione outra página para abrir ao lado');
-          return;
-        }
-        setSecondaryNoteId(fallback.id);
-        setOpenTabIds((prev) =>
-          prev.includes(fallback.id) ? prev : [...prev.slice(-11), fallback.id],
-        );
-        showFeedback(`Aberto ao lado: ${fallback.title.trim() || 'Sem título'}`);
-        return;
-      }
-      setSecondaryNoteId(targetId);
-      setOpenTabIds((prev) =>
-        prev.includes(targetId) ? prev : [...prev.slice(-11), targetId],
-      );
-      const target = activeNotes.find((n) => n.id === targetId);
-      if (target) {
-        showFeedback(`Aberto ao lado: ${target.title.trim() || 'Sem título'}`);
-      }
-    },
-    [activeNote, activeNotes, openTabs, secondaryNoteId, showFeedback],
-  );
-
-  const handleSwapPanes = useCallback(() => {
-    if (!activeNote || !secondaryNote) return;
-    const prevPrimaryId = activeNote.id;
-    const prevSecondaryId = secondaryNote.id;
-    setSecondaryNoteId(prevPrimaryId);
-    handleSelectNote(prevSecondaryId);
-  }, [activeNote, handleSelectNote, secondaryNote]);
-
   const handleSelectFolder = useCallback(
     (id: string) => {
       setMyDayOpen(false);
@@ -2415,48 +2112,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback('Arquivo .md exportado');
   }, [activeNote, isNoteLocked, showFeedback]);
 
-  const handleTriggerImport = useCallback(() => {
-    fileInputRef.current?.click();
-  }, []);
-
-  const handleImportFileChange = useCallback(
-    async (e: ChangeEvent<HTMLInputElement>) => {
-      const files = e.target.files ? Array.from(e.target.files) : [];
-      e.target.value = '';
-      if (files.length === 0) return;
-      try {
-        if (files.length === 1 && /\.(json|poreproject|zip)$/i.test(files[0].name)) {
-          const { inspectProjectFile } = await import('./lib/projectArchive');
-          const project = await inspectProjectFile(files[0]);
-          if (project) {
-            await applyParsedProject(project);
-            return;
-          }
-        }
-        const { parseVaultImportFiles } = await import('./lib/vaultImporter');
-        const parsed = await parseVaultImportFiles(files);
-        if (parsed.notes.length === 0) {
-          showFeedback('Nenhuma nota .md ou planilha .csv encontrada');
-          return;
-        }
-        const { noteCount, folderCount } = importVaultPayload(parsed);
-        setActiveFolderId(null);
-        setMyDayOpen(false);
-        if (noteCount === 1 && folderCount === 0) {
-          showFeedback('Página importada');
-        } else {
-          const mediaInfo = parsed.mediaCount > 0 ? ` · ${parsed.mediaCount} mídias` : '';
-          showFeedback(
-            `${noteCount} páginas${folderCount > 0 ? ` em ${folderCount} pastas` : ''}${mediaInfo} importadas`,
-          );
-        }
-      } catch {
-        showFeedback('Falha ao importar arquivos');
-      }
-    },
-    [applyParsedProject, importVaultPayload, prefs.viewMode, setViewMode, showFeedback],
-  );
-
   const handleToggleTask = useCallback(
     (lineIndex: number) => {
       if (!activeNote) return;
@@ -2581,19 +2236,194 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [createNewNote, setViewMode, showFeedback],
   );
 
-  const pushFallbackHistorySnap = useCallback(
-    (target: { id: string; title: string; content: string }) => {
+  const handleOpenAiStudio = useCallback(
+    (tab: AiStudioTab = 'chat', scope?: AiChatScope) => {
+      setAiStudio({ open: true, tab, scope });
+    },
+    [],
+  );
+
+  const handleToggleAiStudio = useCallback(() => {
+    setAiStudio((prev) => (prev.open ? { ...prev, open: false } : { open: true, tab: 'chat' }));
+  }, []);
+
+  const handleOpenAiSettings = useCallback(() => {
+    setAiStudio((prev) => (prev.open ? { ...prev, open: false } : prev));
+    setAppSettingsSection('ai');
+    setAppSettingsOpen(true);
+  }, []);
+
+  const handleInsertAiIntoNote = useCallback(
+    (markdown: string) => {
+      if (readOnly || !activeNote || getNotePageType(activeNote) !== 'note' || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+        showFeedback('A página atual não pode ser editada agora');
+        return;
+      }
+      const trimmed = markdown.trim();
+      if (!trimmed) return;
       const store = noteFallbackHistoryRef.current;
-      if (store.noteId !== target.id) {
-        store.noteId = target.id;
+      if (store.noteId !== activeNote.id) {
+        store.noteId = activeNote.id;
         store.past = [];
         store.future = [];
       }
-      store.past.push({ title: target.title, content: target.content });
+      store.past.push({ title: activeNote.title, content: activeNote.content });
       if (store.past.length > 40) store.past.shift();
       store.future = [];
+      const nextContent = activeNote.content.trim()
+        ? `${activeNote.content.trimEnd()}\n\n${trimmed}`
+        : trimmed;
+      updateNote(activeNote.id, { content: nextContent });
+      showFeedback('Conteúdo da IA inserido na página');
     },
-    [],
+    [activeNote, isNoteLocked, readOnly, showFeedback, updateNote],
+  );
+
+  const handleReplaceNoteWithAi = useCallback(
+    async (markdown: string) => {
+      if (readOnly || !activeNote || getNotePageType(activeNote) !== 'note' || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+        showFeedback('A página atual não pode ser editada agora');
+        return;
+      }
+      const trimmed = markdown.trim();
+      if (!trimmed) return;
+      try {
+        await saveNoteVersionSnapshot(activeNote, 'pre-restore');
+      } catch {
+        // Best-effort snapshot; fallback undo stack still captures previous content.
+      }
+      const store = noteFallbackHistoryRef.current;
+      if (store.noteId !== activeNote.id) {
+        store.noteId = activeNote.id;
+        store.past = [];
+        store.future = [];
+      }
+      store.past.push({ title: activeNote.title, content: activeNote.content });
+      if (store.past.length > 40) store.past.shift();
+      store.future = [];
+      updateNote(activeNote.id, { content: trimmed });
+      showFeedback('Página atualizada (snapshot salvo no histórico)');
+    },
+    [activeNote, isNoteLocked, readOnly, showFeedback, updateNote],
+  );
+
+  const handleCreateNoteFromAi = useCallback(
+    (title: string, content: string) => {
+      if (readOnly) {
+        showFeedback('Modo somente leitura: não dá para criar página');
+        return;
+      }
+      const folderId = activeFolderId ?? activeNote?.folderId ?? null;
+      createNewNote({
+        title: title.trim() || 'Nota da IA',
+        content,
+        pageType: 'note',
+        folderId,
+      });
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+      setViewMode('blocks');
+      setAiStudio((prev) => ({ ...prev, open: false }));
+      showFeedback(`Página "${title.trim() || 'Nota da IA'}" criada`);
+    },
+    [activeFolderId, activeNote?.folderId, createNewNote, readOnly, setViewMode, showFeedback],
+  );
+
+  const handleImportAiFlashcards = useCallback(
+    (cards: GeneratedFlashcardDraft[], from: FlashcardSource) => {
+      if (readOnly) {
+        showFeedback('Modo somente leitura: não dá para salvar flashcards');
+        return;
+      }
+      if (!cards.length) return;
+      // Next to what they were made from, whatever page is open by now.
+      const page = 'noteId' in from ? notes.find((n) => n.id === from.noteId && !n.trashedAt) : undefined;
+      const folderId =
+        'folderId' in from ? from.folderId : (categories.find((c) => c.id === page?.categoryId) ?? page)?.folderId;
+      const folder = activeFolders.find((f) => f.id === folderId);
+      const takesCards = (n: Note) =>
+        !n.trashedAt && !n.archived && !n.lockedEdit && !isNoteLocked(n) && getNotePageType(n) === 'flashcards';
+      const existingDeck =
+        page && takesCards(page) ? page : folder && notes.find((n) => n.folderId === folder.id && takesCards(n));
+
+      const now = Date.now();
+      const baseData = existingDeck
+        ? parseFlashcardsData(existingDeck.content)
+        : { cards: [], includeFolderNotes: true };
+      const existingKeys = new Set(
+        baseData.cards.map((c) => c.front.trim().toLowerCase()),
+      );
+      const newCards: ManualFlashcard[] = [];
+      for (let i = 0; i < cards.length; i += 1) {
+        const draft = cards[i];
+        const front = draft.front.trim();
+        const back = draft.back.trim();
+        if (!front || !back) continue;
+        const key = front.toLowerCase();
+        if (existingKeys.has(key)) continue;
+        existingKeys.add(key);
+        const tagText = draft.tags
+          .map((t) => t.trim())
+          .filter(Boolean)
+          .join(', ');
+        newCards.push({
+          id:
+            typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+              ? crypto.randomUUID()
+              : `fc_ai_${now}_${i}`,
+          front,
+          back,
+          ...(tagText ? { tag: tagText } : {}),
+          createdAt: now + i,
+        });
+      }
+
+      if (newCards.length === 0) {
+        showFeedback('Todos os flashcards selecionados já existem no baralho');
+        return;
+      }
+
+      const serialized = JSON.stringify(
+        {
+          cards: [...baseData.cards, ...newCards],
+          includeFolderNotes: baseData.includeFolderNotes !== false,
+        },
+        null,
+        2,
+      );
+
+      if (existingDeck) {
+        updateNote(existingDeck.id, { content: serialized });
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+        handleSelectNote(existingDeck.id);
+      } else {
+        createNewNote({
+          pageType: 'flashcards',
+          title: `Flashcards · ${('folderId' in from ? folder?.name : page?.title)?.trim() || 'Estudos'}`,
+          content: serialized,
+          folderId: folder?.id ?? null,
+          categoryId: null,
+        });
+        setMyDayOpen(false);
+        setActiveFolderId(null);
+      }
+      setAiStudio((prev) => ({ ...prev, open: false }));
+      showFeedback(
+        `${newCards.length} ${newCards.length === 1 ? 'flashcard adicionado' : 'flashcards adicionados'} ao baralho`,
+      );
+    },
+    [
+      activeFolders,
+      categories,
+      createNewNote,
+      handleSelectNote,
+      isNoteLocked,
+      notes,
+      readOnly,
+      showFeedback,
+      updateNote,
+    ],
   );
 
   const handleGlobalUndo = useCallback(() => {
@@ -2654,416 +2484,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback('Nada desfeito para voltar');
   }, [activeNote, isNoteLocked, readOnly, showFeedback, unlockedIds, updateNote]);
 
-  // Page and tab shortcuts, read before any field sees the key: Ctrl+Tab must switch pages
-  // even from inside a code block, which would otherwise indent. In a normal browser tab
-  // Chrome keeps Ctrl+T, Ctrl+W, Ctrl+N and Ctrl+Tab for itself; the desktop app and
-  // Android get them, and Alt+N / Alt+W stay as aliases.
-  const noteOnScreen = Boolean(activeNote) && !activeFolderId && !myDayOpen;
-  useEffect(() => {
-    const handlePageKeys = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      if (!mod || e.altKey || e.isComposing) return;
-      const key = e.key.toLowerCase();
-      const stop = () => {
-        e.preventDefault();
-        e.stopPropagation();
-      };
-
-      if (!e.shiftKey && (key === 't' || key === 'n')) {
-        stop();
-        if (readOnly) {
-          showFeedback('Modo somente leitura: não dá para criar página');
-          return;
-        }
-        handleCreateNote();
-        return;
-      }
-
-      if (!e.shiftKey && key === 'w') {
-        stop();
-        if (activeNote && noteOnScreen) handleCloseTab(activeNote.id);
-        return;
-      }
-
-      if (!e.shiftKey && key === 's') {
-        stop();
-        if (readOnly) return;
-        flushSave();
-        showFeedback('Salvo. (O pore. já salva sozinho enquanto vc escreve.)');
-        return;
-      }
-
-      const step =
-        key === 'tab' ? (e.shiftKey ? -1 : 1)
-        : !e.shiftKey && key === 'pagedown' ? 1
-        : !e.shiftKey && key === 'pageup' ? -1
-        : 0;
-      let target: string | undefined;
-      if (step !== 0) {
-        stop();
-        if (openTabs.length === 0) return;
-        const current = activeNote && noteOnScreen ? openTabs.findIndex((t) => t.id === activeNote.id) : -1;
-        const next =
-          current === -1
-            ? step > 0 ? 0 : openTabs.length - 1
-            : (current + step + openTabs.length) % openTabs.length;
-        target = openTabs[next]?.id;
-      } else if (!e.shiftKey && /^[1-9]$/.test(e.key)) {
-        stop();
-        const n = Number(e.key);
-        target = (n === 9 ? openTabs[openTabs.length - 1] : openTabs[n - 1])?.id;
-      }
-      if (target && !(noteOnScreen && activeNote?.id === target)) handleSelectNote(target);
-    };
-
-    window.addEventListener('keydown', handlePageKeys, true);
-    return () => window.removeEventListener('keydown', handlePageKeys, true);
-  }, [
-    activeNote,
-    flushSave,
-    handleCloseTab,
-    handleCreateNote,
-    handleSelectNote,
-    noteOnScreen,
-    openTabs,
-    readOnly,
-    showFeedback,
-  ]);
-
-  useEffect(() => {
-    const handleGlobalKeyDown = (e: KeyboardEvent) => {
-      const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
-
-      if (mod && !e.altKey && !e.shiftKey && key === 'k') {
-        e.preventDefault();
-        setPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      if (mod && !e.altKey && !e.shiftKey && key === ',') {
-        e.preventDefault();
-        setAppSettingsOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && key === 'n') {
-        if (readOnly) return;
-        e.preventDefault();
-        handleCreateNote();
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && key === 'c') {
-        e.preventDefault();
-        handleOpenCalendar();
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && key === 'h') {
-        e.preventDefault();
-        if (libraryScreen) {
-          setLibraryScreen(null);
-          setActiveFolderId(null);
-          return;
-        }
-        setMyDayOpen((prev) => {
-          const next = !prev;
-          if (next) {
-            setActiveFolderId(null);
-          }
-          return next;
-        });
-        return;
-      }
-
-      if (mod && !e.altKey && !e.shiftKey && e.key === '\\') {
-        e.preventDefault();
-        handleToggleSidebar();
-        return;
-      }
-
-      if (mod && !e.altKey && !e.shiftKey && key === 'e') {
-        if (readOnly) return;
-        e.preventDefault();
-        toggleReadWrite();
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'f') {
-        e.preventDefault();
-        toggleFocusMode();
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'd') {
-        e.preventDefault();
-        handleThemeToggle();
-        return;
-      }
-
-      if (mod && e.altKey && !e.shiftKey && key === 'f') {
-        e.preventDefault();
-        setWorkspaceSearchOpen((prev) => !prev);
-        return;
-      }
-
-      if (mod && !e.shiftKey && !e.altKey && key === 'f') {
-        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
-          e.preventDefault();
-          setFindBar({ open: true, replace: false });
-          return;
-        } else if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'book') {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('pore:book-find'));
-          return;
-        }
-        // Anywhere else Ctrl+F searches every page.
-        e.preventDefault();
-        handleSelectSideView('search', { keepOpen: true });
-        return;
-      }
-
-      // Ctrl+A outside any field selects every block of the open page. A focused line
-      // is handled by the editor itself, which marks the event as handled.
-      if (mod && !e.shiftKey && !e.altKey && key === 'a' && !e.defaultPrevented) {
-        const t = e.target as HTMLElement | null;
-        const inField =
-          !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
-        if (
-          !inField &&
-          noteOnScreen &&
-          activeNote &&
-          !isNoteLocked(activeNote) &&
-          getNotePageType(activeNote) === 'note'
-        ) {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('pore:select-all', { detail: { noteId: activeNote.id } }));
-          return;
-        }
-      }
-
-      if (mod && !e.shiftKey && !e.altKey && key === 'h') {
-        if (!readOnly && activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
-          e.preventDefault();
-          setFindBar({ open: true, replace: true });
-          return;
-        }
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'o') {
-        if (activeNote && !isNoteLocked(activeNote) && getNotePageType(activeNote) === 'note') {
-          e.preventDefault();
-          setOutlineOpen((prev) => !prev);
-          return;
-        }
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'h') {
-        e.preventDefault();
-        setHistoryTargetId(null);
-        setHistoryOpen((prev) => !prev);
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'c' && !imageStudioTarget) {
-        e.preventDefault();
-        handleGlobalRedo();
-        return;
-      }
-
-      if (mod && !e.altKey && !imageStudioTarget) {
-        const activeEl = document.activeElement;
-        const isNativeField =
-          activeEl instanceof HTMLInputElement || activeEl instanceof HTMLTextAreaElement;
-        if (!isNativeField) {
-          if (key === 'z' && !e.shiftKey) {
-            e.preventDefault();
-            handleGlobalUndo();
-            return;
-          }
-          if ((key === 'z' && e.shiftKey) || key === 'y') {
-            e.preventDefault();
-            handleGlobalRedo();
-            return;
-          }
-        }
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'p') {
-        if (activeNote && !myDayOpen && !activeFolderId) {
-          e.preventDefault();
-          setPageQuickMenu(null);
-          setPageSettingsAnchor((prev) =>
-            prev?.noteId === activeNote.id ? null : { noteId: activeNote.id },
-          );
-          return;
-        }
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 's') {
-        e.preventDefault();
-        setDesktopSyncOpen((prev) => !prev);
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'b' && !isMobileScreen) {
-        e.preventDefault();
-        handleSelectSideView('search', { keepOpen: true });
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'g') {
-        e.preventDefault();
-        setGraphOpen((prev) => !prev);
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'l' && activeNote && !isNoteLocked(activeNote)) {
-        e.preventDefault();
-        setReviewerOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowLeft') {
-        e.preventDefault();
-        handleNavBack();
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && e.key === 'ArrowRight') {
-        e.preventDefault();
-        handleNavForward();
-        return;
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 't') {
-        e.preventDefault();
-        reopenTab();
-        return;
-      }
-
-      if (e.altKey && !mod && !e.shiftKey && key === 'w') {
-        if (activeNote && noteOnScreen) {
-          e.preventDefault();
-          handleCloseTab(activeNote.id);
-          return;
-        }
-      }
-
-      if (mod && e.shiftKey && !e.altKey && key === 'k' && activeNote && !isNoteLocked(activeNote)) {
-        if (readOnly) return;
-        e.preventDefault();
-        setMediaModalKind('link');
-        return;
-      }
-
-      if (e.key === 'Escape') {
-        if (reviewerOpen) {
-          e.preventDefault();
-          setReviewerOpen(false);
-        } else if (imageStudioTarget) {
-          e.preventDefault();
-          setImageStudioTarget(null);
-        } else if (workspaceSearchOpen) {
-          e.preventDefault();
-          setWorkspaceSearchOpen(false);
-        } else if (graphOpen) {
-          e.preventDefault();
-          setGraphOpen(false);
-        } else if (appSettingsOpen) {
-          e.preventDefault();
-          setAppSettingsOpen(false);
-        } else if (pageQuickMenu) {
-          e.preventDefault();
-          setPageQuickMenu(null);
-        } else if (pageSettingsAnchor) {
-          e.preventDefault();
-          setPageSettingsAnchor(null);
-        } else if (desktopSyncOpen) {
-          e.preventDefault();
-          setDesktopSyncOpen(false);
-        } else if (historyOpen) {
-          e.preventDefault();
-          setHistoryOpen(false);
-        } else if (findBar.open) {
-          e.preventDefault();
-          setFindBar((prev) => ({ ...prev, open: false }));
-        } else if (backupModal) {
-          e.preventDefault();
-          setBackupModal(null);
-        } else if (paletteOpen) {
-          e.preventDefault();
-          setPaletteOpen(false);
-        } else if (pageCreateTarget !== null) {
-          e.preventDefault();
-          setPageCreateTarget(null);
-        } else if (pinModal) {
-          e.preventDefault();
-          setPinModal(null);
-        } else if (emojiPicker.open) {
-          e.preventDefault();
-          setEmojiPicker((prev) => ({ ...prev, open: false }));
-        } else if (gifPickerOpen) {
-          e.preventDefault();
-          setGifPickerOpen(false);
-        } else if (mediaModalKind) {
-          e.preventDefault();
-          setMediaModalKind(null);
-        } else if (focusMode) {
-          e.preventDefault();
-          setFocusMode(false);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleGlobalKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleGlobalKeyDown);
-    };
-  }, [
-    activeFolderId,
-    activeNote,
-    appSettingsOpen,
-    graphOpen,
-    reviewerOpen,
-    workspaceSearchOpen,
-    imageStudioTarget,
-    isNoteLocked,
-    myDayOpen,
-    pageQuickMenu,
-    pageSettingsAnchor,
-    desktopSyncOpen,
-    historyOpen,
-    findBar.open,
-    backupModal,
-    paletteOpen,
-    pageCreateTarget,
-    pinModal,
-    emojiPicker.open,
-    gifPickerOpen,
-    mediaModalKind,
-    focusMode,
-    readOnly,
-    handleOpenCalendar,
-    handleCloseTab,
-    handleCreateNote,
-    reopenTab,
-    handleGlobalRedo,
-    handleGlobalUndo,
-    handleNavBack,
-    handleNavForward,
-    handleToggleSidebar,
-    handleSelectSideView,
-    isMobileScreen,
-    libraryScreen,
-    toggleReadWrite,
-    toggleFocusMode,
-    handleThemeToggle,
-    setFocusMode,
-    noteOnScreen,
-  ]);
-
   const activeFolder = useMemo(
     () =>
       activeFolderId
@@ -3072,191 +2492,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeFolderId, activeFolders],
   );
 
-  // Everything Android's back can undo, in one place. The handler below walks
-  // it, and the native side hears whether there is anything at all: only then
-  // does it take the gesture, so at the root the system plays its predictive
-  // back-to-home animation. Open layers (menus, editors inside pages) only
-  // need a re-render where there is a native side to tell; the handler reads
-  // them live.
-  const backLayerOpen = useSyncExternalStore(
-    isNativeAndroid() ? subscribeBackLayers : subscribeNothing,
-    hasBackLayer,
-  );
-  const backState = useMemo<BackState>(
-    () => ({
-      open: {
-        layer: backLayerOpen,
-        reviewer: reviewerOpen,
-        imageStudio: Boolean(imageStudioTarget),
-        workspaceSearch: workspaceSearchOpen,
-        graph: graphOpen,
-        appSettings: appSettingsOpen,
-        pageQuickMenu: Boolean(pageQuickMenu),
-        pageSettings: Boolean(pageSettingsAnchor),
-        desktopSync: desktopSyncOpen,
-        versionHistory: historyOpen,
-        findBar: findBar.open,
-        backup: Boolean(backupModal),
-        palette: paletteOpen,
-        pageCreate: pageCreateTarget !== null,
-        pinModal: Boolean(pinModal),
-        emojiPicker: emojiPicker.open,
-        gifPicker: gifPickerOpen,
-        mediaModal: Boolean(mediaModalKind),
-        drawer: isMobileScreen && prefs.sidebarOpen,
-        studyPdf: Boolean(studyPdfTarget),
-        secondaryPane: Boolean(secondaryNoteId),
-        focusMode,
-      },
-      historyBack: validBackIndex >= 0,
-    }),
-    [
-      backLayerOpen,
-      reviewerOpen,
-      imageStudioTarget,
-      workspaceSearchOpen,
-      graphOpen,
-      appSettingsOpen,
-      pageQuickMenu,
-      pageSettingsAnchor,
-      desktopSyncOpen,
-      historyOpen,
-      findBar.open,
-      backupModal,
-      paletteOpen,
-      pageCreateTarget,
-      pinModal,
-      emojiPicker.open,
-      gifPickerOpen,
-      mediaModalKind,
-      isMobileScreen,
-      prefs.sidebarOpen,
-      studyPdfTarget,
-      secondaryNoteId,
-      focusMode,
-      validBackIndex,
-    ],
-  );
-
-  useEffect(() => {
-    const closeOverlay = (overlay: BackOverlay) => {
-      switch (overlay) {
-        case 'layer':
-          // A menu, the lightbox or an editor inside the page: the newest goes.
-          closeTopBackLayer();
-          break;
-        case 'reviewer':
-          setReviewerOpen(false);
-          break;
-        case 'imageStudio':
-          setImageStudioTarget(null);
-          break;
-        case 'workspaceSearch':
-          setWorkspaceSearchOpen(false);
-          break;
-        case 'graph':
-          setGraphOpen(false);
-          break;
-        case 'appSettings':
-          setAppSettingsOpen(false);
-          break;
-        case 'pageQuickMenu':
-          setPageQuickMenu(null);
-          break;
-        case 'pageSettings':
-          setPageSettingsAnchor(null);
-          break;
-        case 'desktopSync':
-          setDesktopSyncOpen(false);
-          break;
-        case 'versionHistory':
-          setHistoryOpen(false);
-          break;
-        case 'findBar':
-          setFindBar((prev) => ({ ...prev, open: false }));
-          break;
-        case 'backup':
-          setBackupModal(null);
-          break;
-        case 'palette':
-          setPaletteOpen(false);
-          break;
-        case 'pageCreate':
-          setPageCreateTarget(null);
-          break;
-        case 'pinModal':
-          setPinModal(null);
-          break;
-        case 'emojiPicker':
-          setEmojiPicker((prev) => ({ ...prev, open: false }));
-          break;
-        case 'gifPicker':
-          setGifPickerOpen(false);
-          break;
-        case 'mediaModal':
-          setMediaModalKind(null);
-          break;
-        case 'drawer':
-          setSidebarOpen(false);
-          break;
-        case 'studyPdf':
-          setStudyPdfTarget(null);
-          break;
-        case 'secondaryPane':
-          setSecondaryNoteId(null);
-          break;
-        case 'focusMode':
-          setFocusMode(false);
-          break;
-      }
-    };
-
-    const handleAndroidBack = (e: Event) => {
-      const step = nextBackStep({ ...backState, open: { ...backState.open, layer: hasBackLayer() } });
-      // Nothing left in the app: the native side hands back to the system.
-      if (!step) return;
-      e.preventDefault();
-      if (step.kind === 'overlay') {
-        closeOverlay(step.overlay);
-        return;
-      }
-      // Going back unmounts what is on the stage. Blur the focused field first, as a tap
-      // elsewhere would, so a field that saves on blur (a folder's title) keeps its text.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      handleNavBack();
-    };
-
-    window.addEventListener('pore:android-back', handleAndroidBack);
-    return () => window.removeEventListener('pore:android-back', handleAndroidBack);
-  }, [backState, handleNavBack, setFocusMode, setSidebarOpen]);
-
   useEffect(preloadScreens, []);
-
-  // While the finger is still down on Android's back gesture, the page follows it and shows
-  // where back leads. Letting go arrives as `pore:android-back`, above.
-  useEffect(() => {
-    const onProgress = (e: Event) => {
-      const progress = (e as CustomEvent<number>).detail;
-      const step = nextBackStep({ ...backState, open: { ...backState.open, layer: hasBackLayer() } });
-      if (step?.kind !== 'history' || typeof progress !== 'number') return;
-      const target = navHistory.stack[validBackIndex] ?? null;
-      const { kind, id } = parsePlace(target ?? '');
-      // A page behind a PIN is never shown as a picture of when it was open.
-      const hidden = kind === 'note' && Boolean(notes.find((n) => n.id === id)?.lock);
-      peekBack(progress, stageMotionKey, hidden ? null : target);
-    };
-    window.addEventListener('pore:android-back-progress', onProgress);
-    window.addEventListener('pore:android-back-cancel', cancelPeek);
-    return () => {
-      window.removeEventListener('pore:android-back-progress', onProgress);
-      window.removeEventListener('pore:android-back-cancel', cancelPeek);
-    };
-  });
-
-  const backHasUse = canHandleBack(backState);
-  useEffect(() => {
-    reportNativeBackHandling(backHasUse);
-  }, [backHasUse]);
 
   const activeCategory = useMemo(() => {
     if (activeFolder || !activeNote?.categoryId) return null;
@@ -3612,6 +2848,99 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           ? `stage:locked:${activeNote.id}`
           : `stage:note:${activeNote.id}:${activePageType}:${effectiveViewMode}`;
 
+  const closeEmojiPicker = useCallback(
+    () => setEmojiPicker((prev) => ({ ...prev, open: false })),
+    [],
+  );
+
+  useAppShortcutsAndBack({
+    readOnly,
+    notes,
+    activeNote,
+    activeFolderId,
+    myDayOpen,
+    libraryScreen,
+    isMobileScreen,
+    sidebarOpen: prefs.sidebarOpen,
+    focusMode,
+    openTabs,
+    navHistory,
+    validBackIndex,
+    stageMotionKey,
+    reviewerOpen,
+    aiStudioOpen: aiStudio.open,
+    imageStudioOpen: Boolean(imageStudioTarget),
+    workspaceSearchOpen,
+    graphOpen,
+    appSettingsOpen,
+    pageQuickMenuOpen: Boolean(pageQuickMenu),
+    pageSettingsOpen: Boolean(pageSettingsAnchor),
+    desktopSyncOpen,
+    historyOpen,
+    findBarOpen: findBar.open,
+    backupModalOpen: Boolean(backupModal),
+    projectTransferModalOpen: Boolean(projectTransferModal),
+    conflictModalOpen,
+    paletteOpen,
+    pageCreateOpen: pageCreateTarget !== null,
+    pinModalOpen: Boolean(pinModal),
+    emojiPickerOpen: emojiPicker.open,
+    gifPickerOpen,
+    mediaModalOpen: Boolean(mediaModalKind),
+    studyPdfOpen: Boolean(studyPdfTarget),
+    secondaryPaneOpen: Boolean(secondaryNoteId),
+    isNoteLocked,
+    flushSave,
+    showFeedback,
+    handleCreateNote,
+    handleOpenCalendar,
+    handleCloseTab,
+    handleSelectNote,
+    reopenTab,
+    handleGlobalUndo,
+    handleGlobalRedo,
+    handleNavBack,
+    handleNavForward,
+    handleToggleSidebar,
+    handleSelectSideView,
+    toggleReadWrite,
+    toggleFocusMode,
+    handleThemeToggle,
+    onToggleAiStudio: handleToggleAiStudio,
+    setFocusMode,
+    setSidebarOpen,
+    setActiveFolderId,
+    setMyDayOpen,
+    setLibraryScreen,
+    setPaletteOpen,
+    setAppSettingsOpen,
+    setWorkspaceSearchOpen,
+    setFindBar,
+    setOutlineOpen,
+    setHistoryTargetId,
+    setHistoryOpen,
+    setPageQuickMenu,
+    setPageSettingsAnchor,
+    setDesktopSyncOpen,
+    setGraphOpen,
+    setReviewerOpen,
+    setImageStudioTarget,
+    setBackupModal,
+    setPageCreateTarget,
+    setPinModal,
+    setEmojiPickerOpenFalse: closeEmojiPicker,
+    setGifPickerOpen,
+    setMediaModalKind,
+    setStudyPdfTarget,
+    setSecondaryNoteId,
+    setStudyRecallMode,
+  });
+
+  const activeNoteConflictCount = useMemo(() => {
+    if (!activeNote) return 0;
+    return pendingDriveConflicts.filter((c) => c.noteId === activeNote.id).length;
+  }, [activeNote, pendingDriveConflicts]);
+
   /** Back or forward through the history, for the page about to be shown (used once). */
   const takeStageDirection = useCallback(() => {
     const nav = stageNavDirRef.current;
@@ -3640,7 +2969,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       : `${lastDeleted.notes.length} notas movidas para a lixeira`
     : lastArchived
       ? lastArchived.message
-      : feedbackToast;
+      : conflictToast
+        ? conflictToast.message
+        : feedbackToast;
 
   const activeNoteDisableExtensions =
     Boolean(activeNote?.lock) && prefs.blockExtensionsOnLockedNotes;
@@ -3881,18 +3212,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ].filter(Boolean) as MenuEntry[];
   });
 
-  const driveCloudTitle =
-    driveStatus.phase === 'syncing'
-      ? 'Sincronizando com o Google Drive…'
-      : driveStatus.phase === 'needs-auth'
-        ? 'Google Drive: entre de novo para continuar'
-        : driveStatus.phase === 'error'
-          ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-          : driveStatus.pending
-            ? 'Google Drive: alterações aguardando envio'
-            : driveStatus.lastSyncAt
-              ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-              : 'Google Drive';
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
@@ -4167,6 +3486,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               setHistoryTargetId(null);
               setHistoryOpen(true);
             }}
+            isPageAiOpen={Boolean(activeNote && pageAiAnchor?.noteId === activeNote.id)}
+            onOpenPageAi={(rect) => {
+              if (!activeNote) return;
+              setPageQuickMenu(null);
+              setPageSettingsAnchor(null);
+              setPageAiAnchor((prev) =>
+                prev?.noteId === activeNote.id ? null : { noteId: activeNote.id, rect },
+              );
+            }}
             onNotify={showFeedback}
             isPageSettingsOpen={Boolean(
               activeNote &&
@@ -4180,7 +3508,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             studyRecallMode={studyRecallMode}
             onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
             cloudPhase={driveStatus.phase}
-            cloudPending={driveStatus.pending}
+            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0}
             cloudTitle={driveCloudTitle}
             onOpenSync={() => setDesktopSyncOpen(true)}
           />
@@ -4302,13 +3630,36 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 <button
                   type="button"
                   className="spec-chip"
-                  onClick={() => {
-                    updateNote(activeNote.id, { lockedEdit: false });
-                    showFeedback('Edição destravada');
-                  }}
+                  onClick={() => unlockEdit(activeNote.id)}
                 >
                   <UnlockIcon size={12} />
                   <span>Destravar edição</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+        {!myDayOpen &&
+          !activeFolder &&
+          activeNote &&
+          !activeTrashed &&
+          activeNoteConflictCount > 0 && (
+            <div className="archived-banner drive-conflict-banner" role="status">
+              <span className="archived-banner-text">
+                <RefreshCwIcon size={14} />
+                <span>
+                  {activeNoteConflictCount === 1
+                    ? 'Esta página tem 1 conflito pendente do Google Drive.'
+                    : `Esta página tem ${activeNoteConflictCount} conflitos pendentes do Google Drive.`}
+                </span>
+              </span>
+              <div className="archived-banner-actions">
+                <button
+                  type="button"
+                  className="spec-chip"
+                  onClick={() => openConflictResolver(activeNote.id)}
+                >
+                  <span>Comparar e resolver</span>
                 </button>
               </div>
             </div>
@@ -4333,6 +3684,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               onUndo={handleGlobalUndo}
               onRedo={handleGlobalRedo}
               onOpenReviewer={() => setReviewerOpen(true)}
+              onOpenAiStudio={() => handleOpenAiStudio('chat')}
             />
           )}
 
@@ -4436,6 +3788,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onDeleteFolder={handleDeleteWorkspaceFolder}
                 onExportProject={(folderId) => void handleExportProject(folderId)}
                 onImportProjectHere={readOnly ? undefined : (parentId) => handleTriggerImportProject(parentId)}
+                onReviewFolderFlashcards={handleReviewFolderFlashcards}
+                onAskAiAboutFolder={(folderId) => {
+                  setActiveFolderId(folderId);
+                  handleOpenAiStudio('chat', 'folder');
+                }}
                 onOpenPageSettings={handleTogglePageQuickMenu}
               />
             ) : !activeNote ? (
@@ -4805,6 +4162,33 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               </Suspense>
             </PageBoundary>
           ))}
+          {lazyLoaded.aiStudio && (
+            <Suspense fallback={null}>
+              <AiAssistantModal
+                open={aiStudio.open}
+                initialTab={aiStudio.tab}
+                initialScope={aiStudio.scope}
+                activeNote={myDayOpen || activeFolder || activeLocked ? null : activeNote}
+                activeFolderId={activeFolderId}
+                notes={activeNotes}
+                folders={activeFolders}
+                categories={categories}
+                unlockedIds={unlockedIds}
+                readOnly={readOnly || Boolean(!myDayOpen && !activeFolder && activeNote?.lockedEdit)}
+                onInsertIntoNote={handleInsertAiIntoNote}
+                onReplaceNoteContent={handleReplaceNoteWithAi}
+                onCreateNoteFromAi={handleCreateNoteFromAi}
+                onImportGeneratedFlashcards={handleImportAiFlashcards}
+                onSelectNote={(noteId) => {
+                  if (isMobileScreen) setAiStudio((prev) => ({ ...prev, open: false }));
+                  handleSelectNote(noteId);
+                }}
+                onOpenAiSettings={handleOpenAiSettings}
+                onNotify={showFeedback}
+                onClose={() => setAiStudio((prev) => ({ ...prev, open: false }))}
+              />
+            </Suspense>
+          )}
         </div>
 
         {isMobileScreen && !focusMode && !bookReading && (
@@ -4931,6 +4315,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           activeNote && handleOpenPageSettings(activeNote.id, 'general')
         }
         onOpenAppSettings={() => setAppSettingsOpen(true)}
+        onOpenAiStudio={(tab) => handleOpenAiStudio(tab ?? 'chat')}
+        onOpenAiSettings={handleOpenAiSettings}
         onOpenGraph={() => setGraphOpen(true)}
         onOpenSideBySide={handleToggleSideBySide}
         onChangeSurfaceTone={(tone) => handleChangeSurfaceTone(tone)}
@@ -5113,28 +4499,34 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ? 'Desfazer'
             : lastArchived
               ? 'Desfazer'
-              : pinToastNoteId
-                ? 'Bloquear agora'
-                : undefined
+              : conflictToast
+                ? 'Comparar'
+                : pinToastNoteId
+                  ? 'Bloquear agora'
+                  : undefined
         }
         onAction={
           lastDeleted
             ? undoDelete
             : lastArchived
               ? undoArchive
-              : pinToastNoteId
-                ? () => {
-                    const target = pinToastNoteId;
-                    setPinToastNoteId(null);
-                    handleLockNoteWithFeedback(target);
-                  }
-                : undefined
+              : conflictToast
+                ? () => openConflictResolver(conflictToast.noteId ?? undefined)
+                : pinToastNoteId
+                  ? () => {
+                      const target = pinToastNoteId;
+                      setPinToastNoteId(null);
+                      handleLockNoteWithFeedback(target);
+                    }
+                  : undefined
         }
         onDismiss={() => {
           if (lastDeleted) {
             dismissDeleted();
           } else if (lastArchived) {
             dismissArchived();
+          } else if (conflictToast) {
+            dismissConflictToast();
           } else {
             setPinToastNoteId(null);
             setFeedbackToast(null);
@@ -5167,10 +4559,20 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       <input
         ref={projectInputRef}
         type="file"
-        accept=".poreproject,.json,.zip,application/json,application/zip,application/octet-stream"
+        accept=".poreproject,.pore,.json,.zip,application/json,application/zip,application/octet-stream"
         hidden
         onChange={(e) => void handleProjectFileChange(e)}
       />
+
+      {projectDropActive && !readOnly && (
+        <div className="project-drop-overlay" aria-hidden="true">
+          <div className="project-drop-overlay-card">
+            <UploadIcon size={28} />
+            <strong>Solte para importar projeto no Pore</strong>
+            <span>Suporta .pore-project.json, .pore-project.zip, .pore-project.pore e .poreproject</span>
+          </div>
+        </div>
+      )}
 
       {lazyLoaded.backup && (
         <Suspense fallback={null}>
@@ -5179,14 +4581,32 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             noteCount={notes.length}
             folderCount={folders.length}
             onExport={handleRunExportBackup}
-            onConfirmDownload={() => {
-              markBackupExported();
-              setDaysSinceBackup(0);
-              showFeedback('Backup confirmado');
-            }}
+            onConfirmDownload={handleConfirmBackupDownload}
             onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
             onConfirmRestore={confirmRestoreBackup}
             onClose={() => setBackupModal(null)}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.projectTransfer && (
+        <Suspense fallback={null}>
+          <ProjectTransferModal
+            state={projectTransferModal}
+            folders={activeFolders}
+            onDecrypted={(parsed, targetParentFolderId, filename) =>
+              setProjectTransferModal({
+                kind: 'preview',
+                parsed,
+                targetParentFolderId,
+                filename,
+              })
+            }
+            onConfirmImport={async (parsed, targetParentFolderId) => {
+              await applyParsedProject(parsed, targetParentFolderId);
+            }}
+            onConfirmExport={handleConfirmExportProject}
+            onClose={() => setProjectTransferModal(null)}
           />
         </Suspense>
       )}
@@ -5238,8 +4658,30 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onFolderChanged={() => void refreshMirrorConnection()}
             onClose={() => setDesktopSyncOpen(false)}
             driveStatus={driveStatus}
+            pendingConflictsCount={pendingDriveConflicts.length}
             onDriveSyncNow={driveSyncNow}
             onDriveChanged={refreshDrive}
+            onOpenConflictResolver={() => openConflictResolver()}
+          />
+        </Suspense>
+      )}
+
+      {lazyLoaded.conflicts && (
+        <Suspense fallback={null}>
+          <DriveConflictModal
+            open={conflictModalOpen}
+            conflicts={pendingDriveConflicts}
+            initialNoteId={conflictModalNoteId}
+            notes={notes}
+            unlockedIds={unlockedIds}
+            readOnly={readOnly}
+            onResolve={handleResolveDriveConflict}
+            onUnlockEdit={unlockEdit}
+            onJumpToNote={(noteId) => {
+              closeConflictResolver();
+              handleSelectNote(noteId);
+            }}
+            onClose={closeConflictResolver}
           />
         </Suspense>
       )}
@@ -5251,6 +4693,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         readOnly={readOnly}
         onClose={() => setPageQuickMenu(null)}
         onOpenSettings={(noteId, tab) => handleOpenPageSettings(noteId, tab ?? 'general')}
+        onOpenAi={
+          isMobileScreen && pageQuickMenu?.noteId === activeNote?.id
+            ? (noteId, rect) => setPageAiAnchor({ noteId, rect })
+            : undefined
+        }
         onOpenSideBySide={handleToggleSideBySide}
         isSideBySide={Boolean(pageQuickMenuNote && secondaryNoteId === pageQuickMenuNote.id)}
         onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}
@@ -5267,6 +4714,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onUnarchiveNote={handleUnarchiveNote}
         onDeleteNote={deleteNote}
       />
+
+      {lazyLoaded.pageAi && (
+        <Suspense fallback={null}>
+          <PageAiPopover
+            open={Boolean(pageAiAnchor && activeNote && pageAiAnchor.noteId === activeNote.id && !activeLocked)}
+            anchorRect={pageAiAnchor?.rect ?? null}
+            note={activeNote && !activeLocked ? activeNote : null}
+            readOnly={readOnly || isEditLocked}
+            onInsertIntoNote={handleInsertAiIntoNote}
+            onCreateNoteFromAi={handleCreateNoteFromAi}
+            onImportGeneratedFlashcards={handleImportAiFlashcards}
+            onOpenSideChat={() => handleOpenAiStudio('chat')}
+            onOpenAiSettings={handleOpenAiSettings}
+            onNotify={showFeedback}
+            onClose={() => setPageAiAnchor(null)}
+          />
+        </Suspense>
+      )}
 
       {lazyLoaded.pageSettings && (
         <Suspense fallback={null}>
@@ -5381,6 +4846,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         <Suspense fallback={null}>
           <AppSettingsModal
             open={appSettingsOpen}
+            initialSection={appSettingsSection}
             prefs={prefs}
             readOnly={readOnly}
             stats={{
@@ -5394,7 +4860,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             unlockedIds={unlockedIds}
             pwaCanInstall={pwaCanInstall}
             pwaInstalled={pwaInstalled}
-            onClose={() => setAppSettingsOpen(false)}
+            onClose={() => {
+              setAppSettingsOpen(false);
+              setAppSettingsSection('appearance');
+            }}
             onSelectNote={handleSelectNote}
             onEditMediaInNote={(targetNoteId, mediaUrl, alt) => {
               const targetNote = notes.find((n) => n.id === targetNoteId);
@@ -5425,6 +4894,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onImportVault={handleTriggerImport}
             driveStatus={driveStatus}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}
+            onOpenAiStudio={() => {
+              setAppSettingsOpen(false);
+              setAppSettingsSection('appearance');
+              handleOpenAiStudio('chat');
+            }}
             onInstallPwa={handleInstallPwa}
             onEmptyTrash={() => {
               if (

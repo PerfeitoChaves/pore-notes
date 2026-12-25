@@ -51,6 +51,7 @@ const REASON_LABELS: Record<VersionSnapshotReason, string> = {
   manual: 'Manual',
   'pre-restore': 'Pré-restauração',
   'pre-image-edit': 'Pré-imagem',
+  'drive-conflict': 'Conflito Drive',
 };
 
 const CATEGORY_LABELS: Record<'all' | ActivityCategory, string> = {

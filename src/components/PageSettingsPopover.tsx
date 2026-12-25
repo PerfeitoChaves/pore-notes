@@ -1,3 +1,4 @@
+import '../styles/app-settings.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PAGE_COVER_OPTIONS,

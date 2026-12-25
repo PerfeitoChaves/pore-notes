@@ -6,17 +6,18 @@ import react from '@vitejs/plugin-react';
 import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './desktop/web-bridge.mjs';
 import { handleGoogleAuthRoute, resolveVaultDir } from './desktop/google-auth.mjs';
 import { createNeuralVoice } from './desktop/neural-voice.mjs';
+import { handleAiRoute } from './desktop/ai-bridge.mjs';
 
 const PRODUCTION_CSP = [
   "default-src 'self'",
-  "script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:",
+  "script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client chrome-extension: moz-extension:",
   "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style chrome-extension: moz-extension:",
   "font-src 'self' data: blob: chrome-extension: moz-extension:",
   "img-src 'self' blob: data: https: http: chrome-extension: moz-extension:",
   "media-src 'self' blob: data: https: http:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:",
-  "connect-src 'self' blob: data: https: chrome-extension: moz-extension:",
-  "worker-src 'self'",
+  "connect-src 'self' blob: data: https: http://localhost:* http://127.0.0.1:* chrome-extension: moz-extension:",
+  "worker-src 'self' blob:",
   "manifest-src 'self'",
   "object-src 'self' blob:",
   "base-uri 'self'",
@@ -25,7 +26,7 @@ const PRODUCTION_CSP = [
 
 const ANDROID_CSP = [
   "default-src 'self' https://localhost capacitor:",
-  "script-src 'self' https://localhost capacitor:",
+  "script-src 'self' 'wasm-unsafe-eval' https://localhost capacitor:",
   "style-src 'self' 'unsafe-inline' https://localhost",
   "font-src 'self' data: blob:",
   "img-src 'self' https://localhost blob: data: https: http:",
@@ -100,6 +101,14 @@ function webBridgeDevPlugin(): Plugin {
             return;
           }
           await neuralVoice.handle(req, res, urlObj, readDevJsonBody, sendDevJson);
+          return;
+        }
+        if (urlObj.pathname.startsWith('/__pore_ai/')) {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
+            sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
+            return;
+          }
+          await handleAiRoute(req, res, urlObj, readDevJsonBody, sendDevJson);
           return;
         }
         if (urlObj.pathname === '/__pore_web/preview' && req.method === 'GET') {
@@ -198,7 +207,16 @@ function precachePlugin(): Plugin {
       const fonts = (await readdir(join(dir, 'fonts')).catch(() => [] as string[]))
         .filter(file => /\.(?:css|woff2)$/.test(file))
         .map(file => 'fonts/' + file);
-      const files = [...Object.keys(bundle).filter(file => /\.(?:js|css|woff2?)$/.test(file)), ...fonts].sort();
+      // Keep optional on-demand AI runtimes out of initial SW precache.
+      const files = [
+        ...Object.keys(bundle).filter(
+          file =>
+            /\.(?:js|css|woff2?)$/.test(file) &&
+            !file.includes('vendor-webllm') &&
+            !file.includes('vendor-genai'),
+        ),
+        ...fonts,
+      ].sort();
       const path = join(dir, 'sw.js');
       const template = await readFile('public/sw.js', 'utf8');
       const version = createHash('sha256').update(template).update(JSON.stringify(files))
@@ -218,6 +236,12 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/@mlc-ai/web-llm/')) {
+            return 'vendor-webllm';
+          }
+          if (normalized.includes('/node_modules/@google/genai/')) {
+            return 'vendor-genai';
+          }
           if (
             normalized.includes('/node_modules/react/') ||
             normalized.includes('/node_modules/react-dom/') ||
@@ -254,7 +278,8 @@ export default defineConfig({
             normalized.includes('/src/lib/mediaStore.ts') ||
             normalized.includes('/src/lib/noteLock.ts') ||
             normalized.includes('/src/lib/persistence.ts') ||
-            normalized.includes('/src/lib/versionHistory.ts')
+            normalized.includes('/src/lib/versionHistory.ts') ||
+            normalized.includes('/src/data/seedNotes.ts')
           ) {
             return 'pore-storage-sync';
           }

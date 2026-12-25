@@ -1,3 +1,4 @@
+import '../styles/media-library.css';
 import {
   useCallback,
   useEffect,

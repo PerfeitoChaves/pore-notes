@@ -1,3 +1,4 @@
+import '../styles/media-library.css';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { looksLikeText, readerOf, type ReadableFile, type ReaderId } from '../lib/fileKinds';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';

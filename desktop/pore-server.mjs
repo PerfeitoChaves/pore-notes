@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearch } from './web-bridge.mjs';
 import { handleGoogleAuthRoute, resolveVaultDir } from './google-auth.mjs';
 import { createNeuralVoice } from './neural-voice.mjs';
+import { handleAiRoute } from './ai-bridge.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,7 +36,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; object-src 'self' blob:; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; worker-src 'self' blob:; object-src 'self' blob:; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
 
 function findDesktopChromium() {
   if (process.platform === 'win32') {
@@ -596,6 +597,15 @@ async function handleRequest(req, res) {
       return;
     }
     await neuralVoice.handle(req, res, url, readJsonBody, sendJson);
+    return;
+  }
+
+  if (url.pathname.startsWith('/__pore_ai/')) {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await handleAiRoute(req, res, url, readJsonBody, sendJson);
     return;
   }
 

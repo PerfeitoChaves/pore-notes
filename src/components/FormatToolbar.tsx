@@ -98,6 +98,7 @@ interface FormatToolbarProps {
   onUndo?: () => void;
   onRedo?: () => void;
   onOpenReviewer?: () => void;
+  onOpenAiStudio?: () => void;
 }
 
 export function FormatToolbar({
@@ -111,6 +112,7 @@ export function FormatToolbar({
   onUndo,
   onRedo,
   onOpenReviewer,
+  onOpenAiStudio,
 }: FormatToolbarProps) {
   const [openMenu, setOpenMenu] = useState<
     'underline' | 'textColor' | 'highlight' | 'styles' | 'font' | 'size' | 'attach' | null
@@ -496,6 +498,20 @@ export function FormatToolbar({
           >
             <SpellCheckIcon size={14} />
             <span>Revisar</span>
+          </button>
+        )}
+
+        {onOpenAiStudio && (
+          <button
+            type="button"
+            className="fmt-btn fmt-btn--label"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onOpenAiStudio}
+            title="Estúdio de IA (Ctrl+Shift+A)"
+            aria-label="Abrir Estúdio de IA"
+          >
+            <SparklesIcon size={14} />
+            <span>IA</span>
           </button>
         )}
 

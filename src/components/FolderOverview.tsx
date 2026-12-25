@@ -15,8 +15,10 @@ import {
   getPageTypeMeta,
 } from '../lib/pageTypes';
 import { getBookSummaryFromNote } from '../lib/bookLibrary';
+import { computeProjectProgress } from '../lib/projectProgress';
 import { matchesSearch } from '../lib/search';
 import { formatRelativeTime, getNotesInFolder } from '../lib/storage';
+import { STUDY_UPDATED_EVENT } from '../lib/studySystem';
 import type {
   Note,
   PageType,
@@ -32,10 +34,13 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   EditIcon,
+  FlashcardsIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  KanbanIcon,
   LayersIcon,
+  ListChecksIcon,
   LockIcon,
   MoreHorizontalIcon,
   PinIcon,
@@ -76,6 +81,8 @@ interface FolderOverviewProps {
   onDeleteFolder: (id: string) => void;
   onExportProject?: (folderId: string) => void;
   onImportProjectHere?: (parentFolderId: string) => void;
+  onReviewFolderFlashcards?: (folderId: string) => void;
+  onAskAiAboutFolder?: (folderId: string) => void;
   onOpenPageSettings?: (noteId: string, rect: DOMRect) => void;
 }
 
@@ -101,6 +108,8 @@ export function FolderOverview({
   onDeleteFolder,
   onExportProject,
   onImportProjectHere,
+  onReviewFolderFlashcards,
+  onAskAiAboutFolder,
   onOpenPageSettings,
 }: FolderOverviewProps) {
   const [titleDraft, setTitleDraft] = useState(folder.name);
@@ -109,6 +118,27 @@ export function FolderOverview({
   const [draftMode, setDraftMode] = useState<'subfolder' | 'category' | null>(null);
   const [draftName, setDraftName] = useState('');
   const [openMenu, setOpenMenu] = useState<'add' | 'more' | 'type' | null>(null);
+  const [studyTick, setStudyTick] = useState(0);
+
+  useEffect(() => {
+    const onStudy = () => setStudyTick((t) => t + 1);
+    window.addEventListener(STUDY_UPDATED_EVENT, onStudy);
+    return () => window.removeEventListener(STUDY_UPDATED_EVENT, onStudy);
+  }, []);
+
+  const projectProgress = useMemo(
+    () =>
+      computeProjectProgress(
+        folder.id,
+        allNotes,
+        allFolders,
+        allCategories,
+        unlockedIds,
+      ),
+    // studyTick refreshes inline SRS due counts when reviews happen elsewhere
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allCategories, allFolders, allNotes, folder.id, studyTick, unlockedIds],
+  );
   // Android's back closes the open menu, like Escape, before the folder.
   useBackLayer(openMenu !== null, () => setOpenMenu(null));
   // It also cancels the inline subfolder or category form, like Escape.
@@ -632,6 +662,20 @@ export function FolderOverview({
                         <span>Escolher ícone…</span>
                       </button>
                     )}
+                    {onAskAiAboutFolder && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setOpenMenu(null);
+                          onAskAiAboutFolder(folder.id);
+                        }}
+                      >
+                        <SparklesIcon size={14} />
+                        <span>Perguntar à IA sobre este projeto</span>
+                      </button>
+                    )}
                     {onExportProject && (
                       <button
                         type="button"
@@ -693,6 +737,60 @@ export function FolderOverview({
               {childFolders.length === 1 ? 'subpasta' : 'subpastas'}
             </span>
           </div>
+
+          {projectProgress.hasAnyMetric && (
+            <section className="folder-progress-bar" aria-label="Progresso do projeto">
+              {projectProgress.overallPct !== null && (
+                <div className="folder-progress-track-wrap">
+                  <div className="folder-progress-track" aria-hidden="true">
+                    <span style={{ width: `${projectProgress.overallPct}%` }} />
+                  </div>
+                  <strong className="folder-progress-pct">{projectProgress.overallPct}%</strong>
+                </div>
+              )}
+
+              <div className="folder-progress-metrics">
+                {projectProgress.checklists.total > 0 && (
+                  <span className="folder-progress-chip">
+                    <ListChecksIcon size={12} />
+                    <span>
+                      Checklists: {projectProgress.checklists.done}/{projectProgress.checklists.total} ({projectProgress.checklists.pct}%)
+                    </span>
+                  </span>
+                )}
+                {projectProgress.kanban.total > 0 && (
+                  <span className="folder-progress-chip">
+                    <KanbanIcon size={12} />
+                    <span>
+                      Kanban: {projectProgress.kanban.doing > 0 ? `${projectProgress.kanban.doing} em andamento · ` : ''}
+                      {projectProgress.kanban.done}/{projectProgress.kanban.total} concluídas
+                    </span>
+                  </span>
+                )}
+                {projectProgress.flashcards.total > 0 && (
+                  <span className={`folder-progress-chip${projectProgress.flashcards.due > 0 ? ' is-due' : ''}`}>
+                    <FlashcardsIcon size={12} />
+                    <span>
+                      {projectProgress.flashcards.due > 0
+                        ? `${projectProgress.flashcards.due} ${projectProgress.flashcards.due === 1 ? 'flashcard pendente' : 'flashcards pendentes'} de ${projectProgress.flashcards.total}`
+                        : `${projectProgress.flashcards.total} flashcards em dia`}
+                    </span>
+                  </span>
+                )}
+
+                {projectProgress.flashcards.total > 0 && onReviewFolderFlashcards && (
+                  <button
+                    type="button"
+                    className="folder-progress-review-btn"
+                    onClick={() => onReviewFolderFlashcards(folder.id)}
+                  >
+                    <FlashcardsIcon size={12} />
+                    <span>Revisar flashcards deste projeto</span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
         </header>
 
         {draftMode && (

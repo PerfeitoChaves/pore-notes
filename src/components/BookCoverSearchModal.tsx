@@ -33,6 +33,7 @@ interface BookCoverSearchModalProps {
   initialMeta?: Partial<BookMetaDraft>;
   initialQuery?: string;
   canExtractFromEpub?: boolean;
+  extractCoverLabel?: string;
   onExtractFromEpub?: () => Promise<string | null>;
   onSaveMeta?: (meta: BookMetaDraft) => void;
   onCreateBook?: (meta: BookMetaDraft) => void;
@@ -58,6 +59,7 @@ export function BookCoverSearchModal({
   initialMeta,
   initialQuery = '',
   canExtractFromEpub = false,
+  extractCoverLabel = 'Extrair do EPUB',
   onExtractFromEpub,
   onSaveMeta,
   onCreateBook,
@@ -382,7 +384,7 @@ export function BookCoverSearchModal({
                         onClick={() => void handleExtractEpub()}
                       >
                         <RefreshCwIcon size={14} />
-                        <span>Extrair do EPUB</span>
+                        <span>{extractCoverLabel}</span>
                       </button>
                     )}
                     {draft.coverSrc && (

@@ -1,0 +1,880 @@
+/* ─────────────────────────── Study Ecosystem (Flashcards SRS, Study Timer, Active Recall, Split PDF) ─────────────────────────── */
+
+.fc-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.fc-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fc-kpi {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.fc-kpi strong {
+  color: var(--ink-primary);
+}
+
+.fc-kpi--due {
+  border-color: var(--icon-accent);
+  background: var(--icon-accent-soft);
+  color: var(--ink-primary);
+}
+
+.fc-kpi--mature strong {
+  color: #10b981;
+}
+
+.fc-kpi--practice {
+  gap: 8px;
+  padding-right: 4px;
+  border-style: dashed;
+  color: var(--ink-primary);
+}
+
+.fc-kpi-exit {
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  color: var(--bg-canvas);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fc-kpi-exit:hover {
+  opacity: 0.85;
+}
+
+/* Review forecast: reviews due on each of the next 14 study days. */
+.fc-forecast {
+  margin: 12px 0 0;
+  padding: 10px 12px 8px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.fc-forecast-caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.fc-forecast-total {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-forecast-bars {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+}
+
+.fc-forecast-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+}
+
+.fc-forecast-count {
+  height: 13px;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.fc-forecast-track {
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  max-width: 22px;
+  height: 44px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink-primary) 5%, transparent);
+  overflow: hidden;
+}
+
+.fc-forecast-bar {
+  display: block;
+  width: 100%;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--icon-accent) 55%, transparent);
+  transition: height var(--dur-fluid) ease;
+}
+
+.fc-forecast-col.is-today .fc-forecast-bar {
+  background: var(--icon-accent);
+}
+
+.fc-forecast-day {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.fc-forecast-col.is-today .fc-forecast-day {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fc-forecast-bar {
+    transition: none;
+  }
+}
+
+.fc-review-stage {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0 24px;
+}
+
+.fc-card-shell {
+  width: 100%;
+  max-width: 720px;
+  padding: 22px;
+  border-radius: 18px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-canvas);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.fc-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fc-source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--icon-accent-soft);
+  color: var(--icon-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.fc-card-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fc-jump-note-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.fc-queue-counter {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.fc-card-face {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 92px;
+}
+
+.fc-face-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink-muted);
+}
+
+.fc-face-eyebrow--accent {
+  color: var(--icon-accent);
+}
+
+.fc-rich-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink-primary);
+}
+
+.fc-rich-p {
+  margin: 0;
+}
+
+/* What a picture is called is often the answer. */
+.fc-rich-body .pore-gif-caption-readonly {
+  display: none;
+}
+
+.fc-rich-quote {
+  margin: 4px 0 0;
+  padding-left: 12px;
+  border-left: 2.5px solid var(--icon-accent);
+  color: var(--ink-secondary);
+  font-size: 14px;
+}
+
+.fc-card-divider {
+  height: 1px;
+  background: var(--border-hairline);
+}
+
+.fc-reveal-bar {
+  display: flex;
+  justify-content: center;
+  padding-top: 8px;
+}
+
+.fc-reveal-btn {
+  min-width: 220px;
+  justify-content: center;
+  gap: 10px;
+}
+
+.fc-kbd {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.16);
+  font-size: 10.5px;
+}
+
+.fc-grade-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 6px;
+}
+
+@media (max-width: 560px) {
+  .fc-grade-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.fc-grade-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 8px;
+  border-radius: 11px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
+  cursor: pointer;
+  transition: transform var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.fc-grade-btn:hover {
+  transform: translateY(-1px);
+}
+
+.fc-grade-btn strong {
+  font-size: 13px;
+}
+
+.fc-grade-btn span {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+}
+
+.fc-grade-btn--again:hover { border-color: #ef4444; }
+.fc-grade-btn--hard:hover { border-color: #f59e0b; }
+.fc-grade-btn--good { border-color: var(--icon-accent); background: var(--icon-accent-soft); }
+.fc-grade-btn--easy:hover { border-color: #10b981; }
+
+.fc-done-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.fc-manage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.fc-add-form,
+.fc-bulk-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.fc-add-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 680px) {
+  .fc-add-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.fc-field textarea,
+.fc-bulk-form textarea,
+.fc-tag-input {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.fc-add-foot,
+.fc-bulk-actions,
+.fc-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fc-tag-input {
+  flex: 1;
+  max-width: 280px;
+  height: 32px;
+}
+
+.fc-tip-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-strong);
+  background: var(--icon-accent-soft);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.fc-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-list-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fc-list-card-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+}
+
+.fc-mat-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--bg-sidebar);
+  color: var(--ink-secondary);
+}
+
+.fc-mat-pill--new { color: var(--icon-accent); background: var(--icon-accent-soft); }
+.fc-mat-pill--learning { color: #d97706; background: rgba(245, 158, 11, 0.14); }
+.fc-mat-pill--mature { color: #059669; background: rgba(16, 185, 129, 0.14); }
+
+.fc-due-dot {
+  font-weight: 600;
+  color: var(--icon-accent);
+}
+
+.fc-tag-chip {
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-secondary);
+}
+
+.fc-origin-label {
+  color: var(--ink-muted);
+  margin-left: auto;
+}
+
+.fc-list-card-actions {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.fc-list-card-qa {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  font-size: 13px;
+}
+
+@media (max-width: 640px) {
+  .fc-list-card-qa {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fc-list-q {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fc-list-a {
+  color: var(--ink-secondary);
+}
+
+/* Active Recall Mode */
+.study-recall-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.study-recall-banner {
+  max-width: 780px;
+  width: 100%;
+  margin: 12px auto 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--icon-accent);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.study-recall-banner-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.study-recall-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--icon-accent-soft);
+  color: var(--icon-accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.study-recall-stats {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.study-recall-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.study-recall-cards-panel {
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.study-recall-section-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.study-recall-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.study-recall-qcard {
+  padding: 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.study-recall-qcard.is-correct {
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
+.study-recall-qcard.is-again {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.study-recall-qhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.study-recall-qbadge.is-correct {
+  color: #10b981;
+  font-weight: 600;
+}
+
+.study-recall-qbadge.is-again {
+  color: #ef4444;
+  font-weight: 600;
+}
+
+.study-recall-qfront {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.45;
+}
+
+.study-recall-qback {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-hairline);
+}
+
+.study-recall-qans {
+  font-size: 13.5px;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.study-recall-qgrades {
+  display: flex;
+  gap: 6px;
+}
+
+.fc-mini-grade {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.fc-mini-grade--good {
+  border-color: var(--icon-accent);
+  background: var(--icon-accent-soft);
+}
+
+.study-recall-reveal-btn {
+  height: 32px;
+  border-radius: 8px;
+  border: 1px dashed var(--icon-accent);
+  background: var(--icon-accent-soft);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Split PDF Study Reader */
+.study-pdf-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.study-pdf-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.study-pdf-filename {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.study-pdf-capture-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.study-pdf-capture-modes {
+  display: flex;
+  gap: 6px;
+}
+
+.study-capture-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.study-capture-tab.is-active {
+  border-color: var(--icon-accent);
+  background: var(--icon-accent-soft);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.study-pdf-capture-inputs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.study-pdf-capture-inputs input {
+  flex: 1;
+  min-width: 150px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: 12px;
+}
+
+.study-pdf-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.study-pdf-body > .reader {
+  flex: 1;
+}
+
+/* ─────────────────────────── Anki Import / Export Panel (FlashcardsPage) ─────────────────────────── */
+.fc-anki-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.fc-anki-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.fc-anki-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.fc-anki-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.fc-anki-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 16px 12px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fc-anki-dropzone:hover,
+.fc-anki-dropzone.is-drag {
+  border-color: var(--icon-accent);
+  background: var(--bg-hover);
+}
+
+.fc-anki-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.fc-anki-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.fc-anki-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 40%, var(--border-hairline));
+  font-size: 12.5px;
+}
+
+.fc-anki-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.fc-anki-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--danger-ink, #c93b3b);
+}
+
+@media (max-width: 767px) {
+  /* Flashcards Mobile Ergonomics */
+  .fc-card-shell {
+    padding: 18px 16px;
+    border-radius: 16px;
+  }
+
+  .fc-rich-body {
+    font-size: 17px;
+  }
+
+  .fc-reveal-btn {
+    width: 100%;
+    min-height: 48px !important;
+    font-size: 15px !important;
+  }
+
+  .fc-kbd {
+    display: none;
+  }
+
+  .fc-grade-btn {
+    min-height: 54px;
+    border-radius: 13px;
+  }
+
+  .fc-grade-btn strong {
+    font-size: 14.5px;
+  }
+
+  .fc-grade-btn span {
+    font-size: 12px;
+  }
+}

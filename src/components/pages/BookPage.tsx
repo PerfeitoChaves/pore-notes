@@ -1,4 +1,7 @@
+import '../../styles/book-reader.css';
 import {
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -14,6 +17,7 @@ import {
 import { flushSync } from 'react-dom';
 import type { Note } from '../../types/note';
 import {
+  BOOK_FILE_ACCEPT,
   addReadingTime,
   addReadWeight,
   bookProgress,
@@ -21,10 +25,14 @@ import {
   dayKey,
   estimateSecondsLeft,
   formatDuration,
+  isBookFile,
+  isPdfBook,
+  isPdfFile,
   locationToWeight,
   parseBookData,
   progressToLocation,
   readingStreak,
+  stripBookExtension,
   tocProgressEntries,
   type BookBookmark,
   type BookData,
@@ -99,7 +107,18 @@ import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
-import { extractMediaId, formatFileSize, getMediaRecord, registerMediaCacheCleaner, saveMediaFile } from '../../lib/mediaStore';
+import {
+  extractMediaId,
+  formatFileSize,
+  getMediaRecord,
+  registerMediaCacheCleaner,
+  resolveSrcToBlob,
+  saveMediaFile,
+} from '../../lib/mediaStore';
+
+const PdfBookView = lazy(() =>
+  import('./PdfBookView').then((m) => ({ default: m.PdfBookView })),
+);
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { useBookListening } from '../../hooks/useBookListening';
 import { smallCover } from '../../lib/listen/cover';
@@ -533,8 +552,10 @@ export function BookPage({
     }));
   }, [book]);
 
+  const isPdf = isPdfBook(data);
+
   useEffect(() => {
-    if (!data.src) {
+    if (!data.src || isPdf) {
       setBook(null);
       setLoadError(null);
       return;
@@ -557,7 +578,7 @@ export function BookPage({
     return () => {
       cancelled = true;
     };
-  }, [data.src]);
+  }, [data.src, isPdf]);
 
   useEffect(
     () => () => {
@@ -571,12 +592,22 @@ export function BookPage({
   const [coverModalOpen, setCoverModalOpen] = useState(false);
 
   const extractCoverFromEpub = useCallback(async (): Promise<string | null> => {
+    if (isPdfBook(dataRef.current) && dataRef.current.src) {
+      const blob = await resolveSrcToBlob(dataRef.current.src);
+      if (!blob) return null;
+      const { pdfCover } = await import('../../lib/pdf');
+      const cover = await pdfCover(blob, 600);
+      if (!cover) return null;
+      const baseName = stripBookExtension(dataRef.current.title || dataRef.current.fileName || 'livro');
+      const saved = await saveMediaFile(cover, `capa-${baseName}.webp`, note.id);
+      return `media:${saved.id}`;
+    }
     const opened = bookRef.current;
     if (!opened?.coverPath) return null;
     const bytes = getEpubFileBytes(opened, opened.coverPath);
     if (!bytes) return null;
     const type = opened.mediaTypes.get(opened.coverPath) ?? 'image/jpeg';
-    const baseName = (dataRef.current.title || dataRef.current.fileName || 'livro').replace(/\.epub$/i, '');
+    const baseName = stripBookExtension(dataRef.current.title || dataRef.current.fileName || 'livro');
     const saved = await saveMediaFile(
       new Blob([bytes as BlobPart], { type }),
       `capa-${baseName}`,
@@ -615,18 +646,95 @@ export function BookPage({
   const importFile = useCallback(
     async (file: File) => {
       if (readOnly) return;
-      if (!/\.epub$/i.test(file.name) && file.type !== 'application/epub+zip') {
-        onNotify?.('Escolha um arquivo .epub');
+      if (!isBookFile(file)) {
+        onNotify?.('Escolha um arquivo .epub ou .pdf');
         return;
       }
       setImporting(true);
       try {
+        if (isPdfFile(file)) {
+          const { inspectPdfBook } = await import('../../lib/pdf');
+          const pdfBlob = new Blob([file], { type: 'application/pdf' });
+          const meta = await inspectPdfBook(pdfBlob, 600);
+          const before = dataRef.current;
+          // The same file sent again (it was missing on this device): everything in it still fits.
+          const sameBook =
+            Boolean(before.src && meta.fileHash) && isPdfBook(before) && before.fileHash === meta.fileHash;
+          const savedMarks = before.marks.length + before.pins.length + before.bookmarks.length;
+          const started = before.location.spineIndex > 0 || before.location.fraction > 0;
+          if (before.src && !sameBook && (savedMarks > 0 || started)) {
+            const what =
+              savedMarks > 0
+                ? `O progresso e ${savedMarks === 1 ? 'a marcação ou o marcador' : `as ${savedMarks} marcações e marcadores`} deste livro serão apagados.`
+                : 'O progresso começa do zero.';
+            if (!window.confirm(`Este arquivo é de outro livro ou de outra edição. ${what} Trocar mesmo assim?`)) return;
+          }
+          const saved = await saveMediaFile(pdfBlob, file.name, note.id);
+          let coverSrc = '';
+          if (meta.coverBlob) {
+            const cover = await saveMediaFile(
+              meta.coverBlob,
+              `capa-${stripBookExtension(file.name)}.webp`,
+              note.id,
+            );
+            coverSrc = `media:${cover.id}`;
+          }
+          const src = `media:${saved.id}`;
+          const prev = dataRef.current;
+          if (sameBook) {
+            commit(
+              (d) => ({
+                ...d,
+                format: 'pdf',
+                ...(meta.pageCount > 0 ? { pageCount: meta.pageCount } : {}),
+                src,
+                fileName: file.name,
+                fileSize: file.size,
+                coverSrc: d.coverSrc || coverSrc,
+              }),
+              true,
+            );
+            onNotify?.('Arquivo PDF atualizado: progresso e marcações mantidos');
+            return;
+          }
+          const wasEmpty = !prev.src;
+          const fallbackTitle = meta.title || stripBookExtension(file.name);
+          const resolvedTitle = wasEmpty && prev.title.trim() ? prev.title.trim() : fallbackTitle;
+          const resolvedAuthor = wasEmpty && prev.author.trim() ? prev.author.trim() : meta.author;
+          const resolvedCover = coverSrc || (wasEmpty ? prev.coverSrc : '');
+          commit(
+            () => ({
+              ...createDefaultBookData(),
+              format: 'pdf',
+              ...(meta.pageCount > 0 ? { pageCount: meta.pageCount } : {}),
+              src,
+              fileName: file.name,
+              fileSize: file.size,
+              fileHash: meta.fileHash,
+              coverSrc: resolvedCover,
+              title: resolvedTitle,
+              author: resolvedAuthor,
+              description: wasEmpty ? prev.description : '',
+              publisher: wasEmpty ? prev.publisher : '',
+              publishedYear: wasEmpty ? prev.publishedYear : '',
+              isbn: wasEmpty ? prev.isbn : '',
+            }),
+            true,
+          );
+          const current = note.title.trim();
+          if (!current || current === 'Livro' || current === prev.title) {
+            onUpdateTitle(resolvedTitle);
+          }
+          return;
+        }
+
         const opened = await openEpub(file);
         const spineWeights = opened.spine.map((s) => s.size);
         const before = dataRef.current;
         // The same file sent again (it was missing on this device): everything in it still fits.
         const sameBook =
           Boolean(before.src) &&
+          !isPdfBook(before) &&
           before.spineWeights.length > 0 &&
           JSON.stringify(before.spineWeights) === JSON.stringify(spineWeights);
         const savedMarks = before.marks.length + before.pins.length + before.bookmarks.length;
@@ -700,7 +808,7 @@ export function BookPage({
         setJumpHistory([]);
         pendingRef.current = { fraction: 0 };
       } catch (err) {
-        onNotify?.(err instanceof Error ? err.message : 'Não foi possível abrir este EPUB.');
+        onNotify?.(err instanceof Error ? err.message : 'Não foi possível abrir este arquivo.');
       } finally {
         setImporting(false);
       }
@@ -717,9 +825,9 @@ export function BookPage({
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragOver(false);
-    const file = Array.from(e.dataTransfer.files).find((f) => /\.epub$/i.test(f.name));
+    const file = Array.from(e.dataTransfer.files).find(isBookFile);
     if (file) void importFile(file);
-    else onNotify?.('Solte um arquivo .epub');
+    else onNotify?.('Solte um arquivo .epub ou .pdf');
   };
 
   const lastActivityRef = useRef(Date.now());
@@ -3012,7 +3120,8 @@ export function BookPage({
         isbn: data.isbn,
         description: data.description,
       }}
-      canExtractFromEpub={Boolean(book?.coverPath)}
+      canExtractFromEpub={isPdf ? Boolean(data.src) : Boolean(book?.coverPath)}
+      extractCoverLabel={isPdf ? 'Gerar da 1ª página' : 'Extrair do EPUB'}
       onExtractFromEpub={extractCoverFromEpub}
       onSaveMeta={handleSaveBookMeta}
       onNotify={onNotify}
@@ -3059,7 +3168,7 @@ export function BookPage({
                 <p className="book-overview-desc">{data.description}</p>
               ) : (
                 <p className="book-overview-desc is-muted">
-                  Arraste um arquivo <strong>.epub</strong> para esta tela ou selecione no dispositivo
+                  Arraste um arquivo <strong>.epub</strong> ou <strong>.pdf</strong> para esta tela ou selecione no dispositivo
                   para começar a leitura com esta capa e metadados.
                 </p>
               )}
@@ -3071,7 +3180,7 @@ export function BookPage({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <UploadIcon size={16} />
-                  <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB'}</span>
+                  <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB ou PDF'}</span>
                 </button>
                 <button
                   type="button"
@@ -3091,7 +3200,7 @@ export function BookPage({
             </span>
             <h2 className="book-empty-title">Envie um livro para ler aqui</h2>
             <p className="book-empty-sub">
-              Arraste um arquivo <strong>.epub</strong> para esta página ou escolha no seu dispositivo.
+              Arraste um arquivo <strong>.epub</strong> ou <strong>.pdf</strong> para esta página ou escolha no seu dispositivo.
               Você também pode buscar a capa e ficha online antes de enviar o arquivo.
             </p>
             <div className="book-empty-actions">
@@ -3102,7 +3211,7 @@ export function BookPage({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <UploadIcon size={16} />
-                <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB'}</span>
+                <span>{importing ? 'Abrindo livro…' : 'Escolher EPUB ou PDF'}</span>
               </button>
               {!readOnly && (
                 <button
@@ -3120,12 +3229,52 @@ export function BookPage({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".epub,application/epub+zip"
+          accept={BOOK_FILE_ACCEPT}
           hidden
           onChange={onFileChosen}
         />
         {coverModalEl}
       </div>
+    );
+  }
+
+  if (isPdf) {
+    return (
+      <>
+        <Suspense fallback={<div className="book-page book-page--empty"><div className="book-empty"><p className="book-empty-sub">Abrindo PDF…</p></div></div>}>
+          <PdfBookView
+            note={note}
+            data={data}
+            prefs={prefs}
+            palette={palette}
+            readOnly={readOnly}
+            canSaveProgress={canSaveProgress}
+            focusMode={focusMode}
+            phone={phone}
+            sideNoteId={sideNoteId}
+            coverModalEl={coverModalEl}
+            onCommit={commit}
+            onFlushSave={flushSave}
+            onSetPrefs={setPrefs}
+            onOpenCoverModal={() => setCoverModalOpen(true)}
+            onReplaceFile={() => fileInputRef.current?.click()}
+            onDropFile={onDrop}
+            onReadingNote={onReadingNote}
+            onCloseReadingNote={onCloseReadingNote}
+            onToggleFocusMode={onToggleFocusMode}
+            onExit={onExit}
+            onOpenPageMenu={onOpenPageMenu}
+            onNotify={onNotify}
+          />
+        </Suspense>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={BOOK_FILE_ACCEPT}
+          hidden
+          onChange={onFileChosen}
+        />
+      </>
     );
   }
 
@@ -3149,7 +3298,7 @@ export function BookPage({
               <span>Enviar o arquivo de novo</span>
             </button>
           )}
-          <input ref={fileInputRef} type="file" accept=".epub,application/epub+zip" hidden onChange={onFileChosen} />
+          <input ref={fileInputRef} type="file" accept={BOOK_FILE_ACCEPT} hidden onChange={onFileChosen} />
         </div>
       </div>
     );
@@ -3178,7 +3327,7 @@ export function BookPage({
       }
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
-        if (!readOnly && Array.from(e.dataTransfer.files).some((f) => /\.epub$/i.test(f.name))) {
+        if (!readOnly && Array.from(e.dataTransfer.files).some(isBookFile)) {
           onDrop(e);
         } else e.preventDefault();
       }}
@@ -4350,7 +4499,7 @@ export function BookPage({
 
       {coverModalEl}
 
-      <input ref={fileInputRef} type="file" accept=".epub,application/epub+zip" hidden onChange={onFileChosen} />
+      <input ref={fileInputRef} type="file" accept={BOOK_FILE_ACCEPT} hidden onChange={onFileChosen} />
     </div>
   );
 }

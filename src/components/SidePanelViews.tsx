@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { getSafeActivityNoteLabel } from '../lib/activityLog';
-import { formatDuration } from '../lib/bookData';
+import { BOOK_FILE_ACCEPT, formatDuration, isBookFile } from '../lib/bookData';
 import {
   countBookStatuses,
   filterBooks,
@@ -265,9 +265,7 @@ export function BooksView({
   );
 
   const handleFilesSelected = (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []).filter(
-      (f) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip',
-    );
+    const files = Array.from(e.target.files ?? []).filter(isBookFile);
     e.target.value = '';
     if (files.length > 0) onImportEpubFiles?.(files);
   };
@@ -304,8 +302,8 @@ export function BooksView({
             <button
               type="button"
               className="side-icon-btn"
-              title="Importar EPUB"
-              aria-label="Importar EPUB"
+              title="Importar EPUB ou PDF"
+              aria-label="Importar EPUB ou PDF"
               onClick={() => fileInputRef.current?.click()}
             >
               <UploadIcon size={12} />
@@ -356,7 +354,7 @@ export function BooksView({
         <div className="side-books-empty">
           <BookOpenIcon size={20} />
           <p className="side-view-hint">
-            Importe arquivos EPUB ou busque um livro online para montar sua estante.
+            Importe arquivos EPUB ou PDF, ou busque um livro online para montar sua estante.
           </p>
           {!readOnly && (
             <div className="side-books-empty-actions">
@@ -367,7 +365,7 @@ export function BooksView({
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <UploadIcon size={14} />
-                  <span>Importar EPUB</span>
+                  <span>Importar livro</span>
                 </button>
               )}
               {onCreateBookFromMeta && (
@@ -409,12 +407,14 @@ export function BooksView({
                     {book.author && <span className="side-book-author">{book.author}</span>}
                     <span className="side-book-meta">
                       {!book.hasFile
-                        ? 'Sem EPUB'
+                        ? 'Sem arquivo'
                         : book.status === 'finished'
                           ? 'Concluído'
                           : pct > 0
                             ? `${pct}% lido${book.secondsLeft !== null ? ` · ${formatDuration(book.secondsLeft)}` : ''}`
-                            : 'Não iniciado'}
+                            : book.format === 'pdf'
+                              ? 'PDF · Não iniciado'
+                              : 'Não iniciado'}
                     </span>
                     {book.hasFile && pct > 0 && (
                       <span className="side-book-progress" aria-hidden="true">
@@ -433,7 +433,7 @@ export function BooksView({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".epub,application/epub+zip"
+        accept={BOOK_FILE_ACCEPT}
         hidden
         onChange={handleFilesSelected}
       />

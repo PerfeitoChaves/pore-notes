@@ -355,6 +355,9 @@ describe('The app on an Android', () => {
     // One of Android's own settings, for whoever cannot let go of the glass in time.
     pressed = await shell('settings get secure long_press_timeout');
     await shell('settings put secure long_press_timeout 3000');
+    // While Android itself is stuck, it asks what to do about it over the app every few seconds,
+    // and the touches go there. Told not to ask, it closes any app that is, so this one fails.
+    await shell('settings put global hide_error_dialogs 1');
     await shell('logcat -c || true');
     // With -g, it may show notifications without asking first.
     assert.match(String(await adb('install', '-g', APK)), /Success/);
@@ -368,6 +371,7 @@ describe('The app on an Android', () => {
     if (SHOTS) writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
     await airplane('disable');
     await shell(/^\d+$/.test(pressed) ? `settings put secure long_press_timeout ${pressed}` : 'settings delete secure long_press_timeout');
+    await shell('settings delete global hide_error_dialogs');
     await device?.close();
   }, { timeout: 60_000 * PATIENCE });
 

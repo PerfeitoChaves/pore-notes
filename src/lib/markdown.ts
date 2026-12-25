@@ -1,6 +1,6 @@
-import { VALID_CALLOUT_KINDS } from '../data/appearanceCatalog';
-import { parsePoreIconToken } from '../data/poreIconCatalog';
-import { readerOf } from './fileKinds';
+import { VALID_CALLOUT_KINDS } from '../data/appearanceCatalog.ts';
+import { parsePoreIconToken } from '../data/poreIconCatalog.ts';
+import { readerOf } from './fileKinds.ts';
 import type {
   AttachmentKind,
   CalloutKind,
@@ -320,6 +320,17 @@ export function parseGifSyntax(altRaw: string, urlRaw: string): {
   }
 
   return { url, alt: labelParts.join('|').trim(), size, align, width };
+}
+
+/** Puts something else where each picture of a text is, in a line of its own or among the words. */
+export function replaceImages(
+  text: string,
+  put: (image: NonNullable<ReturnType<typeof parseGifSyntax>>) => string,
+): string {
+  return text.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (code: string, alt: string, url: string) => {
+    const image = parseGifSyntax(alt, url);
+    return image ? put(image) : code;
+  });
 }
 
 export function parseAudioLine(line: string): {

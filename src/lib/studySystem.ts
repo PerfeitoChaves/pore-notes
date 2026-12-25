@@ -599,9 +599,87 @@ export function formatStudyDuration(minutes: number): string {
 
 /* ─────────────────────────── Sync between devices ─────────────────────────── */
 
+export interface PdfPageProgress {
+  page: number;
+  total?: number;
+  at: number;
+}
+
+const PDF_PAGES_KEY = 'pore.study.pdfPages.v1';
+const MAX_PDF_PAGES = 120;
+
+export function normalizePdfPages(raw: unknown): Record<string, PdfPageProgress> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const entries: Array<[string, PdfPageProgress]> = [];
+  for (const [src, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!src || src.length > 512) continue;
+    if (typeof val === 'number' && Number.isFinite(val) && val >= 1) {
+      // Legacy localStorage format: Record<string, number>
+      entries.push([src, { page: Math.floor(val), at: 0 }]);
+      continue;
+    }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const r = val as Record<string, unknown>;
+      if (!finite(r.page) || r.page < 1) continue;
+      const total = finite(r.total) && r.total >= 1 ? Math.floor(r.total) : undefined;
+      const at = finite(r.at) && r.at >= 0 ? Math.floor(r.at) : 0;
+      const page = total ? Math.min(total, Math.floor(r.page)) : Math.floor(r.page);
+      entries.push([src, { page, ...(total ? { total } : {}), at }]);
+    }
+  }
+  entries.sort((a, b) => b[1].at - a[1].at || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  return Object.fromEntries(entries.slice(0, MAX_PDF_PAGES));
+}
+
+export function readPdfPagesStore(): Record<string, PdfPageProgress> {
+  try {
+    return normalizePdfPages(JSON.parse(localStorage.getItem(PDF_PAGES_KEY) ?? 'null'));
+  } catch {
+    return {};
+  }
+}
+
+export function readSavedPdfPage(src: string): number {
+  const entry = readPdfPagesStore()[src];
+  return entry && entry.page >= 1 ? entry.page : 1;
+}
+
+export function readSavedPdfProgress(src: string): PdfPageProgress | null {
+  return readPdfPagesStore()[src] ?? null;
+}
+
+export function savePdfPageProgress(
+  src: string,
+  page: number,
+  total?: number,
+  nowMs = Date.now(),
+): void {
+  if (!src || !Number.isFinite(page) || page < 1) return;
+  const cleanTotal = total && Number.isFinite(total) && total >= 1 ? Math.floor(total) : undefined;
+  const cleanPage = cleanTotal ? Math.min(cleanTotal, Math.floor(page)) : Math.floor(page);
+  const store = readPdfPagesStore();
+  const prev = store[src];
+  if (prev && prev.page === cleanPage && (!cleanTotal || prev.total === cleanTotal)) {
+    return;
+  }
+  store[src] = {
+    page: cleanPage,
+    ...(cleanTotal ? { total: cleanTotal } : prev?.total ? { total: prev.total } : {}),
+    at: Math.max(Math.floor(nowMs), (prev?.at ?? 0) + 1),
+  };
+  const trimmed = normalizePdfPages(store);
+  try {
+    localStorage.setItem(PDF_PAGES_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore quota issues
+  }
+  emitStudyUpdated('data');
+}
+
 /**
  * Study progress kept outside notes: schedules of cards written inside notes
- * (`Pergunta >> Resposta`, `||lacuna||`), timed sessions, review days and the daily goal.
+ * (`Pergunta >> Resposta`, `||lacuna||`), timed sessions, review days, daily goal,
+ * and last-read PDF pages.
  * Deck cards keep their schedule inside the deck note, which syncs as a note.
  */
 export interface StudySyncData {
@@ -609,12 +687,14 @@ export interface StudySyncData {
   sessions: StudySessionLog[];
   reviewDays: string[];
   goal?: { min: number; at: number };
+  pdfPages?: Record<string, PdfPageProgress>;
 }
 
 export function normalizeStudySyncData(raw: unknown): StudySyncData | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const g = r.goal as Record<string, unknown> | undefined;
+  const pdfPages = normalizePdfPages(r.pdfPages);
   return {
     inline: normalizeInlineStore(r.inline),
     sessions: normalizeSessions(r.sessions),
@@ -622,6 +702,7 @@ export function normalizeStudySyncData(raw: unknown): StudySyncData | null {
     ...(g && finite(g.min) && finite(g.at)
       ? { goal: { min: Math.max(15, Math.min(720, Math.round(g.min))), at: g.at } }
       : {}),
+    ...(Object.keys(pdfPages).length > 0 ? { pdfPages } : {}),
   };
 }
 
@@ -637,11 +718,13 @@ export function readStudySyncData(): StudySyncData {
   } catch {
     // ignore
   }
+  const pdfPages = readPdfPagesStore();
   return {
     inline: readInlineSrsStore(),
     sessions: readStudySessions(),
     reviewDays,
     ...(goal ? { goal } : {}),
+    ...(Object.keys(pdfPages).length > 0 ? { pdfPages } : {}),
   };
 }
 
@@ -655,6 +738,9 @@ export function writeStudySyncData(data: StudySyncData, source: StudyUpdateSourc
       localStorage.setItem(STUDY_GOAL_KEY, String(data.goal.min));
       localStorage.setItem(STUDY_GOAL_AT_KEY, String(data.goal.at));
     }
+    if (data.pdfPages) {
+      localStorage.setItem(PDF_PAGES_KEY, JSON.stringify(normalizePdfPages(data.pdfPages)));
+    }
   } catch {
     // ignore quota issues
   }
@@ -666,7 +752,8 @@ export function isStudySyncDataEmpty(d: StudySyncData): boolean {
     Object.keys(d.inline).length === 0 &&
     d.sessions.length === 0 &&
     d.reviewDays.length === 0 &&
-    !d.goal
+    !d.goal &&
+    (!d.pdfPages || Object.keys(d.pdfPages).length === 0)
   );
 }
 
@@ -680,10 +767,18 @@ function newerSchedule(a: SrsScheduleState, b: SrsScheduleState): SrsScheduleSta
   return JSON.stringify(a) >= JSON.stringify(b) ? a : b;
 }
 
+function newerPdfPage(a: PdfPageProgress, b: PdfPageProgress): PdfPageProgress {
+  if (a.at !== b.at) return a.at > b.at ? a : b;
+  if (a.page !== b.page) return a.page > b.page ? a : b;
+  const ta = a.total ?? 0;
+  const tb = b.total ?? 0;
+  return ta >= tb ? a : b;
+}
+
 /**
  * Combines progress from two devices. Order does not matter and merging twice changes
  * nothing, so devices converge without conflicts: each card keeps its latest review,
- * sessions and review days are united, and the goal set last wins.
+ * sessions and review days are united, the goal set last wins, and each PDF keeps its latest page.
  */
 export function mergeStudySyncData(a: StudySyncData, b: StudySyncData): StudySyncData {
   const inline: Record<string, SrsScheduleState> = { ...a.inline };
@@ -707,7 +802,19 @@ export function mergeStudySyncData(a: StudySyncData, b: StudySyncData): StudySyn
     goal = b.goal.at > a.goal.at || (b.goal.at === a.goal.at && b.goal.min > a.goal.min) ? b.goal : a.goal;
   }
 
-  return { inline, sessions, reviewDays, ...(goal ? { goal } : {}) };
+  const mergedPdf: Record<string, PdfPageProgress> = { ...(a.pdfPages ?? {}) };
+  for (const [src, entry] of Object.entries(b.pdfPages ?? {})) {
+    mergedPdf[src] = mergedPdf[src] ? newerPdfPage(mergedPdf[src], entry) : entry;
+  }
+  const pdfPages = normalizePdfPages(mergedPdf);
+
+  return {
+    inline,
+    sessions,
+    reviewDays,
+    ...(goal ? { goal } : {}),
+    ...(Object.keys(pdfPages).length > 0 ? { pdfPages } : {}),
+  };
 }
 
 /* ─────────────────────────── Forecast, retention & reminders ─────────────────────────── */

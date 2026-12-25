@@ -8,6 +8,7 @@ import {
   LockIcon,
   PinIcon,
   SettingsIcon,
+  SparklesIcon,
   SplitPaneIcon,
   TrashIcon,
   UnlockIcon,
@@ -26,6 +27,8 @@ interface PageQuickMenuProps {
   readOnly?: boolean;
   onClose: () => void;
   onOpenSettings: (noteId: string, tab?: 'general' | 'links' | 'share') => void;
+  /** On a phone: the top bar has no room for the AI button it has on a PC. */
+  onOpenAi?: (noteId: string, rect: PageQuickMenuState['rect']) => void;
   onOpenSideBySide?: (noteId: string) => void;
   isSideBySide?: boolean;
   onCreateSubpage: (noteId: string) => void;
@@ -50,6 +53,7 @@ export function PageQuickMenu({
   readOnly = false,
   onClose,
   onOpenSettings,
+  onOpenAi,
   onOpenSideBySide,
   isSideBySide = false,
   onCreateSubpage,
@@ -160,6 +164,21 @@ export function PageQuickMenu({
         <SettingsIcon size={14} />
         <span>Configurações…</span>
       </button>
+
+      {onOpenAi && !note.trashedAt && !isLocked && (
+        <button
+          type="button"
+          role="menuitem"
+          className="cascade-item"
+          onClick={() => {
+            onClose();
+            onOpenAi(note.id, menu.rect);
+          }}
+        >
+          <SparklesIcon size={14} />
+          <span>Ações de IA…</span>
+        </button>
+      )}
 
       {onOpenSideBySide && !note.trashedAt && (
         <button

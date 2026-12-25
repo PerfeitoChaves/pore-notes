@@ -140,4 +140,162 @@ describe('pore-server', () => {
     const badHostStatic = await get(port, '/', { Host: 'evil.example' });
     assert.equal(badHostStatic.status, 403);
   });
+
+  it('guards /__pore_ai/* against missing client header, foreign origins, and SSRF URLs', async () => {
+    const origin = `http://127.0.0.1:${port}`;
+    // Missing X-Pore-Client must be refused
+    const noClient = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' }),
+    });
+    assert.equal(noClient.status, 403);
+
+    // Foreign Origin must be refused
+    const badOrigin = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://evil.example',
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' }),
+    });
+    assert.equal(badOrigin.status, 403);
+
+    // Cloud metadata SSRF target must be rejected with 400
+    const ssrfRes = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'ollama', baseUrl: 'http://169.254.169.254/latest/meta-data' }),
+    });
+    assert.equal(ssrfRes.status, 400);
+    const ssrfJson = await ssrfRes.json();
+    assert.match(String(ssrfJson.error || ''), /bloqueado|segurança|inválid/i);
+
+    // Non-HTTPS cloud provider URL must be rejected with 400
+    const httpCloud = await fetch(`${origin}/__pore_ai/models`, {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'X-Pore-Client': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ provider: 'openai', baseUrl: 'http://api.openai.com/v1', apiKey: 'sk-test' }),
+    });
+    assert.equal(httpCloud.status, 400);
+  });
+  describe('with a model answering behind it', () => {
+    let upstream;
+    let baseUrl;
+    let dropped;
+    before(async () => {
+      // Answers as Ollama and LM Studio do; asked for "endless" it never stops by itself, and "full" runs out of room.
+      // "dropped" is closed half way by something in between, with no sign of an error.
+      // "reasoning" refuses a temperature, as OpenAI's own models do, and "breaks" fails once it has begun, as OpenRouter tells it.
+      upstream = http.createServer(async (req, res) => {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const { model, temperature } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        if (model === 'reasoning' && temperature !== undefined) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: { message: `Unsupported value: 'temperature' does not support ${temperature} with this model.` } }));
+          return;
+        }
+        const say = (text) => res.write(req.url === '/api/chat'
+          ? `${JSON.stringify({ message: { content: text } })}\n`
+          : `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+        const finish = (reason) => res.end(req.url === '/api/chat'
+          ? `${JSON.stringify({ message: { content: '' }, done: true, done_reason: reason })}\n`
+          : `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }] })}\n\ndata: [DONE]\n\n`);
+        say('Olá, ');
+        if (model === 'full') {
+          finish('length');
+          return;
+        }
+        if (model === 'dropped') {
+          res.end();
+          return;
+        }
+        if (model === 'breaks') {
+          res.end(`data: ${JSON.stringify({ error: { message: 'Provider overloaded' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })}\n\n`);
+          return;
+        }
+        if (model !== 'endless') {
+          say('mundo.');
+          finish('stop');
+          return;
+        }
+        const talking = setInterval(() => say('e '), 20);
+        res.on('close', () => {
+          clearInterval(talking);
+          dropped?.();
+        });
+      });
+      await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
+      baseUrl = `http://127.0.0.1:${upstream.address().port}`;
+    });
+    after(() => {
+      upstream.closeAllConnections();
+      upstream.close();
+    });
+
+    const ask = (body, signal) => fetch(`http://127.0.0.1:${port}/__pore_ai/stream`, {
+      method: 'POST',
+      headers: { 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'Oi' }], ...body }),
+      signal,
+    });
+
+    it('asks again without a temperature when the model takes none', async () => {
+      const answer = await (await ask({ provider: 'lmstudio', model: 'reasoning', temperature: 0.4, baseUrl: `${baseUrl}/v1` })).text();
+      assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+        { t: 'token', v: 'Olá, ' }, { t: 'token', v: 'mundo.' }, { t: 'done' },
+      ]);
+    });
+
+    it('tells what went wrong when the model fails half way', async () => {
+      const answer = await (await ask({ provider: 'lmstudio', model: 'breaks', baseUrl: `${baseUrl}/v1` })).text();
+      assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+        { t: 'token', v: 'Olá, ' }, { t: 'error', v: 'Provider overloaded' },
+      ]);
+    });
+
+    for (const [provider, path] of [['ollama', ''], ['lmstudio', '/v1']]) {
+      it(`streams what ${provider} answers`, async () => {
+        const answer = await (await ask({ provider, model: 'short', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'token', v: 'mundo.' }, { t: 'done' },
+        ]);
+      });
+
+      it(`tells when ${provider} ran out of room before the end`, async () => {
+        const answer = await (await ask({ provider, model: 'full', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'done', cut: true },
+        ]);
+      });
+
+      it(`does not take what ${provider} sent before the connection closed for all of it`, async () => {
+        const answer = await (await ask({ provider, model: 'dropped', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'error', v: 'A resposta da IA foi interrompida. Tente de novo.' },
+        ]);
+      });
+
+      it(`makes ${provider} stop when the person does`, async () => {
+        const stopped = new Promise((resolve) => { dropped = () => resolve(true); });
+        const stop = new AbortController();
+        const answer = await ask({ provider, model: 'endless', baseUrl: baseUrl + path }, stop.signal);
+        await answer.body.getReader().read();
+        stop.abort();
+        const late = new Promise((resolve) => setTimeout(resolve, 3000, false).unref());
+        assert.equal(await Promise.race([stopped, late]), true, 'the model went on by itself');
+      });
+    }
+  });
 });
