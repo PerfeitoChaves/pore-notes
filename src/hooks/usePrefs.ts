@@ -33,7 +33,6 @@ export function usePrefs(options?: { readOnly?: boolean }) {
     ds.springs = springsOn() ? 'on' : 'off';
     ds.lineHeight = prefs.lineHeight;
     ds.sheet = prefs.defaultSheetStyle;
-    ds.contrast = prefs.contrast;
     ds.transparency = prefs.reduceTransparency ? 'off' : 'on';
     ds.caret = prefs.caretAccent ? 'accent' : 'ink';
     const rootStyle = document.documentElement.style;

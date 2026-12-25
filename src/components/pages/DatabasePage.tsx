@@ -1232,7 +1232,7 @@ export function DatabasePage({
               return (
                 <section
                   key={bucket.id}
-                  className={`kanban-column${dropBucketId === bucket.id ? ' is-drop-target' : ''}`}
+                  className={`kanban-column${dropBucketId === bucket.id ? ' kanban-column--drop' : ''}`}
                   onDragOver={(e) => {
                     if (readOnly) return;
                     e.preventDefault();
@@ -1243,12 +1243,12 @@ export function DatabasePage({
                   }}
                   onDrop={(e) => handleBoardDrop(e, bucket.id)}
                 >
-                  <div className="kanban-column-head">
+                  <div className="kanban-col-header">
                     <span className={`db-badge db-opt--${bucket.color}`}>
                       <span className="db-opt-dot" />
                       <span>{bucket.label}</span>
                     </span>
-                    <span className="kanban-count">{bucketRows.length}</span>
+                    <span className="kanban-col-count">{bucketRows.length}</span>
                   </div>
 
                   <div className="kanban-cards">
@@ -1333,7 +1333,7 @@ export function DatabasePage({
 
                   {!readOnly && (
                     <form
-                      className="kanban-add-card"
+                      className="kanban-add-form"
                       onSubmit={(e) => {
                         e.preventDefault();
                         const text = draftText.trim();
@@ -1347,6 +1347,7 @@ export function DatabasePage({
                     >
                       <input
                         type="text"
+                        className="kanban-add-input"
                         placeholder="+ Novo registro…"
                         value={draftText}
                         onChange={(e) =>

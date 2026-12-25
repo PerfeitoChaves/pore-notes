@@ -49,15 +49,15 @@ export const TEXT_COLORS: {
   swatch: string;
   darkSwatch: string;
 }[] = [
-  { id: 'cinza', label: 'Cinza suave', swatch: '#64748b', darkSwatch: '#94a3b8' },
-  { id: 'marrom', label: 'Marrom sépia', swatch: '#8b5a2b', darkSwatch: '#d29b68' },
-  { id: 'vermelho', label: 'Vermelho coral', swatch: '#dc2626', darkSwatch: '#f87171' },
-  { id: 'laranja', label: 'Laranja âmbar', swatch: '#d97706', darkSwatch: '#fb923c' },
-  { id: 'amarelo', label: 'Ouro ocre', swatch: '#a16207', darkSwatch: '#facc15' },
-  { id: 'verde', label: 'Verde esmeralda', swatch: '#15803d', darkSwatch: '#4ade80' },
+  { id: 'cinza', label: 'Cinza suave', swatch: '#586579', darkSwatch: '#94a3b8' },
+  { id: 'marrom', label: 'Marrom sépia', swatch: '#6f4518', darkSwatch: '#d29b68' },
+  { id: 'vermelho', label: 'Vermelho coral', swatch: '#c71e1e', darkSwatch: '#f87171' },
+  { id: 'laranja', label: 'Laranja âmbar', swatch: '#ad4500', darkSwatch: '#fb923c' },
+  { id: 'amarelo', label: 'Ouro ocre', swatch: '#885d00', darkSwatch: '#facc15' },
+  { id: 'verde', label: 'Verde esmeralda', swatch: '#0e7536', darkSwatch: '#4ade80' },
   { id: 'azul', label: 'Azul cobalto', swatch: '#1d4ed8', darkSwatch: '#60a5fa' },
-  { id: 'roxo', label: 'Roxo violeta', swatch: '#7c3aed', darkSwatch: '#c084fc' },
-  { id: 'rosa', label: 'Rosa magenta', swatch: '#be185d', darkSwatch: '#f472b6' },
+  { id: 'roxo', label: 'Roxo violeta', swatch: '#6d28d9', darkSwatch: '#c084fc' },
+  { id: 'rosa', label: 'Rosa magenta', swatch: '#b3165a', darkSwatch: '#f472b6' },
 ];
 
 export const HIGHLIGHT_COLORS: { id: HighlightColor; label: string; swatch: string }[] = [

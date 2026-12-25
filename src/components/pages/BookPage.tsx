@@ -378,7 +378,7 @@ function readAppLook(): { dark: boolean; colors: AppColors } {
       bg: token('--bg-canvas'),
       fg: token('--ink-primary'),
       muted: token('--ink-muted'),
-      accent: token('--icon-accent'),
+      accent: token('--icon-accent-ink'),
     },
   };
 }

@@ -5,6 +5,7 @@ import {
   DEFAULT_READER_PREFS,
   READER_LIMITS,
   READER_PALETTES,
+  mixHex,
   normalizeReaderPrefs,
   type ReaderPalette,
 } from '../src/lib/readerPrefs.ts';
@@ -63,6 +64,19 @@ function hardest(out: Uint8ClampedArray, palette: ReaderPalette, ink: string): n
 /** How bright a white page (or, in the dark, the glow over a black one) is at each dot, 0 to 1. */
 const brightness = (out: Uint8ClampedArray, dark: boolean) =>
   dots(out).map(({ dot, alpha }) => luminance(under(dot, alpha, dark)(dark ? [0, 0, 0] : [255, 255, 255])));
+
+describe('the papers of the reader', () => {
+  it('let what is small and grey, and a link, be read, on the page and on a panel over it', () => {
+    const hard = Object.entries(READER_PALETTES).flatMap(([name, { bg, fg, muted, link }]) => {
+      const panel = mixHex(bg, fg, 0.06);
+      // In a panel, the tabs and the chapter being read are on a shade more.
+      return Object.entries({ 'grey on the page': [muted, bg], 'grey on a shade of a panel': [muted, mixHex(panel, fg, 0.08)], 'a link': [link, bg], 'a tool in use': [link, panel] })
+        .map(([what, [ink, behind]]) => [what, contrast(rgb(ink), rgb(behind))] as const)
+        .flatMap(([what, has]) => (has < 4.5 ? [`${name}: ${what} has ${has.toFixed(2)}`] : []));
+    });
+    assert.deepEqual(hard, []);
+  });
+});
 
 describe('the light on the page', () => {
   it('leaves the words easy to read on every paper, at full strength and in the wind', () => {

@@ -72,7 +72,6 @@ const DEFAULT_PREFS: Readonly<UserPrefs> = {
   autoLockMinutes: 15,
   lockOnHide: false,
   customAccent: '#7c3aed',
-  contrast: 'normal',
   reduceTransparency: false,
   caretAccent: false,
   railLabels: false,
@@ -92,7 +91,6 @@ export const VISUAL_PREF_KEYS: ReadonlyArray<keyof UserPrefs> = [
   'customAccent',
   'uiFont',
   'uiDensity',
-  'contrast',
   'reduceTransparency',
 ];
 
@@ -319,7 +317,6 @@ export function normalizeUserPrefs(
     autoLockMinutes: normalizeAutoLockMinutes(raw.autoLockMinutes),
     lockOnHide: Boolean(raw.lockOnHide),
     customAccent: normalizeHexColor(raw.customAccent) ?? DEFAULT_PREFS.customAccent,
-    contrast: raw.contrast === 'high' ? 'high' : 'normal',
     reduceTransparency: raw.reduceTransparency === true,
     caretAccent: raw.caretAccent === true,
     railLabels: raw.railLabels === true,

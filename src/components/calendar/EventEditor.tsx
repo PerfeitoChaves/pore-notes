@@ -1095,7 +1095,7 @@ export function EventEditor({
                     title="Usar a cor da agenda"
                     aria-label="Cor da agenda"
                     onClick={() => set({ color: undefined })}
-                    style={{ background: calendarColor }}
+                    style={{ '--fill': calendarColor } as React.CSSProperties}
                   />
                   <span className="cal-color-sep" aria-hidden="true" />
                   {CALENDAR_COLORS.map((c) => (

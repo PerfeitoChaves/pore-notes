@@ -173,8 +173,6 @@ export type TypingAnimationStyle = 'comet' | 'glide';
 
 export type StartupView = 'last' | 'myday' | 'new';
 
-export type UiContrast = 'normal' | 'high';
-
 /** Rail destinations that can be hidden from the desktop icon rail. */
 export type RailItem = 'books' | 'gallery' | 'files' | 'myday' | 'calendar' | 'graph' | 'theme';
 
@@ -271,7 +269,6 @@ export interface UserPrefs {
   lockOnHide: boolean;
   /** Hex colour used when iconAccent is 'custom'. */
   customAccent: string;
-  contrast: UiContrast;
   /** Solid menus and panels instead of frosted glass. */
   reduceTransparency: boolean;
   /** Text cursor in the accent colour instead of the ink colour. */

@@ -4,10 +4,14 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { PAGE_THEME_OPTIONS } from '../src/data/appearanceCatalog.ts';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const read = (kind: RegExp) => readdirSync(src, { recursive: true, encoding: 'utf8' })
   .filter((name) => kind.test(name)).map((name) => readFileSync(src + name, 'utf8')).join('\n');
+
+/** Vite's own, which reads the styles of the app. */
+const postcss = createRequire(import.meta.resolve('vite'))('postcss');
 
 // A colour nobody defines paints nothing: the box loses its background or border.
 it('the styles only use colours and sizes that exist', () => {
@@ -21,8 +25,6 @@ it('the styles only use colours and sizes that exist', () => {
 
 // The sheet of a screen loads after index.css and wins over it, even over what is only for phones.
 it('index.css leaves to the sheet of a screen what that sheet sets', () => {
-  /** Vite's own, which reads the styles of the app. */
-  const postcss = createRequire(import.meta.resolve('vite'))('postcss');
   const sets = (sheet: string) => {
     const found = new Set<string>();
     postcss.parse(readFileSync(src + sheet, 'utf8')).walkRules((rule: any) => {
@@ -39,4 +41,21 @@ it('index.css leaves to the sheet of a screen what that sheet sets', () => {
   assert.ok(first.size > 5000);
   const lost = readdirSync(`${src}styles`).flatMap((sheet) => [...sets(`styles/${sheet}`)].filter((it) => first.has(it)).map((it) => `${sheet}: ${it}`));
   assert.deepEqual(lost, []);
+});
+
+// A page can be light in a dark app, and dark in a light one. What it does not set comes from the app.
+it('a page with a theme of its own has every colour that the dark app changes', () => {
+  const sets = new Map<string, Set<string>>();
+  postcss.parse(readFileSync(`${src}index.css`, 'utf8')).walkDecls(/^--/, (d: any) => {
+    for (const selector of d.parent.selectors ?? []) sets.set(selector, (sets.get(selector) ?? new Set()).add(d.prop));
+  });
+  // Around the page, and behind a window, it is always the app.
+  const ofTheApp = new Set(['--frame', '--bg-backdrop', '--shadow-elevated', '--shadow-floating']);
+  const dark = [...sets.get("[data-theme='dark']") ?? []].filter((name) => !ofTheApp.has(name));
+  assert.ok(dark.length > 40);
+  const missing = PAGE_THEME_OPTIONS.filter(({ id }) => id !== 'system').flatMap(({ id }) => {
+    const own = new Set([...sets.get(`.workspace[data-page-theme='${id}']`) ?? [], ...sets.get('.workspace[data-page-theme]') ?? []]);
+    return dark.filter((name) => !own.has(name)).map((name) => `${id}: ${name}`);
+  });
+  assert.deepEqual(missing, []);
 });

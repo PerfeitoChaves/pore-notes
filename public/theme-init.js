@@ -8,7 +8,6 @@
   var motion = 'fluid';
   var lineHeight = 'relaxed';
   var sheet = 'plain';
-  var contrast = 'normal';
   var transparency = 'on';
   var caret = 'ink';
   var VALID_SURFACES = {
@@ -115,9 +114,6 @@
         if (prefs.lineHeight === 'compact' || prefs.lineHeight === 'relaxed' || prefs.lineHeight === 'airy') {
           lineHeight = prefs.lineHeight;
         }
-        if (prefs.contrast === 'high') {
-          contrast = 'high';
-        }
         if (prefs.reduceTransparency === true) {
           transparency = 'off';
         }
@@ -148,7 +144,6 @@
   ds.springs = !reducedMotion && (motion === 'fluid' || motion === 'snappy') ? 'on' : 'off';
   ds.lineHeight = lineHeight;
   ds.sheet = sheet;
-  ds.contrast = contrast;
   ds.transparency = transparency;
   ds.caret = caret;
 
