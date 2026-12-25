@@ -10,11 +10,16 @@ export interface AiConfig {
   // Google Gemini (@google/genai)
   geminiApiKey: string;
   geminiModel: string;
+  /** Whether the key is of Google Cloud, and not of AI Studio. */
   geminiEnterprise: boolean;
+  /** The key of the other of the two: see chooseGemini. */
+  otherGeminiKey: string;
   // OpenAI-compatible (OpenAI, OpenRouter, Groq, DeepSeek, custom HTTPS)
   openaiBaseUrl: string;
   openaiApiKey: string;
   openaiModel: string;
+  /** The others of these, as they were left: see chooseCloud. */
+  otherClouds: Array<{ url: string; key: string; model: string }>;
   // Local Ollama
   ollamaBaseUrl: string;
   ollamaModel: string;
@@ -34,15 +39,32 @@ export interface WebGpuModelSpec {
   id: string;
   label: string;
   sizeLabel: string;
-  vramHint: string;
+  /** How much memory of the graphics card it takes. */
+  memory: string;
   note: string;
 }
 
+/** What a provider in the cloud asks for, and does with the text it is sent. */
+export interface CloudTerms {
+  /** Where its keys are made. */
+  keyUrl: string;
+  /** Whether it can be used without paying. */
+  free: boolean;
+  cost: string;
+  privacy: string;
+  /** Whether it may use the text for itself. */
+  usesText?: boolean;
+  pricesUrl: string;
+  privacyUrl: string;
+}
+
 export interface OpenAiCompatPreset {
-  id: string;
   label: string;
   baseUrl: string;
   defaultModel: string;
+  /** What to call that model, where its id is no name. */
+  modelLabel?: string;
+  terms: CloudTerms;
 }
 
 export const AI_CONFIG_STORAGE_KEY = 'pore.ai.config.v1';
@@ -54,36 +76,83 @@ export const AI_CUT_SHORT = 'A resposta parou antes do fim: chegou ao limite do 
 export const AI_INTERRUPTED = 'A resposta da IA foi interrompida. Tente de novo.';
 
 export const GEMINI_MODEL_OPTIONS = [
-  { id: 'gemini-helium', label: 'Gemini Helium (padrão, rápido e equilibrado)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (ultrarrápido e econômico)' },
-  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (raciocínio complexo e código)' },
-  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (raciocínio profundo e segurança)' },
-] as const;
+  { id: 'gemini-helium', label: 'Gemini Helium', note: 'Rápido e equilibrado' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', note: 'O mais rápido e econômico' },
+  { id: 'gemini-4-neon', label: 'Gemini 4 Neon (pago)', note: 'Para raciocínio e código' },
+  { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (pago)', note: 'Para raciocínio profundo' },
+];
+
+/**
+ * When the terms below were read on the providers' own pages, which the screen links to: they change.
+ * How many questions US$ 5 pay for is worked out for a page of 4,000 letters and 4,000 tokens back,
+ * thinking included, or 1,500 from Claude, which thinks only when told to.
+ */
+export const CLOUD_TERMS_CHECKED = '25/12/2026';
+
+const GEMINI_TERMS: CloudTerms = {
+  keyUrl: 'https://aistudio.google.com/apikey',
+  free: true,
+  cost: 'Grátis, com limite de uso, no Helium e no Flash-Lite. Neon e Carbon são pagos.',
+  privacy: 'No grátis, o Google usa para melhorar os produtos dele, e pessoas podem ler.',
+  usesText: true,
+  pricesUrl: 'https://aistudio.google.com/docs/pricing',
+  privacyUrl: 'https://aistudio.google.com/docs/terms',
+};
 
 export const OPENAI_COMPAT_PRESETS: OpenAiCompatPreset[] = [
   {
-    id: 'openai',
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-6-luna',
+    terms: {
+      keyUrl: 'https://platform.openai.com/api-keys',
+      free: false,
+      cost: 'Pago por uso, com crédito mínimo de US$ 5. No gpt-6-luna, dá mais de mil perguntas.',
+      privacy: 'Não é usado para treinar. Fica guardado por até 30 dias.',
+      pricesUrl: 'https://developers.openai.com/api/docs/pricing',
+      privacyUrl: 'https://developers.openai.com/api/docs/guides/your-data',
+    },
   },
   {
-    id: 'claude-openrouter',
-    label: 'Claude (OpenRouter)',
+    label: 'Claude',
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: '~anthropic/claude-sonnet-latest',
+    modelLabel: 'Claude Sonnet',
+    terms: {
+      keyUrl: 'https://openrouter.ai/settings/keys',
+      free: false,
+      cost: 'Pago por uso, pelo OpenRouter. US$ 5 de crédito saem por US$ 5,80 e dão umas 200 perguntas.',
+      privacy: 'O OpenRouter não guarda, e a Anthropic não usa para treinar.',
+      pricesUrl: 'https://openrouter.ai/~anthropic/claude-sonnet-latest',
+      privacyUrl: 'https://openrouter.ai/docs/guides/privacy/logging',
+    },
   },
   {
-    id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     defaultModel: 'deepseek-flash',
+    terms: {
+      keyUrl: 'https://platform.deepseek.com/api_keys',
+      free: false,
+      cost: 'Pago por uso. No deepseek-flash, US$ 5 dão perto de mil perguntas.',
+      privacy: 'Fica guardado na China e pode ser usado para treinar.',
+      usesText: true,
+      pricesUrl: 'https://api-docs.deepseek.com/quick_start/pricing',
+      privacyUrl: 'https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html',
+    },
   },
   {
-    id: 'groq',
     label: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
     defaultModel: 'openai/gpt-oss-120b',
+    terms: {
+      keyUrl: 'https://console.groq.com/keys',
+      free: true,
+      cost: 'Grátis, com limite baixo: uma página longa já passa do que ele aceita por minuto.',
+      privacy: 'Não é usado para treinar. Só fica guardado para apurar erro ou abuso, por até 30 dias.',
+      pricesUrl: 'https://console.groq.com/docs/rate-limits',
+      privacyUrl: 'https://console.groq.com/docs/your-data',
+    },
   },
 ];
 
@@ -98,45 +167,45 @@ export const OLLAMA_SUGGESTED_MODELS = [
 export const WEBGPU_MODEL_CATALOG: WebGpuModelSpec[] = [
   {
     id: 'Qwen2.5-3B-Instruct-q4f16_1-MLC',
-    label: 'Qwen 2.5 · 3B (Recomendado)',
+    label: 'Qwen 2.5 · 3B (ideal)',
     sizeLabel: '~1,9 GB',
-    vramHint: '≥ 3,5 GB VRAM',
-    note: 'Equilibrado — boa escrita em PT-BR e velocidade confortável em notebooks',
+    memory: '3,5 GB',
+    note: 'Boa escrita em português e velocidade confortável em notebooks',
   },
   {
     id: 'Qwen2.5-7B-Instruct-q4f16_1-MLC',
-    label: 'Qwen 2.5 · 7B (Forte)',
+    label: 'Qwen 2.5 · 7B (forte)',
     sizeLabel: '~4,3 GB',
-    vramHint: '≥ 6 GB VRAM',
-    note: 'Alta qualidade em português, síntese de notas e código (GPU dedicada / Apple Silicon)',
+    memory: '6 GB',
+    note: 'Melhor em português, resumos e código',
   },
   {
     id: 'Llama-3.1-8B-Instruct-q4f16_1-MLC',
-    label: 'Llama 3.1 · 8B (Forte)',
+    label: 'Llama 3.1 · 8B (forte)',
     sizeLabel: '~4,8 GB',
-    vramHint: '≥ 6,5 GB VRAM',
-    note: 'Modelo robusto da Meta para reescrita, revisão técnica e estudo profundo',
+    memory: '6,5 GB',
+    note: 'Para reescrever, revisar e estudar a fundo',
   },
   {
     id: 'DeepSeek-R1-Distill-Qwen-7B-q4f16_1-MLC',
-    label: 'DeepSeek-R1 · 7B (Raciocínio)',
+    label: 'DeepSeek-R1 · 7B (lógica)',
     sizeLabel: '~4,3 GB',
-    vramHint: '≥ 6 GB VRAM',
-    note: 'Focado em raciocínio passo a passo, lógica, matemática e programação',
+    memory: '6 GB',
+    note: 'Pensa passo a passo: lógica, matemática e programação',
   },
   {
     id: 'gemma-2-2b-it-q4f16_1-MLC',
-    label: 'Gemma 2 · 2B (Compacto)',
+    label: 'Gemma 2 · 2B (compacto)',
     sizeLabel: '~1,4 GB',
-    vramHint: '≥ 2,5 GB VRAM',
-    note: 'Boa clareza didática com menor uso de memória',
+    memory: '2,5 GB',
+    note: 'Explica bem e usa pouca memória',
   },
   {
     id: 'Qwen2.5-1.5B-Instruct-q4f16_1-MLC',
-    label: 'Qwen 2.5 · 1.5B (Leve)',
+    label: 'Qwen 2.5 · 1.5B (leve)',
     sizeLabel: '~1,0 GB',
-    vramHint: '≥ 2 GB VRAM',
-    note: 'Opção leve para GPUs integradas básicas',
+    memory: '2 GB',
+    note: 'Roda em placa de vídeo integrada',
   },
 ];
 
@@ -149,9 +218,11 @@ export function createDefaultAiConfig(): AiConfig {
     geminiApiKey: '',
     geminiModel: 'gemini-helium',
     geminiEnterprise: false,
+    otherGeminiKey: '',
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',
     openaiModel: 'gpt-6-luna',
+    otherClouds: [],
     ollamaBaseUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'qwen2.5:7b',
     lmstudioBaseUrl: 'http://127.0.0.1:1234/v1',
@@ -181,6 +252,11 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
       ? Math.max(0, Math.min(1.5, Math.round(src.temperature * 10) / 10))
       : def.temperature;
 
+  const openaiBaseUrl =
+    typeof src.openaiBaseUrl === 'string' && src.openaiBaseUrl.trim()
+      ? src.openaiBaseUrl.trim()
+      : def.openaiBaseUrl;
+
   return {
     provider,
     geminiApiKey: typeof src.geminiApiKey === 'string' ? src.geminiApiKey : def.geminiApiKey,
@@ -189,15 +265,17 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
         ? src.geminiModel.trim()
         : def.geminiModel,
     geminiEnterprise: Boolean(src.geminiEnterprise),
-    openaiBaseUrl:
-      typeof src.openaiBaseUrl === 'string' && src.openaiBaseUrl.trim()
-        ? src.openaiBaseUrl.trim()
-        : def.openaiBaseUrl,
+    otherGeminiKey: typeof src.otherGeminiKey === 'string' ? src.otherGeminiKey : def.otherGeminiKey,
+    openaiBaseUrl,
     openaiApiKey: typeof src.openaiApiKey === 'string' ? src.openaiApiKey : def.openaiApiKey,
+    // The app cannot tell what models there are at an address it does not know.
     openaiModel:
       typeof src.openaiModel === 'string' && src.openaiModel.trim()
         ? src.openaiModel.trim()
-        : def.openaiModel,
+        : cloudPreset(openaiBaseUrl)?.defaultModel ?? '',
+    otherClouds: (Array.isArray(src.otherClouds) ? src.otherClouds : def.otherClouds).filter((other) =>
+      [other?.url, other?.key, other?.model].every((text) => typeof text === 'string'),
+    ),
     ollamaBaseUrl:
       typeof src.ollamaBaseUrl === 'string' && src.ollamaBaseUrl.trim()
         ? src.ollamaBaseUrl.trim()
@@ -257,6 +335,58 @@ function parseUrl(raw: string): URL | null {
   } catch {
     return null;
   }
+}
+
+/** Which of the providers the app knows is at the address, or null for an address of the user's own. */
+export function cloudPreset(url: string): OpenAiCompatPreset | null {
+  const plain = url.trim().replace(/\/+$/, '');
+  return OPENAI_COMPAT_PRESETS.find((preset) => preset.baseUrl === plain) ?? null;
+}
+
+/** An address of the user's own that is still to be typed: an empty one would be OpenAI's. */
+export const NO_ADDRESS = 'https://';
+
+/** Goes to Gemini, with a key of AI Studio or of Google Cloud. Each keeps its own. */
+export function chooseGemini(config: AiConfig, enterprise: boolean): AiConfig {
+  if (config.geminiEnterprise === enterprise) return config.provider === 'gemini' ? config : { ...config, provider: 'gemini' };
+  return {
+    ...config,
+    provider: 'gemini',
+    geminiEnterprise: enterprise,
+    geminiApiKey: config.otherGeminiKey,
+    otherGeminiKey: config.geminiApiKey,
+  };
+}
+
+/** Goes to another provider in the cloud, or (null) to an address of the user's own. Each is as it was left, and none gets the key of another. */
+export function chooseCloud(config: AiConfig, preset: OpenAiCompatPreset | null): AiConfig {
+  const chosen = { ...config, provider: 'openai' as const };
+  const current = cloudPreset(config.openaiBaseUrl);
+  if (current === preset) return chosen;
+  const back = config.otherClouds.find((other) => cloudPreset(other.url) === preset);
+  return normalizeAiConfig({
+    ...chosen,
+    openaiBaseUrl: back?.url ?? preset?.baseUrl ?? NO_ADDRESS,
+    openaiApiKey: back?.key ?? '',
+    openaiModel: back?.model,
+    otherClouds: [
+      ...config.otherClouds.filter((other) => ![current, preset].includes(cloudPreset(other.url))),
+      { url: config.openaiBaseUrl, key: config.openaiApiKey, model: config.openaiModel },
+    ],
+  });
+}
+
+/** An address of the user's own, as far as it is typed. The address of a provider the app knows is that provider. */
+export function typeCloudUrl(config: AiConfig, url: string): AiConfig {
+  const known = cloudPreset(url);
+  return known ? chooseCloud(config, known) : { ...config, openaiBaseUrl: url.trim() || NO_ADDRESS };
+}
+
+/** The terms of the chosen provider, or null when it is not in the cloud, or the app does not know them. */
+export function cloudTerms(config: AiConfig): CloudTerms | null {
+  // With a key of Google Cloud the terms are others.
+  if (config.provider === 'gemini') return config.geminiEnterprise ? null : GEMINI_TERMS;
+  return (config.provider === 'openai' && cloudPreset(config.openaiBaseUrl)?.terms) || null;
 }
 
 /** Where the notes go, or null when the provider has no address to set. */
@@ -332,12 +462,12 @@ export function aiConnectionProblem(config: AiConfig, said: string): string | nu
   }
 }
 
-export function getAiProviderLabel(provider: AiProviderId): string {
-  switch (provider) {
+export function getAiProviderLabel(config: AiConfig): string {
+  switch (config.provider) {
     case 'gemini':
       return 'Google Gemini';
     case 'openai':
-      return 'OpenAI / Compatível';
+      return cloudPreset(config.openaiBaseUrl)?.label ?? parseUrl(config.openaiBaseUrl)?.host ?? 'API própria';
     case 'ollama':
       return 'Ollama (Local)';
     case 'lmstudio':
@@ -351,8 +481,10 @@ export function getActiveAiModelName(config: AiConfig): string {
   switch (config.provider) {
     case 'gemini':
       return config.geminiModel;
-    case 'openai':
-      return config.openaiModel;
+    case 'openai': {
+      const preset = cloudPreset(config.openaiBaseUrl);
+      return (config.openaiModel === preset?.defaultModel && preset.modelLabel) || config.openaiModel;
+    }
     case 'ollama':
       return config.ollamaModel;
     case 'lmstudio':
@@ -365,31 +497,34 @@ export function getActiveAiModelName(config: AiConfig): string {
   }
 }
 
-export function isAiProviderConfigured(config: AiConfig): { ready: boolean; reason?: string } {
+export const AI_MISSING = {
+  address: 'Informe o endereço',
+  key: 'Informe a chave da API',
+  model: 'Informe o modelo',
+};
+
+/** What the chosen provider still has to be told, or null when it can be asked. */
+export function missingAiSetting(config: AiConfig): keyof typeof AI_MISSING | null {
   switch (config.provider) {
     case 'gemini':
-      if (!config.geminiApiKey.trim()) {
-        return { ready: false, reason: 'Informe sua chave da API Gemini em Configurações → IA.' };
-      }
-      return { ready: true };
+      return config.geminiApiKey.trim() ? null : 'key';
     case 'openai':
-      if (!config.openaiApiKey.trim()) {
-        return { ready: false, reason: 'Informe a chave da API em Configurações → IA.' };
-      }
-      return { ready: true };
+      if (config.openaiBaseUrl === NO_ADDRESS) return 'address';
+      if (!config.openaiApiKey.trim()) return 'key';
+      return config.openaiModel.trim() ? null : 'model';
     case 'ollama':
-      if (!config.ollamaBaseUrl.trim() || !config.ollamaModel.trim()) {
-        return { ready: false, reason: 'Configure o endereço e o modelo do Ollama em Configurações → IA.' };
-      }
-      return { ready: true };
+      if (!config.ollamaBaseUrl.trim()) return 'address';
+      return config.ollamaModel.trim() ? null : 'model';
     case 'lmstudio':
-      if (!config.lmstudioBaseUrl.trim()) {
-        return { ready: false, reason: 'Configure o endereço do LM Studio em Configurações → IA.' };
-      }
-      return { ready: true };
+      return config.lmstudioBaseUrl.trim() ? null : 'address';
     case 'webgpu':
-      return { ready: true };
+      return null;
   }
+}
+
+export function isAiProviderConfigured(config: AiConfig): { ready: boolean; reason?: string } {
+  const missing = missingAiSetting(config);
+  return missing ? { ready: false, reason: `${AI_MISSING[missing]} em Configurações → IA.` } : { ready: true };
 }
 
 /**

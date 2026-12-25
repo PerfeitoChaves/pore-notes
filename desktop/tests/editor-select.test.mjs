@@ -55,3 +55,40 @@ test('Dragging across lines selects the lines, not the text around them', { skip
   });
   assert.equal(picked, 'Teclado silencioso');
 });
+
+// A line closes a moment after it loses the focus: first the app asks for that, then the screen shows it.
+// A click between the two used to land on a line about to go away, and what was typed next went nowhere.
+test('A click on a line that is closing keeps it open', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10_000);
+  // React draws when a message to itself arrives. Holding those makes the screen as late as on a busy PC.
+  await page.addInitScript(() => {
+    const send = MessagePort.prototype.postMessage;
+    let held = null;
+    MessagePort.prototype.postMessage = function postMessage(...message) {
+      if (held) held.push(() => send.apply(this, message));
+      else send.apply(this, message);
+    };
+    window.holdTheScreen = () => { held = []; };
+    window.letItDraw = () => { const late = held; held = null; for (const go of late) go(); };
+  });
+  await page.goto(url, { waitUntil: 'load' });
+  await newPage(page);
+  await page.keyboard.type('lista');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('capa poco');
+  const line = page.locator('.editor-stage').getByText('capa poco', { exact: true });
+  const { x, y, height } = await line.boundingBox();
+
+  await page.evaluate(() => window.holdTheScreen());
+  await page.locator('.title-input').first().click();
+  await page.waitForTimeout(400); // It asks to close after 120 ms.
+  await page.mouse.click(x + 30, y + height / 2);
+  await page.evaluate(() => window.letItDraw());
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn))));
+
+  await page.keyboard.press('End');
+  await page.keyboard.type(' f7 pro');
+  await page.locator('.editor-stage').getByText('capa poco f7 pro', { exact: true }).waitFor();
+});

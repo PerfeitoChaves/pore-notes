@@ -382,6 +382,7 @@ interface RichLineEditorProps {
   onChangeValue: (value: string) => void;
   onKeyDown: (e: ReactKeyboardEvent<LineEditorElement>) => void;
   onSelect: (e: SyntheticEvent<LineEditorElement>) => void;
+  onFocus: () => void;
   onBlur: () => void;
 }
 
@@ -391,7 +392,7 @@ interface RichLineEditorProps {
  */
 export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEditorProps>(
   function RichLineEditor(
-    { value, placeholder, spellCheck, lang, ariaLabel, extraAttrs, onChangeValue, onKeyDown, onSelect, onBlur },
+    { value, placeholder, spellCheck, lang, ariaLabel, extraAttrs, onChangeValue, onKeyDown, onSelect, onFocus, onBlur },
     ref,
   ) {
     const elRef = useRef<LineEditorElement | null>(null);
@@ -650,6 +651,7 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
         }}
         onCopy={(e) => handleCopy(e, false)}
         onCut={(e) => handleCopy(e, true)}
+        onFocus={onFocus}
         onBlur={onBlur}
       />
     );

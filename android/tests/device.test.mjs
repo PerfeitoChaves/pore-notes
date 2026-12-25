@@ -343,10 +343,21 @@ describe('The app on an Android', () => {
     await page.locator('.book-page.is-immersive').waitFor();
   };
 
+  /** Waits until Android is done with its own errands: those of its first start, or of a new app. */
+  const calm = async (since) => {
+    const began = Date.now();
+    let rest = await idle();
+    while (rest < 0.7 && Date.now() - began < 300_000) rest = await idle();
+    console.log(`${Math.round((Date.now() - began) / 1000)} s after ${since}, the device is ${Math.round(rest * 100)}% idle`);
+  };
+
   before(async () => {
     if (SHOTS) mkdirSync(SHOTS, { recursive: true });
     [device] = await _android.devices();
     assert.ok(device, 'adb finds no device');
+    // In the minutes after its first start every app crawls, Android's own too. With an app to
+    // take in besides, and told below to close what is stuck, it closed its own and fell.
+    await calm('its start');
     await shell(`pm uninstall ${APP} || true`);
     // Its screen only goes off when it is told to.
     await shell('settings put system screen_off_timeout 1800000');
@@ -361,18 +372,18 @@ describe('The app on an Android', () => {
     await shell('logcat -c || true');
     // With -g, it may show notifications without asking first.
     assert.match(String(await adb('install', '-g', APK)), /Success/);
-    // In the minutes after its first start, Android has its own errands, and every app crawls.
-    const began = Date.now();
-    let rest = await idle();
-    while (rest < 0.7 && Date.now() - began < 300_000) rest = await idle();
-    console.log(`After ${Math.round((Date.now() - began) / 1000)} s, the device is ${Math.round(rest * 100)}% idle`);
-  }, { timeout: 600_000 * PATIENCE });
+    await calm('the app came');
+  }, { timeout: 900_000 * PATIENCE });
   after(async () => {
-    if (SHOTS) writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
-    await airplane('disable');
-    await shell(/^\d+$/.test(pressed) ? `settings put secure long_press_timeout ${pressed}` : 'settings delete secure long_press_timeout');
-    await shell('settings delete global hide_error_dialogs');
-    await device?.close();
+    try {
+      if (SHOTS) writeFileSync(path.join(SHOTS, 'logcat.txt'), await adb('logcat', '-d'));
+      await airplane('disable');
+      await shell(/^\d+$/.test(pressed) ? `settings put secure long_press_timeout ${pressed}` : 'settings delete secure long_press_timeout');
+      await shell('settings delete global hide_error_dialogs');
+    } finally {
+      // While it holds on to the device this process does not end, nor tells what failed.
+      await device?.close();
+    }
   }, { timeout: 60_000 * PATIENCE });
 
   step('opens, and takes what is typed', async (t) => {
@@ -602,7 +613,12 @@ describe('The app on an Android', () => {
 
   step('reads the book aloud without the internet, lighting what it says', async (t) => {
     await airplane('enable');
-    await page.evaluate(() => { window.told = []; });
+    // The reading before this one was closed, and Android may still be about to say so.
+    const before = await page.evaluate(() => {
+      const last = window.told.at(-1)?.reading ?? 0;
+      window.told = [];
+      return last;
+    });
     await bars(true);
     await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
     // From the title, or from where the phone's own voice stopped.
@@ -613,7 +629,7 @@ describe('The app on an Android', () => {
     const now = await player();
     assert.ok(isPlaying(now), JSON.stringify(now));
     // The app's voice makes each line, and knows how long it is before it is heard.
-    const told = await page.evaluate(() => window.told);
+    const told = (await page.evaluate(() => window.told)).filter((e) => e.reading > before);
     assert.deepEqual(told.filter((e) => e.type === 'fallback' || e.type === 'quiet'), []);
     const lines = told.filter((e) => e.type === 'line');
     assert.ok(lines.length >= 3 && lines.every((e) => e.duration > 300), JSON.stringify(lines));
