@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { answerText } from './aiAnswer';
 import {
   AI_CUT_SHORT,
   aiAddressProblem,
@@ -86,12 +87,7 @@ async function hasLocalAiProxy(): Promise<boolean> {
   return false;
 }
 
-/** Fails when the model ran out of room before the end. With `maxTokens` that is what was asked for. */
-function assertWhole(cut: boolean, maxTokens?: number): void {
-  if (cut && !maxTokens) throw new Error(AI_CUT_SHORT);
-}
-
-function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxTokens?: number) {
+function buildProxyPayload(config: AiConfig, messages: AiChatMessage[]) {
   switch (config.provider) {
     case 'openai':
       return {
@@ -100,7 +96,6 @@ function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxToken
         apiKey: config.openaiApiKey.trim(),
         model: config.openaiModel.trim(),
         temperature: config.temperature,
-        maxTokens,
         messages,
       };
     case 'ollama':
@@ -109,7 +104,6 @@ function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxToken
         baseUrl: config.ollamaBaseUrl.trim(),
         model: config.ollamaModel.trim(),
         temperature: config.temperature,
-        maxTokens,
         messages,
       };
     case 'lmstudio':
@@ -118,7 +112,6 @@ function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxToken
         baseUrl: config.lmstudioBaseUrl.trim(),
         model: config.lmstudioModel.trim() || 'local-model',
         temperature: config.temperature,
-        maxTokens,
         messages,
       };
     default:
@@ -131,9 +124,8 @@ async function streamViaLocalProxy(
   messages: AiChatMessage[],
   signal: AbortSignal | undefined,
   onToken: (delta: string) => void,
-  maxTokens?: number,
 ): Promise<string> {
-  const payload = buildProxyPayload(config, messages, maxTokens);
+  const payload = buildProxyPayload(config, messages);
   if (!payload) throw new Error('Provedor inválido.');
 
   const res = await fetch('/__pore_ai/stream', {
@@ -187,7 +179,7 @@ async function streamViaLocalProxy(
     }
   }
   if (!finished && !signal?.aborted) throw new Error('A resposta da IA foi interrompida. Tente de novo.');
-  assertWhole(cut, maxTokens);
+  if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
 
@@ -210,7 +202,6 @@ async function streamDirectGemini(
   messages: AiChatMessage[],
   signal: AbortSignal | undefined,
   onToken: (delta: string) => void,
-  maxTokens?: number,
 ): Promise<string> {
   const { GoogleGenAI } = await import('@google/genai');
   const apiKey = config.geminiApiKey.trim();
@@ -232,7 +223,6 @@ async function streamDirectGemini(
     config: {
       ...(systemParts.length > 0 ? { systemInstruction: systemParts.join('\n\n') } : {}),
       temperature: config.temperature,
-      ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
       abortSignal: signal,
     },
   });
@@ -248,9 +238,12 @@ async function streamDirectGemini(
     }
     if (chunk?.candidates?.[0]?.finishReason === 'MAX_TOKENS') cut = true;
   }
-  assertWhole(cut, maxTokens);
+  if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
+
+/** What a provider says went wrong: a sentence, or an object with one in it. */
+const errorSaid = (error?: string | { message?: string }) => (typeof error === 'string' ? error : error?.message);
 
 async function streamDirectOpenAiCompat(
   baseUrl: string,
@@ -260,7 +253,6 @@ async function streamDirectOpenAiCompat(
   messages: AiChatMessage[],
   signal: AbortSignal | undefined,
   onToken: (delta: string) => void,
-  maxTokens?: number,
 ): Promise<string> {
   const cleanBase = baseUrl.trim().replace(/\/+$/, '');
   const endpoint = cleanBase.endsWith('/chat/completions')
@@ -269,22 +261,28 @@ async function streamDirectOpenAiCompat(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
 
-  const res = await fetch(endpoint, {
+  const ask = (settings: { temperature?: number }) => fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify({
-      model: model.trim() || 'gpt-4o-mini',
-      messages,
-      temperature,
-      stream: true,
-      ...(maxTokens ? { max_tokens: maxTokens } : {}),
-    }),
+    body: JSON.stringify({ model: model.trim(), messages, stream: true, ...settings }),
     signal,
   });
+  let res = await ask({ temperature });
+  let refusal = res.ok ? '' : await res.text().catch(() => '');
+  // Models that reason, as OpenAI's now do, refuse any temperature but their own.
+  if (res.status === 400 && refusal.includes('temperature')) {
+    res = await ask({});
+    refusal = res.ok ? '' : await res.text().catch(() => '');
+  }
 
   if (!res.ok || !res.body) {
-    const txt = await res.text().catch(() => '');
-    throw new Error(txt ? `HTTP ${res.status}: ${txt.slice(0, 220)}` : `Erro HTTP ${res.status}`);
+    let said: string | undefined;
+    try {
+      said = errorSaid((JSON.parse(refusal) as { error?: string }).error);
+    } catch {
+      // Not in the usual form: shown as it came
+    }
+    throw new Error(said || `Erro HTTP ${res.status}. ${refusal.slice(0, 220)}`.trim());
   }
 
   const reader = res.body.getReader();
@@ -303,22 +301,26 @@ async function streamDirectOpenAiCompat(
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') continue;
+      let json: {
+        error?: string | { message?: string };
+        choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; finish_reason?: string | null }>;
+      };
       try {
-        const json = JSON.parse(data) as {
-          choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; finish_reason?: string | null }>;
-        };
-        const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content;
-        if (delta) {
-          full += delta;
-          onToken(delta);
-        }
-        if (json.choices?.[0]?.finish_reason === 'length') cut = true;
+        json = JSON.parse(data) as typeof json;
       } catch {
         // Ignore keepalive
+        continue;
       }
+      if (json.error) throw new Error(errorSaid(json.error) || 'Erro no provedor de IA.');
+      const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content;
+      if (delta) {
+        full += delta;
+        onToken(delta);
+      }
+      if (json.choices?.[0]?.finish_reason === 'length') cut = true;
     }
   }
-  assertWhole(cut, maxTokens);
+  if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
 
@@ -371,19 +373,25 @@ async function streamDirectOllama(
       }
     }
   }
-  assertWhole(cut);
+  if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
 
-export async function streamAiChat(opts: {
+interface AiChatRequest {
   messages: AiChatMessage[];
   config: AiConfig;
   signal?: AbortSignal;
-  maxTokens?: number;
   onToken: (delta: string) => void;
   onProgress?: (progress: number, text: string) => void;
-}): Promise<string> {
-  const { messages, config, signal, maxTokens, onToken, onProgress } = opts;
+}
+
+export async function streamAiChat(request: AiChatRequest): Promise<string> {
+  const full = await askProvider(request);
+  if (!answerText(full) && !request.signal?.aborted) throw new Error('A IA não respondeu nada. Tente de novo.');
+  return full;
+}
+
+async function askProvider({ messages, config, signal, onToken, onProgress }: AiChatRequest): Promise<string> {
   const check = isAiProviderConfigured(config);
   if (!check.ready) {
     throw new Error(check.reason || 'Configure um provedor de IA primeiro.');
@@ -398,11 +406,11 @@ export async function streamAiChat(opts: {
   }
 
   if (config.provider !== 'gemini' && await hasLocalAiProxy()) {
-    return streamViaLocalProxy(config, messages, signal, onToken, maxTokens);
+    return streamViaLocalProxy(config, messages, signal, onToken);
   }
 
   if (config.provider === 'gemini') {
-    return streamDirectGemini(config, messages, signal, onToken, maxTokens).catch((err) => {
+    return streamDirectGemini(config, messages, signal, onToken).catch((err) => {
       throw geminiError(err);
     });
   }
@@ -418,7 +426,6 @@ export async function streamAiChat(opts: {
       messages,
       signal,
       onToken,
-      maxTokens,
     );
   }
   return streamDirectOpenAiCompat(
@@ -429,7 +436,6 @@ export async function streamAiChat(opts: {
     messages,
     signal,
     onToken,
-    maxTokens,
   );
 }
 
@@ -497,29 +503,39 @@ export async function listProviderModels(config: AiConfig): Promise<string[]> {
   return out;
 }
 
+/** Fails unless the AI answers. Its first word is enough: a model that reasons may take minutes over the rest. */
 export async function testAiConnection(
   config: AiConfig,
   onProgress?: (progress: number, text: string) => void,
-): Promise<{ ok: boolean; reply: string }> {
-  let reply = '';
+): Promise<void> {
   const ac = new AbortController();
-  const timer = typeof window !== 'undefined' ? window.setTimeout(() => ac.abort(), 45_000) : null;
+  let timer = 0;
+  const waitMore = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => ac.abort(), 45_000);
+  };
+  waitMore();
+  let answered = false;
   try {
-    reply = await streamAiChat({
+    await streamAiChat({
       config,
-      messages: [
-        { role: 'system', content: 'Responda apenas com "OK" em português.' },
-        { role: 'user', content: 'Teste de conexão.' },
-      ],
-      maxTokens: 24,
+      messages: [{ role: 'user', content: 'Responda apenas com "OK".' }],
       signal: ac.signal,
-      onToken: () => {},
-      onProgress,
+      onToken: () => {
+        answered = true;
+        ac.abort();
+      },
+      onProgress: (progress, text) => {
+        waitMore();
+        onProgress?.(progress, text);
+      },
     });
-    return { ok: true, reply: reply.trim() || 'OK' };
+  } catch (err) {
+    if (!ac.signal.aborted) throw err;
   } finally {
-    if (timer !== null) window.clearTimeout(timer);
+    window.clearTimeout(timer);
   }
+  if (!answered) throw new Error('A IA não respondeu em 45 segundos. Se o modelo é local, ele pode estar carregando: tente de novo.');
 }
 
 /** `sourceText` is what the engine has room for: see readPageForAi. */

@@ -43,7 +43,6 @@ export interface OpenAiCompatPreset {
   label: string;
   baseUrl: string;
   defaultModel: string;
-  suggestedModels: string[];
 }
 
 export const AI_CONFIG_STORAGE_KEY = 'pore.ai.config.v1';
@@ -63,29 +62,25 @@ export const OPENAI_COMPAT_PRESETS: OpenAiCompatPreset[] = [
     id: 'openai',
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o',
-    suggestedModels: ['gpt-4o', 'o4-mini', 'gpt-4o-mini'],
+    defaultModel: 'gpt-6-luna',
   },
   {
     id: 'claude-openrouter',
     label: 'Claude (OpenRouter)',
     baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'anthropic/claude-sonnet-4',
-    suggestedModels: ['anthropic/claude-sonnet-4', 'anthropic/claude-opus-4', 'openai/gpt-4o'],
+    defaultModel: '~anthropic/claude-sonnet-latest',
   },
   {
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
-    defaultModel: 'deepseek-chat',
-    suggestedModels: ['deepseek-chat', 'deepseek-reasoner'],
+    defaultModel: 'deepseek-flash',
   },
   {
     id: 'groq',
     label: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
-    defaultModel: 'llama-3.3-70b-versatile',
-    suggestedModels: ['llama-3.3-70b-versatile', 'qwen-qwq-32b'],
+    defaultModel: 'openai/gpt-oss-120b',
   },
 ];
 
@@ -153,7 +148,7 @@ export function createDefaultAiConfig(): AiConfig {
     geminiEnterprise: false,
     openaiBaseUrl: 'https://api.openai.com/v1',
     openaiApiKey: '',
-    openaiModel: 'gpt-4o',
+    openaiModel: 'gpt-6-luna',
     ollamaBaseUrl: 'http://127.0.0.1:11434',
     ollamaModel: 'qwen2.5:7b',
     lmstudioBaseUrl: 'http://127.0.0.1:1234/v1',

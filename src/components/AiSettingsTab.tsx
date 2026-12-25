@@ -1,5 +1,5 @@
 import '../styles/ai-studio.css';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 import { listProviderModels, testAiConnection } from '../lib/aiClient';
 import {
   AI_CONFIG_CHANGED_EVENT,
@@ -66,6 +66,27 @@ const PROVIDERS: Array<{
     local: true,
   },
 ];
+
+/** What is typed is saved as it goes, and an empty field stays empty until it is left: only then is the default back in it. */
+function SettingInput({ value, onValue, type, rows, placeholder }: {
+  value: string;
+  onValue: (value: string) => void;
+  type?: 'text' | 'url';
+  rows?: number;
+  placeholder?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const field = {
+    value: draft ?? value,
+    placeholder,
+    onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setDraft(e.target.value);
+      onValue(e.target.value);
+    },
+    onBlur: () => setDraft(null),
+  };
+  return rows ? <textarea rows={rows} {...field} /> : <input type={type} {...field} />;
+}
 
 export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) {
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
@@ -160,10 +181,10 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
     setTesting(true);
     setStatusMsg({ kind: 'info', text: 'Testando conexão com a IA…' });
     try {
-      const res = await testAiConnection(config, (pct, text) => {
+      await testAiConnection(config, (pct, text) => {
         setStatusMsg({ kind: 'info', text: `${Math.round(pct * 100)}% · ${text}` });
       });
-      setStatusMsg({ kind: 'ok', text: `Conexão confirmada! Resposta: "${res.reply.slice(0, 80)}"` });
+      setStatusMsg({ kind: 'ok', text: 'Conexão confirmada! A IA respondeu.' });
       if (config.provider === 'webgpu') {
         await refreshWebGpuCache();
       }
@@ -307,11 +328,11 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
 
             <label className="ai-field">
               <span>ID do modelo (editável)</span>
-              <input
+              <SettingInput
                 type="text"
                 value={config.geminiModel}
                 placeholder="gemini-helium"
-                onChange={(e) => update({ geminiModel: e.target.value })}
+                onValue={(value) => update({ geminiModel: value })}
               />
             </label>
 
@@ -370,11 +391,11 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
 
             <label className="ai-field">
               <span>URL base (HTTPS)</span>
-              <input
+              <SettingInput
                 type="url"
                 value={config.openaiBaseUrl}
                 placeholder="https://api.openai.com/v1"
-                onChange={(e) => update({ openaiBaseUrl: e.target.value })}
+                onValue={(value) => update({ openaiBaseUrl: value })}
               />
             </label>
 
@@ -400,11 +421,11 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
 
             <label className="ai-field">
               <span>Modelo</span>
-              <input
+              <SettingInput
                 type="text"
                 value={config.openaiModel}
-                placeholder="gpt-4o-mini"
-                onChange={(e) => update({ openaiModel: e.target.value })}
+                placeholder="gpt-6-luna"
+                onValue={(value) => update({ openaiModel: value })}
               />
             </label>
 
@@ -436,21 +457,21 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
             <div className="cascade-section-label">Ollama Local (100% privado e offline)</div>
             <label className="ai-field">
               <span>Endereço do Ollama</span>
-              <input
+              <SettingInput
                 type="url"
                 value={config.ollamaBaseUrl}
                 placeholder="http://127.0.0.1:11434"
-                onChange={(e) => update({ ollamaBaseUrl: e.target.value })}
+                onValue={(value) => update({ ollamaBaseUrl: value })}
               />
             </label>
 
             <label className="ai-field">
               <span>Modelo instalado (ex.: qwen2.5:7b, llama3.1:8b, deepseek-r1:8b)</span>
-              <input
+              <SettingInput
                 type="text"
                 value={config.ollamaModel}
                 placeholder="qwen2.5:7b"
-                onChange={(e) => update({ ollamaModel: e.target.value })}
+                onValue={(value) => update({ ollamaModel: value })}
               />
             </label>
 
@@ -499,21 +520,21 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
             <div className="cascade-section-label">LM Studio / Servidor Local OpenAI-compatível</div>
             <label className="ai-field">
               <span>Endereço da API local</span>
-              <input
+              <SettingInput
                 type="url"
                 value={config.lmstudioBaseUrl}
                 placeholder="http://127.0.0.1:1234/v1"
-                onChange={(e) => update({ lmstudioBaseUrl: e.target.value })}
+                onValue={(value) => update({ lmstudioBaseUrl: value })}
               />
             </label>
 
             <label className="ai-field">
               <span>ID do modelo (opcional — detectado automaticamente)</span>
-              <input
+              <SettingInput
                 type="text"
                 value={config.lmstudioModel}
                 placeholder="Deixe vazio ou clique em Detectar"
-                onChange={(e) => update({ lmstudioModel: e.target.value })}
+                onValue={(value) => update({ lmstudioModel: value })}
               />
             </label>
 
@@ -722,10 +743,10 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
 
           <label className="ai-field">
             <span>Instruções padrão do assistente</span>
-            <textarea
+            <SettingInput
               rows={3}
               value={config.systemPrompt}
-              onChange={(e) => update({ systemPrompt: e.target.value })}
+              onValue={(value) => update({ systemPrompt: value })}
             />
           </label>
 

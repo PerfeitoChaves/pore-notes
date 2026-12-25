@@ -58,6 +58,78 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
     assert.deepEqual(asked.filter((path) => path.startsWith('/__pore_ai')), []);
   });
 
+  await t.test('asks again without a temperature when the model takes none', async (t) => {
+    const { context, menu, summarize } = await phone(t, {
+      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1',
+    });
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    await context.route('https://ai.example.com/v1/chat/completions', (route) => route.fulfill('temperature' in route.request().postDataJSON()
+      ? { status: 400, headers, contentType: 'application/json', body: JSON.stringify({ error: { message: "Unsupported value: 'temperature' does not support 0.4 with this model." } }) }
+      : { status: 200, headers, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Resposta de verdade' } }] })}\n\ndata: [DONE]\n\n` }));
+    await summarize();
+    await menu.getByText('Resposta de verdade').waitFor({ timeout: 10000 });
+  });
+
+  await t.test("shows the provider's own words when it refuses, or fails half way, and says so when there is no answer", async (t) => {
+    const { context, menu, summarize } = await phone(t, {
+      provider: 'openai', openaiApiKey: 'wrong', openaiBaseUrl: 'https://ai.example.com/v1',
+    });
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    const answers = [
+      { status: 401, headers, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Incorrect API key provided.' } }) },
+      { status: 200, headers, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Meia ' } }] })}\n\ndata: ${JSON.stringify({ error: { message: 'Provider overloaded' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })}\n\n` },
+      { status: 200, headers, contentType: 'text/event-stream', body: 'data: [DONE]\n\n' },
+    ];
+    await context.route('https://ai.example.com/v1/chat/completions', (route) => route.fulfill(answers.shift()));
+    await summarize();
+    await menu.getByText('Incorrect API key provided.', { exact: true }).waitFor({ timeout: 10000 });
+    const again = async () => {
+      await menu.getByRole('button', { name: 'Voltar ao menu' }).click();
+      await summarize();
+    };
+    await again();
+    await menu.getByText('Provider overloaded', { exact: true }).waitFor({ timeout: 10000 });
+    await again();
+    await menu.getByText('A IA não respondeu nada. Tente de novo.').waitFor({ timeout: 10000 });
+  });
+
+  await t.test('is set up in the settings', async (t) => {
+    const { menu } = await phone(t, {
+      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo',
+    });
+    const page = menu.page();
+    // A model that takes no limit of tokens, as OpenAI's own, and is still thinking.
+    await page.evaluate(() => {
+      const real = window.fetch;
+      window.fetch = async (url, init) => {
+        if (!String(url).startsWith('https://ai.example.com/')) return real(url, init);
+        if ('max_tokens' in JSON.parse(init.body)) {
+          return new Response(JSON.stringify({ error: { message: "Unsupported parameter: 'max_tokens'" } }), { status: 400 });
+        }
+        return new Response(new ReadableStream({
+          start(answer) {
+            answer.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: '<think>Hmm' } }] })}\n\n`));
+            init.signal.addEventListener('abort', () => answer.error(init.signal.reason));
+          },
+        }));
+      };
+    });
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+,');
+    const settings = page.locator('.app-settings-modal');
+    await settings.getByRole('button', { name: /^IA$/ }).click();
+
+    const model = settings.getByLabel('Modelo', { exact: true });
+    await model.click();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('outro-modelo');
+    assert.equal(await model.inputValue(), 'outro-modelo', 'the field can be emptied and written again');
+
+    await settings.getByRole('button', { name: 'Testar conexão' }).click();
+    await settings.getByText('Conexão confirmada!').waitFor({ timeout: 10000 });
+  });
+
   await t.test('says why an http:// address cannot be reached', async (t) => {
     const { menu, summarize } = await phone(t, { provider: 'ollama', ollamaBaseUrl: 'http://192.168.0.10:11434' });
     await summarize();

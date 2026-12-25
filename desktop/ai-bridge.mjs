@@ -69,6 +69,9 @@ function normalizeMessages(messages) {
     }));
 }
 
+/** What a provider says went wrong: a sentence, or an object with one in it. */
+const errorSaid = (error) => (typeof error === 'string' ? error : error?.message);
+
 async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase) {
   const baseCheck = validateAiBaseUrl(body.baseUrl || defaultBase, allowLocalHttp);
   if (!baseCheck.ok) {
@@ -76,7 +79,7 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     return;
   }
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-  const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'gpt-4o-mini';
+  const model = typeof body.model === 'string' ? body.model.trim() : '';
   const messages = normalizeMessages(body.messages);
   if (messages.length === 0) {
     writeNdjson(res, { t: 'error', v: 'Nenhuma mensagem enviada.' });
@@ -93,32 +96,27 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     headers['X-Title'] = 'pore.';
   }
 
-  const payload = {
-    model,
-    messages,
-    stream: true,
-    ...(typeof body.temperature === 'number' && Number.isFinite(body.temperature)
-      ? { temperature: Math.max(0, Math.min(2, body.temperature)) }
-      : {}),
-    ...(typeof body.maxTokens === 'number' && body.maxTokens > 0
-      ? { max_tokens: Math.min(8192, Math.floor(body.maxTokens)) }
-      : {}),
-  };
-
-  const upstream = await fetch(endpoint, {
+  const ask = (settings) => fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ model, messages, stream: true, ...settings }),
     signal,
   });
+  let upstream = await ask(typeof body.temperature === 'number' && Number.isFinite(body.temperature)
+    ? { temperature: Math.max(0, Math.min(2, body.temperature)) }
+    : {});
+  let errText = upstream.ok ? '' : await upstream.text().catch(() => '');
+  // Models that reason, as OpenAI's now do, refuse any temperature but their own.
+  if (upstream.status === 400 && errText.includes('temperature')) {
+    upstream = await ask({});
+    errText = upstream.ok ? '' : await upstream.text().catch(() => '');
+  }
 
   if (!upstream.ok || !upstream.body) {
-    const errText = await upstream.text().catch(() => '');
     let msg = `Erro HTTP ${upstream.status} do servidor de IA.`;
     try {
       const parsed = JSON.parse(errText);
-      if (parsed?.error?.message) msg = String(parsed.error.message);
-      else if (typeof parsed?.error === 'string') msg = parsed.error;
+      msg = errorSaid(parsed?.error) || msg;
     } catch {
       if (errText.trim()) msg = `${msg} ${errText.trim().slice(0, 220)}`;
     }
@@ -143,6 +141,10 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
       if (!data || data === '[DONE]') continue;
       try {
         const json = JSON.parse(data);
+        if (json?.error) {
+          writeNdjson(res, { t: 'error', v: errorSaid(json.error) || 'Erro no provedor de IA.' });
+          return;
+        }
         const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content;
         if (typeof delta === 'string' && delta) {
           writeNdjson(res, { t: 'token', v: delta });
