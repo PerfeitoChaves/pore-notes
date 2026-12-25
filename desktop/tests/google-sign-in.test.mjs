@@ -59,13 +59,11 @@ async function openPanel(context, url, errors) {
   return page;
 }
 
-/** Where something is once the window that brings it stopped moving. */
+/** Where something in the window is once that stopped moving. On a phone it waits below the screen until it sets off. */
 async function atRest(locator) {
-  for (let last = ''; ; await new Promise((resolve) => setTimeout(resolve, 100))) {
-    const box = await locator.boundingBox();
-    if (JSON.stringify(box) === last) return box;
-    last = JSON.stringify(box);
-  }
+  const moving = locator.page().locator('[role="dialog"][data-motion="enter"]');
+  await moving.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+  return locator.boundingBox();
 }
 
 /** Nothing of the panel may be cut off, or push the window sideways. */
@@ -310,7 +308,7 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     const link = panel.getByRole('link', { name: /página do Google/ });
     assert.match(await link.getAttribute('href'), /^https:\/\/console\.cloud\.google\.com\/.*clientType=desktop/);
     assert.deepEqual(await spills(page), []);
-    const sheet = await page.getByRole('dialog', { name: 'Sincronização' }).boundingBox();
+    const sheet = await atRest(page.getByRole('dialog', { name: 'Sincronização' }));
     assert.ok(sheet.y + sheet.height <= page.viewportSize().height, 'the window goes past the end of the screen');
 
     const give = (text) => panel.locator('input[type=file]').setInputFiles({ name: 'client_secret.json', mimeType: 'application/json', buffer: Buffer.from(text) });
