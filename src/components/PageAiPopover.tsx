@@ -11,6 +11,7 @@ import { answerText } from '../lib/aiAnswer';
 import {
   parseGeneratedFlashcards,
   readPageForAi,
+  type FlashcardSource,
   type GeneratedFlashcardDraft,
   type PageRead,
 } from '../lib/aiRag';
@@ -44,15 +45,10 @@ export interface PageAiPopoverProps {
   open: boolean;
   anchorRect: Pick<DOMRect, 'right' | 'bottom'> | null;
   note: Note | null;
-  targetFolderId: string | null;
   readOnly?: boolean;
   onInsertIntoNote: (markdown: string) => void;
   onCreateNoteFromAi: (title: string, content: string) => void;
-  onImportGeneratedFlashcards: (
-    cards: GeneratedFlashcardDraft[],
-    targetFolderId: string | null,
-    sourceTitle: string,
-  ) => void;
+  onImportGeneratedFlashcards: (cards: GeneratedFlashcardDraft[], from: FlashcardSource) => void;
   onOpenSideChat: () => void;
   onOpenAiSettings: () => void;
   onNotify: (msg: string) => void;
@@ -80,7 +76,6 @@ export function PageAiPopover({
   open,
   anchorRect,
   note,
-  targetFolderId,
   readOnly = false,
   onInsertIntoNote,
   onCreateNoteFromAi,
@@ -215,9 +210,12 @@ export function PageAiPopover({
           setError(err instanceof Error ? err.message : 'Falha ao consultar a IA.');
         }
       } finally {
-        if (abortRef.current === ac) abortRef.current = null;
-        setBusy(false);
-        setProgress(null);
+        // Stopped, it may end only after the next one began.
+        if (!abortRef.current || abortRef.current === ac) {
+          abortRef.current = null;
+          setBusy(false);
+          setProgress(null);
+        }
       }
     },
     [busy, config, note, privacyCheck.allowed, privacyCheck.reason, providerCheck.ready, providerCheck.reason],
@@ -279,9 +277,11 @@ export function PageAiPopover({
         setError(err instanceof Error ? err.message : 'Falha ao gerar flashcards.');
       }
     } finally {
-      if (abortRef.current === ac) abortRef.current = null;
-      setBusy(false);
-      setProgress(null);
+      if (!abortRef.current || abortRef.current === ac) {
+        abortRef.current = null;
+        setBusy(false);
+        setProgress(null);
+      }
     }
   }, [busy, config, note, privacyCheck.allowed, privacyCheck.reason, providerCheck.ready, providerCheck.reason]);
 
@@ -521,11 +521,7 @@ export function PageAiPopover({
                         onClick={() => {
                           const chosen = fcDrafts.filter((_, i) => fcSelected.has(i));
                           if (!chosen.length) return;
-                          onImportGeneratedFlashcards(
-                            chosen,
-                            targetFolderId,
-                            note.title.trim() || 'Estudos',
-                          );
+                          onImportGeneratedFlashcards(chosen, { noteId: note.id });
                           onClose();
                         }}
                       >

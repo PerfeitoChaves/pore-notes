@@ -118,7 +118,7 @@ import {
 } from './lib/studyPdfEvent';
 import type { AiStudioTab } from './components/AiAssistantModal';
 import type { AppSettingsSection } from './components/AppSettingsModal';
-import type { AiChatScope, GeneratedFlashcardDraft } from './lib/aiRag';
+import type { AiChatScope, FlashcardSource, GeneratedFlashcardDraft } from './lib/aiRag';
 import {
   STUDY_REMINDER_ITEM_ID,
   collectWorkspaceStudyCards,
@@ -2330,32 +2330,21 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   const handleImportAiFlashcards = useCallback(
-    (
-      cards: GeneratedFlashcardDraft[],
-      targetFolderId: string | null,
-      sourceTitle: string,
-    ) => {
+    (cards: GeneratedFlashcardDraft[], from: FlashcardSource) => {
       if (readOnly) {
         showFeedback('Modo somente leitura: não dá para salvar flashcards');
         return;
       }
       if (!cards.length) return;
-      const existingDeck = targetFolderId
-        ? notes.find(
-            (n) =>
-              !n.trashedAt &&
-              !n.archived &&
-              !n.lockedEdit &&
-              !isNoteLocked(n) &&
-              n.folderId === targetFolderId &&
-              getNotePageType(n) === 'flashcards',
-          )
-        : activeNote &&
-            !activeNote.lockedEdit &&
-            !isNoteLocked(activeNote) &&
-            getNotePageType(activeNote) === 'flashcards'
-          ? activeNote
-          : null;
+      // Next to what they were made from, whatever page is open by now.
+      const page = 'noteId' in from ? notes.find((n) => n.id === from.noteId && !n.trashedAt) : undefined;
+      const folderId =
+        'folderId' in from ? from.folderId : (categories.find((c) => c.id === page?.categoryId) ?? page)?.folderId;
+      const folder = activeFolders.find((f) => f.id === folderId);
+      const takesCards = (n: Note) =>
+        !n.trashedAt && !n.archived && !n.lockedEdit && !isNoteLocked(n) && getNotePageType(n) === 'flashcards';
+      const existingDeck =
+        page && takesCards(page) ? page : folder && notes.find((n) => n.folderId === folder.id && takesCards(n));
 
       const now = Date.now();
       const baseData = existingDeck
@@ -2409,14 +2398,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setActiveFolderId(null);
         handleSelectNote(existingDeck.id);
       } else {
-        const title = sourceTitle.trim()
-          ? `Flashcards · ${sourceTitle.trim()}`
-          : 'Flashcards (IA)';
         createNewNote({
           pageType: 'flashcards',
-          title,
+          title: `Flashcards · ${('folderId' in from ? folder?.name : page?.title)?.trim() || 'Estudos'}`,
           content: serialized,
-          folderId: targetFolderId,
+          folderId: folder?.id ?? null,
           categoryId: null,
         });
         setMyDayOpen(false);
@@ -2428,7 +2414,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       );
     },
     [
-      activeNote,
+      activeFolders,
+      categories,
       createNewNote,
       handleSelectNote,
       isNoteLocked,
@@ -4734,7 +4721,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             open={Boolean(pageAiAnchor && activeNote && pageAiAnchor.noteId === activeNote.id && !activeLocked)}
             anchorRect={pageAiAnchor?.rect ?? null}
             note={activeNote && !activeLocked ? activeNote : null}
-            targetFolderId={activeNote?.folderId ?? activeFolderId ?? null}
             readOnly={readOnly || isEditLocked}
             onInsertIntoNote={handleInsertAiIntoNote}
             onCreateNoteFromAi={handleCreateNoteFromAi}

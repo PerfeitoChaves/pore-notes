@@ -286,8 +286,11 @@ export function PromptBlockView({
         setAiError(err instanceof Error ? err.message : 'Falha ao executar prompt com IA.');
       }
     } finally {
-      aiAbortRef.current = null;
-      setAiBusy(false);
+      // Stopped, it may end only after the next one began.
+      if (!aiAbortRef.current || aiAbortRef.current === ac) {
+        aiAbortRef.current = null;
+        setAiBusy(false);
+      }
     }
   };
 

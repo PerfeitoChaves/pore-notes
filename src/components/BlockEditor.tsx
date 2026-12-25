@@ -22,7 +22,7 @@ const InlineAiBar = lazy(() =>
 type InlineAiAutoRun = { label: string; instruction: string };
 
 type InlineAiAnchor =
-  | { mode: 'selection'; blockId: string; start: number; end: number; text: string; autoRun?: InlineAiAutoRun }
+  | { mode: 'selection'; blockId: string; start: number; end: number; line: string; autoRun?: InlineAiAutoRun }
   | { mode: 'group'; anchorBlockId: string; blockIds: string[]; text: string; autoRun?: InlineAiAutoRun }
   | { mode: 'block'; blockId: string; autoRun?: InlineAiAutoRun };
 
@@ -93,6 +93,7 @@ import {
 } from '../data/mediaCatalog';
 import { findAllFoldedMatches } from './NoteFindBar';
 import { NOTE_TEMPLATES } from '../data/noteTemplates';
+import { passageStart } from '../lib/aiAnswer';
 import {
   applyFormatToLineContent,
   createBlockId,
@@ -377,7 +378,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [fileDropActive, setFileDropActive] = useState(false);
     const [autoFocusPromptId, setAutoFocusPromptId] = useState<string | null>(null);
     const [focusedRichBoxId, setFocusedRichBoxId] = useState<string | null>(null);
-    const [inlineAi, setInlineAi] = useState<InlineAiAnchor | null>(null);
+    const [inlineAi, setInlineAi] = useState<(InlineAiAnchor & { key: string }) | null>(null);
+    /** A bar for each passage: what it answered about one is not for another. */
+    const openInlineAi = (anchor: InlineAiAnchor) => setInlineAi({ ...anchor, key: JSON.stringify(anchor) });
 
     useEffect(() => {
       setInlineAi(null);
@@ -1217,7 +1220,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               blocks.map((b) => (b.id === blockId && b.type === 'line' ? { ...b, text: '' } : b)),
             );
             setSlashState(null);
-            setInlineAi({ mode: 'block', blockId });
+            openInlineAi({ mode: 'block', blockId });
           },
         },
         {
@@ -1766,15 +1769,15 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           const selStart = e.currentTarget.selectionStart ?? 0;
           const selEnd = e.currentTarget.selectionEnd ?? selStart;
           if (selEnd > selStart && block.text.slice(selStart, selEnd).trim()) {
-            setInlineAi({
+            openInlineAi({
               mode: 'selection',
               blockId: block.id,
               start: selStart,
               end: selEnd,
-              text: block.text.slice(selStart, selEnd),
+              line: block.text,
             });
           } else {
-            setInlineAi({ mode: 'block', blockId: block.id });
+            openInlineAi({ mode: 'block', blockId: block.id });
           }
           return;
         }
@@ -2113,7 +2116,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           const idSet = new Set(selectedBlockIds);
           const selectedList = blocks.filter((b) => idSet.has(b.id));
           if (selectedList.length === 0) return;
-          setInlineAi({
+          openInlineAi({
             mode: 'group',
             anchorBlockId: selectedList[selectedList.length - 1].id,
             blockIds: selectedList.map((b) => b.id),
@@ -2159,28 +2162,28 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           if (hasSelection && ta) {
             const selected = block.text.slice(ta.selectionStart, ta.selectionEnd);
             if (selected.trim()) {
-              setInlineAi({
+              openInlineAi({
                 mode: 'selection',
                 blockId: block.id,
                 start: ta.selectionStart,
                 end: ta.selectionEnd,
-                text: selected,
+                line: block.text,
                 autoRun,
               });
               return;
             }
           }
           if (block.text.trim()) {
-            setInlineAi({
+            openInlineAi({
               mode: 'selection',
               blockId: block.id,
               start: 0,
               end: block.text.length,
-              text: block.text,
+              line: block.text,
               autoRun,
             });
           } else {
-            setInlineAi({ mode: 'block', blockId: block.id, autoRun });
+            openInlineAi({ mode: 'block', blockId: block.id, autoRun });
           }
         };
         return [
@@ -3210,12 +3213,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                               );
                                               if (!selected.trim()) return;
                                               setSelectionMenu(null);
-                                              setInlineAi({
+                                              openInlineAi({
                                                 mode: 'selection',
                                                 blockId: block.id,
                                                 start: selectionOverlay.start,
                                                 end: selectionOverlay.end,
-                                                text: selected,
+                                                line: block.text,
                                                 autoRun: item,
                                               });
                                             }}
@@ -3234,12 +3237,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                             );
                                             if (!selected.trim()) return;
                                             setSelectionMenu(null);
-                                            setInlineAi({
+                                            openInlineAi({
                                               mode: 'selection',
                                               blockId: block.id,
                                               start: selectionOverlay.start,
                                               end: selectionOverlay.end,
-                                              text: selected,
+                                              line: block.text,
                                             });
                                           }}
                                         >
@@ -4048,11 +4051,22 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       (inlineAi.mode !== 'group' && inlineAi.blockId === block.id)) && (
                       <Suspense fallback={null}>
                         <InlineAiBar
-                          key={`${inlineAi.mode}:${inlineAi.autoRun?.label ?? 'custom'}:${block.id}`}
+                          key={inlineAi.key}
                           mode={inlineAi.mode}
                           noteTitle={note.title}
                           selectedText={
-                            inlineAi.mode === 'block' ? undefined : inlineAi.text
+                            inlineAi.mode === 'group'
+                              ? inlineAi.text
+                              : inlineAi.mode === 'selection'
+                                ? inlineAi.line.slice(inlineAi.start, inlineAi.end)
+                                : undefined
+                          }
+                          changed={
+                            inlineAi.mode === 'group'
+                              ? serializeBlocksToContent(blocks.filter((b) => inlineAi.blockIds.includes(b.id))) !== inlineAi.text
+                              : inlineAi.mode === 'selection' &&
+                                (block.type !== 'line' ||
+                                  passageStart(inlineAi.line, block.text, inlineAi.start, inlineAi.end) === null)
                           }
                           blockCount={
                             inlineAi.mode === 'group' ? inlineAi.blockIds.length : 1
@@ -4068,9 +4082,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                           onReplace={(markdown) => {
                             const clean = markdown.trim();
                             if (!clean) return;
-                            if (inlineAi.mode === 'selection' && block.type === 'line') {
-                              const before = block.text.slice(0, inlineAi.start);
-                              const after = block.text.slice(inlineAi.end);
+                            if (inlineAi.mode === 'selection') {
+                              if (block.type !== 'line') return;
+                              const start = passageStart(inlineAi.line, block.text, inlineAi.start, inlineAi.end);
+                              if (start === null) return;
+                              const before = block.text.slice(0, start);
+                              const after = block.text.slice(start + inlineAi.end - inlineAi.start);
                               if (!clean.includes('\n')) {
                                 commitBlocks(
                                   blocks.map((b) =>
@@ -4270,7 +4287,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                         const selectedList = blocks.filter((b) => idSet.has(b.id));
                         setGroupAiMenuOpen(false);
                         if (selectedList.length === 0) return;
-                        setInlineAi({
+                        openInlineAi({
                           mode: 'group',
                           anchorBlockId: selectedList[selectedList.length - 1].id,
                           blockIds: selectedList.map((b) => b.id),
@@ -4290,7 +4307,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       const selectedList = blocks.filter((b) => idSet.has(b.id));
                       setGroupAiMenuOpen(false);
                       if (selectedList.length === 0) return;
-                      setInlineAi({
+                      openInlineAi({
                         mode: 'group',
                         anchorBlockId: selectedList[selectedList.length - 1].id,
                         blockIds: selectedList.map((b) => b.id),

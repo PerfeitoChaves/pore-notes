@@ -16,3 +16,12 @@ export function answerText(raw: string): string {
   }
   return lines.join('\n').trim();
 }
+
+/** Where a passage of `line` is in `now`, the same line written in since. Null when it changed, or when it could be another alike. */
+export function passageStart(line: string, now: string, start: number, end: number): number | null {
+  if (now.startsWith(line.slice(0, end))) return start;
+  if (now.endsWith(line.slice(start))) return now.length - (line.length - start);
+  const passage = line.slice(start, end);
+  const at = now.indexOf(passage);
+  return at !== -1 && at === now.lastIndexOf(passage) ? at : null;
+}

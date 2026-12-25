@@ -111,9 +111,42 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     await panel.getByRole('button', { name: 'Inserir abaixo' }).waitFor();
     assert.equal(await panel.getByRole('tab', { selected: true }).innerText(), 'Página');
 
-    await write('Outra página, com o que não pode sumir.');
+    const heading = panel.locator('.ai-output-box strong').first();
+    assert.equal(await heading.innerText(), 'Melhorar escrita');
+    // Another page, with the very words the AI read.
+    await write('Uma linha só.');
     await panel.getByRole('button', { name: 'Inserir abaixo' }).waitFor();
     assert.equal(await panel.getByRole('button', { name: 'Substituir página' }).count(), 0);
+    assert.equal(await heading.innerText(), 'Melhorar escrita — Horta', 'it does not say which page the answer is about');
+  });
+
+  await t.test('makes cards for the page they are about, whatever page is open by then', async (t) => {
+    const { page, panel, write } = await open(t, [
+      { t: 'token', v: '[{"front":"Quando regar?","back":"Cedo, antes do sol.","tags":["horta"]}]' }, { t: 'done' },
+    ]);
+    await write('A rega é cedo, antes do sol.');
+    await page.keyboard.press('Control+Shift+A');
+    await panel.getByRole('tab', { name: 'Flashcards' }).click();
+    await panel.getByRole('button', { name: /^Gerar/ }).click();
+    await panel.getByText('1 de 1 flashcards selecionados').waitFor();
+    await page.getByText('Anotações da Casa').first().click();
+    await page.waitForFunction(() => document.querySelector('.title-input')?.value === 'Anotações da Casa');
+    await panel.getByRole('button', { name: 'Adicionar ao baralho FSRS' }).click();
+    const deck = page.locator('.spec-title-input');
+    await deck.waitFor();
+    assert.equal(await deck.inputValue(), 'Flashcards · Horta');
+    assert.equal(await page.locator('.breadcrumbs').getByText('Casa', { exact: true }).count(), 0, 'the deck is in the folder of the other page');
+
+    // And a page that is in a folder has its deck there.
+    await page.getByText('Anotações da Casa').first().click();
+    await deck.waitFor({ state: 'detached' });
+    await page.locator('[data-page-ai-trigger]').first().click();
+    const menu = page.locator('.ai-page-popover');
+    await menu.getByRole('menuitem', { name: /Gerar flashcards/ }).click();
+    await menu.getByRole('button', { name: 'Adicionar 1 ao baralho' }).click();
+    await deck.waitFor();
+    assert.equal(await deck.inputValue(), 'Flashcards · Anotações da Casa');
+    await page.locator('.breadcrumbs').getByText('Casa', { exact: true }).waitFor();
   });
 
   await t.test('takes the place of nothing when it stopped half way', async (t) => {
@@ -172,6 +205,46 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     assert.deepEqual(messages.slice(1), [{ role: 'user', content: 'O que tem na horta?\n\nResponda de novo.' }]);
   });
 
+  await t.test('can be stopped when the one before it was stopped and is still ending', async (t) => {
+    const { page, panel, write } = await open(t);
+    await write('Alface e rúcula.');
+    // The offline engines hear of the stop only at their next word.
+    await page.evaluate(() => {
+      localStorage.setItem('pore.ai.config.v1', JSON.stringify({ provider: 'webgpu', webgpuPreferChromeBuiltin: true }));
+      window.nextWord = [];
+      window.LanguageModel = {
+        availability: async () => 'available',
+        create: async () => ({
+          promptStreaming: async function* () {
+            yield 'Uma';
+            await new Promise((go) => window.nextWord.push(go));
+            yield ' resposta.';
+          },
+        }),
+      };
+    });
+    await page.keyboard.press('Control+Shift+A');
+    await panel.getByRole('tab', { name: 'Chat' }).click();
+    const stop = panel.getByRole('button', { name: 'Parar' });
+    const say = async (question) => {
+      await panel.locator('textarea').fill(question);
+      await panel.getByRole('button', { name: 'Enviar' }).click();
+      await panel.locator('.ai-msg--assistant').last().getByText('Uma').waitFor();
+    };
+    await say('O que tem na horta?');
+    await stop.click();
+    await say('E no pomar?');
+    await page.waitForFunction(() => window.nextWord.length === 2);
+    await page.evaluate(async () => {
+      window.nextWord[0]();
+      await new Promise((done) => setTimeout(done, 100));
+    });
+    assert.equal(await stop.count(), 1, 'the end of the first took the button from the second');
+    await page.evaluate(() => window.nextWord[1]());
+    await panel.getByText('Uma resposta.').waitFor();
+    await stop.waitFor({ state: 'detached' });
+  });
+
   await t.test('goes into the page as text when it comes wrapped in a code block', async (t) => {
     const { page, panel, write, act, ask } = await open(t, [
       { t: 'token', v: '```markdown\n## Colheita\n\n' }, { t: 'token', v: `${ANSWER}\n` }, { t: 'token', v: '```' }, { t: 'done' },
@@ -203,6 +276,90 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     await page.locator('.selection-popover--ai').getByText('Corrigir', { exact: true }).click();
     await page.locator('.ai-inline-bar').getByRole('button', { name: 'Substituir trecho' }).click();
     await inPage(4);
+  });
+
+  await t.test('takes the place of the passage it is about, wherever that is by then', async (t) => {
+    const { page, write } = await open(t);
+    await write('A horta fica linda');
+    const line = page.locator('.editor-stage');
+    const bar = page.locator('.ai-inline-bar');
+    const choose = async (keys, action) => {
+      for (const key of keys) await page.keyboard.press(key);
+      await page.locator('.selection-toolbar-ai').click();
+      await page.locator('.selection-popover--ai').getByText(action, { exact: true }).click();
+    };
+    const lastWord = ['End', 'Shift+Control+ArrowLeft'];
+
+    // Written before the passage: it is further on in the line.
+    await choose(lastWord, 'Corrigir');
+    await bar.getByRole('button', { name: 'Substituir trecho' }).waitFor();
+    await page.getByText('A horta fica linda').click();
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Hoje: ');
+    await bar.getByRole('button', { name: 'Substituir trecho' }).click();
+    await line.getByText(`Hoje: A horta fica ${ANSWER}`, { exact: true }).waitFor();
+
+    // Written in the passage: there is nothing left that the answer is about.
+    await page.getByText(`Hoje: A horta fica ${ANSWER}`).click();
+    await choose(lastWord, 'Corrigir');
+    await bar.getByRole('button', { name: 'Substituir trecho' }).waitFor();
+    await page.getByText(`Hoje: A horta fica ${ANSWER}`).click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.type('...');
+    await bar.getByText(/mudou depois que a IA leu/).waitFor();
+    assert.equal(await bar.getByRole('button', { name: 'Substituir trecho' }).count(), 0);
+    await bar.getByRole('button', { name: 'Inserir abaixo' }).waitFor();
+  });
+
+  await t.test('takes the place of blocks only while they are as it read them', async (t) => {
+    const { page, write } = await open(t);
+    await write('A horta fica linda', 'A rega é cedo');
+    const bar = page.locator('.ai-inline-bar');
+    await page.keyboard.press('Control+a');
+    await page.locator('.group-action-ai').click();
+    await page.locator('.group-ai-popover').getByRole('menuitem').first().click();
+    await bar.getByRole('button', { name: 'Substituir blocos' }).waitFor();
+    await page.getByText('A horta fica linda').click();
+    await page.keyboard.press('End');
+    await page.keyboard.type(' demais');
+    await bar.getByText(/mudou depois que a IA leu/).waitFor();
+    assert.equal(await bar.getByRole('button', { name: 'Substituir blocos' }).count(), 0);
+  });
+
+  await t.test('is there for its own passage only, however often that is asked about', async (t) => {
+    const { page, write } = await open(t);
+    await write('A horta fica linda');
+    const bar = page.locator('.ai-inline-bar');
+    const choose = async (...keys) => {
+      await page.getByText('A horta fica linda').click();
+      for (const key of [...keys, 'Control+j']) await page.keyboard.press(key);
+      await bar.waitFor();
+    };
+    const lastWord = ['End', 'Shift+Control+ArrowLeft'];
+    await choose(...lastWord);
+    await bar.locator('.ai-inline-input').fill('Troque por um sinônimo');
+    await page.keyboard.press('Enter');
+    await bar.getByRole('button', { name: 'Substituir trecho' }).waitFor();
+    await choose(...lastWord);
+    assert.equal(await bar.getByText(ANSWER).count(), 1, 'the answer about this very passage is gone');
+    await choose('Home', 'Shift+Control+ArrowRight', 'Shift+Control+ArrowRight');
+    assert.equal(await bar.getByText(ANSWER).count(), 0, 'the answer about the other passage is offered for this one');
+  });
+
+  await t.test('stays a part of the passage after an adjustment to it', async (t) => {
+    const { page, write } = await open(t);
+    await write('A horta fica linda');
+    const cut = [{ t: 'token', v: ANSWER }, { t: 'done', cut: true }].map((c) => `${JSON.stringify(c)}\n`).join('');
+    await page.route('**/__pore_ai/stream', (route) => route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: cut }), { times: 1 });
+    await page.keyboard.press('Shift+Home');
+    await page.locator('.selection-toolbar-ai').click();
+    await page.locator('.selection-popover--ai').getByText('Corrigir', { exact: true }).click();
+    const bar = page.locator('.ai-inline-bar');
+    await bar.getByText(/parou antes do fim/).waitFor();
+    await bar.getByRole('button', { name: 'Mais curto' }).click();
+    await bar.getByText(/partiu de uma resposta incompleta/).waitFor();
+    assert.equal(await bar.getByRole('button', { name: 'Substituir trecho' }).count(), 0);
   });
 
   await t.test('is shown up to where it stopped, in a prompt too', async (t) => {

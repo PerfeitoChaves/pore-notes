@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { validateAiBaseUrl } from '../desktop/ai-bridge.mjs';
-import { answerText } from '../src/lib/aiAnswer.ts';
+import { answerText, passageStart } from '../src/lib/aiAnswer.ts';
 import {
   buildWorkspaceRagContext,
   chatHistory,
@@ -417,6 +417,26 @@ describe('What an engine is told of the chat so far', () => {
   it('joins a question that got no answer to the next one: some models refuse two in a row', () => {
     const asked = (content: string) => ({ role: 'user' as const, content });
     assert.deepEqual(fitTalk([asked('Quem plantou?')], 'Tente de novo.', 100), [asked('Quem plantou?\n\nTente de novo.')]);
+  });
+});
+
+describe('the passage an answer is about', () => {
+  const at = (line: string, passage: string, now: string) => {
+    const start = line.lastIndexOf(passage);
+    return passageStart(line, now, start, start + passage.length);
+  };
+
+  it('is followed when the line is written in around it', () => {
+    assert.equal(at('a casa e a casa', 'casa', 'a casa e a casa'), 11);
+    assert.equal(at('a casa e a casa', 'casa', 'a casa e a casa nova'), 11);
+    assert.equal(at('a casa e a casa', 'casa', 'Hoje, a casa e a casa'), 17);
+    assert.equal(at('o sol e a casa', 'casa', 'Hoje, o sol e a casa nova'), 16);
+  });
+
+  it('is given up when it changed, or could be another alike', () => {
+    assert.equal(at('o sol e a casa', 'casa', 'o sol e a cabana'), null);
+    assert.equal(at('a casa e a casa', 'casa', 'Hoje, a casa e a casa nova'), null);
+    assert.equal(at('a casa', 'casa', ''), null);
   });
 });
 

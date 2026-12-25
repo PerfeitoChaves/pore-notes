@@ -25,6 +25,9 @@ export interface GeneratedFlashcardDraft {
   tags: string[];
 }
 
+/** What cards were made from: a page, or all of a folder. */
+export type FlashcardSource = { noteId: string } | { folderId: string };
+
 const STOPWORDS_PT_EN = new Set([
   'a', 'o', 'e', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas',
   'um', 'uma', 'uns', 'umas', 'para', 'por', 'com', 'sem', 'que', 'qual', 'quais',

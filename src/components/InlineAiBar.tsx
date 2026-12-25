@@ -44,6 +44,8 @@ export interface InlineAiBarProps {
   surroundingBefore?: string;
   surroundingAfter?: string;
   blockCount?: number;
+  /** Whether what was selected is no longer as the AI got it. */
+  changed: boolean;
   isNoteProtected: boolean;
   /** When triggered from a 1-click menu item (Reescrever, Resumir, Explicar), runs immediately. */
   autoRun?: { label: string; instruction: string };
@@ -65,6 +67,7 @@ export function InlineAiBar({
   surroundingBefore = '',
   surroundingAfter = '',
   blockCount = 1,
+  changed,
   isNoteProtected,
   autoRun,
   onReplace,
@@ -77,7 +80,7 @@ export function InlineAiBar({
   const [instruction, setInstruction] = useState('');
   const [raw, setOutput] = useState('');
   const output = answerText(raw);
-  /** Whether what is in `output` failed half way: it cannot take the place of the whole passage. */
+  /** Whether what is in `output` failed half way, or was made from such a draft: it cannot take the place of the whole passage. */
   const [broken, setBroken] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +141,7 @@ export function InlineAiBar({
 
       setError(null);
       setBusy(true);
-      setBroken(false);
+      setBroken(refinePrevious && broken);
       setOutput('');
 
       const ac = new AbortController();
@@ -170,12 +173,16 @@ export function InlineAiBar({
           setError(err instanceof Error ? err.message : 'Falha ao executar ação de IA.');
         }
       } finally {
-        if (abortRef.current === ac) abortRef.current = null;
-        setBusy(false);
-        setProgress(null);
+        // Stopped, it may end only after the next one began.
+        if (!abortRef.current || abortRef.current === ac) {
+          abortRef.current = null;
+          setBusy(false);
+          setProgress(null);
+        }
       }
     },
     [
+      broken,
       busy,
       config,
       mode,
@@ -212,7 +219,8 @@ export function InlineAiBar({
     return () => window.removeEventListener('keydown', onEsc, true);
   }, [onClose, stopGeneration]);
 
-  const canReplace = mode === 'block' || !broken;
+  const canReplace = mode === 'block' || !(broken || changed);
+  const whyNot = changed ? 'O texto mudou depois que a IA leu.' : 'O ajuste partiu de uma resposta incompleta.';
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -322,7 +330,7 @@ export function InlineAiBar({
             disabled={busy}
             placeholder={
               output.trim()
-                ? 'Peça um ajuste (ex.: mais curto)…'
+                ? 'Peça um ajuste…'
                 : mode === 'block'
                   ? 'Escreva o que gerar ou continuar…'
                   : 'O que fazer com o trecho?'
@@ -425,6 +433,11 @@ export function InlineAiBar({
           </div>
           {!busy && output.trim() && (
             <>
+              {!canReplace && !error && (
+                <div className="ai-inline-notice">
+                  <span>{whyNot} Por isso não dá para substituir o trecho.</span>
+                </div>
+              )}
               <div className="ai-inline-actions">
                 {canReplace && (
                   <button

@@ -26,6 +26,7 @@ import {
   readPageForAi,
   type AiChatScope,
   type AiChatTurn,
+  type FlashcardSource,
   type GeneratedFlashcardDraft,
   type PageRead,
   type RagSource,
@@ -71,6 +72,7 @@ interface UiChatTurn extends AiChatTurn {
 
 /** What the answer on show was made from. */
 interface ActionSource extends PageRead {
+  noteId: string;
   title: string;
   content: string;
   /** Whether the AI got to the end of its answer. */
@@ -91,11 +93,7 @@ interface AiAssistantModalProps {
   onInsertIntoNote: (markdown: string) => void;
   onReplaceNoteContent: (markdown: string) => Promise<void>;
   onCreateNoteFromAi: (title: string, content: string) => void;
-  onImportGeneratedFlashcards: (
-    cards: GeneratedFlashcardDraft[],
-    targetFolderId: string | null,
-    sourceTitle: string,
-  ) => void;
+  onImportGeneratedFlashcards: (cards: GeneratedFlashcardDraft[], from: FlashcardSource) => void;
   onSelectNote: (noteId: string) => void;
   onOpenAiSettings: () => void;
   onNotify: (msg: string) => void;
@@ -151,7 +149,8 @@ export function AiAssistantModal({
     activeFolderId ? 'folder' : 'note',
   );
   const [fcGuidance, setFcGuidance] = useState('');
-  const [fcRead, setFcRead] = useState<PageRead | null>(null);
+  /** What the cards on show were made from: by now another page may be open. */
+  const [fcSource, setFcSource] = useState<{ from: FlashcardSource; read: PageRead | null } | null>(null);
   const [fcRawOutput, setFcRawOutput] = useState('');
   const [fcDrafts, setFcDrafts] = useState<GeneratedFlashcardDraft[]>([]);
   const [fcSelected, setFcSelected] = useState<Set<number>>(() => new Set());
@@ -244,11 +243,30 @@ export function AiAssistantModal({
   const isLocal = isLocalAi(config);
   // A board, a deck or a table is not text: what the AI writes would break it.
   const canInsert = Boolean(!readOnly && activeNote && getNotePageType(activeNote) === 'note' && !activeNote.lockedEdit && (!activeNote.lock || unlockedIds.has(activeNote.id)));
+  // The answer stays on show when another page is opened, and can be put there too: below what it has.
+  const elsewhere = Boolean(actionSource && activeNote && actionSource.noteId !== activeNote.id);
   // Only an answer to the whole page, as it still is, can take its place.
-  const canReplace = Boolean(canInsert && actionSource?.answered && actionSource.asWritten && actionSource.content === activeNote?.content);
+  const changed = actionSource?.content !== activeNote?.content;
+  const canReplace = Boolean(canInsert && !elsewhere && !changed && actionSource?.answered && actionSource.asWritten);
+  const whyNot =
+    !canInsert || elsewhere || !actionSource
+      ? null
+      : actionSource.share === 1 && !actionSource.asWritten
+        ? 'A IA leu só o texto, sem as imagens e os links.'
+        : actionSource.asWritten && actionSource.answered && changed
+          ? 'A página mudou depois que a IA leu.'
+          : null;
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    setProgressInfo(null);
+  }, []);
+
+  /** Stopped, a run may end only after the next one began: that one goes on. */
+  const endRun = useCallback((ac: AbortController) => {
+    if (abortRef.current && abortRef.current !== ac) return;
     abortRef.current = null;
     setBusy(false);
     setProgressInfo(null);
@@ -347,9 +365,7 @@ export function AiAssistantModal({
       } catch (err) {
         if (!ac.signal.aborted) setError(err instanceof Error ? err.message : 'Erro ao conversar com a IA.');
       } finally {
-        abortRef.current = null;
-        setBusy(false);
-        setProgressInfo(null);
+        endRun(ac);
         // It failed, or was stopped, before a word.
         setTurns((prev) => prev.filter((t) => t.id !== assistantId || answerText(t.content)));
       }
@@ -360,6 +376,7 @@ export function AiAssistantModal({
       categories,
       config,
       effectiveFolderId,
+      endRun,
       folders,
       isLocal,
       notes,
@@ -394,6 +411,7 @@ export function AiAssistantModal({
       }
       const source: ActionSource = {
         ...read,
+        noteId: activeNote.id,
         title: activeNote.title.trim() || 'Nota',
         content: activeNote.content,
         answered: false,
@@ -430,12 +448,10 @@ export function AiAssistantModal({
           setError(err instanceof Error ? err.message : 'Erro ao executar ação de IA.');
         }
       } finally {
-        abortRef.current = null;
-        setBusy(false);
-        setProgressInfo(null);
+        endRun(ac);
       }
     },
-    [activeNote, busy, config, unlockedIds],
+    [activeNote, busy, config, endRun, unlockedIds],
   );
 
   const handleGenerateFlashcards = useCallback(async () => {
@@ -446,8 +462,10 @@ export function AiAssistantModal({
     let sourceText = '';
     let sourceLabel = '';
     let read: PageRead | null = null;
+    let from: FlashcardSource | null = null;
 
     if (fcSourceMode === 'folder' && effectiveFolderId) {
+      from = { folderId: effectiveFolderId };
       const rag = buildWorkspaceRagContext({
         query: fcGuidance || 'conceitos principais definicoes comandos praticas',
         scope: 'folder',
@@ -473,17 +491,18 @@ export function AiAssistantModal({
         setError(perm.reason ?? 'Nota protegida por PIN.');
         return;
       }
+      from = { noteId: activeNote.id };
       read = readPageForAi(activeNote, room);
       sourceText = read.text;
       sourceLabel = activeNote.title.trim() || 'Página atual';
     }
 
-    if (!sourceText.trim()) {
+    if (!from || !sourceText.trim()) {
       setError('Não há conteúdo de texto disponível na página ou pasta selecionada.');
       return;
     }
 
-    setFcRead(read);
+    setFcSource({ from, read });
     setFcRawOutput('');
     setFcDrafts([]);
     setFcSelected(new Set());
@@ -521,9 +540,7 @@ export function AiAssistantModal({
         setError(err instanceof Error ? err.message : 'Erro ao gerar flashcards com IA.');
       }
     } finally {
-      abortRef.current = null;
-      setBusy(false);
-      setProgressInfo(null);
+      endRun(ac);
     }
   }, [
     activeNote,
@@ -532,6 +549,7 @@ export function AiAssistantModal({
     config,
     effectiveFolderId,
     effectiveFolderName,
+    endRun,
     fcCount,
     fcGuidance,
     fcSourceMode,
@@ -950,7 +968,10 @@ export function AiAssistantModal({
                   {(actionOutput || busy) && (
                     <div className="ai-output-box">
                       <div className="ai-provider-card-head">
-                        <strong>{actionTitle || 'Resultado da IA'}</strong>
+                        <strong>
+                          {actionTitle || 'Resultado da IA'}
+                          {elsewhere && ` — ${actionSource?.title}`}
+                        </strong>
                         {busy && (
                           <button type="button" className="spec-chip" onClick={stopGeneration}>
                             Parar
@@ -959,9 +980,9 @@ export function AiAssistantModal({
                       </div>
                       <pre className="ai-output-pre">{actionOutput || 'Gerando…'}</pre>
                       <AiPageNotice read={actionSource} tip={canInsert ? 'Para o resto, selecione um trecho e use a IA nele.' : undefined} />
-                      {canInsert && actionSource?.share === 1 && !actionSource.asWritten && (
+                      {whyNot && (
                         <div className="ai-inline-notice">
-                          <span>A IA leu só o texto, sem as imagens e os links. Por isso a resposta não pode substituir a página.</span>
+                          <span>{whyNot} Por isso a resposta não pode substituir a página.</span>
                         </div>
                       )}
                       {!busy && actionOutput.trim() && (
@@ -1112,7 +1133,7 @@ export function AiAssistantModal({
                 </div>
               )}
 
-              {(busy || fcDrafts.length > 0) && <AiPageNotice read={fcRead} />}
+              {(busy || fcDrafts.length > 0) && <AiPageNotice read={fcSource?.read ?? null} />}
 
               {fcDrafts.length > 0 && (
                 <>
@@ -1127,14 +1148,8 @@ export function AiAssistantModal({
                         disabled={fcSelected.size === 0}
                         onClick={() => {
                           const chosen = fcDrafts.filter((_, idx) => fcSelected.has(idx));
-                          if (chosen.length === 0) return;
-                          onImportGeneratedFlashcards(
-                            chosen,
-                            effectiveFolderId,
-                            fcSourceMode === 'folder' && effectiveFolderName
-                              ? effectiveFolderName
-                              : activeNote?.title.trim() || 'Estudos',
-                          );
+                          if (chosen.length === 0 || !fcSource) return;
+                          onImportGeneratedFlashcards(chosen, fcSource.from);
                           onClose();
                         }}
                       >
