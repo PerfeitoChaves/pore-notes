@@ -144,12 +144,13 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
 
   await t.test('answers about any part of a long page, for as long as the talk goes', async (t) => {
     const { panel, write, ask } = await open(t, [{ t: 'token', v: `${ANSWER}. ${PARAGRAPH}\n${PARAGRAPH}` }, { t: 'done' }]);
-    await write(...Array(40).fill(PARAGRAPH), 'A jabuticabeira foi plantada em 1987.');
+    await write(...Array(40).fill(PARAGRAPH), `A jabuticabeira foi plantada em 1987. ${PARAGRAPH}`);
     for (let i = 0; i < 6; i++) {
       const request = await ask('Em que ano plantaram a jabuticabeira?');
       assert.match(request, /plantada em 1987/);
       assert.ok(request.length < 9000, `question ${i + 1}: ${request.length} characters do not leave room for the answer`);
     }
+    assert.match(await ask('E quem plantou?'), /plantada em 1987/, 'the question that goes on from the last is asked without the part it is about');
     await panel.getByText(/a IA leu os trechos mais ligados à pergunta/).first().waitFor();
   });
 

@@ -244,8 +244,9 @@ describe('AI RAG retriever & structured page extraction', () => {
   });
 
   describe('the open page', () => {
-    const about = (content: string, query: string, maxChars: number) => buildWorkspaceRagContext({
+    const about = (content: string, query: string, maxChars: number, asked: string[] = []) => buildWorkspaceRagContext({
       query,
+      asked,
       scope: 'note',
       activeNote: makeNote({ id: 'garden', title: 'Horta', content }),
       activeFolderId: null,
@@ -273,6 +274,14 @@ describe('AI RAG retriever & structured page extraction', () => {
       const [from, year] = [res.contextPrompt.indexOf('veio de Minas'), res.contextPrompt.indexOf('Em 1987')];
       assert.ok(from > 0 && year > from, `${from} ${year}`);
       assert.deepEqual(res.sources.map((s) => s.noteId), ['garden']);
+    });
+
+    it('goes in the parts the talk is about when a question does not name them again', () => {
+      const content = [...lines, 'A jabuticabeira veio com a tia Olga.', ...lines, 'A mangueira veio com o tio Rui.'].join('\n\n');
+      const sent = (query: string, ...asked: string[]) => about(content, query, 950, asked).contextPrompt;
+      assert.match(sent('e quem trouxe?', 'em que ano veio a jabuticabeira?'), /tia Olga/);
+      assert.match(sent('tem certeza?', 'e quem trouxe?', 'em que ano veio a jabuticabeira?'), /tia Olga/);
+      assert.match(sent('e a mangueira?', 'em que ano veio a jabuticabeira?'), /tio Rui/, 'what is asked now weighs more');
     });
 
     it('starts from its beginning when the question names nothing in it', () => {

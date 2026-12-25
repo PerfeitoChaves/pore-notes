@@ -280,8 +280,10 @@ export function AiAssistantModal({
 
       const allowLockedNotes = isLocal || config.allowLockedNotesOnCloud;
       const room = aiRoom(config);
+      const history = chatHistory(turns, notes, allowLockedNotes);
       const rag = buildWorkspaceRagContext({
         query: text,
+        asked: history.filter((t) => t.role === 'user').map((t) => t.content).reverse(),
         scope,
         activeNote,
         activeFolderId: effectiveFolderId,
@@ -292,7 +294,6 @@ export function AiAssistantModal({
         allowLockedNotes,
         maxChars: room.page,
       });
-      const history = chatHistory(turns, notes, allowLockedNotes);
       const pages = [...new Set([...rag.sources.map((s) => s.noteId), ...history.flatMap((t) => t.pages)])];
 
       const userTurn: UiChatTurn = {

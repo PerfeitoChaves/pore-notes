@@ -230,10 +230,17 @@ interface Piece {
   titleTokens: string[];
 }
 
-/** How much each piece has to do with the question: a word counts for more the fewer pieces have it (BM25). */
-function scorePieces(query: string, pieces: readonly Piece[]): number[] {
+/**
+ * How much each piece has to do with the question: a word counts for more the fewer pieces have it (BM25).
+ * The questions asked before it, newest first, count for half of the next one each: "e quem plantou?" does
+ * not say what it is about.
+ */
+function scorePieces(query: string, asked: readonly string[], pieces: readonly Piece[]): number[] {
   const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const queryTokens = normalizeTokens(query);
+  const weights = new Map<string, number>();
+  for (const [i, question] of [query, ...asked].entries()) {
+    for (const word of normalizeTokens(question)) if (!weights.has(word)) weights.set(word, 0.5 ** i);
+  }
   const queryNorm = plain(query).trim();
   const df = new Map<string, number>();
   for (const { tokens, titleTokens } of pieces) {
@@ -241,15 +248,15 @@ function scorePieces(query: string, pieces: readonly Piece[]): number[] {
   }
   return pieces.map(({ chunk, tokens, titleTokens }) => {
     // No specific terms (e.g. "resuma o projeto"): one piece is as good as another.
-    if (queryTokens.length === 0) return 1;
+    if (weights.size === 0) return 1;
     let score = 0;
     const freq = new Map<string, number>();
     for (const t of tokens) freq.set(t, (freq.get(t) ?? 0) + 1);
-    for (const qt of queryTokens) {
-      const tf = freq.get(qt) ?? 0;
-      const idf = Math.log(1 + (pieces.length - (df.get(qt) ?? 0) + 0.5) / ((df.get(qt) ?? 0) + 0.5));
-      if (tf > 0) score += ((tf * 2.2) / (tf + 1.2)) * idf;
-      if (titleTokens.includes(qt)) score += 2.5 * Math.max(0.5, idf);
+    for (const [word, weight] of weights) {
+      const tf = freq.get(word) ?? 0;
+      const idf = Math.log(1 + (pieces.length - (df.get(word) ?? 0) + 0.5) / ((df.get(word) ?? 0) + 0.5));
+      if (tf > 0) score += ((tf * 2.2) / (tf + 1.2)) * idf * weight;
+      if (titleTokens.includes(word)) score += 2.5 * Math.max(0.5, idf) * weight;
     }
     if (queryNorm.length >= 4 && plain(chunk).includes(queryNorm)) score += 3;
     return score;
@@ -257,9 +264,9 @@ function scorePieces(query: string, pieces: readonly Piece[]): number[] {
 }
 
 /** The parts of a long text that bear on the question, in the order they are read. What room is left goes to its start. */
-function partsAbout(query: string, text: string, room: number): string {
+function partsAbout(query: string, asked: readonly string[], text: string, room: number): string {
   const chunks = splitIntoChunks(text);
-  const scores = scorePieces(query, chunks.map((chunk) => ({ chunk, tokens: normalizeTokens(chunk), titleTokens: [] })));
+  const scores = scorePieces(query, asked, chunks.map((chunk) => ({ chunk, tokens: normalizeTokens(chunk), titleTokens: [] })));
   const picked: number[] = [];
   let left = room;
   for (const i of chunks.map((_, i) => i).sort((a, b) => scores[b] - scores[a] || a - b)) {
@@ -273,6 +280,8 @@ function partsAbout(query: string, text: string, room: number): string {
 
 export function buildWorkspaceRagContext(opts: {
   query: string;
+  /** What was asked before in the same talk, the newest first. */
+  asked?: readonly string[];
   scope: AiChatScope;
   activeNote: Note | null;
   activeFolderId: string | null;
@@ -286,6 +295,7 @@ export function buildWorkspaceRagContext(opts: {
 }): WorkspaceRagResult {
   const {
     query,
+    asked = [],
     scope,
     activeNote,
     activeFolderId,
@@ -321,7 +331,7 @@ export function buildWorkspaceRagContext(opts: {
     const whole = extractNotePlainTextForAi(activeNote);
     if (!whole) return { contextPrompt: '', sources: [], skippedLockedCount };
     const partial = whole.length > maxChars;
-    const body = partial ? partsAbout(query, whole, maxChars) : whole;
+    const body = partial ? partsAbout(query, asked, whole, maxChars) : whole;
     const about = partial ? 'Trechos da página atual, que não coube inteira' : 'Contexto da página atual';
     return {
       contextPrompt: `${about} [[${title}]]:\n\n${body}`,
@@ -365,8 +375,6 @@ export function buildWorkspaceRagContext(opts: {
     return { contextPrompt: '', sources: [], skippedLockedCount };
   }
 
-  const queryTokens = normalizeTokens(query);
-
   interface ScoredChunk extends Piece {
     noteId: string;
     title: string;
@@ -398,7 +406,7 @@ export function buildWorkspaceRagContext(opts: {
     return { contextPrompt: '', sources: [], skippedLockedCount };
   }
 
-  scorePieces(query, allChunks).forEach((score, i) => {
+  scorePieces(query, asked, allChunks).forEach((score, i) => {
     allChunks[i].score = score + (activeNote && allChunks[i].noteId === activeNote.id ? 0.6 : 0);
   });
 
@@ -412,7 +420,7 @@ export function buildWorkspaceRagContext(opts: {
 
   for (const item of allChunks) {
     if (picked.length >= maxChunks) break;
-    if (queryTokens.length > 0 && item.score <= 0 && picked.length >= 2) break;
+    if (item.score <= 0 && picked.length >= 2) break;
     const used = perNote.get(item.noteId) ?? 0;
     if (used >= perNoteCap) continue;
     if (totalChars + item.chunk.length > maxChars && picked.length > 0) continue;
