@@ -602,7 +602,12 @@ describe('The app on an Android', () => {
 
   step('reads the book aloud without the internet, lighting what it says', async (t) => {
     await airplane('enable');
-    await page.evaluate(() => { window.told = []; });
+    // The reading before this one was closed, and Android may still be about to say so.
+    const before = await page.evaluate(() => {
+      const last = window.told.at(-1)?.reading ?? 0;
+      window.told = [];
+      return last;
+    });
     await bars(true);
     await tap(page.getByRole('button', { name: 'Ouvir o livro' }));
     // From the title, or from where the phone's own voice stopped.
@@ -613,7 +618,7 @@ describe('The app on an Android', () => {
     const now = await player();
     assert.ok(isPlaying(now), JSON.stringify(now));
     // The app's voice makes each line, and knows how long it is before it is heard.
-    const told = await page.evaluate(() => window.told);
+    const told = (await page.evaluate(() => window.told)).filter((e) => e.reading > before);
     assert.deepEqual(told.filter((e) => e.type === 'fallback' || e.type === 'quiet'), []);
     const lines = told.filter((e) => e.type === 'line');
     assert.ok(lines.length >= 3 && lines.every((e) => e.duration > 300), JSON.stringify(lines));
