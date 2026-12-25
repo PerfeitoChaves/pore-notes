@@ -6,7 +6,7 @@ import { newPage } from './new-page.mjs';
 
 const SECRET = 'jabuticaba';
 
-test('the chat takes nothing of a protected page to the cloud', { skip, timeout: 90000 }, async (t) => {
+test('the AI takes nothing of a protected page to the cloud, and says what it left out', { skip, timeout: 90000 }, async (t) => {
   const { browser, url } = await openApp(t);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   t.after(() => context.close());
@@ -46,19 +46,23 @@ test('the chat takes nothing of a protected page to the cloud', { skip, timeout:
     return sent.at(-1);
   };
   const said = (request) => request.messages.map((m) => m.content).join('\n');
+  /** Puts a PIN on the page that is open. */
+  const protect = async () => {
+    await page.getByRole('button', { name: 'Proteger com PIN' }).click();
+    const pin = page.getByRole('dialog', { name: 'Proteger página com bloqueio' });
+    for (const label of ['Novo PIN dígito 1 de 6', 'Confirmar PIN dígito 1 de 6']) {
+      await pin.getByLabel(label).focus();
+      await page.keyboard.type('135790');
+    }
+    await pin.getByRole('button', { name: 'Salvar proteção' }).click();
+    await pin.waitFor({ state: 'detached' });
+  };
 
   await newPage(page);
   await page.keyboard.type('Cofre');
   await page.keyboard.press('Enter');
   await page.keyboard.type(`a senha do cofre: ${SECRET}`);
-  await page.getByRole('button', { name: 'Proteger com PIN' }).click();
-  const pin = page.getByRole('dialog', { name: 'Proteger página com bloqueio' });
-  for (const label of ['Novo PIN dígito 1 de 6', 'Confirmar PIN dígito 1 de 6']) {
-    await pin.getByLabel(label).focus();
-    await page.keyboard.type('135790');
-  }
-  await pin.getByRole('button', { name: 'Salvar proteção' }).click();
-  await pin.waitFor({ state: 'detached' });
+  await protect();
 
   await engine(/Ollama/);
   const local = await ask('Qual é a senha do cofre?', `A senha é ${SECRET}.`, 'Página');
@@ -79,5 +83,20 @@ test('the chat takes nothing of a protected page to the cloud', { skip, timeout:
 
   await engine(/Ollama/);
   assert.match(said(await ask('E a senha?', 'Já falei.', 'Livre')), /abacitubaj/, 'back on this device, all is');
+
+  await engine(/OpenAI/);
+  const all = await ask('O que tenho anotado?', 'Pouca coisa.', 'Espaço');
+  assert.doesNotMatch(said(all), /jabuticaba|abacitubaj|cofre/);
+  await chat.getByText('1 página com PIN ficou de fora.').waitFor();
+
+  await page.getByText('Anotações da Casa').first().click();
+  await page.waitForFunction(() => document.querySelector('.title-input')?.value === 'Anotações da Casa');
+  await protect();
+  answers.push('[{"front":"Quando regar?","back":"Cedo, antes do sol."}]');
+  await chat.getByRole('tab', { name: 'Flashcards' }).click();
+  await chat.getByRole('button', { name: /^Fonte: Projeto/ }).click();
+  await chat.getByRole('button', { name: /^Gerar/ }).click();
+  await chat.getByText('1 de 1 flashcards selecionados').waitFor();
+  await chat.getByText('1 página com PIN ficou de fora.').waitFor();
   assert.deepEqual(errors, []);
 });

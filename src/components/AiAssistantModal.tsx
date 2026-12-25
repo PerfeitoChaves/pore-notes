@@ -68,6 +68,19 @@ interface UiChatTurn extends AiChatTurn {
   untold?: boolean;
   /** Whether the page was too long for the engine, which had only parts of it. */
   partial?: boolean;
+  /** How many pages with a PIN the search left out. */
+  locked?: number;
+}
+
+/** Says that an answer does not cover some pages it would be taken to. */
+function LockedOut({ pages = 0 }: { pages?: number }) {
+  if (!pages) return null;
+  return (
+    <div className="ai-msg-sources">
+      <LockIcon size={12} />
+      <span>{pages === 1 ? '1 página com PIN ficou de fora.' : `${pages} páginas com PIN ficaram de fora.`}</span>
+    </div>
+  );
 }
 
 /** What the answer on show was made from. */
@@ -150,7 +163,7 @@ export function AiAssistantModal({
   );
   const [fcGuidance, setFcGuidance] = useState('');
   /** What the cards on show were made from: by now another page may be open. */
-  const [fcSource, setFcSource] = useState<{ from: FlashcardSource; read: PageRead | null } | null>(null);
+  const [fcSource, setFcSource] = useState<{ from: FlashcardSource; read: PageRead | null; locked: number } | null>(null);
   const [fcRawOutput, setFcRawOutput] = useState('');
   const [fcDrafts, setFcDrafts] = useState<GeneratedFlashcardDraft[]>([]);
   const [fcSelected, setFcSelected] = useState<Set<number>>(() => new Set());
@@ -331,6 +344,7 @@ export function AiAssistantModal({
         sources: rag.sources.length > 0 ? rag.sources : undefined,
         untold: turns.slice(-8).some((t) => !history.includes(t)),
         partial: rag.partial,
+        locked: rag.skippedLockedCount,
       };
       const systemContent = rag.contextPrompt
         ? `${config.systemPrompt}\n\n${rag.contextPrompt}`
@@ -463,6 +477,7 @@ export function AiAssistantModal({
     let sourceLabel = '';
     let read: PageRead | null = null;
     let from: FlashcardSource | null = null;
+    let locked = 0;
 
     if (fcSourceMode === 'folder' && effectiveFolderId) {
       from = { folderId: effectiveFolderId };
@@ -480,6 +495,7 @@ export function AiAssistantModal({
         maxChars: Math.min(12_000, room),
       });
       sourceText = rag.contextPrompt;
+      locked = rag.skippedLockedCount;
       sourceLabel = effectiveFolderName ? `Projeto "${effectiveFolderName}"` : 'Pasta atual';
     } else if (activeNote) {
       if (activeNote.lock && !unlockedIds.has(activeNote.id)) {
@@ -502,7 +518,7 @@ export function AiAssistantModal({
       return;
     }
 
-    setFcSource({ from, read });
+    setFcSource({ from, read, locked });
     setFcRawOutput('');
     setFcDrafts([]);
     setFcSelected(new Set());
@@ -835,6 +851,7 @@ export function AiAssistantModal({
                           <span>O que veio de páginas com PIN não foi enviado a este motor.</span>
                         </div>
                       )}
+                      <LockedOut pages={turn.locked} />
                       {turn.partial && (
                         <div className="ai-msg-sources">
                           <span>Página longa para este motor: a IA leu os trechos mais ligados à pergunta.</span>
@@ -1133,7 +1150,12 @@ export function AiAssistantModal({
                 </div>
               )}
 
-              {(busy || fcDrafts.length > 0) && <AiPageNotice read={fcSource?.read ?? null} />}
+              {(busy || fcDrafts.length > 0) && (
+                <>
+                  <AiPageNotice read={fcSource?.read ?? null} />
+                  <LockedOut pages={fcSource?.locked} />
+                </>
+              )}
 
               {fcDrafts.length > 0 && (
                 <>
