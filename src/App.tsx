@@ -2255,7 +2255,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleInsertAiIntoNote = useCallback(
     (markdown: string) => {
-      if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+      if (readOnly || !activeNote || getNotePageType(activeNote) !== 'note' || isNoteLocked(activeNote) || activeNote.lockedEdit) {
         showFeedback('A página atual não pode ser editada agora');
         return;
       }
@@ -2281,7 +2281,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const handleReplaceNoteWithAi = useCallback(
     async (markdown: string) => {
-      if (readOnly || !activeNote || isNoteLocked(activeNote) || activeNote.lockedEdit) {
+      if (readOnly || !activeNote || getNotePageType(activeNote) !== 'note' || isNoteLocked(activeNote) || activeNote.lockedEdit) {
         showFeedback('A página atual não pode ser editada agora');
         return;
       }

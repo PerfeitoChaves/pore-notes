@@ -5,10 +5,13 @@ import {
   buildWorkspaceRagContext,
   chatHistory,
   extractNotePlainTextForAi,
+  fitTalk,
   parseGeneratedFlashcards,
+  readPageForAi,
 } from '../src/lib/aiRag.ts';
 import {
   aiAddressProblem,
+  aiRoom,
   canSendNoteToAi,
   createDefaultAiConfig,
   isAiProviderConfigured,
@@ -240,6 +243,45 @@ describe('AI RAG retriever & structured page extraction', () => {
     assert.match(result.contextPrompt, /jabuticaba/);
   });
 
+  describe('the open page', () => {
+    const about = (content: string, query: string, maxChars: number) => buildWorkspaceRagContext({
+      query,
+      scope: 'note',
+      activeNote: makeNote({ id: 'garden', title: 'Horta', content }),
+      activeFolderId: null,
+      notes: [],
+      folders: [],
+      categories: [],
+      unlockedIds: new Set(),
+      allowLockedNotes: false,
+      maxChars,
+    });
+    const lines = Array.from({ length: 60 }, (_, i) => `Linha ${i}: as mudas são regadas cedo, antes de o sol esquentar a terra.`);
+
+    it('goes whole when it fits', () => {
+      const content = lines.join('\n\n');
+      const res = about(content, 'quando regar?', content.length);
+      assert.ok(res.contextPrompt.endsWith(content));
+      assert.equal(res.partial, false);
+    });
+
+    it('goes in the parts that bear on the question when it does not, in the order they are read', () => {
+      const content = [...lines, 'A jabuticabeira veio de Minas.', ...lines, 'Em 1987 plantaram a jabuticabeira.'].join('\n\n');
+      const res = about(content, 'de onde veio a jabuticabeira, e em que ano?', 2000);
+      assert.equal(res.partial, true);
+      assert.ok(res.contextPrompt.length < 2400, `${res.contextPrompt.length} is over what fits`);
+      const [from, year] = [res.contextPrompt.indexOf('veio de Minas'), res.contextPrompt.indexOf('Em 1987')];
+      assert.ok(from > 0 && year > from, `${from} ${year}`);
+      assert.deepEqual(res.sources.map((s) => s.noteId), ['garden']);
+    });
+
+    it('starts from its beginning when the question names nothing in it', () => {
+      const res = about(lines.join('\n\n'), 'me faz um apanhado geral', 1500);
+      assert.match(res.contextPrompt, /Linha 0:/);
+      assert.doesNotMatch(res.contextPrompt, /Linha 59:/);
+    });
+  });
+
   it('includes unlocked protected notes only when allowLockedNotes is true', () => {
     const res = buildWorkspaceRagContext({
       query: 'segredo confidencial',
@@ -288,6 +330,50 @@ describe('AI RAG retriever & structured page extraction', () => {
   });
 });
 
+describe('How much an engine takes at once', () => {
+  it('fits the 4096 tokens of the engines at home, with an answer as long as the page', () => {
+    // Portuguese takes a token for every 2.4 characters in the hungriest tokenizer of the catalogue.
+    const tokens = (chars: number) => chars / 2.4;
+    for (const provider of ['webgpu', 'ollama', 'lmstudio'] as const) {
+      const room = aiRoom(normalizeAiConfig({ provider }));
+      assert.ok(tokens(room.page * 2) < 3900, `${provider}: rewriting a page`);
+      assert.ok(tokens(room.page + room.talk) < 3000, `${provider}: talking about one`);
+    }
+    for (const provider of ['gemini', 'openai'] as const) {
+      assert.ok(aiRoom(normalizeAiConfig({ provider })).page >= 40_000);
+    }
+  });
+});
+
+describe('What an action on a page reads of it', () => {
+  const read = (content: string, room = 100, pageType?: Note['pageType']) =>
+    readPageForAi(makeNote({ id: 'p', content, pageType }), room);
+
+  it('is all of it when it fits', () => {
+    assert.deepEqual(read('Um texto.\n\n\n\nE outro.\n'), { text: 'Um texto.\n\nE outro.', share: 1, asWritten: true });
+  });
+
+  it('is as much as fits, and tells how much', () => {
+    const { text, share, asWritten } = read('palavra '.repeat(50));
+    assert.ok(text.length <= 100 && text.endsWith('palavra'), text);
+    assert.ok(share > 0.2 && share <= 0.25, String(share));
+    assert.equal(asWritten, false);
+  });
+
+  it('has the code and the cards of a page to the last one', () => {
+    const code = `\`\`\`\n${'x = 1\n'.repeat(200)}\`\`\``;
+    assert.deepEqual(read(code, 5000), { text: code, share: 1, asWritten: true });
+    const cards = Array.from({ length: 200 }, (_, i) => ({ front: `Frente ${i}`, back: `Verso ${i}` }));
+    assert.match(read(JSON.stringify({ cards }), 50_000, 'flashcards').text, /Verso 199$/);
+  });
+
+  it('tells when something of the page is not in the text', () => {
+    assert.equal(read('Uma foto ![rim](media:abc) no meio').asWritten, false);
+    assert.equal(read('Um link para [[Outra página]]').asWritten, false);
+    assert.equal(read('{"columns":[{"title":"A fazer","cards":[]}]}', 100, 'kanban').asWritten, false);
+  });
+});
+
 describe('What an engine is told of the chat so far', () => {
   const notes = [{ id: 'open' }, { id: 'shut', lock: { v: 1 } }] as unknown as Note[];
   const turn = (content: string, ...pages: string[]) => ({ role: 'user' as const, content, pages });
@@ -306,6 +392,15 @@ describe('What an engine is told of the chat so far', () => {
 
   it('keeps to the last ones', () => {
     assert.deepEqual(told([...'0123456789'].map((n) => turn(n)), false), [...'23456789']);
+  });
+
+  it('is the newest of it that fits, from a question on', () => {
+    const talk = (...said: string[]) => said.map((content, i) => ({ role: i % 2 ? 'assistant' as const : 'user' as const, content }));
+    const fit = (room: number, ...said: string[]) => fitTalk(talk(...said), room).map((t) => t.content);
+    assert.deepEqual(fit(Infinity, 'um', 'dois', 'três', 'quatro'), ['um', 'dois', 'três', 'quatro']);
+    assert.deepEqual(fit(12, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro']);
+    assert.deepEqual(fit(15, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro'], 'an answer without its question stays out');
+    assert.deepEqual(fit(20, 'resuma', 'uma resposta bem comprida'), ['resuma', 'uma respos']);
   });
 });
 

@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { afterEach, describe, it } from 'node:test';
-import { createDefaultAiConfig } from '../src/lib/aiSettings.ts';
+import { afterEach, describe, it, type TestContext } from 'node:test';
+import { AI_CUT_SHORT, createDefaultAiConfig } from '../src/lib/aiSettings.ts';
 
 // Stands in for the engine: it loads when told to, and counts the answers it was asked for.
-const engine = { asked: 0, finishLoading: () => {} };
+const engine = {
+  asked: 0,
+  finishLoading: () => {},
+  async *answer(): AsyncGenerator<object> {
+    yield { choices: [{ delta: { content: 'da GPU' } }] };
+  },
+};
 Object.assign(globalThis, { poreTestEngine: engine });
 registerHooks({
   resolve: (name, context, next) => name === '@mlc-ai/web-llm'
@@ -16,13 +22,13 @@ registerHooks({
             interruptGenerate() {},
             chat: { completions: { create: async () => {
               engine.asked += 1;
-              return (async function* () { yield { choices: [{ delta: { content: 'da GPU' } }] }; })();
+              return engine.answer();
             } } },
           });
         });`)}`, shortCircuit: true }
     : next(name, context),
 });
-const { streamEmbeddedAiChat, unloadWebGpuModel } = await import('../src/lib/aiWebGpu.ts');
+const { getWebGpuStatus, streamEmbeddedAiChat, unloadWebGpuModel } = await import('../src/lib/aiWebGpu.ts');
 
 const messages = [{ role: 'system' as const, content: 'Seja breve.' }, { role: 'user' as const, content: 'Oi' }];
 const withGpu = () => Object.defineProperty(globalThis, 'navigator', {
@@ -50,6 +56,33 @@ describe('AI that runs inside the app', () => {
     assert.equal(await answer, '');
     assert.equal(said, '');
     assert.equal(engine.asked, 0);
+  });
+
+  /** Asks the engine for an answer that goes as `answer` says. */
+  const ask = async (t: TestContext, answer: typeof engine.answer) => {
+    withGpu();
+    t.mock.method(engine, 'answer', answer);
+    let said = '';
+    const reply = streamEmbeddedAiChat({ messages, config: createDefaultAiConfig(), onToken: (text) => { said += text; } });
+    setTimeout(() => engine.finishLoading(), 50);
+    return { said: () => said, reply };
+  };
+
+  it('tells when it ran out of room before the end of the answer', async (t) => {
+    const { reply, said } = await ask(t, async function* () {
+      yield { choices: [{ delta: { content: 'Era uma' } }] };
+      yield { choices: [{ delta: {}, finish_reason: 'length' }] };
+    });
+    await assert.rejects(reply, new Error(AI_CUT_SHORT));
+    assert.equal(said(), 'Era uma');
+  });
+
+  it('tells in Portuguese that a text is too long for it, and stays ready for the next one', async (t) => {
+    const { reply } = await ask(t, async function* () {
+      throw Object.assign(new Error('Prompt tokens exceed context window size'), { name: 'ContextWindowSizeExceededError' });
+    });
+    await assert.rejects(reply, /texto demais para o modelo offline/);
+    assert.equal(getWebGpuStatus().phase, 'ready');
   });
 
   it("lets Chrome fetch its own model the first time, and gives it the app's instructions", async () => {

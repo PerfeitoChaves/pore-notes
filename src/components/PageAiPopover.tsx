@@ -8,12 +8,14 @@ import {
   streamAiChat,
 } from '../lib/aiClient';
 import {
-  extractNotePlainTextForAi,
   parseGeneratedFlashcards,
+  readPageForAi,
   type GeneratedFlashcardDraft,
+  type PageRead,
 } from '../lib/aiRag';
 import {
   AI_CONFIG_CHANGED_EVENT,
+  aiRoom,
   canSendNoteToAi,
   getActiveAiModelName,
   isAiProviderConfigured,
@@ -21,7 +23,9 @@ import {
   loadAiConfig,
   type AiConfig,
 } from '../lib/aiSettings';
+import { getNotePageType } from '../lib/pageTypes';
 import type { Note } from '../types/note';
+import { AiPageNotice } from './AiPageNotice';
 import {
   ArrowLeftIcon,
   CheckIcon,
@@ -87,6 +91,7 @@ export function PageAiPopover({
 }: PageAiPopoverProps) {
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
   const [mode, setMode] = useState<PageAiMode>({ kind: 'menu' });
+  const [read, setRead] = useState<PageRead | null>(null);
   const [output, setOutput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -179,8 +184,9 @@ export function PageAiPopover({
         return;
       }
 
-      const sourceText = extractNotePlainTextForAi(note);
-      if (!sourceText.trim()) {
+      const page = readPageForAi(note, aiRoom(config).page);
+      setRead(page);
+      if (!page.text) {
         setError('Esta página ainda está vazia.');
         return;
       }
@@ -192,7 +198,7 @@ export function PageAiPopover({
         const messages = buildQuickActionMessages(
           action,
           note.title.trim() || 'Sem título',
-          sourceText,
+          page.text,
           config.systemPrompt,
         );
         await streamAiChat({
@@ -232,8 +238,9 @@ export function PageAiPopover({
       return;
     }
 
-    const sourceText = extractNotePlainTextForAi(note);
-    if (!sourceText.trim()) {
+    const page = readPageForAi(note, aiRoom(config).page);
+    setRead(page);
+    if (!page.text) {
       setError('Esta página ainda está vazia.');
       return;
     }
@@ -245,7 +252,7 @@ export function PageAiPopover({
     try {
       const messages = buildFlashcardGeneratorMessages({
         sourceLabel: note.title.trim() || 'Página atual',
-        sourceText,
+        sourceText: page.text,
         count: 8,
       });
       await streamAiChat({
@@ -278,6 +285,8 @@ export function PageAiPopover({
 
   if (!open || !note) return null;
 
+  // A board, a deck or a table is not text: what the AI writes would break it.
+  const canInsert = !readOnly && getNotePageType(note) === 'note';
   const isExpanded = mode.kind !== 'menu';
   const width = isExpanded ? 380 : 244;
   const top = anchorRect ? Math.min(anchorRect.bottom + 6, window.innerHeight - 160) : 52;
@@ -421,9 +430,10 @@ export function PageAiPopover({
           {mode.kind === 'action' && (output || busy) && (
             <>
               <div className="ai-page-result-body">{output || 'Analisando página…'}</div>
+              <AiPageNotice read={read} tip={canInsert ? 'Para o resto, selecione um trecho e use a IA nele.' : undefined} />
               {!busy && output.trim() && (
                 <div className="ai-inline-actions">
-                  {!readOnly && (
+                  {canInsert && (
                     <button
                       type="button"
                       className="primary-mono-btn ai-inline-go-btn"
@@ -475,6 +485,7 @@ export function PageAiPopover({
           {mode.kind === 'flashcards' && (
             <>
               {busy && <div className="ai-page-result-body">{output || 'Gerando cartões…'}</div>}
+              {(busy || fcDrafts.length > 0) && <AiPageNotice read={read} />}
               {!busy && fcDrafts.length > 0 && (
                 <>
                   <div className="ai-fc-list ai-page-fc-scroll">

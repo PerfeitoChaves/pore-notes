@@ -16,6 +16,7 @@ import {
 } from '../lib/aiClient';
 import {
   AI_CONFIG_CHANGED_EVENT,
+  aiRoom,
   canSendNoteToAi,
   getActiveAiModelName,
   isAiProviderConfigured,
@@ -74,6 +75,8 @@ export function InlineAiBar({
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
   const [instruction, setInstruction] = useState('');
   const [output, setOutput] = useState('');
+  /** Whether what is in `output` failed half way: it cannot take the place of the whole passage. */
+  const [broken, setBroken] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ ratio: number; text: string } | null>(null);
@@ -123,9 +126,17 @@ export function InlineAiBar({
         return;
       }
 
+      const prevDraft = refinePrevious ? output.trim() : '';
+      const room = aiRoom(config).page;
+      const size = (prevDraft || (mode === 'block' ? '' : selectedText.trim())).length;
+      if (size > room) {
+        setError(`Texto longo demais para este motor: ${size} caracteres, e cabem ${room}. Selecione um pedaço menor.`);
+        return;
+      }
+
       setError(null);
       setBusy(true);
-      const prevDraft = refinePrevious ? output.trim() : '';
+      setBroken(false);
       setOutput('');
 
       const ac = new AbortController();
@@ -139,6 +150,7 @@ export function InlineAiBar({
         surroundingAfter,
         previousOutput: prevDraft || undefined,
         systemPrompt: config.systemPrompt,
+        room,
       });
 
       try {
@@ -152,6 +164,7 @@ export function InlineAiBar({
         setInstruction('');
       } catch (err) {
         if (!ac.signal.aborted) {
+          setBroken(true);
           setError(err instanceof Error ? err.message : 'Falha ao executar ação de IA.');
         }
       } finally {
@@ -197,9 +210,11 @@ export function InlineAiBar({
     return () => window.removeEventListener('keydown', onEsc, true);
   }, [onClose, stopGeneration]);
 
+  const canReplace = mode === 'block' || !broken;
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!instruction.trim() && output.trim() && !busy) {
+    if (!instruction.trim() && output.trim() && !busy && canReplace) {
       onReplace(output.trim());
       onClose();
       return;
@@ -409,17 +424,19 @@ export function InlineAiBar({
           {!busy && output.trim() && (
             <>
               <div className="ai-inline-actions">
-                <button
-                  type="button"
-                  className="primary-mono-btn ai-inline-go-btn"
-                  onClick={() => {
-                    onReplace(output.trim());
-                    onClose();
-                  }}
-                >
-                  <CheckIcon size={12} />
-                  <span>{replaceLabel}</span>
-                </button>
+                {canReplace && (
+                  <button
+                    type="button"
+                    className="primary-mono-btn ai-inline-go-btn"
+                    onClick={() => {
+                      onReplace(output.trim());
+                      onClose();
+                    }}
+                  >
+                    <CheckIcon size={12} />
+                    <span>{replaceLabel}</span>
+                  </button>
+                )}
                 {mode !== 'block' && (
                   <button
                     type="button"

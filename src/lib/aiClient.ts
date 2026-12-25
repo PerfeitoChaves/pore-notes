@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core';
 import {
+  AI_CUT_SHORT,
   aiAddressProblem,
   isAiProviderConfigured,
   type AiChatMessage,
@@ -85,6 +86,11 @@ async function hasLocalAiProxy(): Promise<boolean> {
   return false;
 }
 
+/** Fails when the model ran out of room before the end. With `maxTokens` that is what was asked for. */
+function assertWhole(cut: boolean, maxTokens?: number): void {
+  if (cut && !maxTokens) throw new Error(AI_CUT_SHORT);
+}
+
 function buildProxyPayload(config: AiConfig, messages: AiChatMessage[], maxTokens?: number) {
   switch (config.provider) {
     case 'openai':
@@ -150,6 +156,7 @@ async function streamViaLocalProxy(
   let buf = '';
   let full = '';
   let finished = false;
+  let cut = false;
 
   while (true) {
     const { done, value } = await reader.read();
@@ -160,16 +167,19 @@ async function streamViaLocalProxy(
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
       if (!line) continue;
-      let parsed: { t?: string; v?: string };
+      let parsed: { t?: string; v?: string; cut?: boolean };
       try {
-        parsed = JSON.parse(line) as { t?: string; v?: string };
+        parsed = JSON.parse(line) as typeof parsed;
       } catch {
         continue;
       }
       if (parsed.t === 'error') {
         throw new Error(parsed.v || 'Erro no provedor de IA.');
       }
-      if (parsed.t === 'done') finished = true;
+      if (parsed.t === 'done') {
+        finished = true;
+        cut = parsed.cut === true;
+      }
       if (parsed.t === 'token' && typeof parsed.v === 'string') {
         full += parsed.v;
         onToken(parsed.v);
@@ -177,6 +187,7 @@ async function streamViaLocalProxy(
     }
   }
   if (!finished && !signal?.aborted) throw new Error('A resposta da IA foi interrompida. Tente de novo.');
+  assertWhole(cut, maxTokens);
   return full;
 }
 
@@ -227,6 +238,7 @@ async function streamDirectGemini(
   });
 
   let full = '';
+  let cut = false;
   for await (const chunk of stream) {
     if (signal?.aborted) break;
     const delta = typeof chunk?.text === 'string' ? chunk.text : '';
@@ -234,7 +246,9 @@ async function streamDirectGemini(
       full += delta;
       onToken(delta);
     }
+    if (chunk?.candidates?.[0]?.finishReason === 'MAX_TOKENS') cut = true;
   }
+  assertWhole(cut, maxTokens);
   return full;
 }
 
@@ -277,6 +291,7 @@ async function streamDirectOpenAiCompat(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let cut = false;
   while (true) {
     const { done, value } = await reader.read();
     if (done || signal?.aborted) break;
@@ -290,18 +305,20 @@ async function streamDirectOpenAiCompat(
       if (!data || data === '[DONE]') continue;
       try {
         const json = JSON.parse(data) as {
-          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
+          choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; finish_reason?: string | null }>;
         };
         const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content;
         if (delta) {
           full += delta;
           onToken(delta);
         }
+        if (json.choices?.[0]?.finish_reason === 'length') cut = true;
       } catch {
         // Ignore keepalive
       }
     }
   }
+  assertWhole(cut, maxTokens);
   return full;
 }
 
@@ -330,6 +347,7 @@ async function streamDirectOllama(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let cut = false;
   while (true) {
     const { done, value } = await reader.read();
     if (done || signal?.aborted) break;
@@ -340,18 +358,20 @@ async function streamDirectOllama(
       buf = buf.slice(nl + 1);
       if (!line) continue;
       try {
-        const json = JSON.parse(line) as { error?: string; message?: { content?: string } };
+        const json = JSON.parse(line) as { error?: string; message?: { content?: string }; done_reason?: string };
         if (json.error) throw new Error(json.error);
         if (json.message?.content) {
           full += json.message.content;
           onToken(json.message.content);
         }
+        if (json.done_reason === 'length') cut = true;
       } catch (err) {
         if (err instanceof Error && err.message && !line.startsWith('{')) continue;
         if (err instanceof Error && line.includes('"error"')) throw err;
       }
     }
   }
+  assertWhole(cut);
   return full;
 }
 
@@ -502,6 +522,7 @@ export async function testAiConnection(
   }
 }
 
+/** `sourceText` is what the engine has room for: see readPageForAi. */
 export function buildQuickActionMessages(
   action: AiQuickAction,
   noteTitle: string,
@@ -512,7 +533,7 @@ export function buildQuickActionMessages(
     { role: 'system', content: systemPrompt },
     {
       role: 'user',
-      content: `${action.instruction}\n\nPágina: ${noteTitle || 'Sem título'}\n\n---\n${sourceText.slice(0, 14_000)}`,
+      content: `${action.instruction}\n\nPágina: ${noteTitle || 'Sem título'}\n\n---\n${sourceText}`,
     },
   ];
 }
@@ -621,6 +642,8 @@ export function buildInlineEditMessages(opts: {
   surroundingAfter?: string;
   previousOutput?: string;
   systemPrompt?: string;
+  /** How much of the page the engine takes: see aiRoom. */
+  room: number;
 }): AiChatMessage[] {
   const {
     instruction,
@@ -630,7 +653,13 @@ export function buildInlineEditMessages(opts: {
     surroundingAfter,
     previousOutput,
     systemPrompt,
+    room,
   } = opts;
+  const draft = previousOutput?.trim() ?? '';
+  const selected = selectedText?.trim() ?? '';
+  // An adjustment is made on the draft: the passage goes along when there is room for both.
+  const passage = selected.length + draft.length <= room ? selected : '';
+  const left = Math.max(0, room - passage.length - draft.length);
 
   const baseSystem = [
     systemPrompt?.trim() ||
@@ -642,17 +671,19 @@ export function buildInlineEditMessages(opts: {
   if (noteTitle.trim()) {
     parts.push(`Título da nota: ${noteTitle.trim()}`);
   }
-  if (surroundingBefore?.trim()) {
-    parts.push(`Contexto anterior:\n${surroundingBefore.trim().slice(-2400)}`);
+  const before = left ? surroundingBefore?.trim().slice(-Math.min(2400, Math.ceil(left * 0.6))) : '';
+  const after = surroundingAfter?.trim().slice(0, Math.min(1400, Math.floor(left * 0.4)));
+  if (before) {
+    parts.push(`Contexto anterior:\n${before}`);
   }
-  if (selectedText?.trim()) {
-    parts.push(`Trecho selecionado para transformar:\n"""\n${selectedText.trim().slice(0, 6000)}\n"""`);
+  if (passage) {
+    parts.push(`Trecho selecionado para transformar:\n"""\n${passage}\n"""`);
   }
-  if (surroundingAfter?.trim()) {
-    parts.push(`Contexto seguinte:\n${surroundingAfter.trim().slice(0, 1400)}`);
+  if (after) {
+    parts.push(`Contexto seguinte:\n${after}`);
   }
-  if (previousOutput?.trim()) {
-    parts.push(`Rascunho anterior da IA:\n"""\n${previousOutput.trim().slice(0, 6000)}\n"""`);
+  if (draft) {
+    parts.push(`Rascunho anterior da IA:\n"""\n${draft}\n"""`);
   }
   parts.push(`Instrução: ${instruction.trim()}`);
 
@@ -684,7 +715,7 @@ export function buildFlashcardGeneratorMessages(opts: {
         extraGuidance?.trim() ? `Instrução extra: ${extraGuidance.trim()}` : '',
         '',
         '---',
-        sourceText.slice(0, 14_000),
+        sourceText,
       ]
         .filter(Boolean)
         .join('\n'),

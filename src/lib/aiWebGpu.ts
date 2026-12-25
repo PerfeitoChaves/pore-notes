@@ -1,4 +1,4 @@
-import type { AiChatMessage, AiConfig } from './aiSettings';
+import { AI_CUT_SHORT, type AiChatMessage, type AiConfig } from './aiSettings.ts';
 
 export interface WebGpuProbeResult {
   webgpuSupported: boolean;
@@ -314,6 +314,7 @@ export async function streamEmbeddedAiChat(opts: {
   signal?.addEventListener('abort', onAbort, { once: true });
 
   let fullText = '';
+  let cut = false;
   try {
     const chunks = await mlc.chat.completions.create({
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
@@ -327,13 +328,18 @@ export async function streamEmbeddedAiChat(opts: {
         fullText += delta;
         onToken(delta);
       }
+      if (chunk.choices?.[0]?.finish_reason === 'length') cut = true;
     }
     emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
-    return fullText;
   } catch (err) {
     if (signal?.aborted) {
       emitStatus({ phase: 'ready', statusText: 'Geração interrompida' });
       return fullText;
+    }
+    if (err instanceof Error && err.name === 'ContextWindowSizeExceededError') {
+      // The model is as ready as before: it only refused what was too long for it.
+      emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
+      throw new Error('É texto demais para o modelo offline. Mande um pedaço menor ou limpe a conversa.');
     }
     const msg = err instanceof Error ? err.message : 'Erro ao gerar resposta no motor WebGPU.';
     emitStatus({ phase: 'error', error: msg });
@@ -341,4 +347,6 @@ export async function streamEmbeddedAiChat(opts: {
   } finally {
     signal?.removeEventListener('abort', onAbort);
   }
+  if (cut && !signal?.aborted) throw new Error(AI_CUT_SHORT);
+  return fullText;
 }

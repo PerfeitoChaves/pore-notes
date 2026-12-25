@@ -194,7 +194,7 @@ describe('pore-server', () => {
     let baseUrl;
     let dropped;
     before(async () => {
-      // Answers as Ollama and LM Studio do; asked for "endless" it never stops by itself.
+      // Answers as Ollama and LM Studio do; asked for "endless" it never stops by itself, and "full" runs out of room.
       upstream = http.createServer(async (req, res) => {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
@@ -203,6 +203,12 @@ describe('pore-server', () => {
           ? `${JSON.stringify({ message: { content: text } })}\n`
           : `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
         say('Olá, ');
+        if (model === 'full') {
+          res.end(req.url === '/api/chat'
+            ? `${JSON.stringify({ message: { content: '' }, done: true, done_reason: 'length' })}\n`
+            : `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`);
+          return;
+        }
         if (model !== 'endless') {
           say('mundo.');
           res.end();
@@ -234,6 +240,13 @@ describe('pore-server', () => {
         const answer = await (await ask({ provider, model: 'short', baseUrl: baseUrl + path })).text();
         assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
           { t: 'token', v: 'Olá, ' }, { t: 'token', v: 'mundo.' }, { t: 'done' },
+        ]);
+      });
+
+      it(`tells when ${provider} ran out of room before the end`, async () => {
+        const answer = await (await ask({ provider, model: 'full', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'done', cut: true },
         ]);
       });
 

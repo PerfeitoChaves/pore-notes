@@ -20,15 +20,18 @@ import {
 import {
   buildWorkspaceRagContext,
   chatHistory,
-  extractNotePlainTextForAi,
+  fitTalk,
   parseGeneratedFlashcards,
+  readPageForAi,
   type AiChatScope,
   type AiChatTurn,
   type GeneratedFlashcardDraft,
+  type PageRead,
   type RagSource,
 } from '../lib/aiRag';
 import {
   AI_CONFIG_CHANGED_EVENT,
+  aiRoom,
   canSendNoteToAi,
   getActiveAiModelName,
   getAiProviderLabel,
@@ -39,7 +42,9 @@ import {
   type AiChatMessage,
   type AiConfig,
 } from '../lib/aiSettings';
+import { getNotePageType } from '../lib/pageTypes';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
+import { AiPageNotice } from './AiPageNotice';
 import {
   CheckIcon,
   CloseIcon,
@@ -59,6 +64,16 @@ interface UiChatTurn extends AiChatTurn {
   sources?: RagSource[];
   /** Whether the engine that answered was not told all that was said before. */
   untold?: boolean;
+  /** Whether the page was too long for the engine, which had only parts of it. */
+  partial?: boolean;
+}
+
+/** What the answer on show was made from. */
+interface ActionSource extends PageRead {
+  title: string;
+  content: string;
+  /** Whether the AI got to the end of its answer. */
+  answered: boolean;
 }
 
 interface AiAssistantModalProps {
@@ -125,6 +140,7 @@ export function AiAssistantModal({
   // Quick actions state
   const [actionOutput, setActionOutput] = useState('');
   const [actionTitle, setActionTitle] = useState('');
+  const [actionSource, setActionSource] = useState<ActionSource | null>(null);
   const [customActionInstruction, setCustomActionInstruction] = useState('');
 
   // Flashcards generator state
@@ -133,6 +149,7 @@ export function AiAssistantModal({
     activeFolderId ? 'folder' : 'note',
   );
   const [fcGuidance, setFcGuidance] = useState('');
+  const [fcRead, setFcRead] = useState<PageRead | null>(null);
   const [fcRawOutput, setFcRawOutput] = useState('');
   const [fcDrafts, setFcDrafts] = useState<GeneratedFlashcardDraft[]>([]);
   const [fcSelected, setFcSelected] = useState<Set<number>>(() => new Set());
@@ -156,18 +173,24 @@ export function AiAssistantModal({
     setConfig(loadAiConfig());
     setTab(initialTab);
     setError(null);
+  }, [initialTab, open]);
+
+  // By the page's id: the panel stays open beside it, and the page itself changes with every letter written.
+  const activeNoteId = activeNote?.id;
+  useEffect(() => {
+    if (!open) return;
     if (initialScope) {
       setScope(initialScope);
     } else if (activeFolderId) {
       setScope('folder');
       setFcSourceMode('folder');
-    } else if (activeNote) {
+    } else if (activeNoteId) {
       setScope('note');
       setFcSourceMode('note');
     } else {
       setScope('workspace');
     }
-  }, [activeFolderId, activeNote, initialScope, initialTab, open]);
+  }, [activeFolderId, activeNoteId, initialScope, open]);
 
   useEffect(() => {
     if (!open) return;
@@ -217,7 +240,10 @@ export function AiAssistantModal({
 
   const providerCheck = useMemo(() => isAiProviderConfigured(config), [config]);
   const isLocal = isLocalAi(config);
-  const canEditActiveNote = Boolean(!readOnly && activeNote && !activeNote.lockedEdit && (!activeNote.lock || unlockedIds.has(activeNote.id)));
+  // A board, a deck or a table is not text: what the AI writes would break it.
+  const canInsert = Boolean(!readOnly && activeNote && getNotePageType(activeNote) === 'note' && !activeNote.lockedEdit && (!activeNote.lock || unlockedIds.has(activeNote.id)));
+  // Only an answer to the whole page, as it still is, can take its place.
+  const canReplace = Boolean(canInsert && actionSource?.answered && actionSource.asWritten && actionSource.content === activeNote?.content);
 
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
@@ -253,6 +279,7 @@ export function AiAssistantModal({
       }
 
       const allowLockedNotes = isLocal || config.allowLockedNotesOnCloud;
+      const room = aiRoom(config);
       const rag = buildWorkspaceRagContext({
         query: text,
         scope,
@@ -263,6 +290,7 @@ export function AiAssistantModal({
         categories,
         unlockedIds,
         allowLockedNotes,
+        maxChars: room.page,
       });
       const history = chatHistory(turns, notes, allowLockedNotes);
       const pages = [...new Set([...rag.sources.map((s) => s.noteId), ...history.flatMap((t) => t.pages)])];
@@ -281,6 +309,7 @@ export function AiAssistantModal({
         pages,
         sources: rag.sources.length > 0 ? rag.sources : undefined,
         untold: turns.slice(-8).some((t) => !history.includes(t)),
+        partial: rag.partial,
       };
       const systemContent = rag.contextPrompt
         ? `${config.systemPrompt}\n\n${rag.contextPrompt}`
@@ -288,7 +317,7 @@ export function AiAssistantModal({
 
       const messages: AiChatMessage[] = [
         { role: 'system', content: systemContent },
-        ...history.map(({ role, content }) => ({ role, content })),
+        ...fitTalk(history, room.talk),
         { role: 'user', content: text },
       ];
 
@@ -358,13 +387,20 @@ export function AiAssistantModal({
         setError(perm.reason ?? 'Nota protegida por PIN.');
         return;
       }
-      const plain = extractNotePlainTextForAi(activeNote);
-      if (!plain.trim()) {
+      const read = readPageForAi(activeNote, aiRoom(config).page);
+      if (!read.text) {
         setError('A página atual está vazia.');
         return;
       }
+      const source: ActionSource = {
+        ...read,
+        title: activeNote.title.trim() || 'Nota',
+        content: activeNote.content,
+        answered: false,
+      };
 
       setActionTitle(action.label);
+      setActionSource(source);
       setActionOutput('');
       setBusy(true);
       setProgressInfo(null);
@@ -375,7 +411,7 @@ export function AiAssistantModal({
         const messages = buildQuickActionMessages(
           action,
           activeNote.title,
-          plain,
+          read.text,
           config.systemPrompt,
         );
         await streamAiChat({
@@ -388,6 +424,7 @@ export function AiAssistantModal({
             setActionOutput((prev) => prev + delta);
           },
         });
+        if (!ac.signal.aborted) setActionSource({ ...source, answered: true });
       } catch (err) {
         if (!ac.signal.aborted) {
           setError(err instanceof Error ? err.message : 'Erro ao executar ação de IA.');
@@ -405,8 +442,10 @@ export function AiAssistantModal({
     if (busy) return;
     setError(null);
 
+    const room = aiRoom(config).page;
     let sourceText = '';
     let sourceLabel = '';
+    let read: PageRead | null = null;
 
     if (fcSourceMode === 'folder' && effectiveFolderId) {
       const rag = buildWorkspaceRagContext({
@@ -420,7 +459,7 @@ export function AiAssistantModal({
         unlockedIds,
         allowLockedNotes: isLocal || config.allowLockedNotesOnCloud,
         maxChunks: 12,
-        maxChars: 12_000,
+        maxChars: Math.min(12_000, room),
       });
       sourceText = rag.contextPrompt;
       sourceLabel = effectiveFolderName ? `Projeto "${effectiveFolderName}"` : 'Pasta atual';
@@ -434,7 +473,8 @@ export function AiAssistantModal({
         setError(perm.reason ?? 'Nota protegida por PIN.');
         return;
       }
-      sourceText = extractNotePlainTextForAi(activeNote);
+      read = readPageForAi(activeNote, room);
+      sourceText = read.text;
       sourceLabel = activeNote.title.trim() || 'Página atual';
     }
 
@@ -443,6 +483,7 @@ export function AiAssistantModal({
       return;
     }
 
+    setFcRead(read);
     setFcRawOutput('');
     setFcDrafts([]);
     setFcSelected(new Set());
@@ -633,6 +674,7 @@ export function AiAssistantModal({
               <button
                 type="button"
                 className={`spec-chip${scope === 'note' ? ' is-active' : ''}`}
+                aria-pressed={scope === 'note'}
                 onClick={() => setScope('note')}
               >
                 Página
@@ -642,6 +684,7 @@ export function AiAssistantModal({
               <button
                 type="button"
                 className={`spec-chip${scope === 'folder' ? ' is-active' : ''}`}
+                aria-pressed={scope === 'folder'}
                 onClick={() => setScope('folder')}
                 title={effectiveFolderName || 'Projeto atual'}
               >
@@ -651,6 +694,7 @@ export function AiAssistantModal({
             <button
               type="button"
               className={`spec-chip${scope === 'workspace' ? ' is-active' : ''}`}
+              aria-pressed={scope === 'workspace'}
               onClick={() => setScope('workspace')}
             >
               Espaço
@@ -658,6 +702,7 @@ export function AiAssistantModal({
             <button
               type="button"
               className={`spec-chip${scope === 'free' ? ' is-active' : ''}`}
+              aria-pressed={scope === 'free'}
               onClick={() => setScope('free')}
             >
               Livre
@@ -772,6 +817,11 @@ export function AiAssistantModal({
                           <span>O que veio de páginas com PIN não foi enviado a este motor.</span>
                         </div>
                       )}
+                      {turn.partial && (
+                        <div className="ai-msg-sources">
+                          <span>Página longa para este motor: a IA leu os trechos mais ligados à pergunta.</span>
+                        </div>
+                      )}
                       {turn.role === 'assistant' && turn.content.trim() && (
                         <div className="ai-msg-actions">
                           <button
@@ -782,7 +832,7 @@ export function AiAssistantModal({
                             <CopyIcon size={12} />
                             <span>Copiar</span>
                           </button>
-                          {canEditActiveNote && (
+                          {canInsert && (
                             <button
                               type="button"
                               className="spec-chip"
@@ -908,6 +958,12 @@ export function AiAssistantModal({
                         )}
                       </div>
                       <pre className="ai-output-pre">{actionOutput || 'Gerando…'}</pre>
+                      <AiPageNotice read={actionSource} tip={canInsert ? 'Para o resto, selecione um trecho e use a IA nele.' : undefined} />
+                      {canInsert && actionSource?.share === 1 && !actionSource.asWritten && (
+                        <div className="ai-inline-notice">
+                          <span>A IA leu só o texto, sem as imagens e os links. Por isso a resposta não pode substituir a página.</span>
+                        </div>
+                      )}
                       {!busy && actionOutput.trim() && (
                         <div className="ai-actions-row">
                           <button
@@ -918,7 +974,7 @@ export function AiAssistantModal({
                             <CopyIcon size={12} />
                             <span>Copiar</span>
                           </button>
-                          {canEditActiveNote && (
+                          {canInsert && (
                             <>
                               <button
                                 type="button"
@@ -932,19 +988,21 @@ export function AiAssistantModal({
                                 <PlusIcon size={12} />
                                 <span>Inserir abaixo</span>
                               </button>
-                              <button
-                                type="button"
-                                className="spec-chip"
-                                onClick={() => {
-                                  void onReplaceNoteContent(actionOutput).then(() => {
-                                    onNotify('Conteúdo atualizado (versão anterior salva no histórico)');
-                                    onClose();
-                                  });
-                                }}
-                              >
-                                <CheckIcon size={12} />
-                                <span>Substituir página</span>
-                              </button>
+                              {canReplace && (
+                                <button
+                                  type="button"
+                                  className="spec-chip"
+                                  onClick={() => {
+                                    void onReplaceNoteContent(actionOutput).then(() => {
+                                      onNotify('Conteúdo atualizado (versão anterior salva no histórico)');
+                                      onClose();
+                                    });
+                                  }}
+                                >
+                                  <CheckIcon size={12} />
+                                  <span>Substituir página</span>
+                                </button>
+                              )}
                             </>
                           )}
                           {!readOnly && (
@@ -953,7 +1011,7 @@ export function AiAssistantModal({
                               className="spec-chip"
                               onClick={() => {
                                 onCreateNoteFromAi(
-                                  `${actionTitle} — ${activeNote.title.trim() || 'Nota'}`,
+                                  `${actionTitle} — ${actionSource?.title ?? 'Nota'}`,
                                   actionOutput,
                                 );
                                 onClose();
@@ -980,6 +1038,7 @@ export function AiAssistantModal({
                     <button
                       type="button"
                       className={`spec-chip${fcSourceMode === 'note' ? ' is-active' : ''}`}
+                      aria-pressed={fcSourceMode === 'note'}
                       onClick={() => setFcSourceMode('note')}
                     >
                       Fonte: Página atual
@@ -989,6 +1048,7 @@ export function AiAssistantModal({
                     <button
                       type="button"
                       className={`spec-chip${fcSourceMode === 'folder' ? ' is-active' : ''}`}
+                      aria-pressed={fcSourceMode === 'folder'}
                       onClick={() => setFcSourceMode('folder')}
                     >
                       Fonte: Projeto {effectiveFolderName ? `(${effectiveFolderName})` : ''}
@@ -1051,6 +1111,8 @@ export function AiAssistantModal({
                   <pre className="ai-output-pre">{fcRawOutput}</pre>
                 </div>
               )}
+
+              {(busy || fcDrafts.length > 0) && <AiPageNotice read={fcRead} />}
 
               {fcDrafts.length > 0 && (
                 <>

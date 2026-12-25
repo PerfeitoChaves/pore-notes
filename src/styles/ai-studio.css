@@ -103,7 +103,8 @@ html[data-theme='dark'] .ai-pill--local {
 
 .ai-field input,
 .ai-field select,
-.ai-field textarea {
+.ai-field textarea,
+.ai-input-row > input {
   width: 100%;
   padding: 8px 10px;
   border-radius: 8px;
@@ -116,7 +117,8 @@ html[data-theme='dark'] .ai-pill--local {
 
 .ai-field input:focus,
 .ai-field select:focus,
-.ai-field textarea:focus {
+.ai-field textarea:focus,
+.ai-input-row > input:focus {
   outline: none;
   border-color: var(--icon-accent);
 }

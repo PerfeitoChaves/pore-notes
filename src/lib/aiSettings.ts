@@ -48,6 +48,8 @@ export interface OpenAiCompatPreset {
 
 export const AI_CONFIG_STORAGE_KEY = 'pore.ai.config.v1';
 export const AI_CONFIG_CHANGED_EVENT = 'pore-ai-config-changed';
+/** Said when a model ran out of room before the end of its answer. */
+export const AI_CUT_SHORT = 'A resposta parou antes do fim: chegou ao limite do modelo.';
 
 export const GEMINI_MODEL_OPTIONS = [
   { id: 'gemini-helium', label: 'Gemini Helium (padrão, rápido e equilibrado)' },
@@ -279,6 +281,18 @@ export function isLocalAi(config: AiConfig): boolean {
   if (config.provider !== 'ollama' && config.provider !== 'lmstudio') return false;
   const host = parseUrl(getAiBaseUrl(config) ?? '')?.hostname ?? '';
   return ['localhost', '127.0.0.1', '[::1]'].includes(host);
+}
+
+/**
+ * How much an engine takes at once, in characters: of a page, with room left for an answer as long
+ * as it, and of the talk so far. The offline models hold 4096 tokens, answer included, which is
+ * 10,000 to 14,000 characters of Portuguese. Ollama and LM Studio start with as much, and drop
+ * what goes over it without a word.
+ */
+export function aiRoom(config: AiConfig): { page: number; talk: number } {
+  return config.provider === 'gemini' || config.provider === 'openai'
+    ? { page: 40_000, talk: Infinity }
+    : { page: 4_500, talk: 2_500 };
 }
 
 /** What keeps the provider's address from being used, in words for the person. */

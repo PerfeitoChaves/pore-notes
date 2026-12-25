@@ -129,6 +129,7 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let cut = false;
   while (true) {
     const { done, value } = await reader.read();
     if (done || signal.aborted) break;
@@ -146,12 +147,13 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
         if (typeof delta === 'string' && delta) {
           writeNdjson(res, { t: 'token', v: delta });
         }
+        if (json?.choices?.[0]?.finish_reason === 'length') cut = true;
       } catch {
         // Ignore partial / keepalive lines
       }
     }
   }
-  writeNdjson(res, { t: 'done' });
+  writeNdjson(res, { t: 'done', ...(cut && { cut }) });
 }
 
 async function streamOllama(res, body, signal) {
@@ -198,6 +200,7 @@ async function streamOllama(res, body, signal) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let cut = false;
   while (true) {
     const { done, value } = await reader.read();
     if (done || signal.aborted) break;
@@ -217,12 +220,13 @@ async function streamOllama(res, body, signal) {
         if (typeof chunk === 'string' && chunk) {
           writeNdjson(res, { t: 'token', v: chunk });
         }
+        if (json?.done_reason === 'length') cut = true;
       } catch {
         // Ignore malformed NDJSON chunk
       }
     }
   }
-  writeNdjson(res, { t: 'done' });
+  writeNdjson(res, { t: 'done', ...(cut && { cut }) });
 }
 
 async function handleModelsList(body, sendJson, res) {

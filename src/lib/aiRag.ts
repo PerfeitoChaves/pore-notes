@@ -1,4 +1,5 @@
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
+import type { AiChatMessage } from './aiSettings';
 
 export type AiChatScope = 'note' | 'folder' | 'workspace' | 'free';
 
@@ -13,6 +14,8 @@ export interface WorkspaceRagResult {
   contextPrompt: string;
   sources: RagSource[];
   skippedLockedCount: number;
+  /** Asked about a page: whether it was too long, and only parts of it went. */
+  partial?: boolean;
 }
 
 export interface GeneratedFlashcardDraft {
@@ -86,7 +89,6 @@ export function extractNotePlainTextForAi(note: Note): string {
   const raw = note.content || '';
   if (pageType === 'note') {
     return raw
-      .replace(/```[\s\S]*?```/g, (m) => m.slice(0, 600))
       .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
       .replace(/\[\[subpage:[^\]|]+\|([^\]]+)\]\]/g, '$1')
       .replace(/\[\[([^\]]+)\]\]/g, '$1')
@@ -123,7 +125,6 @@ export function extractNotePlainTextForAi(note: Note): string {
 
     if (pageType === 'flashcards' && Array.isArray(parsed.cards)) {
       return (parsed.cards as Array<{ front?: string; back?: string }>)
-        .slice(0, 80)
         .map((c) => `P: ${c.front ?? ''}\nR: ${c.back ?? ''}`)
         .join('\n\n');
     }
@@ -134,7 +135,7 @@ export function extractNotePlainTextForAi(note: Note): string {
       if (typeof parsed.author === 'string' && parsed.author) parts.push(`Autor: ${parsed.author}`);
       if (typeof parsed.description === 'string' && parsed.description) parts.push(parsed.description);
       if (Array.isArray(parsed.marks)) {
-        for (const mk of (parsed.marks as Array<{ quote?: string; note?: string; chapter?: string }>).slice(0, 40)) {
+        for (const mk of parsed.marks as Array<{ quote?: string; note?: string; chapter?: string }>) {
           const chap = mk.chapter ? ` (${mk.chapter})` : '';
           if (mk.quote) parts.push(`> ${mk.quote}${chap}`);
           if (mk.note) parts.push(`Anotação: ${mk.note}`);
@@ -146,7 +147,7 @@ export function extractNotePlainTextForAi(note: Note): string {
     // Generic fallback for other structured JSON pages (agenda, matrix, routine, database, etc.)
     const collected: string[] = [];
     const walk = (val: unknown, depth: number) => {
-      if (depth > 4 || collected.length > 120) return;
+      if (depth > 4) return;
       if (typeof val === 'string') {
         const t = val.trim();
         if (t.length >= 3 && !t.startsWith('media:') && !/^[a-f0-9-]{24,}$/i.test(t)) {
@@ -168,6 +169,32 @@ export function extractNotePlainTextForAi(note: Note): string {
   }
 }
 
+/** Where a text can be cut to fit: between two words, so that none is cut in half and lost to the search. */
+function endWithin(text: string, room: number): number {
+  const space = text.lastIndexOf(' ', room);
+  return space > 0 ? space : room;
+}
+
+/** What an engine is given of a page to act on. */
+export interface PageRead {
+  text: string;
+  /** How much of the page that is, up to 1. */
+  share: number;
+  /** Whether it is the page as written, so that what is made of it can take the page's place. */
+  asWritten: boolean;
+}
+
+/** As much of a page as an engine has room for, from its start. */
+export function readPageForAi(note: Note, room: number): PageRead {
+  const whole = extractNotePlainTextForAi(note);
+  const text = whole.length > room ? whole.slice(0, endWithin(whole, room)).trimEnd() : whole;
+  return {
+    text,
+    share: whole ? text.length / whole.length : 1,
+    asWritten: (note.pageType ?? 'note') === 'note' && text === note.content.replace(/\n{3,}/g, '\n\n').trim(),
+  };
+}
+
 function splitIntoChunks(text: string, maxChunkChars = 900): string[] {
   const clean = text.trim();
   if (!clean) return [];
@@ -177,9 +204,7 @@ function splitIntoChunks(text: string, maxChunkChars = 900): string[] {
     const parts: string[] = [];
     let rest = block;
     while (rest.length > maxChunkChars) {
-      // Between two words, so that none is cut in half and lost to the search.
-      const space = rest.lastIndexOf(' ', maxChunkChars);
-      const end = space > 0 ? space : maxChunkChars;
+      const end = endWithin(rest, maxChunkChars);
       parts.push(rest.slice(0, end));
       rest = rest.slice(end).trimStart();
     }
@@ -197,6 +222,53 @@ function splitIntoChunks(text: string, maxChunkChars = 900): string[] {
   }
   if (buf.trim()) chunks.push(buf.trim());
   return chunks;
+}
+
+interface Piece {
+  chunk: string;
+  tokens: string[];
+  titleTokens: string[];
+}
+
+/** How much each piece has to do with the question: a word counts for more the fewer pieces have it (BM25). */
+function scorePieces(query: string, pieces: readonly Piece[]): number[] {
+  const plain = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const queryTokens = normalizeTokens(query);
+  const queryNorm = plain(query).trim();
+  const df = new Map<string, number>();
+  for (const { tokens, titleTokens } of pieces) {
+    for (const tok of new Set([...tokens, ...titleTokens])) df.set(tok, (df.get(tok) ?? 0) + 1);
+  }
+  return pieces.map(({ chunk, tokens, titleTokens }) => {
+    // No specific terms (e.g. "resuma o projeto"): one piece is as good as another.
+    if (queryTokens.length === 0) return 1;
+    let score = 0;
+    const freq = new Map<string, number>();
+    for (const t of tokens) freq.set(t, (freq.get(t) ?? 0) + 1);
+    for (const qt of queryTokens) {
+      const tf = freq.get(qt) ?? 0;
+      const idf = Math.log(1 + (pieces.length - (df.get(qt) ?? 0) + 0.5) / ((df.get(qt) ?? 0) + 0.5));
+      if (tf > 0) score += ((tf * 2.2) / (tf + 1.2)) * idf;
+      if (titleTokens.includes(qt)) score += 2.5 * Math.max(0.5, idf);
+    }
+    if (queryNorm.length >= 4 && plain(chunk).includes(queryNorm)) score += 3;
+    return score;
+  });
+}
+
+/** The parts of a long text that bear on the question, in the order they are read. What room is left goes to its start. */
+function partsAbout(query: string, text: string, room: number): string {
+  const chunks = splitIntoChunks(text);
+  const scores = scorePieces(query, chunks.map((chunk) => ({ chunk, tokens: normalizeTokens(chunk), titleTokens: [] })));
+  const picked: number[] = [];
+  let left = room;
+  for (const i of chunks.map((_, i) => i).sort((a, b) => scores[b] - scores[a] || a - b)) {
+    if (chunks[i].length > left) continue;
+    left -= chunks[i].length;
+    picked.push(i);
+  }
+  picked.sort((a, b) => a - b);
+  return picked.map((i, n) => (i === (n ? picked[n - 1] + 1 : 0) ? chunks[i] : `[…]\n\n${chunks[i]}`)).join('\n\n');
 }
 
 export function buildWorkspaceRagContext(opts: {
@@ -246,12 +318,16 @@ export function buildWorkspaceRagContext(opts: {
       return { contextPrompt: '', sources: [], skippedLockedCount };
     }
     const title = activeNote.title.trim() || 'Sem título';
-    const body = extractNotePlainTextForAi(activeNote).slice(0, maxChars);
-    if (!body) return { contextPrompt: '', sources: [], skippedLockedCount };
+    const whole = extractNotePlainTextForAi(activeNote);
+    if (!whole) return { contextPrompt: '', sources: [], skippedLockedCount };
+    const partial = whole.length > maxChars;
+    const body = partial ? partsAbout(query, whole, maxChars) : whole;
+    const about = partial ? 'Trechos da página atual, que não coube inteira' : 'Contexto da página atual';
     return {
-      contextPrompt: `Contexto da página atual [[${title}]]:\n\n${body}`,
+      contextPrompt: `${about} [[${title}]]:\n\n${body}`,
       sources: [{ noteId: activeNote.id, title, excerpt: body.slice(0, 140), score: 10 }],
       skippedLockedCount,
+      partial,
     };
   }
 
@@ -290,43 +366,27 @@ export function buildWorkspaceRagContext(opts: {
   }
 
   const queryTokens = normalizeTokens(query);
-  const queryNorm = query
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim();
 
-  // Compute document frequency across candidate chunks for BM25-like IDF weighting
-  interface ScoredChunk {
+  interface ScoredChunk extends Piece {
     noteId: string;
     title: string;
-    chunk: string;
-    tokens: string[];
-    titleTokens: string[];
     updatedAt: number;
     score: number;
   }
 
   const allChunks: ScoredChunk[] = [];
-  const df = new Map<string, number>();
 
   for (const n of candidates) {
     const title = n.title.trim() || 'Sem título';
     const text = extractNotePlainTextForAi(n);
     if (!text) continue;
     const titleTokens = normalizeTokens(title);
-    const pieces = splitIntoChunks(text, 900);
-    for (const chunk of pieces) {
-      const tokens = normalizeTokens(chunk);
-      const unique = new Set([...tokens, ...titleTokens]);
-      for (const tok of unique) {
-        df.set(tok, (df.get(tok) ?? 0) + 1);
-      }
+    for (const chunk of splitIntoChunks(text)) {
       allChunks.push({
         noteId: n.id,
         title,
         chunk,
-        tokens,
+        tokens: normalizeTokens(chunk),
         titleTokens,
         updatedAt: n.updatedAt || 0,
         score: 0,
@@ -338,40 +398,9 @@ export function buildWorkspaceRagContext(opts: {
     return { contextPrompt: '', sources: [], skippedLockedCount };
   }
 
-  const totalDocs = allChunks.length;
-  for (const item of allChunks) {
-    let score = 0;
-    if (queryTokens.length === 0) {
-      // No specific terms (e.g. "resuma o projeto"): favor concise top chunks from each note
-      score = 1 + (item.updatedAt > 0 ? 0.1 : 0);
-    } else {
-      const freq = new Map<string, number>();
-      for (const t of item.tokens) freq.set(t, (freq.get(t) ?? 0) + 1);
-      const titleSet = new Set(item.titleTokens);
-
-      for (const qt of queryTokens) {
-        const tf = freq.get(qt) ?? 0;
-        const idf = Math.log(1 + (totalDocs - (df.get(qt) ?? 0) + 0.5) / ((df.get(qt) ?? 0) + 0.5));
-        if (tf > 0) {
-          score += ((tf * 2.2) / (tf + 1.2)) * idf;
-        }
-        if (titleSet.has(qt)) {
-          score += 2.5 * Math.max(0.5, idf);
-        }
-      }
-      if (queryNorm.length >= 4) {
-        const normChunk = item.chunk
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-        if (normChunk.includes(queryNorm)) score += 3;
-      }
-    }
-    if (activeNote && item.noteId === activeNote.id) {
-      score += 0.6;
-    }
-    item.score = score;
-  }
+  scorePieces(query, allChunks).forEach((score, i) => {
+    allChunks[i].score = score + (activeNote && allChunks[i].noteId === activeNote.id ? 0.6 : 0);
+  });
 
   allChunks.sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt);
 
@@ -435,6 +464,21 @@ export interface AiChatTurn {
 export function chatHistory<T extends AiChatTurn>(turns: readonly T[], notes: readonly Note[], allowLockedNotes: boolean): T[] {
   const open = new Set(notes.filter((n) => !n.lock).map((n) => n.id));
   return turns.filter((t) => allowLockedNotes || t.pages.every((id) => open.has(id))).slice(-8);
+}
+
+/** The newest of a talk that fits an engine. None takes more than half, or a long answer would leave its question out. */
+export function fitTalk(turns: readonly AiChatMessage[], room: number): AiChatMessage[] {
+  const fit: AiChatMessage[] = [];
+  let left = room;
+  for (const { role, content } of [...turns].reverse()) {
+    const said = content.slice(0, room / 2);
+    left -= said.length;
+    if (left < 0) break;
+    fit.unshift({ role, content: said });
+  }
+  // A talk starts with a question: some models refuse one that starts with an answer.
+  if (fit[0]?.role === 'assistant') fit.shift();
+  return fit;
 }
 
 /**
