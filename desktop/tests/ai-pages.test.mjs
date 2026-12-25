@@ -154,6 +154,24 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     await panel.getByText(/a IA leu os trechos mais ligados à pergunta/).first().waitFor();
   });
 
+  await t.test('goes on with a talk after it was stopped before a word', async (t) => {
+    const { page, panel, write, ask } = await open(t);
+    await write('Alface e rúcula.');
+    await page.route('**/__pore_ai/stream', () => {}, { times: 1 });
+    await page.keyboard.press('Control+Shift+A');
+    await panel.getByRole('tab', { name: 'Chat' }).click();
+    await panel.locator('textarea').fill('O que tem na horta?');
+    await panel.getByRole('button', { name: 'Enviar' }).click();
+    await panel.getByText('Pensando…').waitFor();
+    await panel.getByRole('button', { name: 'Parar' }).click();
+    await panel.locator('.ai-msg--assistant').waitFor({ state: 'detached' });
+
+    const next = page.waitForRequest('**/__pore_ai/stream');
+    await ask('Responda de novo.');
+    const { messages } = (await next).postDataJSON();
+    assert.deepEqual(messages.slice(1), [{ role: 'user', content: 'O que tem na horta?\n\nResponda de novo.' }]);
+  });
+
   await t.test('goes into the page as text when it comes wrapped in a code block', async (t) => {
     const { page, panel, write, act, ask } = await open(t, [
       { t: 'token', v: '```markdown\n## Colheita\n\n' }, { t: 'token', v: `${ANSWER}\n` }, { t: 'token', v: '```' }, { t: 'done' },

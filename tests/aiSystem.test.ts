@@ -406,11 +406,17 @@ describe('What an engine is told of the chat so far', () => {
 
   it('is the newest of it that fits, from a question on', () => {
     const talk = (...said: string[]) => said.map((content, i) => ({ role: i % 2 ? 'assistant' as const : 'user' as const, content }));
-    const fit = (room: number, ...said: string[]) => fitTalk(talk(...said), room).map((t) => t.content);
+    const fit = (room: number, ...said: string[]) => fitTalk(talk(...said), 'e agora?', room).map((t) => t.content).slice(0, -1);
     assert.deepEqual(fit(Infinity, 'um', 'dois', 'três', 'quatro'), ['um', 'dois', 'três', 'quatro']);
     assert.deepEqual(fit(12, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro']);
     assert.deepEqual(fit(15, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro'], 'an answer without its question stays out');
     assert.deepEqual(fit(20, 'resuma', 'uma resposta bem comprida'), ['resuma', 'uma respos']);
+    assert.deepEqual(fit(20, 'resuma', '<think>uma resposta bem comprida</think>feito'), ['resuma', 'feito'], 'what the model thought stays out');
+  });
+
+  it('joins a question that got no answer to the next one: some models refuse two in a row', () => {
+    const asked = (content: string) => ({ role: 'user' as const, content });
+    assert.deepEqual(fitTalk([asked('Quem plantou?')], 'Tente de novo.', 100), [asked('Quem plantou?\n\nTente de novo.')]);
   });
 });
 
@@ -428,6 +434,13 @@ describe('an answer that goes into a page', () => {
     assert.equal(answerText(`${FENCE}markdown\n## Horta\n\n- alf`), '## Horta\n\n- alf');
   });
 
+  it('leaves out what the model thought before it, as Groq and LM Studio send it', () => {
+    assert.equal(answerText('<think>\nHmm, uma horta.\n</think>\n\n## Horta'), '## Horta');
+    assert.equal(answerText(`<think>\n\n</think>\n\n${FENCE}markdown\nAlface.\n${FENCE}`), 'Alface.');
+    assert.equal(answerText('<think>\nHmm, uma'), '', 'it is still thinking');
+    assert.equal(answerText('Use a tag <think> assim.'), 'Use a tag <think> assim.');
+  });
+
   it('stays as it is when only a part of it is in a block, or when it is code', () => {
     for (const text of [
       '## Horta',
@@ -440,6 +453,11 @@ describe('an answer that goes into a page', () => {
 });
 
 describe('Flashcards parser resilience', () => {
+  it('takes no card from what the model thought first', () => {
+    const cards = parseGeneratedFlashcards('<think>\nTalvez [{"front": "Rascunho?", "back": "Não."}]\n</think>\n[{"front": "O que rega a horta?", "back": "Água."}]');
+    assert.deepEqual(cards.map((c) => c.front), ['O que rega a horta?']);
+  });
+
   it('parses fenced JSON arrays with surrounding prose and deduplicates', () => {
     const raw = `Aqui estão os cartões solicitados:
 \`\`\`json

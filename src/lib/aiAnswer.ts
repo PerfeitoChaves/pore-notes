@@ -1,6 +1,9 @@
-/** An answer as it goes into a page. Some models wrap all of it in a ```markdown block, which would show there as code. */
+/**
+ * An answer as it goes into a page. Some models think aloud first, inside <think>, and some wrap all of it in a
+ * ```markdown block, which would show there as code.
+ */
 export function answerText(raw: string): string {
-  const text = raw.trim();
+  const text = raw.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/, '').trim();
   const [first, ...lines] = text.split('\n');
   if (!/^```(markdown|md)\s*$/i.test(first)) return text;
   let inCode = false;

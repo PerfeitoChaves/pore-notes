@@ -320,8 +320,7 @@ export function AiAssistantModal({
 
       const messages: AiChatMessage[] = [
         { role: 'system', content: systemContent },
-        ...fitTalk(history, room.talk),
-        { role: 'user', content: text },
+        ...fitTalk(history, text, room.talk),
       ];
 
       setPromptInput('');
@@ -346,15 +345,13 @@ export function AiAssistantModal({
           },
         });
       } catch (err) {
-        if (!ac.signal.aborted) {
-          const msg = err instanceof Error ? err.message : 'Erro ao conversar com a IA.';
-          setError(msg);
-          setTurns((prev) => prev.filter((t) => t.id !== assistantId || t.content.trim().length > 0));
-        }
+        if (!ac.signal.aborted) setError(err instanceof Error ? err.message : 'Erro ao conversar com a IA.');
       } finally {
         abortRef.current = null;
         setBusy(false);
         setProgressInfo(null);
+        // It failed, or was stopped, before a word.
+        setTurns((prev) => prev.filter((t) => t.id !== assistantId || answerText(t.content)));
       }
     },
     [
