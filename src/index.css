@@ -4169,11 +4169,18 @@ a:focus-visible {
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  text-decoration: none;
   transition: opacity var(--dur-fast) ease;
 }
 
 .primary-mono-btn:hover {
   opacity: 0.86;
+}
+
+.primary-mono-btn:disabled,
+.spec-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* Command palette */

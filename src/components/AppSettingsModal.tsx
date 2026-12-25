@@ -243,7 +243,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['editor', 'showFormatToolbar', 'Barra de formatação', 'ferramentas'],
   ['editor', 'showFooterBar', 'Barra inferior de status', 'rodapé'],
   ['editor', 'dimChromeWhenTyping', 'Foco suave ao digitar', 'escrita'],
-  ['ai', 'aiProvider', 'Inteligência Artificial (Gemini, OpenAI, Ollama, WebGPU)', 'ia ai llm gemini openai ollama lm studio webgpu offline modelo chave api'],
+  ['ai', 'aiProvider', 'Inteligência Artificial (Gemini, OpenAI, Ollama, WebGPU)', 'ia ai llm gemini openai claude openrouter deepseek groq ollama lm studio webgpu offline nuvem modelo chave api preço custo grátis'],
   ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
   ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
   ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],

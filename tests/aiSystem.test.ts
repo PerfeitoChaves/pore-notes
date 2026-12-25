@@ -15,13 +15,18 @@ import {
   aiConnectionProblem,
   aiRoom,
   canSendNoteToAi,
+  chooseCloud,
+  cloudTerms,
   createDefaultAiConfig,
   isAiProviderConfigured,
   isLocalAi,
   lmStudioUrl,
   normalizeAiConfig,
+  OPENAI_COMPAT_PRESETS,
+  typeCloudUrl,
   WEBGPU_MODEL_CATALOG,
 } from '../src/lib/aiSettings.ts';
+import type { AiConfig } from '../src/lib/aiSettings.ts';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../src/types/note.ts';
 
 function makeNote(partial: Partial<Note> & { id: string }): Note {
@@ -134,6 +139,54 @@ describe('AI settings & privacy model', () => {
     assert.equal(at(' http://127.0.0.1:1234/ '), 'http://127.0.0.1:1234/v1');
     assert.equal(at('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:1234/v1');
     assert.equal(at('https://pc.example.com/lm/v1/'), 'https://pc.example.com/lm/v1');
+  });
+
+  it('has each cloud provider as it was left, and gives the key of one to no other', () => {
+    const [openai, groq] = ['OpenAI', 'Groq'].map((label) => OPENAI_COMPAT_PRESETS.find((p) => p.label === label)!);
+    const of = (config: AiConfig) => [config.openaiBaseUrl, config.openaiApiKey, config.openaiModel];
+    const stored = (config: AiConfig) => normalizeAiConfig(JSON.parse(JSON.stringify(config)));
+
+    const first = { ...createDefaultAiConfig(), openaiApiKey: 'sk-openai', openaiModel: 'outro-modelo' };
+    const second = chooseCloud(first, groq);
+    assert.equal(second.provider, 'openai');
+    assert.deepEqual(of(second), [groq.baseUrl, '', groq.defaultModel]);
+
+    const own = chooseCloud({ ...second, openaiApiKey: 'gsk-groq' }, null);
+    assert.equal(own.openaiApiKey, '');
+    assert.ok(aiAddressProblem(own, { android: false }), 'nothing is sent before there is an address');
+    const mine = ['https://ai.example.com/v1', 'minha-chave', 'meu-modelo'];
+    const typed = stored({ ...own, openaiBaseUrl: mine[0], openaiApiKey: mine[1], openaiModel: mine[2] });
+
+    const back = chooseCloud(typed, openai);
+    assert.deepEqual(of(back), [openai.baseUrl, 'sk-openai', 'outro-modelo']);
+    assert.deepEqual(of(chooseCloud(back, groq)), [groq.baseUrl, 'gsk-groq', groq.defaultModel]);
+    assert.deepEqual(of(chooseCloud(stored(back), null)), mine);
+    assert.deepEqual(chooseCloud(back, openai), back, 'the one that is chosen stays as it is');
+    const erased = chooseCloud(chooseCloud({ ...back, openaiApiKey: '' }, groq), openai);
+    assert.equal(erased.openaiApiKey, '', 'a key that was erased is gone');
+
+    const emptied = typeCloudUrl(typed, ' ');
+    assert.ok(aiAddressProblem(emptied, { android: false }), 'an emptied address is nobody\'s');
+    assert.deepEqual(of(typeCloudUrl(emptied, mine[0])), mine);
+    assert.deepEqual(of(typeCloudUrl(typed, `${openai.baseUrl}/`)), of(back), 'the address of one the app knows is that one, with its key');
+  });
+
+  it('tells what a cloud provider costs and does with the notes, and makes nothing up about one it does not know', () => {
+    const def = createDefaultAiConfig();
+    const at = (openaiBaseUrl: string) => cloudTerms({ ...def, provider: 'openai', openaiBaseUrl });
+    const company = (url: string) => new URL(url).hostname.split('.').slice(-2).join('.');
+    assert.equal(company(cloudTerms(def)!.keyUrl), 'google.com');
+    for (const { label, baseUrl } of OPENAI_COMPAT_PRESETS) {
+      const terms = at(`${baseUrl}/`);
+      assert.ok(terms, label);
+      assert.equal(company(terms.keyUrl), company(baseUrl), `${label}: a key comes from who will take it`);
+      for (const url of [terms.keyUrl, terms.pricesUrl, terms.privacyUrl]) assert.match(url, /^https:/);
+    }
+    assert.notEqual(at('https://api.groq.com/openai/v1'), at('https://api.deepseek.com/v1'));
+    assert.equal(at('https://ai.example.com/api.openai.com/v1'), null);
+    assert.equal(at('https://api.openai.com'), null, 'half an address is not the provider yet');
+    assert.equal(cloudTerms({ ...def, provider: 'ollama' }), null);
+    assert.equal(cloudTerms({ ...def, geminiEnterprise: true }), null, 'a key of Google Cloud comes from elsewhere, on other terms');
   });
 
   it('blocks PIN-protected notes on cloud providers unless explicitly allowed, while permitting local engines', () => {

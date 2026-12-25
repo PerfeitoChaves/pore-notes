@@ -631,7 +631,7 @@ export function AiAssistantModal({
           <button
             type="button"
             className="ai-inline-model-btn"
-            title={`${getAiProviderLabel(config.provider)} · clique para configurar`}
+            title={`${getAiProviderLabel(config)} · clique para configurar`}
             onClick={() => {
               abortRef.current?.abort();
               onOpenAiSettings();
