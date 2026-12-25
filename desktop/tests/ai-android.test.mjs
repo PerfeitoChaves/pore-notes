@@ -70,7 +70,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
     await menu.getByText('Resposta de verdade').waitFor({ timeout: 10000 });
   });
 
-  await t.test("shows the provider's own words when it refuses, or fails half way, and says so when there is no answer", async (t) => {
+  await t.test("shows the provider's own words when it refuses, or fails half way, and says so when there is no answer, or no end to it", async (t) => {
     const { context, menu, summarize } = await phone(t, {
       provider: 'openai', openaiApiKey: 'wrong', openaiBaseUrl: 'https://ai.example.com/v1',
     });
@@ -79,6 +79,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
       { status: 401, headers, contentType: 'application/json', body: JSON.stringify({ error: { message: 'Incorrect API key provided.' } }) },
       { status: 200, headers, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Meia ' } }] })}\n\ndata: ${JSON.stringify({ error: { message: 'Provider overloaded' }, choices: [{ delta: { content: '' }, finish_reason: 'error' }] })}\n\n` },
       { status: 200, headers, contentType: 'text/event-stream', body: 'data: [DONE]\n\n' },
+      { status: 200, headers, contentType: 'text/event-stream', body: `data: ${JSON.stringify({ choices: [{ delta: { content: 'Meia ' } }] })}\n\n` },
     ];
     await context.route('https://ai.example.com/v1/chat/completions', (route) => route.fulfill(answers.shift()));
     await summarize();
@@ -91,6 +92,8 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
     await menu.getByText('Provider overloaded', { exact: true }).waitFor({ timeout: 10000 });
     await again();
     await menu.getByText('A IA não respondeu nada. Tente de novo.').waitFor({ timeout: 10000 });
+    await again();
+    await menu.getByText('A resposta da IA foi interrompida. Tente de novo.').waitFor({ timeout: 10000 });
   });
 
   await t.test('is set up in the settings', async (t) => {

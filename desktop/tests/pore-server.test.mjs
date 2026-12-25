@@ -195,6 +195,7 @@ describe('pore-server', () => {
     let dropped;
     before(async () => {
       // Answers as Ollama and LM Studio do; asked for "endless" it never stops by itself, and "full" runs out of room.
+      // "dropped" is closed half way by something in between, with no sign of an error.
       // "reasoning" refuses a temperature, as OpenAI's own models do, and "breaks" fails once it has begun, as OpenRouter tells it.
       upstream = http.createServer(async (req, res) => {
         const chunks = [];
@@ -208,11 +209,16 @@ describe('pore-server', () => {
         const say = (text) => res.write(req.url === '/api/chat'
           ? `${JSON.stringify({ message: { content: text } })}\n`
           : `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`);
+        const finish = (reason) => res.end(req.url === '/api/chat'
+          ? `${JSON.stringify({ message: { content: '' }, done: true, done_reason: reason })}\n`
+          : `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: reason }] })}\n\ndata: [DONE]\n\n`);
         say('Olá, ');
         if (model === 'full') {
-          res.end(req.url === '/api/chat'
-            ? `${JSON.stringify({ message: { content: '' }, done: true, done_reason: 'length' })}\n`
-            : `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\ndata: [DONE]\n\n`);
+          finish('length');
+          return;
+        }
+        if (model === 'dropped') {
+          res.end();
           return;
         }
         if (model === 'breaks') {
@@ -221,7 +227,7 @@ describe('pore-server', () => {
         }
         if (model !== 'endless') {
           say('mundo.');
-          res.end();
+          finish('stop');
           return;
         }
         const talking = setInterval(() => say('e '), 20);
@@ -271,6 +277,13 @@ describe('pore-server', () => {
         const answer = await (await ask({ provider, model: 'full', baseUrl: baseUrl + path })).text();
         assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
           { t: 'token', v: 'Olá, ' }, { t: 'done', cut: true },
+        ]);
+      });
+
+      it(`does not take what ${provider} sent before the connection closed for all of it`, async () => {
+        const answer = await (await ask({ provider, model: 'dropped', baseUrl: baseUrl + path })).text();
+        assert.deepEqual(answer.trim().split('\n').map((line) => JSON.parse(line)), [
+          { t: 'token', v: 'Olá, ' }, { t: 'error', v: 'A resposta da IA foi interrompida. Tente de novo.' },
         ]);
       });
 

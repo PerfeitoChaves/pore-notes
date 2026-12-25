@@ -53,6 +53,9 @@ export function validateAiBaseUrl(rawUrl, allowLocalHttp) {
   };
 }
 
+/** Said of an answer that stopped coming with nobody telling it was over. */
+const INTERRUPTED = 'A resposta da IA foi interrompida. Tente de novo.';
+
 function writeNdjson(res, payload) {
   if (!res.writableEnded) {
     res.write(JSON.stringify(payload) + '\n');
@@ -127,6 +130,7 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let ended = false;
   let cut = false;
   while (true) {
     const { done, value } = await reader.read();
@@ -138,6 +142,7 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
       buffer = buffer.slice(nl + 1);
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
+      if (data === '[DONE]') ended = true;
       if (!data || data === '[DONE]') continue;
       try {
         const json = JSON.parse(data);
@@ -149,13 +154,15 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
         if (typeof delta === 'string' && delta) {
           writeNdjson(res, { t: 'token', v: delta });
         }
-        if (json?.choices?.[0]?.finish_reason === 'length') cut = true;
+        const reason = json?.choices?.[0]?.finish_reason;
+        if (reason) ended = true;
+        if (reason === 'length') cut = true;
       } catch {
         // Ignore partial / keepalive lines
       }
     }
   }
-  writeNdjson(res, { t: 'done', ...(cut && { cut }) });
+  writeNdjson(res, ended ? { t: 'done', ...(cut && { cut }) } : { t: 'error', v: INTERRUPTED });
 }
 
 async function streamOllama(res, body, signal) {
@@ -202,6 +209,7 @@ async function streamOllama(res, body, signal) {
   const reader = upstream.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+  let ended = false;
   let cut = false;
   while (true) {
     const { done, value } = await reader.read();
@@ -222,13 +230,14 @@ async function streamOllama(res, body, signal) {
         if (typeof chunk === 'string' && chunk) {
           writeNdjson(res, { t: 'token', v: chunk });
         }
+        if (json?.done) ended = true;
         if (json?.done_reason === 'length') cut = true;
       } catch {
         // Ignore malformed NDJSON chunk
       }
     }
   }
-  writeNdjson(res, { t: 'done', ...(cut && { cut }) });
+  writeNdjson(res, ended ? { t: 'done', ...(cut && { cut }) } : { t: 'error', v: INTERRUPTED });
 }
 
 async function handleModelsList(body, sendJson, res) {

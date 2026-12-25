@@ -60,6 +60,9 @@ export const AI_QUICK_ACTIONS: AiQuickAction[] = [
   },
 ];
 
+/** Said of an answer that stopped coming with nobody telling it was over. */
+const INTERRUPTED = 'A resposta da IA foi interrompida. Tente de novo.';
+
 let proxySupportCache: boolean | null = null;
 
 async function hasLocalAiProxy(): Promise<boolean> {
@@ -178,7 +181,7 @@ async function streamViaLocalProxy(
       }
     }
   }
-  if (!finished && !signal?.aborted) throw new Error('A resposta da IA foi interrompida. Tente de novo.');
+  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
@@ -289,6 +292,7 @@ async function streamDirectOpenAiCompat(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let finished = false;
   let cut = false;
   while (true) {
     const { done, value } = await reader.read();
@@ -300,6 +304,7 @@ async function streamDirectOpenAiCompat(
       buf = buf.slice(nl + 1);
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
+      if (data === '[DONE]') finished = true;
       if (!data || data === '[DONE]') continue;
       let json: {
         error?: string | { message?: string };
@@ -317,9 +322,12 @@ async function streamDirectOpenAiCompat(
         full += delta;
         onToken(delta);
       }
-      if (json.choices?.[0]?.finish_reason === 'length') cut = true;
+      const reason = json.choices?.[0]?.finish_reason;
+      if (reason) finished = true;
+      if (reason === 'length') cut = true;
     }
   }
+  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
@@ -349,6 +357,7 @@ async function streamDirectOllama(
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let finished = false;
   let cut = false;
   while (true) {
     const { done, value } = await reader.read();
@@ -360,12 +369,13 @@ async function streamDirectOllama(
       buf = buf.slice(nl + 1);
       if (!line) continue;
       try {
-        const json = JSON.parse(line) as { error?: string; message?: { content?: string }; done_reason?: string };
+        const json = JSON.parse(line) as { error?: string; message?: { content?: string }; done?: boolean; done_reason?: string };
         if (json.error) throw new Error(json.error);
         if (json.message?.content) {
           full += json.message.content;
           onToken(json.message.content);
         }
+        if (json.done) finished = true;
         if (json.done_reason === 'length') cut = true;
       } catch (err) {
         if (err instanceof Error && err.message && !line.startsWith('{')) continue;
@@ -373,6 +383,7 @@ async function streamDirectOllama(
       }
     }
   }
+  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
