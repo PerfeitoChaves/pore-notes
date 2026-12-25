@@ -205,6 +205,21 @@ function VisibilityChips<T extends string>({
   );
 }
 
+const WORD_GOALS = [
+  { value: '0', label: 'Sem meta' },
+  { value: '300', label: '300' },
+  { value: '500', label: '500' },
+  { value: '1000', label: '1000' },
+  { value: '2000', label: '2000' },
+];
+
+const AUTO_LOCKS = [
+  { value: '0', label: 'Off' },
+  { value: '5', label: '5m' },
+  { value: '15', label: '15m' },
+  { value: '30', label: '30m' },
+];
+
 const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['appearance', 'theme', 'Tema do aplicativo', 'claro escuro sistema'],
   ['appearance', 'surfaceTone', 'Paleta de cores', 'cor fundo'],
@@ -243,7 +258,14 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['editor', 'showFormatToolbar', 'Barra de formatação', 'ferramentas'],
   ['editor', 'showFooterBar', 'Barra inferior de status', 'rodapé'],
   ['editor', 'dimChromeWhenTyping', 'Foco suave ao digitar', 'escrita'],
-  ['ai', 'aiProvider', 'Inteligência Artificial (Gemini, OpenAI, Ollama, WebGPU)', 'ia ai llm gemini openai claude openrouter deepseek groq ollama lm studio webgpu offline nuvem modelo chave api preço custo grátis'],
+  ['ai', 'aiProvider', 'Provedor de IA', 'inteligência artificial llm gemini openai claude openrouter deepseek groq ollama lm studio webgpu offline nuvem preço custo grátis'],
+  ['ai', 'aiUse', 'Uso do seu texto pela IA', 'privacidade dados treino nuvem regras'],
+  ['ai', 'aiKey', 'Chave da API', 'ia inteligência artificial key token senha'],
+  ['ai', 'aiModel', 'Modelo da IA', 'inteligência artificial llm gemini gpt claude lista'],
+  ['ai', 'aiTest', 'Testar a IA', 'conexão funciona inteligência artificial'],
+  ['ai', 'aiTemperature', 'Criatividade da IA', 'temperatura'],
+  ['ai', 'aiPrompt', 'Instruções do assistente', 'ia prompt sistema personalidade'],
+  ['ai', 'aiLockedNotes', 'Enviar páginas com PIN à IA', 'privacidade protegidas nuvem'],
   ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
   ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
   ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
@@ -468,6 +490,11 @@ export function AppSettingsModal({
       setSection(initialSection);
     }
   }, [initialSection, open]);
+
+  // On a phone the tabs are in a line that is wider than the screen.
+  useEffect(() => {
+    dialogRef.current?.querySelector('.app-settings-nav .is-active')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [mounted, section]);
 
   useEffect(() => {
     if (!open) return;
@@ -1006,27 +1033,13 @@ export function AppSettingsModal({
                           : 'Defina uma meta diária ou por texto (exibida no rodapé)'}
                       </span>
                     </div>
-                    <div className="sidebar-autolock-pills app-settings-autolock app-settings-word-goal-pills">
-                      {[
-                        { value: 0, label: 'Sem meta' },
-                        { value: 300, label: '300' },
-                        { value: 500, label: '500' },
-                        { value: 1000, label: '1000' },
-                        { value: 2000, label: '2000' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`sidebar-autolock-btn${
-                            prefs.wordGoal === opt.value ? ' is-active' : ''
-                          }`}
-                          aria-pressed={prefs.wordGoal === opt.value}
-                          onClick={() => onUpdatePrefs({ wordGoal: opt.value })}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl
+                      options={WORD_GOALS}
+                      value={String(prefs.wordGoal)}
+                      ariaLabel="Meta de palavras"
+                      role="group"
+                      onChange={(goal) => onUpdatePrefs({ wordGoal: Number(goal) })}
+                    />
                   </div>
 
                   <div className={`page-settings-row${hitClass('spellCheck')}`} {...settingRowProps('spellCheck')}>
@@ -1558,25 +1571,13 @@ export function AppSettingsModal({
                         Bloqueia páginas protegidas após inatividade
                       </span>
                     </div>
-                    <div className="sidebar-autolock-pills app-settings-autolock">
-                      {[
-                        { value: 0, label: 'Off' },
-                        { value: 5, label: '5m' },
-                        { value: 15, label: '15m' },
-                        { value: 30, label: '30m' },
-                      ].map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          className={`sidebar-autolock-btn${
-                            prefs.autoLockMinutes === opt.value ? ' is-active' : ''
-                          }`}
-                          onClick={() => onUpdatePrefs({ autoLockMinutes: opt.value })}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SegmentedControl
+                      options={AUTO_LOCKS}
+                      value={String(prefs.autoLockMinutes)}
+                      ariaLabel="Trava automática"
+                      role="group"
+                      onChange={(minutes) => onUpdatePrefs({ autoLockMinutes: Number(minutes) })}
+                    />
                   </div>
 
                   <div className={`page-settings-row${hitClass('lockOnHide')}`} {...settingRowProps('lockOnHide')}>
@@ -2065,19 +2066,18 @@ export function AppSettingsModal({
             )}
 
             {section === 'ai' && (
-              <div className={hitClass('aiProvider').trim() || undefined} {...settingRowProps('aiProvider')}>
-                <AiSettingsTab
-                  onNotify={onNotify}
-                  onOpenAiStudio={
-                    onOpenAiStudio
-                      ? () => {
-                          onClose();
-                          onOpenAiStudio();
-                        }
-                      : undefined
-                  }
-                />
-              </div>
+              <AiSettingsTab
+                searchHit={highlightedSetting}
+                onNotify={onNotify}
+                onOpenAiStudio={
+                  onOpenAiStudio
+                    ? () => {
+                        onClose();
+                        onOpenAiStudio();
+                      }
+                    : undefined
+                }
+              />
             )}
 
             {section === 'shortcuts' && (

@@ -46,9 +46,11 @@ test('the AI on the PC', { skip, timeout: 90000 }, async (t) => {
     await page.keyboard.press('Control+,');
     const screen = page.locator('.app-settings-modal');
     await screen.getByRole('button', { name: /^IA$/ }).click();
+    /** The answer is in the line of the button that asked for it. */
     const says = async (button, text) => {
-      await screen.getByRole('button', { name: button }).click();
-      await screen.getByText(text).waitFor();
+      const line = screen.locator('.page-settings-row').filter({ has: page.getByRole('button', { name: button }) });
+      await line.getByRole('button', { name: button }).click();
+      await line.getByText(text).waitFor();
     };
     return { says };
   };
@@ -61,8 +63,8 @@ test('the AI on the PC', { skip, timeout: 90000 }, async (t) => {
       [{ provider: 'lmstudio', lmstudioBaseUrl: `${gone.at}/v1` }, `O LM Studio não respondeu em ${gone.at}/v1.`],
     ]) {
       const { says } = await settings(t, config);
-      await says('Testar conexão', said);
-      await says(/Detectar modelos/, said);
+      await says('Testar a IA', said);
+      await says('Atualizar lista', said);
     }
   });
 
@@ -73,7 +75,7 @@ test('the AI on the PC', { skip, timeout: 90000 }, async (t) => {
       setTimeout(() => res.destroy(), 50);
     });
     const { says } = await settings(t, { provider: 'ollama', ollamaBaseUrl: engine.at });
-    await says('Testar conexão', 'A resposta da IA foi interrompida. Tente de novo.');
+    await says('Testar a IA', 'A resposta da IA foi interrompida. Tente de novo.');
   });
 
   await t.test('finds LM Studio at the address its own screen shows', async (t) => {
@@ -84,7 +86,7 @@ test('the AI on the PC', { skip, timeout: 90000 }, async (t) => {
       else res.end(JSON.stringify({ error: `Unexpected endpoint or method. (${req.method} ${req.url})` }));
     });
     const { says } = await settings(t, { provider: 'lmstudio', lmstudioBaseUrl: engine.at });
-    await says('Detectar modelos', '1 modelo encontrado.');
-    await says('Testar conexão', 'Conexão confirmada! A IA respondeu.');
+    await says('Atualizar lista', '1 modelo encontrado.');
+    await says('Testar a IA', 'Conexão confirmada! A IA respondeu.');
   });
 });

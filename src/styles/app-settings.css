@@ -138,6 +138,7 @@
 .app-settings-slider-group {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 6px;
   padding: 8px 10px;
   border-radius: 8px;
@@ -149,10 +150,6 @@
   width: 100%;
   accent-color: var(--accent-solid);
   cursor: pointer;
-}
-
-.app-settings-autolock {
-  padding: 4px 0 0;
 }
 
 .app-settings-stats-grid {

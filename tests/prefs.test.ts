@@ -254,19 +254,16 @@ describe('resolveIconAccentColors custom accent', () => {
 
 describe('AppSettingsModal search index integrity', () => {
   it('maps every SETTINGS_INDEX entry to a rendered data-setting-id target', () => {
-    const src = readFileSync(
-      new URL('../src/components/AppSettingsModal.tsx', import.meta.url),
-      'utf8',
-    );
+    const read = (name: string) => readFileSync(new URL(`../src/components/${name}.tsx`, import.meta.url), 'utf8');
+    const src = read('AppSettingsModal');
+    const aiTab = read('AiSettingsTab');
     const indexMatch = src.match(/const SETTINGS_INDEX[\s\S]*?\n\];/);
     assert.ok(indexMatch, 'SETTINGS_INDEX block not found');
-    const ids = [...indexMatch[0].matchAll(/\['[^']+',\s*'([^']+)'/g)].map((m) => m[1]);
-    assert.ok(ids.length > 30, 'Expected full SETTINGS_INDEX entries');
-    for (const id of ids) {
-      assert.ok(
-        src.includes(`settingRowProps('${id}')`),
-        `SETTINGS_INDEX id "${id}" is missing settingRowProps('${id}') in AppSettingsModal.tsx`,
-      );
+    const entries = [...indexMatch[0].matchAll(/\['([^']+)',\s*'([^']+)'/g)].map((m) => [m[1], m[2]]);
+    assert.ok(entries.length > 30, 'Expected full SETTINGS_INDEX entries');
+    for (const [section, id] of entries) {
+      const row = section === 'ai' ? `id="${id}"` : `settingRowProps('${id}')`;
+      assert.ok((section === 'ai' ? aiTab : src).includes(row), `SETTINGS_INDEX id "${id}" of "${section}" has no row with ${row}`);
     }
   });
 });

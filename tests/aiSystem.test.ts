@@ -16,6 +16,7 @@ import {
   aiRoom,
   canSendNoteToAi,
   chooseCloud,
+  chooseGemini,
   cloudTerms,
   createDefaultAiConfig,
   isAiProviderConfigured,
@@ -169,6 +170,31 @@ describe('AI settings & privacy model', () => {
     assert.ok(aiAddressProblem(emptied, { android: false }), 'an emptied address is nobody\'s');
     assert.deepEqual(of(typeCloudUrl(emptied, mine[0])), mine);
     assert.deepEqual(of(typeCloudUrl(typed, `${openai.baseUrl}/`)), of(back), 'the address of one the app knows is that one, with its key');
+  });
+
+  it('gives each provider in the cloud a model of its own, and none to an address it does not know', () => {
+    const def = createDefaultAiConfig();
+    for (const { baseUrl, defaultModel } of OPENAI_COMPAT_PRESETS) {
+      assert.equal(normalizeAiConfig({ ...def, openaiBaseUrl: baseUrl, openaiModel: ' ' }).openaiModel, defaultModel);
+    }
+    const own = chooseCloud(def, null);
+    assert.equal(own.openaiModel, '');
+    const need = (patch: object) => isAiProviderConfigured({ ...own, ...patch }).reason;
+    const openaiBaseUrl = 'https://ai.example.com/v1';
+    assert.equal(need({}), 'Informe o endereço em Configurações → IA.');
+    assert.equal(need({ openaiBaseUrl }), 'Informe a chave da API em Configurações → IA.');
+    assert.equal(need({ openaiBaseUrl, openaiApiKey: 'x' }), 'Informe o modelo em Configurações → IA.');
+    assert.equal(need({ openaiBaseUrl, openaiApiKey: 'x', openaiModel: 'y' }), undefined);
+  });
+
+  it('has Gemini with a key of AI Studio and with one of Google Cloud, each with its own', () => {
+    const free = { ...createDefaultAiConfig(), geminiApiKey: 'da-ai-studio' };
+    const cloud = chooseGemini(free, true);
+    assert.deepEqual([cloud.provider, cloud.geminiEnterprise, cloud.geminiApiKey], ['gemini', true, '']);
+    assert.equal(chooseGemini(cloud, true), cloud, 'the one that is chosen stays as it is');
+    const other = chooseGemini(normalizeAiConfig({ ...cloud, geminiApiKey: 'do-google-cloud', provider: 'ollama' }), false);
+    assert.deepEqual([other.provider, other.geminiEnterprise, other.geminiApiKey], ['gemini', false, 'da-ai-studio']);
+    assert.equal(chooseGemini(other, true).geminiApiKey, 'do-google-cloud');
   });
 
   it('tells what a cloud provider costs and does with the notes, and makes nothing up about one it does not know', () => {

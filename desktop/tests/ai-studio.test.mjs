@@ -88,11 +88,10 @@ test('Subtle inline AI selection menu and top-of-page AI popover work end-to-end
   const settingsDialog = page.locator('.app-settings-modal');
   await settingsDialog.waitFor();
   await settingsDialog.getByRole('button', { name: /^IA$/ }).click();
-  const providerGroup = settingsDialog.getByRole('radiogroup', { name: 'Provedor de IA' });
-  await providerGroup.waitFor();
-  await providerGroup.getByRole('radio', { name: /WebGPU Embutido/i }).click();
-  await settingsDialog.getByText('Qwen 2.5 · 7B').waitFor();
-  await providerGroup.getByRole('radio', { name: /Ollama/i }).click();
+  const provider = settingsDialog.getByLabel('Provedor', { exact: true });
+  await provider.selectOption('WebGPU');
+  await settingsDialog.getByLabel('Modelo', { exact: true }).selectOption({ label: 'Qwen 2.5 · 7B (forte)' });
+  await provider.selectOption('Ollama');
   await page.keyboard.press('Escape');
   await settingsDialog.waitFor({ state: 'detached' });
 

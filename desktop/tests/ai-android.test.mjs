@@ -44,7 +44,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
 
   await t.test('goes straight to the provider, and shows what it answers', async (t) => {
     const { context, menu, asked, summarize } = await phone(t, {
-      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1',
+      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo',
     });
     await context.route('https://ai.example.com/v1/chat/completions', (route) => route.fulfill({
       status: 200,
@@ -60,7 +60,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
 
   await t.test('asks again without a temperature when the model takes none', async (t) => {
     const { context, menu, summarize } = await phone(t, {
-      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1',
+      provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo',
     });
     const headers = { 'Access-Control-Allow-Origin': '*' };
     await context.route('https://ai.example.com/v1/chat/completions', (route) => route.fulfill('temperature' in route.request().postDataJSON()
@@ -72,7 +72,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
 
   await t.test("shows the provider's own words when it refuses, or fails half way, and says so when there is no answer, or no end to it", async (t) => {
     const { context, menu, summarize } = await phone(t, {
-      provider: 'openai', openaiApiKey: 'wrong', openaiBaseUrl: 'https://ai.example.com/v1',
+      provider: 'openai', openaiApiKey: 'wrong', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo',
     });
     const headers = { 'Access-Control-Allow-Origin': '*' };
     const answers = [
@@ -98,7 +98,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
 
   await t.test('says in plain words that nobody answered', async (t) => {
     for (const [config, address, said] of [
-      [{ provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1' }, 'https://ai.example.com/**', /ai\.example\.com.*internet/],
+      [{ provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo' }, 'https://ai.example.com/**', /ai\.example\.com.*internet/],
       [{ provider: 'gemini', geminiApiKey: 'test' }, 'https://generativelanguage.googleapis.com/**', /Google.*internet/],
       [{ provider: 'ollama', ollamaBaseUrl: 'https://pc.example.com' }, 'https://pc.example.com/**', /O Ollama não respondeu em https:\/\/pc\.example\.com/],
     ]) {
@@ -142,7 +142,7 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
     await page.keyboard.type('outro-modelo');
     assert.equal(await model.inputValue(), 'outro-modelo', 'the field can be emptied and written again');
 
-    await settings.getByRole('button', { name: 'Testar conexão' }).click();
+    await settings.getByRole('button', { name: 'Testar a IA' }).click();
     await settings.getByText('Conexão confirmada!').waitFor({ timeout: 10000 });
   });
 

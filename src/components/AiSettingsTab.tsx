@@ -1,8 +1,18 @@
 import '../styles/ai-studio.css';
-import { useCallback, useEffect, useId, useState, type ChangeEvent } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ReactNode,
+} from 'react';
 import { listProviderModels, testAiConnection } from '../lib/aiClient';
 import {
   AI_CONFIG_CHANGED_EVENT,
+  AI_MISSING,
   CLOUD_TERMS_CHECKED,
   DEFAULT_AI_SYSTEM_PROMPT,
   GEMINI_MODEL_OPTIONS,
@@ -11,711 +21,587 @@ import {
   OPENAI_COMPAT_PRESETS,
   WEBGPU_MODEL_CATALOG,
   chooseCloud,
+  chooseGemini,
   cloudPreset,
   cloudTerms,
-  isAiProviderConfigured,
   isLocalAi,
   loadAiConfig,
+  missingAiSetting,
   saveAiConfig,
   typeCloudUrl,
   type AiConfig,
-  type AiProviderId,
-  type CloudTerms,
-  type OpenAiCompatPreset,
 } from '../lib/aiSettings';
 import type { WebGpuEngineStatus, WebGpuProbeResult } from '../lib/aiWebGpu';
-import {
-  CheckIcon,
-  DownloadIcon,
-  ExternalLinkIcon,
-  LockIcon,
-  RefreshCwIcon,
-  SparklesIcon,
-  TrashIcon,
-} from './Icons';
+import { ExternalLinkIcon } from './Icons';
 
 interface AiSettingsTabProps {
+  /** The setting the search has just led to. */
+  searchHit: string | null;
   onNotify: (msg: string) => void;
   onOpenAiStudio?: () => void;
 }
 
-interface EngineCard {
-  title: string;
-  desc: string;
+interface Engine {
+  name: string;
+  /** How the list calls it. */
+  label: string;
+  /** What it costs, where the app has no terms that say it. */
+  cost?: string;
   isChosen: (config: AiConfig) => boolean;
   choose: (config: AiConfig) => AiConfig;
 }
 
-const engine = (provider: AiProviderId, title: string, desc: string): EngineCard => ({
-  title,
-  desc,
-  isChosen: (config) => config.provider === provider,
-  choose: (config) => ({ ...config, provider }),
-});
-
-/** One of those that speak as OpenAI does: a provider the app knows, or (null) an address of the user's own. */
-const cloud = (preset: OpenAiCompatPreset | null, title: string, desc: string): EngineCard => ({
-  title,
-  desc,
-  isChosen: (config) => config.provider === 'openai' && cloudPreset(config.openaiBaseUrl) === preset,
-  choose: (config) => chooseCloud(config, preset),
-});
-
-const ENGINE_GROUPS = [
+const ENGINE_GROUPS: Array<{ title: string; engines: Engine[] }> = [
   {
     title: 'Na nuvem, com uma chave',
     engines: [
-      engine('gemini', 'Gemini', 'Grátis'),
-      ...OPENAI_COMPAT_PRESETS.map((preset) => cloud(preset, preset.label, preset.terms.free ? 'Grátis' : 'Pago')),
-      cloud(null, 'Outro', 'Sua URL'),
+      {
+        name: 'Gemini',
+        label: 'Gemini (grátis)',
+        isChosen: (config) => config.provider === 'gemini' && !config.geminiEnterprise,
+        choose: (config) => chooseGemini(config, false),
+      },
+      ...OPENAI_COMPAT_PRESETS.map((preset): Engine => ({
+        name: preset.label,
+        label: `${preset.label} (${preset.terms.free ? 'grátis' : 'pago'})`,
+        isChosen: (config) => config.provider === 'openai' && cloudPreset(config.openaiBaseUrl) === preset,
+        choose: (config) => chooseCloud(config, preset),
+      })),
+      {
+        name: 'Google Cloud',
+        label: 'Gemini (Google Cloud)',
+        cost: 'O preço é o da sua conta no Google Cloud',
+        isChosen: (config) => config.provider === 'gemini' && config.geminiEnterprise,
+        choose: (config) => chooseGemini(config, true),
+      },
+      {
+        name: 'Outro',
+        label: 'Outro endereço',
+        cost: 'Qualquer servidor no formato da API da OpenAI',
+        isChosen: (config) => config.provider === 'openai' && !cloudPreset(config.openaiBaseUrl),
+        choose: (config) => chooseCloud(config, null),
+      },
     ],
   },
   {
     title: 'Sem nuvem e sem chave',
     engines: [
-      engine('ollama', 'Ollama', 'No seu PC'),
-      engine('lmstudio', 'LM Studio', 'No seu PC'),
-      engine('webgpu', 'WebGPU', 'Embutido'),
+      {
+        name: 'Ollama',
+        label: 'Ollama (no PC)',
+        cost: 'Grátis. Precisa do Ollama aberto no seu PC.',
+        isChosen: (config) => config.provider === 'ollama',
+        choose: (config) => ({ ...config, provider: 'ollama' }),
+      },
+      {
+        name: 'LM Studio',
+        label: 'LM Studio (no PC)',
+        cost: 'Grátis. Precisa do LM Studio aberto no seu PC, com o servidor ligado.',
+        isChosen: (config) => config.provider === 'lmstudio',
+        choose: (config) => ({ ...config, provider: 'lmstudio' }),
+      },
+      {
+        name: 'WebGPU',
+        label: 'WebGPU (no app)',
+        cost: 'Grátis, e sem internet depois de baixar o modelo',
+        isChosen: (config) => config.provider === 'webgpu',
+        choose: (config) => ({ ...config, provider: 'webgpu' }),
+      },
     ],
   },
 ];
+const ENGINES = ENGINE_GROUPS.flatMap((group) => group.engines);
 
-const OTHER_MODEL = 'outro';
+/** What becomes of the notes, where the app has no terms that say it. */
+function useOfText(config: AiConfig): string {
+  if (isLocalAi(config)) return 'Não sai deste aparelho';
+  switch (config.provider) {
+    case 'gemini':
+      return 'Segue o contrato da sua conta no Google Cloud';
+    case 'openai':
+      return 'Vai para o endereço abaixo, com as regras de quem cuida dele';
+    default:
+      return 'Vai para o endereço abaixo, fora deste aparelho';
+  }
+}
+
+interface Model {
+  id: string;
+  label: string;
+  note?: string;
+}
+const named = (id: string): Model => ({ id, label: id });
+
+/** Where the chosen provider has its model, those the app knows it has, and what to say of one it knows nothing about. */
+function modelsOf(config: AiConfig): { field: keyof AiConfig; value: string; known: Model[]; hint: string } {
+  switch (config.provider) {
+    case 'gemini':
+      return {
+        field: 'geminiModel',
+        value: config.geminiModel,
+        known: GEMINI_MODEL_OPTIONS,
+        hint: 'Cada um tem preço e limite próprios',
+      };
+    case 'openai': {
+      const preset = cloudPreset(config.openaiBaseUrl);
+      return {
+        field: 'openaiModel',
+        value: config.openaiModel,
+        known: preset ? [{ id: preset.defaultModel, label: preset.modelLabel ?? preset.defaultModel }] : [],
+        hint: preset ? 'Cada um tem preço e limite próprios' : 'O nome que o servidor dá a ele',
+      };
+    }
+    case 'ollama':
+      return {
+        field: 'ollamaModel',
+        value: config.ollamaModel,
+        known: OLLAMA_SUGGESTED_MODELS.map(named),
+        hint: 'Precisa já estar instalado no Ollama',
+      };
+    case 'lmstudio':
+      return {
+        field: 'lmstudioModel',
+        value: config.lmstudioModel,
+        known: [{ id: '', label: 'O que está aberto' }],
+        hint: 'Um dos que estão no LM Studio',
+      };
+    case 'webgpu':
+      return {
+        field: 'webgpuModel',
+        value: config.webgpuModel,
+        known: WEBGPU_MODEL_CATALOG.map(({ id, label, note, memory }) => ({
+          id,
+          label,
+          note: `${note}. Precisa de ${memory} de memória de vídeo.`,
+        })),
+        hint: '',
+      };
+  }
+}
+
+interface Said {
+  kind: 'ok' | 'error' | 'info';
+  text: string;
+}
+
+const SearchHit = createContext<string | null>(null);
+
+/** A line as those of the other tabs: what it is on the left, what changes it on the right. */
+function Row({ id, title, sub, said, stacked, children }: {
+  /** What the search of the settings knows it by. */
+  id?: string;
+  title: string;
+  sub: ReactNode;
+  /** What came of what the line does, said in the place of `sub`. */
+  said?: Said | null;
+  stacked?: boolean;
+  children?: ReactNode;
+}) {
+  const isHit = useContext(SearchHit) === id;
+  return (
+    <div
+      className={`page-settings-row${stacked ? ' page-settings-row--stacked' : ''}${isHit ? ' is-search-hit' : ''}`}
+      data-setting-id={id}
+    >
+      <div className="page-settings-row-info">
+        <span className="page-settings-row-title">{title}</span>
+        <span
+          className={`page-settings-row-sub${said ? ` ai-said is-${said.kind}` : ''}`}
+          role={said === undefined ? undefined : 'status'}
+        >
+          {said?.text ?? sub}
+        </span>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 /** What is typed is saved as it goes, and an empty field stays empty until it is left: only then is the default back in it. */
-function SettingInput({ value, onValue, type, rows, placeholder }: {
+function SettingInput({ label, value, onValue, rows, ...field }: {
+  label: string;
   value: string;
   onValue: (value: string) => void;
   type?: 'text' | 'url';
   rows?: number;
   placeholder?: string;
+  autoFocus?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const field = {
+  const props = {
+    ...field,
+    'aria-label': label,
     value: draft ?? value,
-    placeholder,
     onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setDraft(e.target.value);
       onValue(e.target.value);
     },
     onBlur: () => setDraft(null),
   };
-  return rows ? <textarea rows={rows} {...field} /> : <input type={type} {...field} />;
+  return rows
+    ? <textarea className="page-settings-textarea" rows={rows} {...props} />
+    : <input className="page-settings-select-inline" {...props} />;
+}
+
+function Switch({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className={`pore-switch${on ? ' is-on' : ''}`}
+      onClick={() => onChange(!on)}
+    >
+      <span className="pore-switch-thumb" />
+    </button>
+  );
 }
 
 /** The key of a provider in the cloud and, while there is none, the way to where it is made. */
-function KeyField({ value, onValue, placeholder, keyUrl }: {
+function KeyRow({ value, onValue, keyUrl }: {
   value: string;
   onValue: (value: string) => void;
-  placeholder: string;
   keyUrl?: string;
 }) {
-  const id = useId();
   const [shown, setShown] = useState(false);
   return (
-    <div className="ai-field">
-      <label htmlFor={id}>Chave da API (salva somente neste dispositivo)</label>
-      <div className="ai-input-row">
+    <Row id="aiKey" title="Chave da API" sub="Fica só neste aparelho">
+      <div className="page-settings-control">
         <input
-          id={id}
+          className="page-settings-select-inline"
           type={shown ? 'text' : 'password'}
+          aria-label="Chave da API"
           autoComplete="off"
-          placeholder={placeholder}
+          placeholder="Cole aqui"
           value={value}
           onChange={(e) => onValue(e.target.value)}
         />
         {keyUrl && !value.trim() ? (
-          <a className="primary-mono-btn" href={keyUrl} target="_blank" rel="noopener noreferrer">
+          <a className="spec-ghost-btn" href={keyUrl} target="_blank" rel="noopener noreferrer">
             <span>Pegar chave</span>
             <ExternalLinkIcon size={14} />
           </a>
         ) : (
-          <button type="button" className="spec-chip" onClick={() => setShown((prev) => !prev)}>
+          <button type="button" className="spec-ghost-btn" disabled={!value} onClick={() => setShown((prev) => !prev)}>
             {shown ? 'Ocultar' : 'Mostrar'}
           </button>
         )}
       </div>
-    </div>
+    </Row>
   );
 }
 
-function TermsNote({ terms }: { terms: CloudTerms }) {
-  const link = (url: string, text: string) => (
-    <a href={url} target="_blank" rel="noopener noreferrer">{text}</a>
-  );
-  return (
-    <div className="ai-terms">
-      <dl>
-        <dt>Custo</dt>
-        <dd>{terms.cost}</dd>
-        <dt>Seu texto</dt>
-        <dd>
-          {terms.privacy}
-          {terms.usesText && <strong> Não mande nada pessoal.</strong>}
-        </dd>
-      </dl>
-      <p>
-        Conferido em {CLOUD_TERMS_CHECKED}: {link(terms.pricesUrl, 'custo')} e {link(terms.privacyUrl, 'privacidade')}.
-      </p>
-    </div>
-  );
-}
-
-interface EnginePanelProps extends AiSettingsTabProps {
-  config: AiConfig;
-  update: (patch: Partial<AiConfig>) => void;
-}
-
-/** The settings of the chosen engine. Each engine has a panel of its own: what one still has to answer is not said of the next. */
-function EnginePanel({ config, update, onNotify, onOpenAiStudio }: EnginePanelProps) {
-  const [testing, setTesting] = useState(false);
-  const [listing, setListing] = useState(false);
-  const [detectedModels, setDetectedModels] = useState<string[]>([]);
-  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'error' | 'info'; text: string } | null>(
-    null,
-  );
-
-  // WebGPU embedded engine state (loaded lazily only when user opens WebGPU panel)
-  const [probe, setProbe] = useState<WebGpuProbeResult | null>(null);
-  const [webgpuStatus, setWebgpuStatus] = useState<WebGpuEngineStatus | null>(null);
-  const [cachedModels, setCachedModels] = useState<Record<string, boolean>>({});
-  const [cacheBusyId, setCacheBusyId] = useState<string | null>(null);
-
-  const terms = cloudTerms(config);
-  const preset = cloudPreset(config.openaiBaseUrl);
-
-  const [typesModel, setTypesModel] = useState(false);
-  const otherModel = typesModel || !GEMINI_MODEL_OPTIONS.some((option) => option.id === config.geminiModel);
-
-  const refreshWebGpuCache = useCallback(async () => {
-    try {
-      const mod = await import('../lib/aiWebGpu');
-      const entries = await Promise.all(
-        WEBGPU_MODEL_CATALOG.map(async (m) => [m.id, await mod.isWebGpuModelCached(m.id)] as const),
-      );
-      setCachedModels(Object.fromEntries(entries));
-    } catch {
-      // Ignore cache probe failure
-    }
+/** Something asked of the provider, and what came of it. An answer about what has changed since is not said. */
+function useAsk() {
+  const [said, setSaid] = useState<Said | null>(null);
+  const [busy, setBusy] = useState(false);
+  const turn = useRef(0);
+  useEffect(() => () => {
+    turn.current += 1;
   }, []);
 
-  useEffect(() => {
-    if (config.provider !== 'webgpu') return;
-    let active = true;
-    let unsub: (() => void) | null = null;
-    void import('../lib/aiWebGpu').then(async (mod) => {
-      if (!active) return;
-      unsub = mod.subscribeWebGpuStatus((st) => {
-        if (active) setWebgpuStatus(st);
+  const forget = () => {
+    turn.current += 1;
+    setSaid(null);
+    setBusy(false);
+  };
+  /** Has `tell` say what came of `work`, which may say how it goes. Without `tell`, only a failure is said. */
+  const ask = async <T,>(work: (say: (text: string) => void) => Promise<T>, tell?: (result: T) => Said) => {
+    forget();
+    const mine = turn.current;
+    setBusy(true);
+    try {
+      const result = await work((text) => {
+        if (turn.current === mine) setSaid({ kind: 'info', text });
       });
-      const res = await mod.probeEmbeddedAiSupport();
-      if (active) setProbe(res);
-      await refreshWebGpuCache();
+      if (turn.current === mine) setSaid(tell?.(result) ?? null);
+    } catch (err) {
+      if (turn.current === mine) setSaid({ kind: 'error', text: err instanceof Error ? err.message : 'Não deu certo. Tente de novo.' });
+    } finally {
+      if (turn.current === mine) setBusy(false);
+    }
+  };
+  return { said, busy, ask, forget };
+}
+
+const OTHER_MODEL = '…';
+
+interface PanelProps {
+  config: AiConfig;
+  update: (patch: Partial<AiConfig>) => void;
+  onNotify: (msg: string) => void;
+}
+
+/** The lines of the chosen provider. Each provider has its own: what one still has to answer is not said of the next. */
+function EngineRows({ config, update, onNotify, onOpenAiStudio }: PanelProps & Pick<AiSettingsTabProps, 'onOpenAiStudio'>) {
+  const list = useAsk();
+  const test = useAsk();
+  const [found, setFound] = useState<string[]>([]);
+  const [typesModel, setTypesModel] = useState(false);
+  /** Changes a setting. What was said of how it was before no longer holds. */
+  const change = (patch: Partial<AiConfig>) => {
+    list.forget();
+    test.forget();
+    update(patch);
+  };
+
+  const { provider } = config;
+  const terms = cloudTerms(config);
+  const missing = missingAiSetting(config);
+  const canList = provider !== 'webgpu' && (!missing || missing === 'model');
+  const { field, value, known, hint } = modelsOf(config);
+  const setModel = (id: string) => change({ [field]: id });
+
+  // What Ollama has takes the place of what it might have.
+  const models = [
+    ...(provider === 'ollama' && found.length > 0 ? [] : known),
+    ...found.filter((id) => !known.some((model) => model.id === id) || provider === 'ollama').map(named),
+  ];
+  const listed = models.length > 0;
+  if (!typesModel && !models.some((model) => model.id === value)) {
+    models.unshift(value ? named(value) : { id: '', label: 'Escolha um' });
+  }
+
+  const listModels = () => list.ask(() => listProviderModels(config), (all) => {
+    setFound(all);
+    if (all.length === 0) return { kind: 'info', text: 'A IA respondeu, mas não tem nenhum modelo.' };
+    if ((provider === 'ollama' && !all.includes(value)) || (provider === 'lmstudio' && !value)) {
+      update({ [field]: all[0] });
+    }
+    return { kind: 'ok', text: all.length === 1 ? '1 modelo encontrado.' : `${all.length} modelos encontrados.` };
+  });
+  const tryIt = () => test.ask(async (say) => {
+    say('Esperando a resposta…');
+    await testAiConnection(config, (progress) => say(`Preparando o modelo: ${Math.round(progress * 100)}%`));
+  }, () => ({ kind: 'ok', text: 'Conexão confirmada! A IA respondeu.' }));
+
+  const picker = listed ? (
+    <select
+      className="page-settings-select-inline"
+      aria-label="Modelo"
+      value={typesModel ? OTHER_MODEL : value}
+      onChange={(e) => {
+        const other = e.target.value === OTHER_MODEL;
+        setTypesModel(other);
+        if (!other) setModel(e.target.value);
+      }}
+    >
+      {models.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+      {provider !== 'webgpu' && <option value={OTHER_MODEL}>Outro modelo…</option>}
+    </select>
+  ) : (
+    <SettingInput label="Modelo" placeholder="meu-modelo" value={value} onValue={setModel} />
+  );
+  const modelRow = (
+    <Row
+      id="aiModel"
+      title="Modelo"
+      sub={models.find((model) => model.id === value)?.note ?? hint}
+      said={list.said}
+    >
+      {canList ? (
+        <div className="page-settings-control">
+          {picker}
+          <button
+            type="button"
+            className="spec-ghost-btn"
+            aria-label="Atualizar lista de modelos"
+            disabled={list.busy}
+            onClick={() => void listModels()}
+          >
+            {list.busy ? 'Buscando…' : 'Atualizar lista'}
+          </button>
+        </div>
+      ) : picker}
+    </Row>
+  );
+
+  return (
+    <>
+      {provider === 'openai' && !cloudPreset(config.openaiBaseUrl) && (
+        <Row title="Endereço" sub="Precisa começar com https://">
+          <SettingInput
+            label="Endereço"
+            type="url"
+            placeholder="https://ai.example.com/v1"
+            value={config.openaiBaseUrl === NO_ADDRESS ? '' : config.openaiBaseUrl}
+            onValue={(url) => change(typeCloudUrl(config, url))}
+          />
+        </Row>
+      )}
+      {provider === 'ollama' && (
+        <Row title="Endereço" sub="Onde o Ollama responde">
+          <SettingInput
+            label="Endereço"
+            type="url"
+            placeholder="http://127.0.0.1:11434"
+            value={config.ollamaBaseUrl}
+            onValue={(ollamaBaseUrl) => change({ ollamaBaseUrl })}
+          />
+        </Row>
+      )}
+      {provider === 'lmstudio' && (
+        <Row title="Endereço" sub="Onde o LM Studio responde">
+          <SettingInput
+            label="Endereço"
+            type="url"
+            placeholder="http://127.0.0.1:1234/v1"
+            value={config.lmstudioBaseUrl}
+            onValue={(lmstudioBaseUrl) => change({ lmstudioBaseUrl })}
+          />
+        </Row>
+      )}
+
+      {provider === 'gemini' && (
+        <KeyRow value={config.geminiApiKey} onValue={(geminiApiKey) => change({ geminiApiKey })} keyUrl={terms?.keyUrl} />
+      )}
+      {provider === 'openai' && (
+        <KeyRow value={config.openaiApiKey} onValue={(openaiApiKey) => change({ openaiApiKey })} keyUrl={terms?.keyUrl} />
+      )}
+
+      {provider === 'webgpu'
+        ? <OfflineRows config={config} update={change} onNotify={onNotify}>{modelRow}</OfflineRows>
+        : modelRow}
+      {listed && typesModel && (
+        <Row title="ID do modelo" sub="Como o provedor o chama">
+          <SettingInput label="ID do modelo" autoFocus value={value} onValue={setModel} />
+        </Row>
+      )}
+
+      <Row
+        id="aiTest"
+        title="Testar a IA"
+        sub={missing ? AI_MISSING[missing] : 'Faz uma pergunta curta e espera a resposta'}
+        said={test.said}
+      >
+        <button
+          type="button"
+          className="spec-ghost-btn"
+          aria-label="Testar a IA"
+          disabled={Boolean(missing) || test.busy}
+          onClick={() => void tryIt()}
+        >
+          {test.busy ? 'Testando…' : 'Testar'}
+        </button>
+      </Row>
+      {onOpenAiStudio && !missing && (
+        <Row title="Estúdio de IA" sub="Converse com as suas notas, resuma e crie flashcards">
+          <button type="button" className="spec-ghost-btn" aria-label="Abrir Estúdio de IA" onClick={onOpenAiStudio}>
+            Abrir
+          </button>
+        </Row>
+      )}
+    </>
+  );
+}
+
+/** What there is to know and do about a model that runs in the app itself, around where it is chosen. */
+function OfflineRows({ config, update, onNotify, children }: PanelProps & { children: ReactNode }) {
+  const [probe, setProbe] = useState<WebGpuProbeResult | null>(null);
+
+  // The engine is heavy: it is loaded only for who chose it.
+  useEffect(() => {
+    let active = true;
+    void import('../lib/aiWebGpu').then((engine) => engine.probeEmbeddedAiSupport()).then((result) => {
+      if (active) setProbe(result);
     });
     return () => {
       active = false;
-      unsub?.();
     };
-  }, [config.provider, refreshWebGpuCache]);
-
-  const handleDetectModels = async () => {
-    setListing(true);
-    setStatusMsg(null);
-    try {
-      const list = await listProviderModels(config);
-      setDetectedModels(list);
-      if (list.length === 0) {
-        setStatusMsg({ kind: 'info', text: 'Conexão OK, mas nenhum modelo foi retornado.' });
-      } else {
-        setStatusMsg({
-          kind: 'ok',
-          text: `${list.length} ${list.length === 1 ? 'modelo encontrado' : 'modelos encontrados'}.`,
-        });
-        if (config.provider === 'ollama' && !list.includes(config.ollamaModel)) {
-          update({ ollamaModel: list[0] });
-        } else if (config.provider === 'lmstudio' && !config.lmstudioModel) {
-          update({ lmstudioModel: list[0] });
-        }
-      }
-    } catch (err) {
-      setStatusMsg({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Não foi possível consultar os modelos.',
-      });
-    } finally {
-      setListing(false);
-    }
-  };
-
-  const handleTest = async () => {
-    setTesting(true);
-    setStatusMsg({ kind: 'info', text: 'Testando conexão com a IA…' });
-    try {
-      await testAiConnection(config, (pct, text) => {
-        setStatusMsg({ kind: 'info', text: `${Math.round(pct * 100)}% · ${text}` });
-      });
-      setStatusMsg({ kind: 'ok', text: 'Conexão confirmada! A IA respondeu.' });
-      if (config.provider === 'webgpu') {
-        await refreshWebGpuCache();
-      }
-    } catch (err) {
-      setStatusMsg({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Falha ao testar conexão com a IA.',
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const handleLoadWebGpu = async () => {
-    setStatusMsg(null);
-    try {
-      const mod = await import('../lib/aiWebGpu');
-      await mod.loadWebGpuModel(config.webgpuModel);
-      await refreshWebGpuCache();
-      onNotify('Modelo offline carregado e pronto para uso');
-    } catch (err) {
-      setStatusMsg({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Não foi possível carregar o modelo WebGPU.',
-      });
-    }
-  };
-
-  const handleUnloadWebGpu = async () => {
-    const mod = await import('../lib/aiWebGpu');
-    await mod.unloadWebGpuModel();
-    onNotify('Modelo WebGPU descarregado da memória');
-  };
-
-  const handleDeleteWebGpuCache = async (modelId: string) => {
-    setCacheBusyId(modelId);
-    try {
-      const mod = await import('../lib/aiWebGpu');
-      await mod.clearWebGpuModelCache(modelId);
-      await refreshWebGpuCache();
-      onNotify('Cache do modelo removido');
-    } catch {
-      onNotify('Não foi possível limpar o cache');
-    } finally {
-      setCacheBusyId(null);
-    }
-  };
+  }, []);
 
   return (
-    <div className="page-settings-card ai-card">
-      {config.provider === 'gemini' && (
-        <div className="ai-field-stack">
-          {terms && <TermsNote terms={terms} />}
-          <KeyField
-            value={config.geminiApiKey}
-            onValue={(value) => update({ geminiApiKey: value })}
-            placeholder="AIza..."
-            keyUrl={terms?.keyUrl}
+    <>
+      <Row
+        title="Placa de vídeo"
+        sub={probe
+          ? `${probe.adapterName}. ${probe.isMobileWarning ? 'No celular, prefira o modelo mais leve.' : 'Roda os modelos do app.'}`
+          : 'Procurando…'}
+        said={probe && !probe.webgpuSupported
+          ? { kind: 'error', text: 'Este aparelho não roda modelos no app. Escolha um provedor na nuvem, ou o Ollama no PC.' }
+          : null}
+      />
+      {probe?.chromeBuiltinAvailable && (
+        <Row title="Preferir a IA do Chrome" sub="Já vem no navegador, sem baixar nada">
+          <Switch
+            label="Preferir a IA do Chrome"
+            on={config.webgpuPreferChromeBuiltin}
+            onChange={(webgpuPreferChromeBuiltin) => update({ webgpuPreferChromeBuiltin })}
           />
-
-          <label className="ai-field">
-            <span>Modelo Gemini</span>
-            <select
-              value={otherModel ? OTHER_MODEL : config.geminiModel}
-              onChange={(e) => {
-                const other = e.target.value === OTHER_MODEL;
-                setTypesModel(other);
-                if (!other) update({ geminiModel: e.target.value });
-              }}
-            >
-              {GEMINI_MODEL_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-              <option value={OTHER_MODEL}>Outro modelo…</option>
-            </select>
-          </label>
-
-          {otherModel && (
-            <label className="ai-field">
-              <span>ID do modelo</span>
-              <SettingInput
-                type="text"
-                value={config.geminiModel}
-                placeholder="gemini-helium"
-                onValue={(value) => update({ geminiModel: value })}
-              />
-            </label>
-          )}
-
-          <label className="ai-check">
-            <input
-              type="checkbox"
-              checked={config.geminiEnterprise}
-              onChange={(e) => update({ geminiEnterprise: e.target.checked })}
-            />
-            <span>Usar chave no modo Gemini Platform Express (Vertex/Enterprise)</span>
-          </label>
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="primary-mono-btn"
-              disabled={testing || !config.geminiApiKey.trim()}
-              onClick={() => void handleTest()}
-            >
-              <CheckIcon size={14} />
-              <span>{testing ? 'Testando…' : 'Testar conexão'}</span>
-            </button>
-            <button
-              type="button"
-              className="spec-chip"
-              disabled={listing || !config.geminiApiKey.trim()}
-              onClick={() => void handleDetectModels()}
-            >
-              <RefreshCwIcon size={12} />
-              <span>{listing ? 'Listando…' : 'Listar modelos'}</span>
-            </button>
-          </div>
-        </div>
+        </Row>
       )}
-
-      {config.provider === 'openai' && (
-        <div className="ai-field-stack">
-          {terms && <TermsNote terms={terms} />}
-          {!preset && (
-            <label className="ai-field">
-              <span>URL base (HTTPS), no formato da API da OpenAI</span>
-              <SettingInput
-                type="url"
-                value={config.openaiBaseUrl === NO_ADDRESS ? '' : config.openaiBaseUrl}
-                placeholder="https://ai.example.com/v1"
-                onValue={(value) => update(typeCloudUrl(config, value))}
-              />
-            </label>
-          )}
-
-          <KeyField
-            value={config.openaiApiKey}
-            onValue={(value) => update({ openaiApiKey: value })}
-            placeholder="sk-..."
-            keyUrl={terms?.keyUrl}
-          />
-
-          <label className="ai-field">
-            <span>Modelo</span>
-            <SettingInput
-              type="text"
-              value={config.openaiModel}
-              placeholder="gpt-6-luna"
-              onValue={(value) => update({ openaiModel: value })}
-            />
-          </label>
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="primary-mono-btn"
-              disabled={testing || !config.openaiApiKey.trim()}
-              onClick={() => void handleTest()}
-            >
-              <CheckIcon size={14} />
-              <span>{testing ? 'Testando…' : 'Testar conexão'}</span>
-            </button>
-            <button
-              type="button"
-              className="spec-chip"
-              disabled={listing || !config.openaiApiKey.trim()}
-              onClick={() => void handleDetectModels()}
-            >
-              <RefreshCwIcon size={12} />
-              <span>{listing ? 'Consultando…' : 'Listar modelos'}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {config.provider === 'ollama' && (
-        <div className="ai-field-stack">
-          <div className="cascade-section-label">Ollama Local (100% privado e offline)</div>
-          <label className="ai-field">
-            <span>Endereço do Ollama</span>
-            <SettingInput
-              type="url"
-              value={config.ollamaBaseUrl}
-              placeholder="http://127.0.0.1:11434"
-              onValue={(value) => update({ ollamaBaseUrl: value })}
-            />
-          </label>
-
-          <label className="ai-field">
-            <span>Modelo instalado (ex.: qwen2.5:7b, llama3.1:8b, deepseek-r1:8b)</span>
-            <SettingInput
-              type="text"
-              value={config.ollamaModel}
-              placeholder="qwen2.5:7b"
-              onValue={(value) => update({ ollamaModel: value })}
-            />
-          </label>
-
-          <div className="ai-preset-row">
-            {OLLAMA_SUGGESTED_MODELS.map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={`spec-chip${config.ollamaModel === m ? ' is-active' : ''}`}
-                onClick={() => update({ ollamaModel: m })}
-              >
-                {m}
-              </button>
-            ))}
-          </div>
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="spec-chip"
-              disabled={listing}
-              onClick={() => void handleDetectModels()}
-            >
-              <RefreshCwIcon size={12} />
-              <span>{listing ? 'Detectando…' : 'Detectar modelos instalados'}</span>
-            </button>
-            <button
-              type="button"
-              className="primary-mono-btn"
-              disabled={testing}
-              onClick={() => void handleTest()}
-            >
-              <CheckIcon size={14} />
-              <span>{testing ? 'Testando…' : 'Testar conexão'}</span>
-            </button>
-          </div>
-
-          <p className="desktop-sync-hint">
-            No app desktop (<code>Pore.exe</code>), a conexão passa pelo proxy local automaticamente — sem precisar configurar CORS no Ollama.
-          </p>
-        </div>
-      )}
-
-      {config.provider === 'lmstudio' && (
-        <div className="ai-field-stack">
-          <div className="cascade-section-label">LM Studio / Servidor Local OpenAI-compatível</div>
-          <label className="ai-field">
-            <span>Endereço da API local</span>
-            <SettingInput
-              type="url"
-              value={config.lmstudioBaseUrl}
-              placeholder="http://127.0.0.1:1234/v1"
-              onValue={(value) => update({ lmstudioBaseUrl: value })}
-            />
-          </label>
-
-          <label className="ai-field">
-            <span>ID do modelo (opcional — detectado automaticamente)</span>
-            <SettingInput
-              type="text"
-              value={config.lmstudioModel}
-              placeholder="Deixe vazio ou clique em Detectar"
-              onValue={(value) => update({ lmstudioModel: value })}
-            />
-          </label>
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="spec-chip"
-              disabled={listing}
-              onClick={() => void handleDetectModels()}
-            >
-              <RefreshCwIcon size={12} />
-              <span>{listing ? 'Detectando…' : 'Detectar modelos'}</span>
-            </button>
-            <button
-              type="button"
-              className="primary-mono-btn"
-              disabled={testing}
-              onClick={() => void handleTest()}
-            >
-              <CheckIcon size={14} />
-              <span>{testing ? 'Testando…' : 'Testar conexão'}</span>
-            </button>
-          </div>
-        </div>
-      )}
-
-      {config.provider === 'webgpu' && (
-        <div className="ai-field-stack">
-          <div className="cascade-section-label">IA Embutida no Navegador (WebGPU · 100% Offline)</div>
-
-          {probe && (
-            <div className={`ai-status-banner ${probe.webgpuSupported ? 'is-ok' : 'is-error'}`}>
-              {probe.webgpuSupported
-                ? `WebGPU detectado: ${probe.adapterName || 'GPU pronta'}. Após o primeiro download, o modelo fica em cache local no navegador e roda sem internet.`
-                : 'WebGPU não está disponível neste navegador/dispositivo. Use Chrome/Edge atualizado no desktop ou escolha Ollama/Gemini.'}
-              {probe.isMobileWarning && (
-                <>
-                  <br />
-                  <strong>Aviso em celular:</strong> modelos WebGPU usam bastante RAM; prefira o Qwen 2.5 de 1.5B ou um provedor na nuvem no Android.
-                </>
-              )}
-            </div>
-          )}
-
-          {probe?.chromeBuiltinAvailable && (
-            <label className="ai-check">
-              <input
-                type="checkbox"
-                checked={config.webgpuPreferChromeBuiltin}
-                onChange={(e) => update({ webgpuPreferChromeBuiltin: e.target.checked })}
-              />
-              <span>Preferir IA nativa integrada do Chrome (sem download adicional)</span>
-            </label>
-          )}
-
-          <div className="ai-webgpu-list">
-            {WEBGPU_MODEL_CATALOG.map((model) => {
-              const selected = config.webgpuModel === model.id;
-              const cached = Boolean(cachedModels[model.id]);
-              const loaded = webgpuStatus?.loadedModelId === model.id;
-              return (
-                <div
-                  key={model.id}
-                  className={`ai-webgpu-model${selected ? ' is-active' : ''}`}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => update({ webgpuModel: model.id })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      update({ webgpuModel: model.id });
-                    }
-                  }}
-                >
-                  <div className="ai-webgpu-model-info">
-                    <strong>{model.label}</strong>
-                    <span>{model.note}</span>
-                  </div>
-                  <div className="ai-webgpu-model-meta">
-                    <span>{model.sizeLabel}</span>
-                    <span>·</span>
-                    <span>{model.vramHint}</span>
-                    {loaded ? (
-                      <span className="ai-pill ai-pill--local">Ativo</span>
-                    ) : cached ? (
-                      <span className="ai-pill">Em cache</span>
-                    ) : null}
-                    {cached && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        title="Remover modelo do cache"
-                        aria-label={`Remover ${model.label} do cache`}
-                        disabled={cacheBusyId === model.id}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleDeleteWebGpuCache(model.id);
-                        }}
-                      >
-                        <TrashIcon size={12} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {webgpuStatus && (webgpuStatus.phase === 'loading' || webgpuStatus.phase === 'ready') && (
-            <div className="ai-progress-wrap" role="status">
-              <div className="ai-progress-track">
-                <span style={{ width: `${Math.round(webgpuStatus.progress * 100)}%` }} />
-              </div>
-              <div className="ai-progress-label">
-                <span>{webgpuStatus.statusText || 'Carregando…'}</span>
-                <strong>{Math.round(webgpuStatus.progress * 100)}%</strong>
-              </div>
-            </div>
-          )}
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="primary-mono-btn"
-              disabled={webgpuStatus?.phase === 'loading' || (probe !== null && !probe.webgpuSupported)}
-              onClick={() => void handleLoadWebGpu()}
-            >
-              <DownloadIcon size={14} />
-              <span>
-                {webgpuStatus?.phase === 'loading'
-                  ? 'Baixando / compilando…'
-                  : webgpuStatus?.loadedModelId === config.webgpuModel
-                    ? 'Modelo já carregado'
-                    : 'Baixar e carregar modelo'}
-              </span>
-            </button>
-            {webgpuStatus?.loadedModelId && (
-              <button
-                type="button"
-                className="spec-chip"
-                onClick={() => void handleUnloadWebGpu()}
-              >
-                Descarregar da memória
-              </button>
-            )}
-            <button
-              type="button"
-              className="spec-chip"
-              disabled={testing || (probe !== null && !probe.webgpuSupported)}
-              onClick={() => void handleTest()}
-            >
-              {testing ? 'Testando…' : 'Testar resposta'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {detectedModels.length > 0 && (
-        <div className="ai-field">
-          <span>Modelos detectados (clique para selecionar)</span>
-          <div className="ai-preset-row">
-            {detectedModels.slice(0, 16).map((name) => (
-              <button
-                key={name}
-                type="button"
-                className="spec-chip"
-                onClick={() => {
-                  if (config.provider === 'gemini') update({ geminiModel: name });
-                  else if (config.provider === 'openai') update({ openaiModel: name });
-                  else if (config.provider === 'ollama') update({ ollamaModel: name });
-                  else if (config.provider === 'lmstudio') update({ lmstudioModel: name });
-                }}
-              >
-                {name}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {statusMsg && (
-        <div
-          className={`ai-status-banner${statusMsg.kind === 'ok' ? ' is-ok' : statusMsg.kind === 'error' ? ' is-error' : ''}`}
-          role="status"
-        >
-          {statusMsg.text}
-        </div>
-      )}
-
-      {onOpenAiStudio && isAiProviderConfigured(config).ready && (
-        <button type="button" className="spec-chip ai-open-studio" onClick={onOpenAiStudio}>
-          <SparklesIcon size={14} />
-          <span>Abrir Estúdio de IA</span>
-        </button>
-      )}
-    </div>
+      {children}
+      <DownloadRow
+        key={config.webgpuModel}
+        model={config.webgpuModel}
+        canRun={Boolean(probe?.webgpuSupported)}
+        onNotify={onNotify}
+      />
+    </>
   );
 }
 
-export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) {
+/** Where a model that runs in the app is, and the one step there is to take from there. */
+function DownloadRow({ model, canRun, onNotify }: { model: string; canRun: boolean; onNotify: (msg: string) => void }) {
+  const { said, busy, ask } = useAsk();
+  const [status, setStatus] = useState<WebGpuEngineStatus | null>(null);
+  const [isHere, setIsHere] = useState(false);
+  const isLoading = status?.phase === 'loading';
+  const isLoaded = status?.loadedModelId === model;
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+    void import('../lib/aiWebGpu').then((engine) => {
+      if (active) unsubscribe = engine.subscribeWebGpuStatus(setStatus);
+    });
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    void import('../lib/aiWebGpu').then((engine) => engine.isWebGpuModelCached(model)).then((cached) => {
+      if (active) setIsHere(cached);
+    });
+    return () => {
+      active = false;
+    };
+  }, [model, isLoading]);
+
+  /** Asks this of the engine. What comes of it is seen in where the model is then: only a failure has to be said. */
+  const step = (work: (engine: typeof import('../lib/aiWebGpu')) => Promise<unknown>, done: string) => () => ask(async () => {
+    await work(await import('../lib/aiWebGpu'));
+    onNotify(done);
+  });
+  const size = WEBGPU_MODEL_CATALOG.find((spec) => spec.id === model)?.sizeLabel;
+  let state = `Baixa uma vez (${size}) e depois funciona sem internet`;
+  let label = 'Baixar';
+  let run = canRun ? step((engine) => engine.loadWebGpuModel(model), 'Modelo offline carregado e pronto para uso') : null;
+  if (isLoading) {
+    state = `${isHere ? 'Carregando' : 'Baixando'}: ${Math.round(status.progress * 100)}%`;
+    label = 'Aguarde…';
+    run = null;
+  } else if (isLoaded) {
+    state = 'Pronto para usar, sem internet';
+    label = 'Liberar memória';
+    run = step((engine) => engine.unloadWebGpuModel(), 'Modelo descarregado da memória');
+  } else if (isHere) {
+    state = `Já está neste aparelho (${size})`;
+    label = busy ? 'Apagando…' : 'Apagar';
+    run = step((engine) => engine.clearWebGpuModelCache(model).then(() => setIsHere(false)), 'Modelo apagado deste aparelho');
+  }
+
+  return (
+    <Row title="Download do modelo" sub={state} said={isLoading || isLoaded ? null : said}>
+      <button type="button" className="spec-ghost-btn" disabled={busy || !run} onClick={() => void run?.()}>{label}</button>
+    </Row>
+  );
+}
+
+export function AiSettingsTab({ searchHit, onNotify, onOpenAiStudio }: AiSettingsTabProps) {
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
 
   useEffect(() => {
@@ -731,103 +617,106 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
     setConfig((prev) => saveAiConfig({ ...prev, ...patch }));
   }, []);
 
-  const chosen = ENGINE_GROUPS.flatMap((group) => group.engines).find((card) => card.isChosen(config));
+  const engine = ENGINES.find((one) => one.isChosen(config))!;
+  const terms = cloudTerms(config);
+  const source = (url: string, text: string) => (
+    <a className="page-settings-inline-link" href={url} target="_blank" rel="noopener noreferrer">
+      {text} em {CLOUD_TERMS_CHECKED}
+    </a>
+  );
 
   return (
-    <div className="page-settings-body">
-      <div className="page-settings-card">
-        <div className="ai-providers" role="radiogroup" aria-label="Provedor de IA">
-          {ENGINE_GROUPS.map((group) => (
-            <div key={group.title} role="group" aria-label={group.title}>
-              <span aria-hidden="true">{group.title}</span>
-              <div className="ai-provider-grid">
-                {group.engines.map((card) => (
-                  <button
-                    key={card.title}
-                    type="button"
-                    role="radio"
-                    aria-checked={card === chosen}
-                    className={`ai-provider-card${card === chosen ? ' is-active' : ''}`}
-                    onClick={() => update(card.choose(config))}
-                  >
-                    <strong>{card.title}</strong>
-                    <span>{card.desc}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
+    <SearchHit value={searchHit}>
+      <div className="page-settings-body">
+        <div className="page-settings-card">
+          <Row
+            id="aiProvider"
+            title="Provedor"
+            sub={terms ? <>{terms.cost} {source(terms.pricesUrl, 'Preços')}</> : engine.cost}
+          >
+            <select
+              className="page-settings-select-inline"
+              aria-label="Provedor"
+              value={engine.name}
+              onChange={(e) => update(ENGINES.find((one) => one.name === e.target.value)!.choose(config))}
+            >
+              {ENGINE_GROUPS.map((group) => (
+                <optgroup key={group.title} label={group.title}>
+                  {group.engines.map((one) => <option key={one.name} value={one.name}>{one.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </Row>
+          <Row
+            id="aiUse"
+            title="Uso do seu texto"
+            sub={terms ? (
+              <>
+                {terms.privacy} {terms.usesText && <strong>Não mande nada pessoal. </strong>}
+                {source(terms.privacyUrl, 'Regras')}
+              </>
+            ) : useOfText(config)}
+          />
+          <EngineRows
+            key={engine.name}
+            config={config}
+            update={update}
+            onNotify={onNotify}
+            onOpenAiStudio={onOpenAiStudio}
+          />
         </div>
-      </div>
 
-      <EnginePanel
-        key={chosen?.title}
-        config={config}
-        update={update}
-        onNotify={onNotify}
-        onOpenAiStudio={onOpenAiStudio}
-      />
-
-      {/* Behavior & Privacy */}
-      <div className="page-settings-card ai-card">
-        <div className="ai-field-stack">
-          <div className="cascade-section-label">Comportamento & Privacidade</div>
-          <label className="ai-field">
-            <span>Criatividade / Temperatura: {config.temperature.toFixed(1)}</span>
-            <input
-              type="range"
-              min={0}
-              max={1.2}
-              step={0.1}
-              value={config.temperature}
-              onChange={(e) => update({ temperature: Number(e.target.value) })}
-            />
-          </label>
-
-          <label className="ai-field">
-            <span>Instruções padrão do assistente</span>
+        <div className="page-settings-card">
+          <Row id="aiTemperature" title="Criatividade" sub="Baixa segue o texto à risca, alta inventa mais">
+            <div className="app-settings-slider-group">
+              <input
+                type="range"
+                min={0}
+                max={1.2}
+                step={0.1}
+                value={config.temperature}
+                aria-label="Criatividade"
+                className="pore-range"
+                onChange={(e) => update({ temperature: Number(e.target.value) })}
+              />
+              <span className="app-settings-readout">{config.temperature.toFixed(1).replace('.', ',')}</span>
+            </div>
+          </Row>
+          <Row
+            id="aiPrompt"
+            title="Instruções do assistente"
+            stacked
+            sub={(
+              <>
+                Vão junto com toda pergunta{' '}
+                {config.systemPrompt !== DEFAULT_AI_SYSTEM_PROMPT && (
+                  <button
+                    type="button"
+                    className="page-settings-inline-link"
+                    onClick={() => update({ systemPrompt: DEFAULT_AI_SYSTEM_PROMPT })}
+                  >
+                    Restaurar padrão
+                  </button>
+                )}
+              </>
+            )}
+          >
             <SettingInput
+              label="Instruções do assistente"
               rows={4}
               value={config.systemPrompt}
-              onValue={(value) => update({ systemPrompt: value })}
+              onValue={(systemPrompt) => update({ systemPrompt })}
             />
-          </label>
-
-          <div className="page-settings-row">
-            <div className="page-settings-row-info">
-              <span className="page-settings-row-title">
-                <LockIcon size={12} /> Proteção de notas com PIN
-              </span>
-              <span className="page-settings-row-sub">
-                {isLocalAi(config)
-                  ? 'Motor atual é 100% local — suas notas não saem do dispositivo.'
-                  : 'Por padrão, notas protegidas por PIN nunca são enviadas para fora deste aparelho.'}
-              </span>
-            </div>
-            <label className="ai-check">
-              <input
-                type="checkbox"
-                checked={config.allowLockedNotesOnCloud}
-                onChange={(e) => update({ allowLockedNotesOnCloud: e.target.checked })}
-              />
-              <span>Permitir fora do aparelho</span>
-            </label>
-          </div>
-
-          <div className="ai-actions-row">
-            <button
-              type="button"
-              className="spec-chip"
-              onClick={() => {
-                update({ systemPrompt: DEFAULT_AI_SYSTEM_PROMPT, temperature: 0.4 });
-                onNotify('Prompt padrão restaurado');
-              }}
-            >
-              Restaurar prompt padrão
-            </button>
-          </div>
+          </Row>
+          <Row id="aiLockedNotes" title="Enviar páginas com PIN" sub="Desligado, elas nunca saem deste aparelho">
+            <Switch
+              label="Enviar páginas com PIN"
+              on={config.allowLockedNotesOnCloud}
+              onChange={(allowLockedNotesOnCloud) => update({ allowLockedNotesOnCloud })}
+            />
+          </Row>
         </div>
       </div>
-    </div>
+    </SearchHit>
   );
 }

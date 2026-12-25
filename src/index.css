@@ -4169,7 +4169,6 @@ a:focus-visible {
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
-  text-decoration: none;
   transition: opacity var(--dur-fast) ease;
 }
 
@@ -4178,6 +4177,7 @@ a:focus-visible {
 }
 
 .primary-mono-btn:disabled,
+.spec-ghost-btn:disabled,
 .spec-chip:disabled {
   opacity: 0.55;
   cursor: default;
@@ -5589,6 +5589,7 @@ a:focus-visible {
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
+  text-decoration: none;
   transition:
     border-color var(--dur-fast) ease,
     color var(--dur-fast) ease,
@@ -9303,34 +9304,6 @@ html[data-theme='dark'] .kanban-card {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
 }
 
-.sidebar-autolock-pills {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px 6px 6px;
-}
-
-.sidebar-autolock-btn {
-  height: 24px;
-  border-radius: 5px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--ink-secondary);
-}
-
-.sidebar-autolock-btn:hover {
-  border-color: var(--border-strong);
-  color: var(--ink-primary);
-}
-
-.sidebar-autolock-btn.is-active {
-  background-color: var(--accent-solid);
-  border-color: var(--accent-solid);
-  color: var(--accent-contrast);
-}
-
 .sidebar-pwa-status {
   display: flex;
   align-items: center;
@@ -12128,8 +12101,13 @@ html[data-theme='dark'] .day-row-dot[style] {
   color: var(--ink-muted);
 }
 
+.page-settings-row-sub strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
 .page-settings-select-inline {
-  max-width: 178px;
+  width: 178px;
   height: 28px;
   padding: 0 8px;
   border-radius: 7px;
@@ -12141,8 +12119,38 @@ html[data-theme='dark'] .day-row-dot[style] {
   flex-shrink: 0;
 }
 
-.page-settings-select-inline:focus {
+.page-settings-select-inline:focus,
+.page-settings-textarea:focus {
   border-color: var(--ink-primary);
+}
+
+.page-settings-textarea {
+  padding: 7px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  field-sizing: content;
+  min-height: 50px;
+  outline: none;
+  resize: vertical;
+}
+
+/* What changes a setting, and the button that goes with it: as wide in one line as in the next. */
+.page-settings-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 280px;
+}
+
+.page-settings-control > .page-settings-select-inline {
+  flex: 1;
+  min-width: 0;
 }
 
 .pore-switch {
@@ -12225,6 +12233,12 @@ html[data-theme='dark'] .day-row-dot[style] {
 
 .page-settings-inline-link:hover {
   color: var(--ink-primary);
+}
+
+a.page-settings-inline-link {
+  /* Room for a finger, that moves nothing around it. */
+  padding-block: 8px;
+  white-space: nowrap;
 }
 
 .page-settings-btn-row {
@@ -12326,8 +12340,16 @@ html[data-theme='dark'] .day-row-dot[style] {
     gap: 8px;
   }
 
+  /* What is small stays by its text. */
+  .page-settings-row:has(> :is(.pore-switch, .app-settings-slider-group, .spec-ghost-btn)) {
+    flex-wrap: nowrap;
+  }
+
   .page-settings-select-inline {
-    max-width: 100%;
+    width: 100%;
+  }
+
+  .page-settings-control {
     width: 100%;
   }
 }
@@ -15194,7 +15216,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 .mobile-cloud--pending::after { background: var(--ink-muted); }
 .app-settings-subhead { margin: 18px 2px 8px; font-size: 12px; font-weight: 600; color: var(--ink-muted); }
 .app-settings-context-note { margin: 0 0 10px; padding: 8px 12px; font-size: 12px; line-height: 1.4; color: var(--ink-muted); background: var(--bg-sidebar); border: 1px solid var(--border-hairline); border-radius: var(--ctl-radius-md); }
-.app-settings-word-goal-pills { flex-wrap: wrap; justify-content: flex-end; }
 [data-setting-id].is-search-hit { outline: 2px solid var(--icon-accent); outline-offset: -2px; border-radius: var(--ctl-radius-md); }
 
 
@@ -17029,6 +17050,13 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   .library-select {
     min-height: 42px !important;
     border-radius: 11px !important;
+  }
+
+  .page-settings-select-inline {
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 11px;
+    font-size: 14px;
   }
 
   .spec-primary-btn,

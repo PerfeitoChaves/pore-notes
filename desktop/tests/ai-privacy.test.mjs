@@ -31,8 +31,8 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
     await page.keyboard.press('Control+,');
     const settings = page.locator('.app-settings-modal');
     await settings.getByRole('button', { name: /^IA$/ }).click();
-    await settings.getByRole('radio', { name }).click();
-    if (key) await settings.getByPlaceholder('sk-...').fill(key);
+    await settings.getByLabel('Provedor', { exact: true }).selectOption(name);
+    if (key) await settings.getByLabel('Chave da API').fill(key);
     await page.keyboard.press('Escape');
     await settings.waitFor({ state: 'detached' });
   };
@@ -64,7 +64,7 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
   await page.keyboard.type(`a senha do cofre: ${SECRET}`);
   await protect();
 
-  await engine(/Ollama/);
+  await engine('Ollama');
   const local = await ask('Qual é a senha do cofre?', `A senha é ${SECRET}.`, 'Página');
   assert.equal(local.provider, 'ollama');
   assert.match(said(local), new RegExp(SECRET), 'an engine of this device may read it');
@@ -72,7 +72,7 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
   await ask('Repete ao contrário?', 'abacitubaj, ou seja, a fruta do cofre', 'Livre');
   await ask('Qual a capital do Peru?', 'É Lima.', 'Livre');
 
-  await engine(/OpenAI/, 'sk-test');
+  await engine('OpenAI', 'sk-test');
   const cloud = await ask('Obrigada, e a do Chile?', 'É Santiago.', 'Livre');
   assert.equal(cloud.provider, 'openai');
   assert.doesNotMatch(said(cloud), /jabuticaba|abacitubaj|cofre/);
@@ -81,10 +81,10 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
   assert.deepEqual(next.messages.slice(1).map((m) => m.content), ['Obrigada, e a do Chile?', 'É Santiago.', 'E a da Bolívia?'],
     'what has nothing to do with the page is still remembered');
 
-  await engine(/Ollama/);
+  await engine('Ollama');
   assert.match(said(await ask('E a senha?', 'Já falei.', 'Livre')), /abacitubaj/, 'back on this device, all is');
 
-  await engine(/OpenAI/);
+  await engine('OpenAI');
   const all = await ask('O que tenho anotado?', 'Pouca coisa.', 'Espaço');
   assert.doesNotMatch(said(all), /jabuticaba|abacitubaj|cofre/);
   await chat.getByText('1 página com PIN ficou de fora.').waitFor();
