@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react';
+import { answerText } from '../lib/aiAnswer';
 import {
   INLINE_DRAFT_ACTIONS,
   INLINE_REFINE_CHIPS,
@@ -74,7 +75,8 @@ export function InlineAiBar({
 }: InlineAiBarProps) {
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
   const [instruction, setInstruction] = useState('');
-  const [output, setOutput] = useState('');
+  const [raw, setOutput] = useState('');
+  const output = answerText(raw);
   /** Whether what is in `output` failed half way: it cannot take the place of the whole passage. */
   const [broken, setBroken] = useState(false);
   const [busy, setBusy] = useState(false);

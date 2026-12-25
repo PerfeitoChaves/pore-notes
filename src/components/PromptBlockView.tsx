@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { answerText } from '../lib/aiAnswer';
 import { Collapsible } from './Collapsible';
 import {
   CheckIcon,
@@ -60,7 +61,8 @@ export function PromptBlockView({
   const [varValues, setVarValues] = useState<Record<string, string>>({});
   const [tagDraft, setTagDraft] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
-  const [aiOutput, setAiOutput] = useState('');
+  const [aiRaw, setAiOutput] = useState('');
+  const aiOutput = answerText(aiRaw);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiCopied, setAiCopied] = useState(false);
   const aiAbortRef = useRef<AbortController | null>(null);
@@ -511,7 +513,8 @@ export function PromptBlockView({
                   </button>
                 </div>
               </div>
-              {aiError ? (
+              {(aiOutput || !aiError) && <pre className="pore-prompt-ai-pre">{aiOutput || 'Conectando…'}</pre>}
+              {aiError && (
                 <div className="pore-prompt-ai-error">
                   <span>{aiError}</span>
                   <button
@@ -522,8 +525,6 @@ export function PromptBlockView({
                     Configurar IA
                   </button>
                 </div>
-              ) : (
-                <pre className="pore-prompt-ai-pre">{aiOutput || 'Conectando…'}</pre>
               )}
             </div>
           )}

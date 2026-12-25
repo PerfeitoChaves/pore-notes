@@ -7,6 +7,7 @@ import {
   buildQuickActionMessages,
   streamAiChat,
 } from '../lib/aiClient';
+import { answerText } from '../lib/aiAnswer';
 import {
   parseGeneratedFlashcards,
   readPageForAi,
@@ -92,7 +93,8 @@ export function PageAiPopover({
   const [config, setConfig] = useState<AiConfig>(() => loadAiConfig());
   const [mode, setMode] = useState<PageAiMode>({ kind: 'menu' });
   const [read, setRead] = useState<PageRead | null>(null);
-  const [output, setOutput] = useState('');
+  const [raw, setOutput] = useState('');
+  const output = answerText(raw);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ pct: number; text: string } | null>(null);

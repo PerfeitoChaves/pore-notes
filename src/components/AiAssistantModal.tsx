@@ -17,6 +17,7 @@ import {
   streamAiChat,
   type AiQuickAction,
 } from '../lib/aiClient';
+import { answerText } from '../lib/aiAnswer';
 import {
   buildWorkspaceRagContext,
   chatHistory,
@@ -138,7 +139,8 @@ export function AiAssistantModal({
   const [progressInfo, setProgressInfo] = useState<{ pct: number; text: string } | null>(null);
 
   // Quick actions state
-  const [actionOutput, setActionOutput] = useState('');
+  const [actionRaw, setActionOutput] = useState('');
+  const actionOutput = answerText(actionRaw);
   const [actionTitle, setActionTitle] = useState('');
   const [actionSource, setActionSource] = useState<ActionSource | null>(null);
   const [customActionInstruction, setCustomActionInstruction] = useState('');
@@ -789,7 +791,7 @@ export function AiAssistantModal({
                   </div>
                 </div>
               ) : (
-                  turns.map((turn) => (
+                  turns.map((t) => (t.role === 'user' ? t : { ...t, content: answerText(t.content) })).map((turn) => (
                     <div key={turn.id} className={`ai-msg ai-msg--${turn.role}`}>
                       <div className="ai-msg-bubble">
                         {turn.content || (busy && turn.role === 'assistant' ? 'Pensando…' : '')}

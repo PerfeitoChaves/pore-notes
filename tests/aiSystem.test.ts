@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { validateAiBaseUrl } from '../desktop/ai-bridge.mjs';
+import { answerText } from '../src/lib/aiAnswer.ts';
 import {
   buildWorkspaceRagContext,
   chatHistory,
@@ -410,6 +411,31 @@ describe('What an engine is told of the chat so far', () => {
     assert.deepEqual(fit(12, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro']);
     assert.deepEqual(fit(15, 'um', 'dois', 'três', 'quatro'), ['três', 'quatro'], 'an answer without its question stays out');
     assert.deepEqual(fit(20, 'resuma', 'uma resposta bem comprida'), ['resuma', 'uma respos']);
+  });
+});
+
+describe('an answer that goes into a page', () => {
+  const FENCE = '```';
+
+  it('comes out of the code block some models wrap it in', () => {
+    assert.equal(answerText(`${FENCE}markdown\n## Horta\n\n- alface\n${FENCE}\n`), '## Horta\n\n- alface');
+    assert.equal(answerText(`${FENCE}md\r\nAlface.\r\n${FENCE}`), 'Alface.');
+    const code = `Veja:\n\n${FENCE}js\nregar();\n${FENCE}\n\nFim.`;
+    assert.equal(answerText(`${FENCE}markdown\n${code}\n${FENCE}`), code);
+  });
+
+  it('does so while it is still being written, or when it stopped half way', () => {
+    assert.equal(answerText(`${FENCE}markdown\n## Horta\n\n- alf`), '## Horta\n\n- alf');
+  });
+
+  it('stays as it is when only a part of it is in a block, or when it is code', () => {
+    for (const text of [
+      '## Horta',
+      `${FENCE}js\nregar();\n${FENCE}`,
+      `${FENCE}\nregar();\n${FENCE}`,
+      `Veja:\n${FENCE}markdown\n## Horta\n${FENCE}`,
+      `${FENCE}markdown\n## Horta\n${FENCE}\n\nOu então:\n\n${FENCE}markdown\n# Horta\n${FENCE}`,
+    ]) assert.equal(answerText(text), text);
   });
 });
 

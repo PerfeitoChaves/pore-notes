@@ -154,6 +154,50 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     await panel.getByText(/a IA leu os trechos mais ligados à pergunta/).first().waitFor();
   });
 
+  await t.test('goes into the page as text when it comes wrapped in a code block', async (t) => {
+    const { page, panel, write, act, ask } = await open(t, [
+      { t: 'token', v: '```markdown\n## Colheita\n\n' }, { t: 'token', v: `${ANSWER}\n` }, { t: 'token', v: '```' }, { t: 'done' },
+    ]);
+    const inPage = async (times) => {
+      await page.waitForFunction(([times, answer]) => document.querySelector('.editor-stage').innerText.split(answer).length > times, [times, ANSWER]);
+      assert.equal(await page.locator('.pore-codeblock').count(), 0);
+    };
+    await write('Uma linha só.');
+    await act(/^Resumir/);
+    assert.doesNotMatch(await panel.locator('.ai-output-pre').innerText(), /```/);
+    await panel.getByRole('button', { name: 'Inserir abaixo' }).click();
+    await panel.waitFor({ state: 'detached' });
+    await inPage(1);
+    await ask('O que deu na horta?');
+    await panel.getByRole('button', { name: 'Inserir na página' }).click();
+    await inPage(2);
+    await panel.getByRole('button', { name: /Fechar/ }).first().click();
+    await panel.waitFor({ state: 'detached' });
+
+    await page.locator('[data-page-ai-trigger]').first().click();
+    const menu = page.locator('.ai-page-popover');
+    await menu.getByRole('menuitem', { name: /Resumir página/i }).click();
+    await menu.getByRole('button', { name: /Inserir/ }).click();
+    await inPage(3);
+
+    await page.getByText('Uma linha só.').dblclick();
+    await page.locator('.selection-toolbar-ai').click();
+    await page.locator('.selection-popover--ai').getByText('Corrigir', { exact: true }).click();
+    await page.locator('.ai-inline-bar').getByRole('button', { name: 'Substituir trecho' }).click();
+    await inPage(4);
+  });
+
+  await t.test('is shown up to where it stopped, in a prompt too', async (t) => {
+    const { page, write } = await open(t, [{ t: 'token', v: 'Alface e rúcula.' }, { t: 'done', cut: true }]);
+    await write('/prompt');
+    await page.keyboard.press('Enter');
+    await page.locator('.pore-prompt-textarea').fill('Escreva sobre a horta.');
+    await page.getByRole('button', { name: 'Executar com IA' }).click();
+    const answer = page.getByRole('region', { name: 'Resposta da IA' });
+    await answer.getByText(/parou antes do fim/).waitFor();
+    await answer.getByText('Alface e rúcula.').waitFor();
+  });
+
   await t.test('does not change a passage it could not read to the end', async (t) => {
     const { page, sent, write } = await open(t);
     await write(PARAGRAPH.repeat(15));
