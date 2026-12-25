@@ -7739,13 +7739,15 @@ html[data-theme='dark'] .kanban-card {
   background-color: var(--bg-hover);
 }
 
-.spec-chip--active {
+.spec-chip--active,
+.spec-chip.is-active {
   border-color: var(--accent-solid);
   background-color: var(--accent-solid);
   color: var(--accent-contrast);
 }
 
-.spec-chip--active:hover {
+.spec-chip--active:hover,
+.spec-chip.is-active:hover {
   border-color: var(--accent-solid);
   background-color: var(--accent-solid);
   color: var(--accent-contrast);
