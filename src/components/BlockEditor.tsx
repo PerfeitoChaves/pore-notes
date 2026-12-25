@@ -3274,6 +3274,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                                 end: target.selectionEnd,
                               });
                             }}
+                            // A click can land after onBlur below closed the line, and before the screen shows it.
+                            onFocus={() => setFocusedBlockId(block.id)}
                             onBlur={() => {
                               // Keep focusedBlockId short-lived only when clicking outside
                               window.setTimeout(() => {
