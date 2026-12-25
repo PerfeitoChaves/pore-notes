@@ -12,11 +12,13 @@ import {
 } from '../src/lib/aiRag.ts';
 import {
   aiAddressProblem,
+  aiConnectionProblem,
   aiRoom,
   canSendNoteToAi,
   createDefaultAiConfig,
   isAiProviderConfigured,
   isLocalAi,
+  lmStudioUrl,
   normalizeAiConfig,
   WEBGPU_MODEL_CATALOG,
 } from '../src/lib/aiSettings.ts';
@@ -108,6 +110,30 @@ describe('AI settings & privacy model', () => {
     assert.equal(aiAddressProblem({ ...ollama, ollamaBaseUrl: 'https://pc.example.ts.net' }, phone), null);
     assert.match(aiAddressProblem({ ...ollama, ollamaBaseUrl: 'nada' }, pc)!, /inválido/);
     assert.equal(aiAddressProblem(def, phone), null);
+  });
+
+  it('says what to do about a connection that failed, whoever put it in words', () => {
+    const def = createDefaultAiConfig();
+    const ollama = { ...def, provider: 'ollama' as const };
+    // Node's words, from the PC's server, then the browser's.
+    for (const said of ['fetch failed', 'The operation was aborted due to timeout', 'Failed to fetch']) {
+      assert.match(aiConnectionProblem(ollama, said)!, /^O Ollama não respondeu em http:\/\/127\.0\.0\.1:11434\. Abra/);
+      assert.match(aiConnectionProblem({ ...def, provider: 'lmstudio' }, said)!, /^O LM Studio não respondeu em .*:1234.*servidor/);
+      assert.match(aiConnectionProblem({ ...def, provider: 'openai' }, said)!, /api\.openai\.com.*internet/);
+      assert.match(aiConnectionProblem(def, said)!, /Google.*internet/);
+    }
+    for (const said of ['terminated', 'network error']) {
+      assert.equal(aiConnectionProblem(ollama, said), 'A resposta da IA foi interrompida. Tente de novo.');
+    }
+    assert.equal(aiConnectionProblem(ollama, 'model "x" not found'), null, 'what the engine says stays as it is');
+  });
+
+  it('finds LM Studio at the address its own screen shows', () => {
+    const at = (lmstudioBaseUrl: string) => lmStudioUrl({ ...createDefaultAiConfig(), lmstudioBaseUrl });
+    assert.equal(at('http://127.0.0.1:1234'), 'http://127.0.0.1:1234/v1');
+    assert.equal(at(' http://127.0.0.1:1234/ '), 'http://127.0.0.1:1234/v1');
+    assert.equal(at('http://127.0.0.1:1234/v1'), 'http://127.0.0.1:1234/v1');
+    assert.equal(at('https://pc.example.com/lm/v1/'), 'https://pc.example.com/lm/v1');
   });
 
   it('blocks PIN-protected notes on cloud providers unless explicitly allowed, while permitting local engines', () => {

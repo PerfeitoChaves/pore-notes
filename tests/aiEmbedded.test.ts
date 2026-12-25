@@ -3,10 +3,11 @@ import { registerHooks } from 'node:module';
 import { afterEach, describe, it, type TestContext } from 'node:test';
 import { AI_CUT_SHORT, createDefaultAiConfig } from '../src/lib/aiSettings.ts';
 
-// Stands in for the engine: it loads when told to, and counts the answers it was asked for.
+// Stands in for the engine: it loads, or fails to, when told to, and counts the answers it was asked for.
 const engine = {
   asked: 0,
   finishLoading: () => {},
+  failLoading: (_error: Error) => {},
   async *answer(): AsyncGenerator<object> {
     yield { choices: [{ delta: { content: 'da GPU' } }] };
   },
@@ -16,7 +17,8 @@ registerHooks({
   resolve: (name, context, next) => name === '@mlc-ai/web-llm'
     ? { url: `data:text/javascript,${encodeURIComponent(`
         const engine = globalThis.poreTestEngine;
-        export const CreateMLCEngine = () => new Promise((resolve) => {
+        export const CreateMLCEngine = () => new Promise((resolve, reject) => {
+          engine.failLoading = reject;
           engine.finishLoading = () => resolve({
             unload: async () => {},
             interruptGenerate() {},
@@ -28,7 +30,7 @@ registerHooks({
         });`)}`, shortCircuit: true }
     : next(name, context),
 });
-const { getWebGpuStatus, streamEmbeddedAiChat, unloadWebGpuModel } = await import('../src/lib/aiWebGpu.ts');
+const { getWebGpuStatus, loadWebGpuModel, streamEmbeddedAiChat, unloadWebGpuModel } = await import('../src/lib/aiWebGpu.ts');
 
 const messages = [{ role: 'system' as const, content: 'Seja breve.' }, { role: 'user' as const, content: 'Oi' }];
 const withGpu = () => Object.defineProperty(globalThis, 'navigator', {
@@ -56,6 +58,15 @@ describe('AI that runs inside the app', () => {
     assert.equal(await answer, '');
     assert.equal(said, '');
     assert.equal(engine.asked, 0);
+  });
+
+  it('says what to do when its model could not be fetched', async () => {
+    withGpu();
+    const loading = loadWebGpuModel(createDefaultAiConfig().webgpuModel);
+    setTimeout(() => engine.failLoading(new TypeError('Failed to fetch')), 50);
+    const said = 'Não foi possível baixar o modelo offline. Confira a sua internet e tente de novo.';
+    await assert.rejects(loading, new Error(said));
+    assert.equal(getWebGpuStatus().error, said);
   });
 
   /** Asks the engine for an answer that goes as `answer` says. */

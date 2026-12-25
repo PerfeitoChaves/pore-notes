@@ -96,6 +96,19 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
     await menu.getByText('A resposta da IA foi interrompida. Tente de novo.').waitFor({ timeout: 10000 });
   });
 
+  await t.test('says in plain words that nobody answered', async (t) => {
+    for (const [config, address, said] of [
+      [{ provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1' }, 'https://ai.example.com/**', /ai\.example\.com.*internet/],
+      [{ provider: 'gemini', geminiApiKey: 'test' }, 'https://generativelanguage.googleapis.com/**', /Google.*internet/],
+      [{ provider: 'ollama', ollamaBaseUrl: 'https://pc.example.com' }, 'https://pc.example.com/**', /O Ollama não respondeu em https:\/\/pc\.example\.com/],
+    ]) {
+      const { context, menu, summarize } = await phone(t, config);
+      await context.route(address, (route) => route.abort('connectionrefused'));
+      await summarize();
+      await menu.getByText(said).waitFor({ timeout: 10000 });
+    }
+  });
+
   await t.test('is set up in the settings', async (t) => {
     const { menu } = await phone(t, {
       provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo',

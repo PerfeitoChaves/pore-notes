@@ -2,8 +2,11 @@ import { Capacitor } from '@capacitor/core';
 import { answerText } from './aiAnswer';
 import {
   AI_CUT_SHORT,
+  AI_INTERRUPTED,
   aiAddressProblem,
+  aiConnectionProblem,
   isAiProviderConfigured,
+  lmStudioUrl,
   type AiChatMessage,
   type AiConfig,
 } from './aiSettings';
@@ -60,9 +63,6 @@ export const AI_QUICK_ACTIONS: AiQuickAction[] = [
   },
 ];
 
-/** Said of an answer that stopped coming with nobody telling it was over. */
-const INTERRUPTED = 'A resposta da IA foi interrompida. Tente de novo.';
-
 let proxySupportCache: boolean | null = null;
 
 async function hasLocalAiProxy(): Promise<boolean> {
@@ -112,7 +112,7 @@ function buildProxyPayload(config: AiConfig, messages: AiChatMessage[]) {
     case 'lmstudio':
       return {
         provider: 'lmstudio',
-        baseUrl: config.lmstudioBaseUrl.trim(),
+        baseUrl: lmStudioUrl(config),
         model: config.lmstudioModel.trim() || 'local-model',
         temperature: config.temperature,
         messages,
@@ -181,7 +181,7 @@ async function streamViaLocalProxy(
       }
     }
   }
-  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
+  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
@@ -327,7 +327,7 @@ async function streamDirectOpenAiCompat(
       if (reason === 'length') cut = true;
     }
   }
-  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
+  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
@@ -383,7 +383,7 @@ async function streamDirectOllama(
       }
     }
   }
-  if (!finished && !signal?.aborted) throw new Error(INTERRUPTED);
+  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
   if (cut) throw new Error(AI_CUT_SHORT);
   return full;
 }
@@ -396,8 +396,14 @@ interface AiChatRequest {
   onProgress?: (progress: number, text: string) => void;
 }
 
+/** Fails as `err` does, in words that tell the person what to do when it is the connection. */
+function failPlainly(config: AiConfig, err: unknown): never {
+  const problem = aiConnectionProblem(config, err instanceof Error ? err.message : '');
+  throw problem ? new Error(problem) : err;
+}
+
 export async function streamAiChat(request: AiChatRequest): Promise<string> {
-  const full = await askProvider(request);
+  const full = await askProvider(request).catch((err) => failPlainly(request.config, err));
   if (!answerText(full) && !request.signal?.aborted) throw new Error('A IA não respondeu nada. Tente de novo.');
   return full;
 }
@@ -430,7 +436,7 @@ async function askProvider({ messages, config, signal, onToken, onProgress }: Ai
   }
   if (config.provider === 'lmstudio') {
     return streamDirectOpenAiCompat(
-      config.lmstudioBaseUrl,
+      lmStudioUrl(config),
       '',
       config.lmstudioModel || 'local-model',
       config.temperature,
@@ -450,7 +456,11 @@ async function askProvider({ messages, config, signal, onToken, onProgress }: Ai
   );
 }
 
-export async function listProviderModels(config: AiConfig): Promise<string[]> {
+export function listProviderModels(config: AiConfig): Promise<string[]> {
+  return askForModels(config).catch((err) => failPlainly(config, err));
+}
+
+async function askForModels(config: AiConfig): Promise<string[]> {
   if (config.provider === 'webgpu') {
     return [config.webgpuModel];
   }
@@ -483,9 +493,7 @@ export async function listProviderModels(config: AiConfig): Promise<string[]> {
   }
 
   if (config.provider === 'lmstudio' || config.provider === 'openai') {
-    const base = (config.provider === 'lmstudio' ? config.lmstudioBaseUrl : config.openaiBaseUrl)
-      .trim()
-      .replace(/\/+$/, '');
+    const base = config.provider === 'lmstudio' ? lmStudioUrl(config) : config.openaiBaseUrl.trim().replace(/\/+$/, '');
     const headers: Record<string, string> = {};
     if (config.provider === 'openai' && config.openaiApiKey.trim()) {
       headers.Authorization = `Bearer ${config.openaiApiKey.trim()}`;

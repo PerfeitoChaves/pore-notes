@@ -573,7 +573,7 @@ export function AiSettingsTab({ onNotify, onOpenAiStudio }: AiSettingsTabProps) 
                 {probe.isMobileWarning && (
                   <>
                     <br />
-                    <strong>Aviso em celular:</strong> modelos WebGPU usam bastante RAM; prefira o modelo 0.5B ou um provedor na nuvem no Android.
+                    <strong>Aviso em celular:</strong> modelos WebGPU usam bastante RAM; prefira o Qwen 2.5 de 1.5B ou um provedor na nuvem no Android.
                   </>
                 )}
               </div>

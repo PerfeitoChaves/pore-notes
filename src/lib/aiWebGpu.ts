@@ -215,7 +215,10 @@ export async function loadWebGpuModel(
       });
       return created;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha ao carregar modelo WebGPU.';
+      const said = err instanceof Error ? err.message : 'Falha ao carregar modelo WebGPU.';
+      const msg = said === 'Failed to fetch'
+        ? 'Não foi possível baixar o modelo offline. Confira a sua internet e tente de novo.'
+        : said;
       emitStatus({ phase: 'error', loadedModelId: null, error: msg });
       throw new Error(msg);
     } finally {

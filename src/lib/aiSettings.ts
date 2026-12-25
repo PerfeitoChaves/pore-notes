@@ -50,6 +50,9 @@ export const AI_CONFIG_CHANGED_EVENT = 'pore-ai-config-changed';
 /** Said when a model ran out of room before the end of its answer. */
 export const AI_CUT_SHORT = 'A resposta parou antes do fim: chegou ao limite do modelo.';
 
+/** Said of an answer that stopped coming with nobody telling it was over. */
+export const AI_INTERRUPTED = 'A resposta da IA foi interrompida. Tente de novo.';
+
 export const GEMINI_MODEL_OPTIONS = [
   { id: 'gemini-helium', label: 'Gemini Helium (padrão, rápido e equilibrado)' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (ultrarrápido e econômico)' },
@@ -270,6 +273,12 @@ function getAiBaseUrl(config: AiConfig): string | null {
   }
 }
 
+/** Where LM Studio answers: the address its own screen shows comes without the `/v1`. */
+export function lmStudioUrl(config: AiConfig): string {
+  const base = config.lmstudioBaseUrl.trim().replace(/\/+$/, '');
+  return parseUrl(base)?.pathname === '/' ? `${base}/v1` : base;
+}
+
 /** Whether the notes stay on this device. An Ollama on another machine is not local. */
 export function isLocalAi(config: AiConfig): boolean {
   if (config.provider === 'webgpu') return true;
@@ -302,6 +311,25 @@ export function aiAddressProblem(config: AiConfig, { android }: { android: boole
     return 'O Android não deixa o app usar endereços http://. Use um endereço https:// para o seu servidor ou um provedor na nuvem.';
   }
   return null;
+}
+
+/**
+ * What to do about a connection that failed, or null when `said` is something else. These words are
+ * the browser's and those of Node, in the PC's server: they tell the person nothing.
+ */
+export function aiConnectionProblem(config: AiConfig, said: string): string | null {
+  if (said === 'terminated' || said === 'network error') return AI_INTERRUPTED;
+  if (!['fetch failed', 'Failed to fetch', 'The operation was aborted due to timeout'].includes(said)) return null;
+  switch (config.provider) {
+    case 'ollama':
+      return `O Ollama não respondeu em ${config.ollamaBaseUrl}. Abra o Ollama e tente de novo.`;
+    case 'lmstudio':
+      return `O LM Studio não respondeu em ${config.lmstudioBaseUrl}. Abra o LM Studio, ligue o servidor local e tente de novo.`;
+    default: {
+      const host = parseUrl(getAiBaseUrl(config) ?? '')?.host ?? 'o Google';
+      return `Não foi possível falar com ${host}. Confira a sua internet e tente de novo.`;
+    }
+  }
 }
 
 export function getAiProviderLabel(provider: AiProviderId): string {
