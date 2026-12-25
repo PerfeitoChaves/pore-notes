@@ -36,6 +36,9 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
           await page.keyboard.insertText(line);
         }
       },
+      /** Selects the first word of a line. The middle of it is a word only once the line is closed: until
+          then it is as wide as the page, and two clicks beside the text select nothing. */
+      pickWord: (line) => page.getByText(line).dblclick({ position: { x: 12, y: 12 } }),
       /** One of the actions on the whole page, in the side panel. */
       act: async (name) => {
         if (!(await panel.isVisible())) await page.keyboard.press('Control+Shift+A');
@@ -150,13 +153,13 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
   });
 
   await t.test('takes the place of nothing when it stopped half way', async (t) => {
-    const { page, panel, write, act } = await open(t, [{ t: 'token', v: ANSWER }, { t: 'done', cut: true }]);
+    const { page, panel, write, act, pickWord } = await open(t, [{ t: 'token', v: ANSWER }, { t: 'done', cut: true }]);
     await write('Uma linha só.');
     await act(/^Melhorar escrita/);
     await panel.getByText(/parou antes do fim/).waitFor();
     assert.equal(await panel.getByRole('button', { name: 'Substituir página' }).count(), 0);
 
-    await page.getByText('Uma linha só.').dblclick();
+    await pickWord('Uma linha só.');
     await page.locator('.selection-toolbar-ai').click();
     await page.locator('.selection-popover--ai').getByText('Corrigir', { exact: true }).click();
     const bar = page.locator('.ai-inline-bar');
@@ -246,7 +249,7 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
   });
 
   await t.test('goes into the page as text when it comes wrapped in a code block', async (t) => {
-    const { page, panel, write, act, ask } = await open(t, [
+    const { page, panel, write, act, ask, pickWord } = await open(t, [
       { t: 'token', v: '```markdown\n## Colheita\n\n' }, { t: 'token', v: `${ANSWER}\n` }, { t: 'token', v: '```' }, { t: 'done' },
     ]);
     const inPage = async (times) => {
@@ -271,7 +274,7 @@ test('what the AI writes and the page it is about', { skip, timeout: 120000 }, a
     await menu.getByRole('button', { name: /Inserir/ }).click();
     await inPage(3);
 
-    await page.getByText('Uma linha só.').dblclick();
+    await pickWord('Uma linha só.');
     await page.locator('.selection-toolbar-ai').click();
     await page.locator('.selection-popover--ai').getByText('Corrigir', { exact: true }).click();
     await page.locator('.ai-inline-bar').getByRole('button', { name: 'Substituir trecho' }).click();
