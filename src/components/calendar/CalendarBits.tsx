@@ -36,7 +36,7 @@ export function Avatar({ contact, size = 22 }: { contact: CalContact; size?: num
   return (
     <span
       className="cal-avatar"
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.42), background: contact.color }}
+      style={{ width: size, height: size, fontSize: Math.round(size * 0.42), '--fill': contact.color } as React.CSSProperties}
       title={contact.email ? `${contact.name} · ${contact.email}` : contact.name}
     >
       {initialsOf(contact.name)}

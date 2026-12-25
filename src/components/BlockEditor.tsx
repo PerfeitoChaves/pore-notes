@@ -353,6 +353,9 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       parseContentToBlocks(note.content),
     );
     const [focusedBlockId, setFocusedBlockId] = useState<string | null>(null);
+    /** Goes up each time a line is asked for. One that lost the focus and is still open is `focusedBlockId`
+        already: asking for it again would change nothing, and it would close without the caret. */
+    const [focusRequests, setFocusRequests] = useState(0);
     const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
     const [selectionOverlay, setSelectionOverlay] = useState<SelectionOverlayState | null>(null);
     const [selectionMenu, setSelectionMenu] = useState<
@@ -506,6 +509,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const focusBlockAt = useCallback((blockId: string, start = 0, end = start) => {
       pendingFocusRef.current = { blockId, start, end };
       setFocusedBlockId(blockId);
+      setFocusRequests((n) => n + 1);
       lastActiveBlockIdRef.current = blockId;
     }, []);
 
@@ -829,7 +833,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       if (point && point.blockId === pending.blockId && typeof el.placeCaretAtPoint === 'function') {
         el.placeCaretAtPoint(point.x, point.y);
       }
-    }, [blocks, focusedBlockId]);
+    }, [blocks, focusedBlockId, focusRequests]);
 
     // Auto-resize focused textarea
     useLayoutEffect(() => {

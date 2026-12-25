@@ -1,4 +1,5 @@
 import { resolveIconAccentColors, resolveShareAppearance } from '../data/appearanceCatalog';
+import { TEXT_COLORS } from '../data/mediaCatalog';
 import { parsePoreIconToken, renderPoreIconSvgMarkup } from '../data/poreIconCatalog';
 import { downloadBlob } from './mediaStore';
 import { exportPageToMarkdown, getNotePageType } from './pageTypes';
@@ -57,18 +58,6 @@ export function getNoteSharePlainText(note: Note): string {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
-
-const SHARE_TEXT_COLORS: Record<string, { light: string; dark: string }> = {
-  cinza: { light: '#64748b', dark: '#94a3b8' },
-  marrom: { light: '#8b5a2b', dark: '#d29b68' },
-  vermelho: { light: '#dc2626', dark: '#f87171' },
-  laranja: { light: '#d97706', dark: '#fb923c' },
-  amarelo: { light: '#a16207', dark: '#facc15' },
-  verde: { light: '#15803d', dark: '#4ade80' },
-  azul: { light: '#1d4ed8', dark: '#60a5fa' },
-  roxo: { light: '#7c3aed', dark: '#c084fc' },
-  rosa: { light: '#be185d', dark: '#f472b6' },
-};
 
 const SHARE_HIGHLIGHT_COLORS: Record<string, { light: string; dark: string }> = {
   amarelo: { light: 'rgba(245, 224, 110, 0.52)', dark: 'rgba(214, 186, 62, 0.32)' },
@@ -346,8 +335,8 @@ export function exportNoteAsShareableHtml(
   const renderedBody = markdownBodyToHtml(bodyMd, effectiveSurface, theme, fallbackIconAccent, customAccent);
   const titleIconHtml = renderShareIconHtml(note.icon, effectiveSurface, theme, 44, fallbackIconAccent, customAccent);
   const sheetCss = getSheetCss(sheet, appearance);
-  const tcRules = Object.entries(SHARE_TEXT_COLORS)
-    .map(([name, val]) => `.tc-${name} { color: ${theme === 'dark' ? val.dark : val.light}; }`)
+  const tcRules = TEXT_COLORS
+    .map(({ id, swatch, darkSwatch }) => `.tc-${id} { color: ${theme === 'dark' ? darkSwatch : swatch}; }`)
     .join(' ');
   const hlRules = Object.entries(SHARE_HIGHLIGHT_COLORS)
     .map(([name, val]) => `mark.hl-${name} { background: ${theme === 'dark' ? val.dark : val.light}; }`)

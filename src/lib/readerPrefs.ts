@@ -178,7 +178,7 @@ export interface ReaderPalette {
   dark: boolean;
 }
 
-/** The app's own colours, as `#rrggbb`, for the theme that follows it. */
+/** The app's own colours, as `#rrggbb` but for the accent, for the theme that follows it. */
 export interface AppColors {
   bg: string;
   fg: string;
@@ -200,12 +200,12 @@ export function mixHex(from: string, to: string, share: number): string {
 }
 
 export const READER_PALETTES: Record<Exclude<ReaderTheme, 'auto'>, ReaderPalette> = {
-  light: { bg: '#ffffff', fg: '#1a1a1c', muted: '#7c7c82', link: '#007aff', forceColors: false, dark: false },
-  paper: { bg: '#f8f5ef', fg: '#24211e', muted: '#7d756b', link: '#9a5216', forceColors: true, dark: false },
-  sepia: { bg: '#f2e7d3', fg: '#3f3122', muted: '#8a7459', link: '#8a4b14', forceColors: true, dark: false },
-  slate: { bg: '#2c2c2f', fg: '#d8d8dc', muted: '#8e8e96', link: '#7aa7ff', forceColors: true, dark: true },
-  dark: { bg: '#18181a', fg: '#d8d8dc', muted: '#888890', link: '#6ea8fe', forceColors: true, dark: true },
-  black: { bg: '#000000', fg: '#c4c4c9', muted: '#76767c', link: '#6ea8fe', forceColors: true, dark: true },
+  light: { bg: '#ffffff', fg: '#1a1a1c', muted: '#626267', link: '#0069dc', forceColors: false, dark: false },
+  paper: { bg: '#f8f5ef', fg: '#24211e', muted: '#645d56', link: '#9a5216', forceColors: true, dark: false },
+  sepia: { bg: '#f2e7d3', fg: '#3f3122', muted: '#675541', link: '#8a4b14', forceColors: true, dark: false },
+  slate: { bg: '#2c2c2f', fg: '#d8d8dc', muted: '#b0b0b6', link: '#7aa7ff', forceColors: true, dark: true },
+  dark: { bg: '#18181a', fg: '#d8d8dc', muted: '#9a9aa1', link: '#6ea8fe', forceColors: true, dark: true },
+  black: { bg: '#000000', fg: '#c4c4c9', muted: '#838388', link: '#6ea8fe', forceColors: true, dark: true },
 };
 
 export const READER_THEMES: Array<{
@@ -231,12 +231,14 @@ export const READER_THEMES: Array<{
 export function resolveReaderPalette(theme: ReaderTheme, appIsDark: boolean, app?: AppColors): ReaderPalette {
   if (theme !== 'auto') return READER_PALETTES[theme];
   const base = READER_PALETTES[appIsDark ? 'dark' : 'light'];
-  if (!app || ![app.bg, app.fg, app.muted, app.accent].every(hexParts)) return base;
+  if (!app || ![app.bg, app.fg, app.muted].every(hexParts)) return base;
+  const fg = appIsDark ? mixHex(app.fg, app.bg, 0.14) : app.fg;
   return {
     ...base,
     bg: app.bg,
-    fg: appIsDark ? mixHex(app.fg, app.bg, 0.14) : app.fg,
-    muted: app.muted,
+    fg,
+    // The panels of the reader go a shade deeper than any the app has its grey on.
+    muted: mixHex(app.muted, fg, 0.17),
     link: app.accent,
   };
 }

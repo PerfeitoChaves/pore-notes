@@ -51,7 +51,7 @@ function runThemeInit(
 }
 
 describe('theme-init.js pre-paint bootstrap', () => {
-  it('applies contrast, transparency, caret, custom accent, and font migration before React mounts', () => {
+  it('applies transparency, caret, custom accent, and font migration before React mounts', () => {
     const light = runThemeInit(
       {
         themePreference: 'system',
@@ -72,7 +72,8 @@ describe('theme-init.js pre-paint bootstrap', () => {
     assert.equal(light.dataset.surface, 'paper');
     assert.equal(light.dataset.iconAccent, 'custom');
     assert.equal(light.dataset.uiFont, 'newsreader');
-    assert.equal(light.dataset.contrast, 'high');
+    // A mode the app once had: what was chosen in it is left behind.
+    assert.equal('contrast' in light.dataset, false);
     assert.equal(light.dataset.transparency, 'off');
     assert.equal(light.dataset.caret, 'accent');
     assert.equal(light.dataset.springs, 'off');
@@ -128,6 +129,7 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
       customAccent: 'invalid-color',
       railHidden: ['books', 'books', 'unknown'],
       myDayHidden: ['study', 'study', 'nope'],
+      contrast: 'high',
       extraUnknownKey: true,
     });
     assert.equal(normalized.fontSize, 24);
@@ -137,6 +139,7 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
     assert.equal(normalized.customAccent, '#7c3aed');
     assert.deepEqual(normalized.railHidden, ['books']);
     assert.deepEqual(normalized.myDayHidden, ['study']);
+    assert.equal('contrast' in normalized, false);
     assert.equal('extraUnknownKey' in normalized, false);
   });
 
@@ -159,7 +162,6 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
       customAccent: '#ff3366',
       uiFont: 'lora' as const,
       uiDensity: 'compact' as const,
-      contrast: 'high' as const,
       reduceTransparency: true,
       autoLockMinutes: 5,
       lockOnHide: true,
@@ -177,7 +179,6 @@ describe('userPrefs normalization, visual reset, and settings bundle', () => {
     assert.equal(reset.customAccent, '#7c3aed');
     assert.equal(reset.uiFont, 'figtree');
     assert.equal(reset.uiDensity, 'comfortable');
-    assert.equal(reset.contrast, 'normal');
     assert.equal(reset.reduceTransparency, false);
 
     assert.equal(reset.autoLockMinutes, 5);

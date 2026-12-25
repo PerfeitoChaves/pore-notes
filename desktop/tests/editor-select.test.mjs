@@ -92,3 +92,18 @@ test('A click on a line that is closing keeps it open', { skip, timeout: 60000 }
   await page.keyboard.type(' f7 pro');
   await page.locator('.editor-stage').getByText('capa poco f7 pro', { exact: true }).waitFor();
 });
+
+test('"Adicionar linha" goes on in the empty line that is open', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(10_000);
+  await page.goto(url, { waitUntil: 'load' });
+  await newPage(page);
+  await page.keyboard.type('lista');
+  await page.keyboard.press('Enter');
+  // The button takes the focus, and is let go before the line closes: a tap always is, and most clicks are.
+  await page.locator('.block-append-area:not(.stage-ghost *)').click();
+  await page.waitForTimeout(400);
+  await page.keyboard.type('capa poco');
+  await page.locator('.editor-stage').getByText('capa poco', { exact: true }).waitFor({ timeout: 3000 });
+});

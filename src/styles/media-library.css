@@ -1514,7 +1514,6 @@ button.files-column:hover,
   content: attr(data-line);
   padding-right: 14px;
   color: var(--ink-muted);
-  opacity: 0.7;
   text-align: right;
   user-select: none;
 }

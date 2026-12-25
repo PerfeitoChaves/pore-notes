@@ -37,7 +37,6 @@ import type {
   SurfaceTone,
   ThemePreference,
   TypingAnimationStyle,
-  UiContrast,
   UiDensity,
   UserPrefs,
   ViewMode,
@@ -226,7 +225,6 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['appearance', 'iconAccent', 'Cor de destaque', 'cor ícones personalizada acento'],
   ['appearance', 'uiFont', 'Fonte da interface', 'tipografia'],
   ['appearance', 'uiDensity', 'Densidade visual', 'compacto espaçamento'],
-  ['appearance', 'contrast', 'Contraste', 'acessibilidade legibilidade texto'],
   ['appearance', 'reduceTransparency', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
   ['appearance', 'resetVisual', 'Restaurar aparência padrão', 'reset cores tema visual'],
   ['sidebar', 'railLabels', 'Nomes sob os ícones', 'rótulos barra lateral ícones'],
@@ -820,26 +818,6 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div className={`page-settings-row${hitClass('contrast')}`} {...settingRowProps('contrast')}>
-                    <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Contraste</span>
-                      <span className="page-settings-row-sub">
-                        {prefs.contrast === 'high'
-                          ? 'Texto de apoio e bordas mais fortes'
-                          : 'Tons suaves de cinza'}
-                      </span>
-                    </div>
-                    <SegmentedControl<UiContrast>
-                      options={[
-                        { value: 'normal', label: 'Normal' },
-                        { value: 'high', label: 'Alto' },
-                      ]}
-                      value={prefs.contrast}
-                      onChange={(contrast) => onUpdatePrefs({ contrast })}
-                      ariaLabel="Contraste"
-                    />
-                  </div>
-
                   <div className={`page-settings-row${hitClass('reduceTransparency')}`} {...settingRowProps('reduceTransparency')}>
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Superfícies sólidas</span>
@@ -865,7 +843,7 @@ export function AppSettingsModal({
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Restaurar aparência padrão</span>
                       <span className="page-settings-row-sub">
-                        Volta tema, cores, fonte da interface, densidade e contraste para o padrão; privacidade e notas não mudam
+                        Volta tema, cores, fonte da interface e densidade para o padrão; privacidade e notas não mudam
                       </span>
                     </div>
                     <button

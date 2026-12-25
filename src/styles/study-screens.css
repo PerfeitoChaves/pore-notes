@@ -40,7 +40,7 @@
 }
 
 .fc-kpi--mature strong {
-  color: #10b981;
+  color: var(--ok);
 }
 
 .fc-kpi--practice {
@@ -186,7 +186,7 @@
   padding: 0 10px;
   border-radius: 999px;
   background: var(--icon-accent-soft);
-  color: var(--icon-accent);
+  color: var(--icon-accent-ink);
   font-size: 11.5px;
   font-weight: 600;
 }
@@ -232,7 +232,7 @@
 }
 
 .fc-face-eyebrow--accent {
-  color: var(--icon-accent);
+  color: var(--icon-accent-ink);
 }
 
 .fc-rich-body {
@@ -445,13 +445,13 @@
   color: var(--ink-secondary);
 }
 
-.fc-mat-pill--new { color: var(--icon-accent); background: var(--icon-accent-soft); }
-.fc-mat-pill--learning { color: #d97706; background: rgba(245, 158, 11, 0.14); }
-.fc-mat-pill--mature { color: #059669; background: rgba(16, 185, 129, 0.14); }
+.fc-mat-pill--new { color: var(--icon-accent-ink); background: var(--icon-accent-soft); }
+.fc-mat-pill--learning { color: var(--warn); background: color-mix(in srgb, currentColor 12%, var(--bg-canvas)); }
+.fc-mat-pill--mature { color: var(--ok); background: color-mix(in srgb, currentColor 12%, var(--bg-canvas)); }
 
 .fc-due-dot {
   font-weight: 600;
-  color: var(--icon-accent);
+  color: var(--icon-accent-ink);
 }
 
 .fc-tag-chip {
@@ -529,7 +529,7 @@
   padding: 4px 10px;
   border-radius: 999px;
   background: var(--icon-accent-soft);
-  color: var(--icon-accent);
+  color: var(--icon-accent-ink);
   font-size: 12px;
   font-weight: 700;
 }
@@ -594,12 +594,12 @@
 }
 
 .study-recall-qbadge.is-correct {
-  color: #10b981;
+  color: var(--ok);
   font-weight: 600;
 }
 
 .study-recall-qbadge.is-again {
-  color: #ef4444;
+  color: var(--danger);
   font-weight: 600;
 }
 
@@ -841,7 +841,7 @@
 .fc-anki-error {
   margin: 0;
   font-size: 12.5px;
-  color: var(--danger-ink, #c93b3b);
+  color: var(--danger);
 }
 
 @media (max-width: 767px) {

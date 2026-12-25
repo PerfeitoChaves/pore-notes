@@ -76,19 +76,11 @@
 
 /* What came of what a line of the settings did. */
 .ai-said.is-ok {
-  color: #166534;
+  color: var(--ok);
 }
 
 .ai-said.is-error {
-  color: #b91c1c;
-}
-
-html[data-theme='dark'] .ai-said.is-ok {
-  color: #4ade80;
-}
-
-html[data-theme='dark'] .ai-said.is-error {
-  color: #f87171;
+  color: var(--danger);
 }
 
 .ai-preset-row {
@@ -123,13 +115,9 @@ html[data-theme='dark'] .ai-said.is-error {
 }
 
 .ai-status-banner.is-error {
-  border-color: color-mix(in srgb, #dc2626 45%, var(--border-hairline));
-  background: color-mix(in srgb, #dc2626 10%, var(--bg-canvas));
-  color: #dc2626;
-}
-
-html[data-theme='dark'] .ai-status-banner.is-error {
-  color: #f87171;
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border-hairline));
+  background: color-mix(in srgb, var(--danger) 10%, var(--bg-canvas));
+  color: var(--danger);
 }
 
 .ai-progress-wrap {
@@ -210,6 +198,7 @@ html[data-theme='dark'] .ai-status-banner.is-error {
     z-index: 42;
     border: 1px solid var(--border-specular, var(--border-hairline));
     border-radius: 14px;
+    --ink-muted: var(--ink-muted-strong);
     background-color: var(--surface-glass-elevated, var(--bg-canvas));
     backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
     -webkit-backdrop-filter: var(--blur-glass, blur(22px) saturate(1.25));
@@ -673,10 +662,6 @@ html[data-theme='dark'] .ai-status-banner.is-error {
   outline: none;
 }
 
-.ai-inline-input::placeholder {
-  color: var(--ink-muted);
-}
-
 .ai-inline-scope-tag {
   font-size: 10.5px;
   font-weight: 500;
@@ -782,12 +767,8 @@ html[data-theme='dark'] .ai-status-banner.is-error {
 }
 
 .ai-inline-notice.is-error {
-  color: #dc2626;
-  background: color-mix(in srgb, #dc2626 9%, var(--bg-canvas));
-}
-
-html[data-theme='dark'] .ai-inline-notice.is-error {
-  color: #f87171;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 9%, var(--bg-canvas));
 }
 
 .ai-inline-progress {

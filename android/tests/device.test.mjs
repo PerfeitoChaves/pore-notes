@@ -169,9 +169,19 @@ describe('The app on an Android', () => {
     const parts = [['DOWN', dots[0]], ...dots.slice(1).map((dot) => ['MOVE', dot]), ['UP', dots.at(-1)]];
     return touch(parts, dots.length > 1 ? 0.04 : 0.08);
   };
-  /** Those parts one by one, for a finger that stays on the glass between two of them. */
-  const touch = (parts, pause = 0.04) =>
-    shell(`${parts.map(([part, dot]) => `input motionevent ${part} ${dot} & sleep ${pause};`).join(' ')} wait`);
+  /**
+   * Those parts one by one, for a finger that stays on the glass between two of them.
+   *
+   * Each is a process of its own, and on a busy phone one can overtake another. A finger lifted
+   * before it came down would stay on the glass, and the next touches be refused: it is lifted
+   * again when all is through. When it is up already Android refuses that, which changes nothing
+   * but its log: there an "Inconsistent event" with an UP ends every touch.
+   */
+  const touch = (parts, pause = 0.04) => {
+    const [last, end] = parts.at(-1);
+    const sent = parts.map(([part, dot]) => `input motionevent ${part} ${dot} & sleep ${pause};`);
+    return shell(`${sent.join(' ')} wait${last === 'UP' ? `; input motionevent UP ${end} || true` : ''}`);
+  };
   /** Writes down the touches as the page gets them. A book's page is a document of its own. */
   const listen = () => page.evaluate(() => {
     const touches = (window.touches ??= []);

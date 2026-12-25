@@ -3,8 +3,9 @@
 .book-page {
   --book-bg: #ffffff;
   --book-fg: #1d1d1f;
-  --book-muted: #86868b;
-  --book-accent: var(--icon-accent);
+  --book-muted: #626267;
+  --book-accent: var(--icon-accent-ink);
+  --danger: #ac1a1a;
   /* Where the phone's cutout and gesture bar eat into the page. */
   --book-top: 0px;
   --book-bottom: 0px;
@@ -18,6 +19,9 @@
   background: var(--book-bg);
   color: var(--book-fg);
   transition: background-color var(--dur-fluid) ease, color var(--dur-fluid) ease;
+}
+.book-page.is-dark {
+  --danger: #f87171;
 }
 .book-page:fullscreen {
   width: 100vw;
@@ -1093,8 +1097,8 @@
   line-height: 1.45;
 }
 .book-hit mark {
-  background: color-mix(in srgb, #f5c542 45%, transparent);
-  color: inherit;
+  background: #ffd54a;
+  color: #111;
   border-radius: 2px;
 }
 .book-search {
@@ -2130,7 +2134,7 @@
   font-variant-numeric: tabular-nums;
 }
 .book-pack-state.is-bad {
-  color: #e5484d;
+  color: var(--danger);
 }
 .book-pack-acts {
   display: flex;
@@ -2213,7 +2217,7 @@
   background: color-mix(in srgb, var(--book-fg) 11%, transparent);
 }
 .book-tool.is-danger:hover {
-  color: #e5484d;
+  color: var(--danger);
 }
 .book-tool-sep {
   width: 1px;
@@ -2357,7 +2361,7 @@
   background: color-mix(in srgb, var(--book-fg) 86%, var(--book-bg));
 }
 .book-text-btn.is-danger {
-  color: #e5484d;
+  color: var(--danger);
 }
 
 .book-sticker-tray {
@@ -2549,7 +2553,6 @@
 }
 .book-chip-count {
   font-variant-numeric: tabular-nums;
-  opacity: 0.7;
 }
 .book-ann-item {
   position: relative;

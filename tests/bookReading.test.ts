@@ -149,6 +149,8 @@ describe('styles the pages need', () => {
     assert.equal(dark.link, app.accent);
     assert.notEqual(dark.fg, app.fg);
     assert.equal(resolveReaderPalette('auto', false, { ...app, bg: 'oklch(1 0 0)' }), READER_PALETTES.light);
+    // The accent goes nowhere but into the styles, so it is whatever they understand.
+    assert.deepEqual(resolveReaderPalette('auto', true, { ...app, accent: 'oklch(from #f37eba l c h)' }), { ...dark, link: 'oklch(from #f37eba l c h)' });
     assert.equal(resolveReaderPalette('sepia', true, app), READER_PALETTES.sepia);
     assert.equal(mixHex('#000000', '#ffffff', 0.5), '#808080');
   });
