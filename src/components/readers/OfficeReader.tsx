@@ -3,7 +3,7 @@ import { decodeText, extensionOf, type ReadableFile } from '../../lib/fileKinds'
 import type { DocxBlock, DocxParsed, ExcelParsed } from '../../lib/officeParsers';
 import type { TableAlignment } from '../../types/note';
 import { SegmentedControl } from '../SegmentedControl';
-import { MAX_BYTES, SourceLines } from './TextReader';
+import { MAX_BYTES, SourceLines, restOf } from './TextReader';
 import { useBlobUrls, useFile } from './useFile';
 
 /** What a page can do with a file it holds; absent where there is no page to write on. */
@@ -175,7 +175,7 @@ export function SheetReader({ file, onConvertExcelToTable }: { file: ReadableFil
         )}
       </div>
       {mode === 'text' ? (
-        <SourceLines text={read.value.text} language="texto" cut={file.size > MAX_BYTES} />
+        <SourceLines text={read.value.text} language="texto" rest={file.size > MAX_BYTES && restOf(file)} />
       ) : rows.length === 0 ? (
         <div className="reader-body reader--message">Esta planilha está vazia.</div>
       ) : (

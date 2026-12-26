@@ -1,5 +1,6 @@
 import { strFromU8, unzipSync } from 'fflate';
 import { decodeText } from './fileKinds.ts';
+import { insideOf } from './heldBytes.ts';
 
 export interface DocxRun {
   text: string;
@@ -239,10 +240,10 @@ const PICTURE_TYPES: Record<string, string> = {
 };
 
 /** A picture kept inside an Office file; null for the kinds a browser cannot draw (EMF, WMF). */
-export function officePicture(entries: Record<string, Uint8Array>, path: string | undefined): Blob | null {
+export function officePicture(file: Blob, entries: Record<string, Uint8Array>, path: string | undefined): Blob | null {
   const type = PICTURE_TYPES[path?.split('.').pop()?.toLowerCase() ?? ''];
   const bytes = path && type ? findZipEntry(entries, path) : null;
-  return bytes ? new Blob([bytes as Uint8Array<ArrayBuffer>], { type }) : null;
+  return bytes && insideOf(file, bytes, type);
 }
 
 /**
@@ -277,7 +278,7 @@ export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
         mdBlocks.push(paragraphToMarkdown(parsed));
       }
       for (const blip of getAllDescendantsByLocalName(child, 'blip')) {
-        const image = officePicture(unzipped, targets.get(blip.getAttribute('r:embed') ?? ''));
+        const image = officePicture(blob, unzipped, targets.get(blip.getAttribute('r:embed') ?? ''));
         if (image) blocks.push({ type: 'image', image });
       }
     } else if (child.localName === 'tbl') {

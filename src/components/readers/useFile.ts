@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReadableFile } from '../../lib/fileKinds';
+import { addressOf } from '../../lib/heldBytes';
 import { openWhenHere, whyNotHere } from '../../lib/mediaArrival';
 
 export type FileRead<T> = { status: 'reading' } | { status: 'broken'; why: string } | { status: 'ready'; value: T };
@@ -37,11 +38,12 @@ export function useFile<T>(file: ReadableFile, read: (blob: Blob) => Promise<T>)
 
 /** An address for a file, for the elements that need one. */
 export function useFileUrl(file: ReadableFile): FileRead<string> {
-  const read = useFile(file, async (blob) =>
-    URL.createObjectURL(blob.type === file.mime || !file.mime ? blob : new Blob([blob], { type: file.mime })),
+  const own = file.url;
+  const read = useFile(own ? { ...file, load: async () => new Blob() } : file, async (blob) =>
+    own ?? addressOf(blob.type === file.mime || !file.mime ? blob : blob.slice(0, blob.size, file.mime)),
   );
   const url = read.status === 'ready' ? read.value : null;
-  useEffect(() => (url ? () => URL.revokeObjectURL(url) : undefined), [url]);
+  useEffect(() => (url && url !== own ? () => URL.revokeObjectURL(url) : undefined), [own, url]);
   return read;
 }
 
@@ -49,7 +51,7 @@ export function useFileUrl(file: ReadableFile): FileRead<string> {
 export function useBlobUrls(blobs: readonly Blob[]): ReadonlyMap<Blob, string> {
   const [urls, setUrls] = useState<ReadonlyMap<Blob, string>>(new Map());
   useEffect(() => {
-    const made = new Map(blobs.map((blob) => [blob, URL.createObjectURL(blob)]));
+    const made = new Map(blobs.map((blob) => [blob, addressOf(blob)]));
     setUrls(made);
     return () => made.forEach((url) => URL.revokeObjectURL(url));
   }, [blobs]);

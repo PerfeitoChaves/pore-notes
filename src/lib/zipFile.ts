@@ -4,6 +4,7 @@
  */
 import { inflateSync } from 'fflate';
 import { decodeText } from './fileKinds.ts';
+import { insideOf } from './heldBytes.ts';
 
 export interface ZipEntry {
   /** Full path inside the ZIP, with "/" between folders. */
@@ -66,12 +67,12 @@ export async function readZipEntry(blob: Blob, entry: ZipEntry, mime = ''): Prom
   if (head.length < 30) throw new ZipError('Este ZIP está incompleto ou danificado.');
   const view = new DataView(head.buffer);
   const start = entry.offset + 30 + view.getUint16(26, true) + view.getUint16(28, true);
-  const packed = blob.slice(start, start + entry.packed);
-  if (entry.method === 0) return new Blob([packed], { type: mime });
+  const packed = blob.slice(start, start + entry.packed, mime);
+  if (entry.method === 0) return packed;
   if (entry.method !== 8) throw new ZipError('Este ZIP usa uma compressão que o pore. não lê.');
   // Unpacks into exactly the size the list promises, so a lying ZIP cannot grow past it.
   const out = inflateSync(new Uint8Array(await packed.arrayBuffer()), { out: new Uint8Array(entry.size) });
-  return new Blob([out as Uint8Array<ArrayBuffer>], { type: mime });
+  return insideOf(blob, out, mime);
 }
 
 export interface ZipFolder {

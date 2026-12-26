@@ -11,6 +11,10 @@ export interface ReadableFile {
   mime: string;
   size: number;
   load: () => Promise<Blob | null>;
+  /** An address that plays it from any point, without loading all of it first. */
+  url?: string;
+  /** Set for files of the Cofre, which are not just downloaded: takes this one out, or one from inside it. */
+  saveOutside?: (inner?: ReadableFile) => void;
 }
 
 export type ReaderId =

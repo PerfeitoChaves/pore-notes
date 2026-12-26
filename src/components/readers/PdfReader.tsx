@@ -141,7 +141,8 @@ function PdfFile({ file, onDocumentLoaded, ...rest }: PdfReaderProps) {
   }
   if (problem) return <PdfPassword wrong={problem === 'wrong'} onTry={setPassword} />;
   if (!opened) return <div className="reader reader--message" role="status">Abrindo PDF…</div>;
-  return <PdfPages {...opened} name={file.name} {...rest} />;
+  // A new tab shows a Blob, and nothing of the Cofre may become one.
+  return <PdfPages {...opened} name={file.name} printable={!file.saveOutside && !isNativeAndroid()} {...rest} />;
 }
 
 function PdfPassword({ wrong, onTry }: { wrong: boolean; onTry: (password: string) => void }) {
@@ -179,11 +180,18 @@ function PdfPages({
   first,
   blob,
   name,
+  printable,
   page: wantedPage,
   onPage,
   onSelectText,
   autoFocus,
-}: Omit<PdfReaderProps, 'file' | 'onDocumentLoaded'> & { doc: PDFDocumentProxy; first: Size; blob: Blob; name: string }) {
+}: Omit<PdfReaderProps, 'file' | 'onDocumentLoaded'> & {
+  doc: PDFDocumentProxy;
+  first: Size;
+  blob: Blob;
+  name: string;
+  printable: boolean;
+}) {
   const count = doc.numPages;
   const scrollRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -493,6 +501,7 @@ function PdfPages({
             <input
               ref={searchRef}
               type="search"
+              autoComplete="off"
               // Takes the keyboard as it appears, or the first letters typed after Ctrl+F would be lost.
               autoFocus
               value={phrase}
@@ -556,7 +565,7 @@ function PdfPages({
                   <QuadrantIcon size={16} />
                 </button>
               )}
-              {!isNativeAndroid() && (
+              {printable && (
                 <button type="button" className="reader-btn" onClick={openOutside} title="Abrir em nova aba, para imprimir" aria-label="Abrir em nova aba">
                   <ExternalLinkIcon size={16} />
                 </button>
