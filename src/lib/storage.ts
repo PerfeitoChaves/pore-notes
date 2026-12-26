@@ -6,9 +6,7 @@ import {
 import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes';
 import type {
   EditorFont,
-  LockSecretMode,
   Note,
-  NoteLockPayload,
   PageCoverId,
   PageTheme,
   PageType,
@@ -30,6 +28,7 @@ import {
   parseKanbanData,
 } from './pageTypes';
 import { downloadBlob } from './mediaStore';
+import { normalizeLockPayload } from './noteLock';
 import { hasRecord, readRecord, writeRecord } from './persistence';
 import {
   VALID_FONTS,
@@ -55,39 +54,6 @@ export {
   savePrefs,
   serializePrefs,
 } from './userPrefs';
-
-const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
-
-function normalizeLock(raw: unknown): NoteLockPayload | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const candidate = raw as Record<string, unknown>;
-  if (
-    (candidate.v === 'aes-gcm' || candidate.v === 'fallback') &&
-    typeof candidate.salt === 'string' &&
-    typeof candidate.iv === 'string' &&
-    typeof candidate.ciphertext === 'string'
-  ) {
-    const mode =
-      typeof candidate.mode === 'string' && VALID_LOCK_MODES.has(candidate.mode as LockSecretMode)
-        ? (candidate.mode as LockSecretMode)
-        : undefined;
-    const iter =
-      typeof candidate.iter === 'number' && Number.isFinite(candidate.iter) && candidate.iter > 0
-        ? candidate.iter
-        : undefined;
-    const hideTitle = Boolean(candidate.hideTitle);
-    return {
-      v: candidate.v,
-      salt: candidate.salt,
-      iv: candidate.iv,
-      ciphertext: candidate.ciphertext,
-      ...(iter !== undefined ? { iter } : {}),
-      ...(mode !== undefined ? { mode } : {}),
-      ...(hideTitle ? { hideTitle: true } : {}),
-    };
-  }
-  return undefined;
-}
 
 /** Pages from the removed web browser become plain notes: source URL + saved reading text. */
 function legacyBrowserContentToMarkdown(raw: string): string {
@@ -127,7 +93,7 @@ export function normalizeNote(item: unknown): Note | null {
     return null;
   }
 
-  const lock = normalizeLock(candidate.lock);
+  const lock = normalizeLockPayload(candidate.lock);
   const pageType: PageType =
     typeof candidate.pageType === 'string' &&
     VALID_PAGE_TYPES.has(candidate.pageType as PageType)
@@ -984,17 +950,6 @@ export function getNoteBacklinks(note: Note, allNotes: Note[]): Note[] {
     }
   }
   return results;
-}
-
-export function extractMediaIdsFromContent(content: string): string[] {
-  if (!content) return [];
-  const seen = new Set<string>();
-  const regex = /media:([a-zA-Z0-9_-]+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(content)) !== null) {
-    seen.add(m[1]);
-  }
-  return Array.from(seen);
 }
 
 /**

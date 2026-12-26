@@ -6,8 +6,10 @@ import { App } from './App';
 import { ContextMenuProvider } from './components/ContextMenu';
 import { OpenElsewhere } from './components/OpenElsewhere';
 import { StorageUnavailable } from './components/StorageUnavailable';
+import { forgetDriveBaseline } from './lib/driveSync';
 import {
   getPersistenceStatus,
+  hasRecord,
   initPersistence,
   requestPersistentStorage,
   suspendPersistence,
@@ -99,7 +101,11 @@ async function start(): Promise<void> {
   // Notes load from IndexedDB before the first render, so the app never shows seed or
   // empty content while real data is still loading.
   await initPersistence();
-  render(getPersistenceStatus() === 'unavailable' ? <StorageUnavailable /> : <App />);
+  if (getPersistenceStatus() === 'unavailable') return render(<StorageUnavailable />);
+  // A browser may clear the pages and leave the state of the sync. It is of a workspace that is not here
+  // any more: with it, every page would pass for one deleted here, and go from the other devices too.
+  if (!hasRecord('notes')) forgetDriveBaseline();
+  render(<App />);
 }
 
 installGlobalDiagnostics();

@@ -649,7 +649,7 @@ export function StreamPage({
     const files = e.clipboardData?.files;
     if (files && files.length > 0 && files[0].type.startsWith('image/')) {
       e.preventDefault();
-      const meta = await saveMediaFile(files[0]);
+      const meta = await saveMediaFile(files[0], undefined, note.id);
       setPendingMediaUrl(`media:${meta.id}`);
     }
   };
@@ -658,7 +658,7 @@ export function StreamPage({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const meta = await saveMediaFile(file);
+    const meta = await saveMediaFile(file, undefined, note.id);
     setPendingMediaUrl(`media:${meta.id}`);
   };
 

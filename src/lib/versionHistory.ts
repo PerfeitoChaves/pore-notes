@@ -1,4 +1,5 @@
 import type { Note, NoteLockPayload, PageType } from '../types/note';
+import { extractAllMediaIdsFromText } from './mediaRefs.ts';
 import {
   decryptNotePayload,
   encryptWithSessionKey,
@@ -410,17 +411,14 @@ export async function unlockVersionSnapshotsWithSecret(
   }
 }
 
-function collectMediaIdsFromPlainText(text: string, out: Set<string>): void {
-  if (!text) return;
-  const matches = text.matchAll(/media:([a-zA-Z0-9_-]+)/g);
-  for (const m of matches) {
-    if (m[1]) out.add(m[1]);
-  }
-}
-
-/** Read history through the same connection used by the editor. If the scan
- * fails, callers must not conclude that an attachment is unreferenced. */
-export async function readMediaHistory() {
+/**
+ * What the versions of these pages show. The ones of a page that a sync took away stay stored, but
+ * nobody can reach them. `protectedOwners`: pages with a locked version that does not say what it shows.
+ *
+ * It reads through the same connection as the editor. If the scan fails, callers must not conclude
+ * that an attachment is unreferenced.
+ */
+export async function readMediaHistory(pages: { has: (id: string) => boolean }) {
   const db = await openVersionDb();
   return new Promise<{ count: number; references: Set<string>; protectedOwners: Set<string> }>((resolve, reject) => {
     const tx = db.transaction(VERSION_STORE_NAME, 'readonly');
@@ -433,11 +431,43 @@ export async function readMediaHistory() {
       if (!cursor) return;
       const row = cursor.value as StoredVersionSnapshot;
       count++;
-      if (row.lock) protectedOwners.add(row.noteId);
-      else collectMediaIdsFromPlainText(row.content, references);
+      if (pages.has(row.noteId)) {
+        const shown = row.lock ? row.lock.media : extractAllMediaIdsFromText(row.content);
+        if (!shown) protectedOwners.add(row.noteId);
+        for (const id of shown ?? []) references.add(id);
+      }
       cursor.continue();
     };
     tx.oncomplete = () => resolve({ count, references, protectedOwners });
+    tx.onabort = () => reject(tx.error ?? new Error('Histórico indisponível.'));
+  });
+}
+
+/**
+ * Versions locked by one up to 1.0.132 do not say which files they show, and any might be in them.
+ * With their page open they are read, once, and say it from then on.
+ */
+export async function listFilesOfLockedVersions(noteId: string, sk: SessionNoteKey): Promise<void> {
+  const database = await openVersionDb();
+  const lists = new Map<string, { iv: string; media: string[] }>();
+  for (const { id, lock } of await getRawSnapshotsForNote(database, noteId)) {
+    if (!lock || lock.media) continue;
+    const version = await decryptSnapshotWithKey(lock, sk);
+    if (version) lists.set(id, { iv: lock.iv, media: extractAllMediaIdsFromText(version.content) });
+  }
+  if (!lists.size) return;
+  await new Promise<void>((resolve, reject) => {
+    const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
+    const store = tx.objectStore(VERSION_STORE_NAME);
+    for (const [id, { iv, media }] of lists) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        // Not over a version that was locked again, or deleted, in the meantime.
+        const row = req.result as StoredVersionSnapshot | undefined;
+        if (row?.lock?.iv === iv) store.put({ ...row, lock: { ...row.lock, media } });
+      };
+    }
+    tx.oncomplete = () => resolve();
     tx.onabort = () => reject(tx.error ?? new Error('Histórico indisponível.'));
   });
 }
@@ -484,7 +514,7 @@ export async function encryptNoteVersionSnapshots(
 
   for (const item of rawList) {
     if (item.lock) continue;
-    collectMediaIdsFromPlainText(item.content, foundMedia);
+    for (const id of extractAllMediaIdsFromText(item.content)) foundMedia.add(id);
     const lock = await encryptWithSessionKey(
       { content: item.content, title: item.title },
       encSk,

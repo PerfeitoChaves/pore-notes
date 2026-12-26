@@ -9,7 +9,7 @@ import { createBackupBlob, inspectBackupFile, decryptEncryptedBackup } from '../
 import { commitWorkspaceChange, initPersistence, readRecord, whenWritesSettled } from '../../src/lib/persistence';
 import { putRawMediaRecords, listAllRawMediaRecords, getMediaRecord } from '../../src/lib/mediaStore';
 import { inspectWorkspaceMedia, purgeOrphanMedia } from '../../src/lib/mediaDiagnostics';
-import { saveNoteVersionSnapshot } from '../../src/lib/versionHistory';
+import { readMediaHistory, saveNoteVersionSnapshot } from '../../src/lib/versionHistory';
 import { decryptNotePayload } from '../../src/lib/noteLock';
 
 function check(value: unknown, message: string) {
@@ -96,12 +96,66 @@ async function run() {
   let preserved = false;
   try {
     await app.applyRemoteChanges({
-      upserts: [], deletes: [note.id], media: [],
+      upserts: [], deletes: [note.id],
       expected: new Map([[note.id, 'stale revision']]), expectedStructure: '',
     });
   } catch { preserved = true; }
   check(preserved && app.notes.some(n => n.id === note.id), 'Stale Drive deletion must be rejected');
+  await testOldPinPage(() => app, note.id);
   root.unmount();
+}
+
+/** What versions up to 1.0.132 left behind in a page with a PIN, and a file of it that is still to come. */
+async function testOldPinPage(app: () => ReturnType<typeof useNotes>, id: string) {
+  const settle = () => new Promise(resolve => setTimeout(resolve, 250));
+  const versions = await new Promise<IDBDatabase>((resolve, reject) => {
+    const open = indexedDB.open('pore.versions.v1');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  /** Takes from the locked versions of the page the list of what they show. */
+  const forgetLists = () => new Promise<void>((resolve) => {
+    const tx = versions.transaction('snapshots', 'readwrite');
+    const cursor = tx.objectStore('snapshots').openCursor();
+    cursor.onsuccess = () => {
+      if (!cursor.result) return;
+      if (cursor.result.value.noteId === id) delete cursor.result.value.lock.media;
+      cursor.result.update(cursor.result.value);
+      cursor.result.continue();
+    };
+    tx.oncomplete = () => resolve();
+  });
+  const saysAll = async () => !(await readMediaHistory(new Set([id]))).protectedOwners.size;
+
+  check(await app().unlockNote(id, '654321'), 'Unlock');
+  flushSync(() => app().updateNote(id, { content: 'media:media_sample media:media_stray media:media_far' }));
+  await settle();
+  await app().lockNote(id);
+  await settle();
+  // A picture sent to a conversation used to be left open, and with no page to its name.
+  await putRawMediaRecords([{ id: 'media_stray', name: 'stray.txt', mime: 'text/plain', size: 5, createdAt: 1, blob: new Blob(['stray']) }]);
+  await forgetLists();
+  check(!(await saysAll()), 'The versions still say what they show');
+  check(await app().unlockNote(id, '654321'), 'Unlock again');
+  await settle();
+  const stray = (await listAllRawMediaRecords()).find(r => r.id === 'media_stray')!;
+  check(stray.encrypted?.noteId === id && !stray.blob, 'The picture is still open');
+  check(await (await getMediaRecord('media_stray'))?.blob?.text() === 'stray', 'The picture does not open with its page');
+  check(await saysAll(), 'The versions do not say what they show');
+
+  const why = (change: Promise<unknown>) => change.then(() => 'done', (error: Error) => error.message);
+  localStorage.setItem('pore.drive.state.v1', JSON.stringify({
+    enabled: true, notes: {}, media: {}, remoteMedia: { media_far: 'far' }, mediaVersions: { media_far: { owner: id, rev: 'x' } },
+  }));
+  check((await why(app().changePinForNote(id, '654321', '111111'))).includes('ainda não chegou'), 'New PIN before the file came');
+  check((await why(app().removePinForNote(id, '654321'))).includes('ainda não chegou'), 'No PIN before the file came');
+  flushSync(() => app().updateNote(id, { content: 'media:media_sample media:media_stray' }));
+  await settle();
+  check(await app().changePinForNote(id, '654321', '111111'), 'New PIN with every file here');
+  await settle();
+  check(await (await getMediaRecord('media_stray'))?.blob?.text() === 'stray', 'The new PIN does not open the picture');
+  localStorage.removeItem('pore.drive.state.v1');
+  versions.close();
 }
 
 run().then(() => 'ok', err => String(err) + '\n' + err.stack)

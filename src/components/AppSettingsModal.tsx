@@ -1892,8 +1892,8 @@ export function AppSettingsModal({
                   {mediaReport && (
                     <div className="media-diag-quota" role="status">
                       {mediaReport.historyCount} versões no histórico.{' '}
-                      {mediaReport.hasLockedNotes
-                        ? 'Limpeza pausada. Há notas ou versões protegidas que podem usar estes arquivos.'
+                      {mediaReport.unsaid
+                        ? 'Limpeza pausada: abra uma vez cada página com PIN, para o pore. saber que arquivos ela usa.'
                         : 'Arquivos usados no histórico e na lixeira são preservados.'}
                     </div>
                   )}

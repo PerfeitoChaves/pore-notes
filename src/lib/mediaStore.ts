@@ -1,9 +1,10 @@
-import type { AttachmentKind } from '../types/note';
+import type { AttachmentKind, Note } from '../types/note';
 import { readerOf } from './fileKinds';
 import { isNativeAndroid, saveNativeFile } from './poreNative';
 import { hasPdfMagic, isSafeLinkUrl, isSvgMedia, normalizeMimeType } from './mediaSafety';
+import { extractAllMediaIdsFromText, mediaInUse } from './mediaRefs.ts';
 import { readMediaHistory } from './versionHistory';
-export { hasPdfMagic, isSvgMedia, normalizeMimeType };
+export { extractAllMediaIdsFromText, hasPdfMagic, isSvgMedia, normalizeMimeType };
 import {
   decryptBytesWithSessionKey,
   encryptBytesWithSessionKey,
@@ -560,6 +561,71 @@ export async function listAllRawMediaRecords(): Promise<StoredMediaRecord[]> {
   });
 }
 
+/** The ids of all the files here. */
+export async function listMediaIds(): Promise<Set<string>> {
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).getAllKeys();
+    tx.oncomplete = () => resolve(new Set(req.result as string[]));
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao listar mídias.'));
+  });
+}
+
+/** What tells a file here from the others, without what is in it. */
+export interface MediaHead {
+  id: string;
+  name: string;
+  size: number;
+  /** The page it belongs to, or '' for none. */
+  owner: string;
+  /** Only for a file locked with its page. */
+  iv?: string;
+}
+
+/** The heads of these files, or of all. They are read one by one: together they may not fit in memory. */
+export async function readMediaHeads(ids?: string[]): Promise<Map<string, MediaHead>> {
+  const heads = new Map<string, MediaHead>();
+  if (ids && !ids.length) return heads;
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const keep = (r?: StoredMediaRecord) => {
+      if (!r) return;
+      const owner = r.encrypted?.noteId ?? r.ownerNoteId ?? '';
+      heads.set(r.id, { id: r.id, name: r.name, size: r.size, owner, iv: r.encrypted?.iv });
+    };
+    if (ids) {
+      for (const id of ids) {
+        const req = store.get(id);
+        req.onsuccess = () => keep(req.result);
+      }
+    } else {
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        if (!req.result) return;
+        keep(req.result.value);
+        req.result.continue();
+      };
+    }
+    tx.oncomplete = () => resolve(heads);
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao listar mídias.'));
+  });
+}
+
+/** One file as it is stored, locked or not. */
+export async function getRawMediaRecord(id: string): Promise<StoredMediaRecord | null> {
+  return readRawMediaRecord(await openMediaDb(), id);
+}
+
+/** For whoever shows these files: what it has of them is of before. */
+function announceMedia(ids: string[]): void {
+  ids.forEach(evictMediaUrl);
+  if (ids.length > 0) notifyCacheCleaners(new Set(ids));
+  window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids } }));
+}
+
 export async function putRawMediaRecords(records: StoredMediaRecord[], remove: string[] = []): Promise<void> {
   if (!records.length && !remove.length) return;
   const db = await openMediaDb();
@@ -576,50 +642,64 @@ export async function putRawMediaRecords(records: StoredMediaRecord[], remove: s
       reject(error);
     }
   });
-  const ids = records.map(r => r.id).concat(remove);
-  ids.forEach(evictMediaUrl);
-  if (ids.length > 0) notifyCacheCleaners(new Set(ids));
-  window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids } }));
+  announceMedia(records.map(r => r.id).concat(remove));
 }
 
 /**
- * Deletes media owned by permanently deleted notes (or explicitly removed media IDs not referenced
- * elsewhere, only touching unowned media when no other locked notes could still reference them).
+ * Locks files that were left open with the page that has a PIN and uses them. One that was locked, or
+ * deleted, in the meantime stays as it is.
+ */
+export async function lockMediaWithPage(ids: string[], noteId: string, sk: SessionNoteKey): Promise<void> {
+  const db = await openMediaDb();
+  const locked: StoredMediaRecord[] = [];
+  for (const id of ids) {
+    const rec = await readRawMediaRecord(db, id);
+    if (!rec?.blob || rec.encrypted) continue;
+    const { blob, ...head } = rec;
+    const { iv, ciphertext } = await encryptBytesWithSessionKey(await blob.arrayBuffer(), sk);
+    locked.push({ ...head, ownerNoteId: noteId, encrypted: { noteId, iv, ciphertext } });
+  }
+  if (!locked.length || getActiveSessionKey(noteId) !== sk) return;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    for (const rec of locked) {
+      const req = store.get(rec.id);
+      req.onsuccess = () => {
+        if (req.result && !(req.result as StoredMediaRecord).encrypted) store.put(rec);
+      };
+    }
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao proteger mídias.'));
+  });
+  announceMedia(locked.map((r) => r.id));
+}
+
+/**
+ * Deletes the files that only the pages deleted for good used. Never one that a version of another
+ * page shows, nor, while a page with a PIN does not say what it uses, one that might be in there.
  */
 export async function deleteOrphanMediaForNotes(
-  deletedNoteIds: Set<string>,
-  referencedInActiveUnlocked: Set<string>,
-  deletedMediaIds?: Set<string>,
-  hasOtherLockedNotes = false,
+  deleted: Iterable<Note>,
+  kept: Note[],
+  canRead: (n: Note) => boolean,
   stillCurrent: () => boolean = () => true,
 ): Promise<number> {
   try {
-    const [all, history] = await Promise.all([listAllRawMediaRecords(), readMediaHistory()]);
+    const pages = new Set(kept.map((n) => n.id));
+    const [heads, history] = await Promise.all([readMediaHeads(), readMediaHistory(pages)]);
     if (!stillCurrent()) return 0;
-    const toDelete: string[] = [];
-
-    for (const rec of all) {
-      if (history.references.has(rec.id)) continue;
-      if ((hasOtherLockedNotes || history.protectedOwners.size) &&
-          (!rec.encrypted || !deletedNoteIds.has(rec.encrypted.noteId))) continue;
-      const owner = rec.ownerNoteId ?? rec.encrypted?.noteId;
-      if (owner && deletedNoteIds.has(owner) && !referencedInActiveUnlocked.has(rec.id)) {
-        toDelete.push(rec.id);
-        continue;
-      }
-      if (
-        !owner &&
-        !hasOtherLockedNotes &&
-        deletedMediaIds?.has(rec.id) &&
-        !referencedInActiveUnlocked.has(rec.id)
-      ) {
-        toDelete.push(rec.id);
-      }
-    }
-
-    if (toDelete.length === 0) return 0;
-
-    return await deleteMediaRecordsByIds(toDelete);
+    const inUse = mediaInUse(kept, canRead);
+    const unsaid = inUse.silent.size + history.protectedOwners.size > 0;
+    const owners = new Set(Array.from(deleted, (n) => n.id));
+    const cited = mediaInUse(deleted, () => false);
+    const toDelete = [...heads.values()].filter(({ id, owner, iv }) => {
+      if (inUse.open.has(id) || inUse.locked.has(id) || history.references.has(id) || pages.has(owner)) return false;
+      if (!owners.has(owner) && !cited.open.has(id) && !cited.locked.has(id)) return false;
+      // Only its own page can open a locked one, and that page is gone.
+      return Boolean(iv) || !unsaid;
+    });
+    return await deleteMediaRecordsByIds(toDelete.map((head) => head.id));
   } catch {
     return 0;
   }
@@ -646,19 +726,6 @@ export async function deleteMediaRecordsByIds(ids: string[]): Promise<number> {
   } catch {
     return 0;
   }
-}
-
-/**
- * Extracts unique `media_<id>` tokens referenced anywhere in text/Markdown/JSON.
- */
-export function extractAllMediaIdsFromText(text: string): string[] {
-  if (!text) return [];
-  const matches = text.matchAll(/media:([a-zA-Z0-9_-]+)/g);
-  const found = new Set<string>();
-  for (const m of matches) {
-    if (m[1]) found.add(m[1]);
-  }
-  return Array.from(found);
 }
 
 /**

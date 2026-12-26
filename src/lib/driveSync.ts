@@ -15,13 +15,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
 import { createSeedNotes } from '../data/seedNotes';
-import {
-  extractAllMediaIdsFromText,
-  isSvgMedia,
-  listAllRawMediaRecords,
-  sanitizeSvgBlob,
-  type StoredMediaRecord,
-} from './mediaStore';
+import { syncFiles, type FileVersion, type StuckFile } from './driveFiles';
+import { DriveAuthError, DriveDropError, DriveFullError, DriveOffError, hashText, pool } from './driveShared';
+import { isSvgMedia, sanitizeSvgBlob, type StoredMediaRecord } from './mediaStore';
 import {
   isStudySyncDataEmpty,
   mergeStudySyncData,
@@ -30,6 +26,8 @@ import {
   writeStudySyncData,
   type StudySyncData,
 } from './studySystem';
+
+export { DriveAuthError, DriveOffError } from './driveShared';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const API = 'https://www.googleapis.com/drive/v3';
@@ -42,6 +40,10 @@ const STUDY_NAME = 'study.json';
 const KDF_ITERATIONS = 600_000;
 const TOKEN_VALID_MARGIN_MS = 90_000;
 const FULL_SYNC_INTERVAL_MS = 15 * 60_000;
+/** Google documents 5 MB as the most for a file sent in one piece, with what it says of itself. */
+const ONE_PIECE = 4_500_000;
+/** Above it, what goes at a time, in the blocks of 256 KiB that Google counts in. */
+const PART = 16 * 256 * 1024;
 
 /* ───────────────────────── settings & state ───────────────────────── */
 
@@ -82,11 +84,17 @@ export interface DriveSyncState {
   study?: { h: string; f: string };
   /** A full listing ran since study sync existed, so a study.json made elsewhere is known. */
   studyScanned?: boolean;
-  /** mediaId → Drive file id confirmed present both locally and remotely. */
+  /** mediaId → Drive file id, while Drive has the version of it that this device last agreed on. */
   media: Record<string, string>;
   /** mediaId → Drive file id known to exist on Drive (even before local download). */
   remoteMedia?: Record<string, string>;
-  mediaVersions?: Record<string, { owner: string; rev: string }>;
+  mediaVersions?: Record<string, FileVersion>;
+  /** mediaId → what keeps it from going or coming. */
+  stuck?: Record<string, StuckFile>;
+  /** mediaId of a file on Drive that no page uses → from when it may be erased. */
+  unused?: Record<string, number>;
+  /** mediaId → where Google takes the rest of a file that goes in parts, and which file that is. */
+  uploads?: Record<string, { uri: string; key: string }>;
 }
 
 export function loadDriveState(): DriveSyncState {
@@ -118,6 +126,9 @@ export function loadDriveState(): DriveSyncState {
         media: raw.media && typeof raw.media === 'object' ? raw.media : {},
         remoteMedia: raw.remoteMedia && typeof raw.remoteMedia === 'object' ? raw.remoteMedia : undefined,
         mediaVersions: raw.mediaVersions,
+        stuck: raw.stuck,
+        unused: raw.unused,
+        uploads: raw.uploads,
       };
     }
   } catch {
@@ -130,26 +141,30 @@ function saveDriveState(state: DriveSyncState): void {
   localStorage.setItem(STATE_KEY, JSON.stringify(state));
 }
 
+/** Nothing was agreed with Drive yet. */
+const NO_BASELINE = {
+  changePageToken: undefined,
+  lastFullSyncAt: undefined,
+  notes: {},
+  extraNoteFiles: undefined,
+  structure: undefined,
+  study: undefined,
+  studyScanned: false,
+  media: {},
+  remoteMedia: undefined,
+  mediaVersions: undefined,
+  stuck: undefined,
+  unused: undefined,
+  uploads: undefined,
+} satisfies Partial<DriveSyncState>;
+
 /**
  * Forgets what was last agreed with Drive, as on a device that just connected. Needed when this
  * device starts a new workspace: with the old record, every page missing here would read as
  * "deleted on this device" and be erased from Drive and from the other devices.
  */
 export function forgetDriveBaseline(): void {
-  const state = loadDriveState();
-  saveDriveState({
-    ...state,
-    changePageToken: undefined,
-    lastFullSyncAt: undefined,
-    notes: {},
-    extraNoteFiles: undefined,
-    structure: undefined,
-    study: undefined,
-    studyScanned: false,
-    media: {},
-    remoteMedia: undefined,
-    mediaVersions: undefined,
-  });
+  saveDriveState({ ...loadDriveState(), ...NO_BASELINE });
 }
 
 /* ───────────────────────── token cache & local backend auth ───────────────────────── */
@@ -715,21 +730,6 @@ export function forgetDriveToken(): void {
 
 /* ───────────────────────── Drive REST & Changes API ───────────────────────── */
 
-export class DriveAuthError extends Error {}
-
-/** The app's registration at Google has the Drive switched off. */
-export class DriveOffError extends Error {
-  /** Where to switch it on. */
-  readonly url: string;
-  constructor(activationUrl = '') {
-    super('O registro do pore. no Google está com o Drive desligado.');
-    // It came from the network and goes into a link: only a page of Google's will do.
-    this.url = /^https:\/\/console\.(cloud|developers)\.google\.com\//.test(activationUrl)
-      ? activationUrl
-      : 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
-  }
-}
-
 interface DriveFile {
   id: string;
   name: string;
@@ -750,58 +750,60 @@ async function shouldRetry(res: Response, method = 'GET'): Promise<boolean> {
   return res.status >= 500 && method !== 'POST';
 }
 
+const waitToRetry = (attempt: number) =>
+  new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + Math.random() * 250));
+
+/** Why Google refused it, for the person to read. */
+async function refusalOf(res: Response): Promise<Error> {
+  const { error } = (await res.json().catch(() => ({}))) as {
+    error?: {
+      message?: string;
+      errors?: { reason?: string }[];
+      details?: { reason?: string; metadata?: { activationUrl?: string } }[];
+    };
+  };
+  const detail = error?.message ?? '';
+  if (res.status === 403) {
+    const off = error?.details?.find((d) => d.reason === 'SERVICE_DISABLED');
+    if (off || error?.errors?.some((e) => e.reason === 'accessNotConfigured')) {
+      return new DriveOffError(off?.metadata?.activationUrl);
+    }
+    if (/storage/i.test(detail)) return new DriveFullError();
+  }
+  if (res.status === 413) return new Error('O Google Drive recusou o arquivo por ser grande demais.');
+  return new Error(`Google Drive respondeu ${res.status}${detail ? `: ${detail}` : ''}`);
+}
+
 async function driveFetch(
   url: string,
   init: RequestInit = {},
   allowStatuses: number[] = [404],
 ): Promise<Response> {
   let token = await ensureDriveAccessToken();
-  let res = await fetch(url, {
-    ...init,
-    headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
-  });
+  const ask = () =>
+    fetch(url, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` } }).catch(() => {
+      throw new DriveDropError();
+    });
+  let res = await ask();
 
   // Drive asks heavy syncs to slow down. Without waiting, one refusal among hundreds of
   // files would restart the whole pass from zero.
   for (let attempt = 0; attempt < 4 && (await shouldRetry(res, init.method)); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + Math.random() * 250));
-    res = await fetch(url, {
-      ...init,
-      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
-    });
+    await waitToRetry(attempt);
+    res = await ask();
   }
 
   if (res.status === 401) {
     localStorage.removeItem(TOKEN_KEY);
     token = await ensureDriveAccessToken({ forceRefresh: true });
-    res = await fetch(url, {
-      ...init,
-      headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
-    });
+    res = await ask();
     if (res.status === 401) {
       localStorage.removeItem(TOKEN_KEY);
       throw new DriveAuthError('Conexão com o Google expirou.');
     }
   }
 
-  if (!res.ok && !allowStatuses.includes(res.status)) {
-    const { error } = (await res.json().catch(() => ({}))) as {
-      error?: {
-        message?: string;
-        errors?: { reason?: string }[];
-        details?: { reason?: string; metadata?: { activationUrl?: string } }[];
-      };
-    };
-    const detail = error?.message ?? '';
-    if (res.status === 403) {
-      const off = error?.details?.find((d) => d.reason === 'SERVICE_DISABLED');
-      if (off || error?.errors?.some((e) => e.reason === 'accessNotConfigured')) {
-        throw new DriveOffError(off?.metadata?.activationUrl);
-      }
-      if (/quota|storage/i.test(detail)) throw new Error('Seu Google Drive está sem espaço.');
-    }
-    throw new Error(`Google Drive respondeu ${res.status}${detail ? `: ${detail}` : ''}`);
-  }
+  if (!res.ok && !allowStatuses.includes(res.status)) throw await refusalOf(res);
   return res;
 }
 
@@ -867,35 +869,146 @@ async function listChanges(
   return { newStartPageToken, changes };
 }
 
-async function downloadFile(fileId: string): Promise<ArrayBuffer | null> {
+async function downloadBlob(fileId: string): Promise<Blob | null> {
   const res = await driveFetch(`${API}/files/${encodeURIComponent(fileId)}?alt=media`);
   if (res.status === 404) return null;
-  return res.arrayBuffer();
+  return res.blob().catch(() => {
+    throw new DriveDropError();
+  });
+}
+
+const downloadFile = async (fileId: string): Promise<ArrayBuffer | null> =>
+  (await downloadBlob(fileId))?.arrayBuffer() ?? null;
+
+/** How a file that goes in parts goes on in the next sync. */
+interface Resume {
+  /** Where Google takes the rest of it. */
+  uri?: string;
+  /** Keeps that, or forgets it. */
+  save: (uri?: string) => void;
+  /** Whether to leave the rest for the next sync. */
+  pause: () => boolean;
+}
+
+/**
+ * Sends a big file in parts. What got there stays there for some days, so after a drop, in this sync or
+ * in another, it goes on from that. Gives undefined when it paused, and null where the browser does not
+ * let what Drive says of the upload be read.
+ */
+async function sendInParts(start: () => Promise<Response>, data: Blob, resume?: Resume): Promise<string | null | undefined> {
+  let uri = resume?.uri;
+  /** Where the next part begins. Unknown after a drop, and in an upload of before: Drive tells. */
+  let from: number | undefined;
+  let reached = 0;
+  let misses = 0;
+  let restarted = false;
+  for (;;) {
+    if (!uri) {
+      uri = (await start()).headers.get('Location') ?? undefined;
+      if (!uri) return null;
+      resume?.save(uri);
+      from = 0;
+      reached = 0;
+    }
+    const part = from === undefined ? undefined : data.slice(from, from + PART);
+    const range = part ? `${from}-${from! + part.size - 1}` : '*';
+    // The address is the permission: it takes nothing else.
+    const res = await fetch(uri, { method: 'PUT', headers: { 'Content-Range': `bytes ${range}/${data.size}` }, body: part })
+      .catch(() => null);
+
+    const id = res?.ok && ((await res.json().catch(() => null)) as { id?: string } | null)?.id;
+    if (id) {
+      resume?.save();
+      return id;
+    }
+    if (res?.status === 308) {
+      const kept = res.headers.get('Range');
+      if (part && !kept) {
+        resume?.save();
+        return null;
+      }
+      const got = Number(/\d+$/.exec(kept ?? '')?.[0] ?? -1) + 1;
+      const isMore = got > reached;
+      if (isMore) misses = 0;
+      reached = got;
+      from = got < data.size ? got : undefined;
+      if (part && isMore && resume?.pause()) return undefined;
+      if (from !== undefined && (!part || isMore)) continue;
+    } else if (res && !res.ok && !(await shouldRetry(res, 'PUT'))) {
+      const refusal = await refusalOf(res);
+      resume?.save();
+      if (restarted || refusal instanceof DriveFullError) throw refusal;
+      // Google forgot it, as it does after some days.
+      restarted = true;
+      uri = undefined;
+      continue;
+    } else {
+      from = undefined;
+    }
+    misses += 1;
+    if (misses > 4) {
+      if (res || part || restarted) throw res && !res.ok ? await refusalOf(res) : new DriveDropError();
+      // What a forgotten address answers, the browser takes for a drop. With internet, it starts over
+      // here. Without, this throws, and the address stays for when there is.
+      restarted = true;
+      uri = undefined;
+      misses = 0;
+      continue;
+    }
+    await waitToRetry(misses - 1);
+  }
 }
 
 async function uploadFile(
   name: string,
   appProperties: Record<string, string>,
-  bytes: ArrayBuffer | Bytes,
+  content: Blob | Bytes,
   fileId?: string,
-): Promise<string> {
+): Promise<string>;
+/** With `resume`, it may stop at some part of the file, and give nothing. */
+async function uploadFile(
+  name: string,
+  appProperties: Record<string, string>,
+  content: Blob | Bytes,
+  fileId: string | undefined,
+  resume: Resume,
+): Promise<string | undefined>;
+async function uploadFile(
+  name: string,
+  appProperties: Record<string, string>,
+  content: Blob | Bytes,
+  fileId?: string,
+  resume?: Resume,
+): Promise<string | undefined> {
+  const data = new Blob([content]);
+  /** Over the file it replaces or, if that was erased meanwhile, as a new one. */
+  const ask = async (type: string, headers: Record<string, string>, body: (meta: string) => BodyInit): Promise<Response> => {
+    const meta = fileId ? { appProperties } : { name, parents: ['appDataFolder'], appProperties };
+    const res = await driveFetch(
+      `${UPLOAD}/files${fileId ? `/${encodeURIComponent(fileId)}` : ''}?uploadType=${type}&fields=id`,
+      { method: fileId ? 'PATCH' : 'POST', headers, body: body(JSON.stringify(meta)) },
+      fileId ? [404] : [],
+    );
+    if (res.status !== 404) return res;
+    fileId = undefined;
+    return ask(type, headers, body);
+  };
+
+  if (data.size > ONE_PIECE) {
+    const id = await sendInParts(() => ask('resumable', {
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': 'application/octet-stream',
+      'X-Upload-Content-Length': String(data.size),
+    }, (meta) => meta), data, resume);
+    if (id !== null) return id;
+  }
   const boundary = `pore${Math.random().toString(36).slice(2)}`;
-  const meta = fileId ? { appProperties } : { name, parents: ['appDataFolder'], appProperties };
-  const body = new Blob([
-    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`,
+  const res = await ask('multipart', { 'Content-Type': `multipart/related; boundary=${boundary}` }, (meta) => new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`,
     `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,
-    bytes,
+    data,
     `\r\n--${boundary}--`,
-  ]);
-  const url = fileId
-    ? `${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id`
-    : `${UPLOAD}/files?uploadType=multipart&fields=id`;
-  const res = await driveFetch(url, {
-    method: fileId ? 'PATCH' : 'POST',
-    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
-    body,
-  });
-  if (res.status === 404 && fileId) return uploadFile(name, appProperties, bytes);
+  ]));
   return ((await res.json()) as { id: string }).id;
 }
 
@@ -1101,19 +1214,11 @@ export async function enableDriveSync(
   const prev = loadDriveState();
   saveDriveState({
     ...prev,
+    ...NO_BASELINE,
     enabled: true,
     encrypted: meta.encrypted,
     metaFileId,
-    changePageToken: undefined,
-    lastFullSyncAt: undefined,
     lastError: undefined,
-    notes: {},
-    extraNoteFiles: undefined,
-    structure: undefined,
-    study: undefined,
-    studyScanned: false,
-    media: {},
-    remoteMedia: undefined,
   });
 }
 
@@ -1136,18 +1241,6 @@ export async function disableDriveSync(): Promise<void> {
 }
 
 /* ───────────────────────── sync engine ───────────────────────── */
-
-/** Short stable hash (FNV-1a, 53-bit) of a string. */
-export function hashText(text: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x01000193;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
-  }
-  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 14);
-}
 
 /** JSON with sorted keys and no undefined/false-y defaults, so equal notes hash equally on every device. */
 function canonical(value: unknown): string {
@@ -1177,8 +1270,9 @@ export function structureHash(s: WorkspaceStructure): string {
 
 export interface SyncAdapter {
   getSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
+  /** From when it resolves, `getSnapshot` gives what it applied. */
   apply: (changes: { upserts: Note[]; deletes: string[]; structure?: WorkspaceStructure;
-    media: StoredMediaRecord[]; expected: Map<string, string>; expectedStructure: string }) => Promise<void>;
+    expected: Map<string, string>; expectedStructure: string }) => Promise<void>;
   /** Keeps the losing side of a conflict in the note's version history. */
   keepConflictCopy: (
     note: Note,
@@ -1200,62 +1294,56 @@ export interface SyncOptions {
   forceFull?: boolean;
 }
 
-async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>): Promise<void> {
-  let i = 0;
-  const run = async () => {
-    while (i < items.length) await fn(items[i++]);
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, run));
+/** A file as it goes to Drive: the length of its header, the header and the content. */
+function packMedia(rec: StoredMediaRecord): { header: string; data: Blob } {
+  const header = JSON.stringify({
+    id: rec.id,
+    name: rec.name,
+    mime: rec.mime,
+    size: rec.size,
+    createdAt: rec.createdAt,
+    ownerNoteId: rec.ownerNoteId,
+    encrypted: rec.encrypted ? { noteId: rec.encrypted.noteId, iv: rec.encrypted.iv } : undefined,
+  });
+  const bytes = enc.encode(header);
+  const length = new DataView(new ArrayBuffer(4));
+  length.setUint32(0, bytes.length);
+  return { header, data: new Blob([length, bytes, rec.encrypted?.ciphertext ?? rec.blob!]) };
 }
-
-function packMedia(rec: StoredMediaRecord, payload: Bytes): Bytes {
-  const header = enc.encode(
-    JSON.stringify({
-      id: rec.id,
-      name: rec.name,
-      mime: rec.mime,
-      size: rec.size,
-      createdAt: rec.createdAt,
-      ownerNoteId: rec.ownerNoteId,
-      encrypted: rec.encrypted ? { noteId: rec.encrypted.noteId, iv: rec.encrypted.iv } : undefined,
-    }),
-  );
-  const out = new Uint8Array(4 + header.length + payload.length);
-  new DataView(out.buffer).setUint32(0, header.length);
-  out.set(header, 4);
-  out.set(payload, 4 + header.length);
-  return out;
-}
-async function unpackMedia(data: Bytes): Promise<StoredMediaRecord> {
-  if (data.byteLength < 4) {
+async function unpackMedia(data: Blob): Promise<StoredMediaRecord> {
+  const start = readable(await data.slice(0, 4).arrayBuffer());
+  if (start.byteLength < 4) {
     throw new Error('Anexo remoto inválido ou truncado.');
   }
-  const len = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0);
-  if (len > data.byteLength - 4) {
+  const len = new DataView(start.buffer).getUint32(0);
+  if (len > data.size - 4) {
     throw new Error('Cabeçalho de anexo remoto inválido.');
   }
-  const head = JSON.parse(dec.decode(data.subarray(4, 4 + len))) as StoredMediaRecord & {
+  const head = JSON.parse(await data.slice(4, 4 + len).text()) as StoredMediaRecord & {
     encrypted?: { noteId: string; iv: string };
   };
   if (!head || typeof head !== 'object' || typeof head.id !== 'string' || !head.id) {
     throw new Error('Metadados de anexo remoto inválidos.');
   }
-  const payload = data.slice(4 + len);
   const name = typeof head.name === 'string' && head.name ? head.name : 'arquivo';
   const mime = typeof head.mime === 'string' && head.mime ? head.mime : 'application/octet-stream';
+  const payload = data.slice(4 + len, data.size, mime);
   const rec: StoredMediaRecord = {
     id: head.id,
     name,
     mime,
-    size: typeof head.size === 'number' ? head.size : payload.byteLength,
+    size: typeof head.size === 'number' ? head.size : payload.size,
     createdAt: typeof head.createdAt === 'number' ? head.createdAt : Date.now(),
     ownerNoteId: typeof head.ownerNoteId === 'string' ? head.ownerNoteId : undefined,
   };
   if (head.encrypted && typeof head.encrypted.noteId === 'string' && typeof head.encrypted.iv === 'string') {
-    rec.encrypted = { noteId: head.encrypted.noteId, iv: head.encrypted.iv, ciphertext: payload.buffer };
+    rec.encrypted = {
+      noteId: head.encrypted.noteId,
+      iv: head.encrypted.iv,
+      ciphertext: await payload.arrayBuffer(),
+    };
   } else {
-    const rawBlob = new Blob([payload], { type: mime });
-    const safeBlob = isSvgMedia(mime, name) ? await sanitizeSvgBlob(rawBlob) : rawBlob;
+    const safeBlob = isSvgMedia(mime, name) ? await sanitizeSvgBlob(payload) : payload;
     rec.blob = safeBlob;
     rec.mime = safeBlob.type || mime;
     rec.size = safeBlob.size;
@@ -1384,7 +1472,9 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     let changedRemoteStudy: DriveFile | 'removed' | undefined;
     let remoteMediaMap = new Map<string, string>(Object.entries(state.remoteMedia ?? {}));
     let mediaVersions = { ...state.mediaVersions };
+    const removedMedia = new Set<string>();
     const noteUploads = new Set<string>();
+    const unsettled = new Set<string>();
     function trackMedia(file: DriveFile) {
       const p = file.appProperties!;
       remoteMediaMap.set(p.id, file.id);
@@ -1402,7 +1492,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           noteByFileId.set(entry.f, noteId);
         }
         const mediaByFileId = new Map<string, string>();
-        for (const [mediaId, fileId] of remoteMediaMap.entries()) {
+        for (const [mediaId, fileId] of [...Object.entries(state.media), ...remoteMediaMap]) {
           mediaByFileId.set(fileId, mediaId);
         }
         const structureFileId = state.structure?.f;
@@ -1456,7 +1546,14 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
             }
             if (state.study && change.fileId === state.study.f) changedRemoteStudy = 'removed';
             const mediaId = mediaByFileId.get(change.fileId);
-            if (mediaId) remoteMediaMap.delete(mediaId);
+            if (mediaId) {
+              removedMedia.add(mediaId);
+              // Two devices may each have sent it, and the other copy is still there.
+              if (remoteMediaMap.get(mediaId) === change.fileId) {
+                remoteMediaMap.delete(mediaId);
+                delete mediaVersions[mediaId];
+              }
+            }
           }
         }
         for (const id of touchedNotes) {
@@ -1749,6 +1846,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           (currentL && initialL && noteHash(currentL, adapter.normalize) !== noteHash(initialL, adapter.normalize));
         if (editedMidFlight) {
           needsFollowUp = true;
+          unsettled.add(item.note.id);
           continue;
         }
         finalUpserts.push(item.note);
@@ -1761,6 +1859,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         const currentL = latestLocal.get(id);
         if (currentL && initialL && noteHash(currentL, adapter.normalize) !== noteHash(initialL, adapter.normalize)) {
           needsFollowUp = true;
+          unsettled.add(id);
           continue;
         }
         finalDeletes.push(id);
@@ -1782,92 +1881,23 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       }
     }
 
-    // Media sync BEFORE adapter.apply so incoming notes render images on first paint.
-    const latestSnapshot = await adapter.getSnapshot();
-    const finalNotes = new Map(latestSnapshot.notes.map((n) => [n.id, n]));
-    for (const id of finalDeletes) finalNotes.delete(id);
-    for (const n of finalUpserts) finalNotes.set(n.id, n);
-
-    const referenced = new Set<string>();
-    for (const n of finalNotes.values()) {
-      for (const m of extractAllMediaIdsFromText(`${n.content}\n${n.icon ?? ''}`)) referenced.add(m);
-    }
-
-    // IDs survive PIN changes. Track the encryption revision as well as the owner.
-    const incoming = new Set(finalUpserts.map(n => n.id));
-    const changedMedia = new Set<string>();
-    for (const [id, meta] of Object.entries(mediaVersions)) {
-      if (meta.owner && finalNotes.has(meta.owner)) referenced.add(id);
-      if (meta.rev && state.mediaVersions?.[id]?.rev !== meta.rev) changedMedia.add(id);
-    }
-    const fetched: StoredMediaRecord[] = [];
-    const owner = (r: StoredMediaRecord) => r.encrypted?.noteId ?? r.ownerNoteId ?? '';
-    if (useFull || noteUploads.size || incoming.size || changedMedia.size ||
-        [...referenced].some(id => !state.media[id] || !remoteMediaMap.has(id))) {
-      const records = await listAllRawMediaRecords();
-      const localMedia = new Map(records.map(r => [r.id, r]));
-      const revision = (r: StoredMediaRecord) => r.encrypted ? hashText(r.encrypted.iv) : 'plain';
-      const toUpload = records.filter(r => {
-        const oid = owner(r);
-        if (!referenced.has(r.id) && !finalNotes.has(oid)) return false;
-        if (incoming.has(oid) || (!r.blob && !r.encrypted)) return false;
-        if (!remoteMediaMap.has(r.id)) return true;
-        const remote = mediaVersions[r.id];
-        if (remote?.rev === revision(r)) return false;
-        if (changedMedia.has(r.id) && !noteUploads.has(oid)) return false;
-        return !remote?.rev || noteUploads.has(oid) || Boolean(r.encrypted && remote.rev === 'plain');
-      });
-      await pool(toUpload, 3, async r => {
-        const oid = owner(r);
-        if (finalNotes.get(oid)?.lock && !r.encrypted) throw new Error('Anexo sem proteção. Envio interrompido.');
-        const payload = r.encrypted ? new Uint8Array(r.encrypted.ciphertext) : new Uint8Array(await r.blob!.arrayBuffer());
-        const packed = packMedia(r, payload);
-        const rev = revision(r);
-        const fid = await uploadFile('media-' + r.id + '.bin',
-          { k: 'media', id: r.id, rev, ...(oid ? { owner: oid } : {}) },
-          packed, remoteMediaMap.get(r.id));
-        mediaVersions[r.id] = { owner: oid, rev };
-        remoteMediaMap.set(r.id, fid);
-        state.media[r.id] = fid;
-      });
-
-      const toDownload = [...referenced].filter(id => {
-        if (!remoteMediaMap.has(id)) return false;
-        const record = localMedia.get(id);
-        if (!record) return true;
-        const remote = mediaVersions[id];
-        return Boolean(remote?.rev && remote.rev !== revision(record) &&
-          (incoming.has(remote.owner) || changedMedia.has(id)));
-      });
-      await pool(toDownload, 3, async id => {
-        const fileId = remoteMediaMap.get(id)!;
-        const bytes = await downloadFile(fileId);
-        if (!bytes) throw new Error('Anexo ausente no Drive. Tente sincronizar novamente.');
-        const rec = await unpackMedia(readable(bytes));
-        if (rec.id !== id || (finalNotes.get(owner(rec))?.lock && !rec.encrypted)) {
-          throw new Error('Anexo incompatível com a página. Sincronização interrompida.');
-        }
-        fetched.push(rec);
-        state.media[id] = fileId;
-      });
-      for (const id of referenced) {
-        const fid = remoteMediaMap.get(id);
-        if (fid && localMedia.has(id)) state.media[id] = fid;
-      }
-    }
-    state.mediaVersions = mediaVersions;
-    if (finalUpserts.length || finalDeletes.length || finalStructure || fetched.length) {
+    if (finalUpserts.length || finalDeletes.length || finalStructure) {
       const expected = new Map<string, string>();
-      for (const id of [...finalUpserts.map(n => n.id), ...finalDeletes, ...fetched.map(owner)]) {
+      for (const id of [...finalUpserts.map((n) => n.id), ...finalDeletes]) {
         const n = local.get(id);
         expected.set(id, n ? noteHash(n, adapter.normalize) : '');
       }
-      await adapter.apply({ upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure,
-        media: fetched, expected, expectedStructure: lsh });
+      await adapter.apply({
+        upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure, expected, expectedStructure: lsh,
+      });
     }
 
+    // The files of the pages, now that these are through. What was agreed on of one that changed on
+    // Drive is not so any more.
+    for (const [id, { rev }] of Object.entries(mediaVersions)) {
+      if (state.mediaVersions?.[id]?.rev !== rev) delete state.media[id];
+    }
     state.extraNoteFiles = Object.fromEntries(Object.entries(extras).filter(([, f]) => f.length));
-    state.remoteMedia = Object.fromEntries(remoteMediaMap.entries());
     if (!needsFollowUp) {
       state.changePageToken = nextPageToken || state.changePageToken;
     }
@@ -1875,15 +1905,55 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     if (useFull) state.studyScanned = true;
     state.lastSyncAt = Date.now();
     state.lastError = undefined;
-
-    const latest = loadDriveState();
-    saveDriveState({
-      ...latest,
-      ...state,
-      enabled: latest.enabled,
-      authMode: latest.authMode ?? state.authMode,
-      accountEmail: latest.accountEmail ?? state.accountEmail,
-    });
+    const keep = () => {
+      state.remoteMedia = Object.fromEntries(remoteMediaMap);
+      state.mediaVersions = mediaVersions;
+      const latest = loadDriveState();
+      saveDriveState({
+        ...latest,
+        ...state,
+        enabled: latest.enabled,
+        authMode: latest.authMode ?? state.authMode,
+        accountEmail: latest.accountEmail ?? state.accountEmail,
+      });
+    };
+    // The pages are done, whatever comes of the files. With the app closed in the middle of a big one,
+    // a page that was sent now and edited later would pass for one edited on two devices.
+    keep();
+    await syncFiles({
+      state, remote: remoteMediaMap, versions: mediaVersions, removed: removedMedia,
+      full: useFull, asked: Boolean(opts?.forceFull), conflicts: result.conflicts > 0,
+      came: new Set(finalUpserts.map((n) => n.id)), sent: noteUploads, unsettled,
+      pages: async () => new Map((await adapter.getSnapshot()).notes.map((n) => [n.id, n])),
+      hurry: () => queuedSync !== null,
+      send: (rec, { owner, rev }, fileId) => {
+        const { header, data } = packMedia(rec);
+        const key = hashText(`${fileId ?? ''}\n${header}`);
+        const begun = state.uploads?.[rec.id];
+        return uploadFile(
+          `media-${rec.id}.bin`,
+          { k: 'media', id: rec.id, rev, ...(owner ? { owner } : {}) },
+          data,
+          fileId,
+          {
+            uri: begun?.key === key ? begun.uri : undefined,
+            save: (uri) => {
+              const { [rec.id]: _, ...others } = state.uploads ?? {};
+              state.uploads = uri ? { ...others, [rec.id]: { uri, key } } : others;
+              // At once: the app may be closed before the sync ends.
+              saveDriveState({ ...loadDriveState(), uploads: state.uploads });
+            },
+            pause: () => queuedSync !== null,
+          },
+        );
+      },
+      fetch: async (fileId) => {
+        const data = await downloadBlob(fileId);
+        if (!data) throw new Error('O arquivo não está mais no Drive.');
+        return unpackMedia(data);
+      },
+      erase: deleteFile,
+    }).finally(keep);
 
     return { result, needsFollowUp };
   } catch (err) {

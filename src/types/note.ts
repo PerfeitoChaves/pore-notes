@@ -10,6 +10,8 @@ export interface NoteLockPayload {
   iter?: number;
   mode?: LockSecretMode;
   hideTitle?: boolean;
+  /** Ids of the files the locked text uses. Missing when a version up to 1.0.132 locked it. */
+  media?: string[];
 }
 
 export type PageType =
