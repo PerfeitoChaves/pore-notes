@@ -36,6 +36,8 @@ let engine: MlcEngineInstance | null = null;
 let loadedModel: string | null = null;
 let loadingPromise: Promise<MlcEngineInstance> | null = null;
 let loadingModelId: string | null = null;
+let loadGeneration = 0;
+let activeGeneration: Promise<unknown> | null = null;
 
 let currentStatus: WebGpuEngineStatus = {
   phase: 'idle',
@@ -126,7 +128,7 @@ export async function isWebGpuModelCached(modelId: string): Promise<boolean> {
 }
 
 export async function clearWebGpuModelCache(modelId: string): Promise<void> {
-  if (loadedModel === modelId) {
+  if (loadedModel === modelId || loadingModelId === modelId) {
     await unloadWebGpuModel();
   }
   const webllm = await importWebLlm();
@@ -134,17 +136,24 @@ export async function clearWebGpuModelCache(modelId: string): Promise<void> {
 }
 
 export async function unloadWebGpuModel(): Promise<void> {
+  loadGeneration += 1;
+  const previous = engine;
+  engine = null;
+  loadedModel = null;
+  loadingPromise = null;
+  loadingModelId = null;
   try {
-    if (engine) {
-      await engine.unload();
+    if (previous) {
+      try {
+        previous.interruptGenerate();
+      } catch {
+        // Ignore interrupt errors during unload
+      }
+      await previous.unload();
     }
   } catch {
     // Ignore unload errors
   } finally {
-    engine = null;
-    loadedModel = null;
-    loadingPromise = null;
-    loadingModelId = null;
     emitStatus({
       phase: 'idle',
       loadedModelId: null,
@@ -181,6 +190,7 @@ export async function loadWebGpuModel(
     await unloadWebGpuModel();
   }
 
+  const myGen = ++loadGeneration;
   loadingModelId = modelId;
   emitStatus({
     phase: 'loading',
@@ -195,6 +205,7 @@ export async function loadWebGpuModel(
       const webllm = await importWebLlm();
       const created = await webllm.CreateMLCEngine(modelId, {
         initProgressCallback: (report) => {
+          if (myGen !== loadGeneration) return;
           const pct =
             typeof report.progress === 'number' && Number.isFinite(report.progress)
               ? Math.max(0, Math.min(1, report.progress))
@@ -204,6 +215,10 @@ export async function loadWebGpuModel(
           onProgress?.(pct, text);
         },
       });
+      if (myGen !== loadGeneration) {
+        void created.unload().catch(() => {});
+        throw new Error('Carregamento do modelo cancelado.');
+      }
       engine = created;
       loadedModel = modelId;
       emitStatus({
@@ -215,6 +230,9 @@ export async function loadWebGpuModel(
       });
       return created;
     } catch (err) {
+      if (myGen !== loadGeneration) {
+        throw err instanceof Error ? err : new Error('Carregamento do modelo cancelado.');
+      }
       const said = err instanceof Error ? err.message : 'Falha ao carregar modelo WebGPU.';
       const msg = said === 'Failed to fetch'
         ? 'Não foi possível baixar o modelo offline. Confira a sua internet e tente de novo.'
@@ -222,8 +240,10 @@ export async function loadWebGpuModel(
       emitStatus({ phase: 'error', loadedModelId: null, error: msg });
       throw new Error(msg);
     } finally {
-      loadingPromise = null;
-      loadingModelId = null;
+      if (myGen === loadGeneration) {
+        loadingPromise = null;
+        loadingModelId = null;
+      }
     }
   })();
 
@@ -303,53 +323,80 @@ export async function streamEmbeddedAiChat(opts: {
     if (used || signal?.aborted) return acc;
   }
 
-  const mlc = await loadWebGpuModel(config.webgpuModel, onProgress);
-  if (signal?.aborted) return '';
-  emitStatus({ phase: 'generating', statusText: 'Gerando resposta offline…' });
-
-  const onAbort = () => {
-    try {
-      mlc.interruptGenerate();
-    } catch {
-      // Ignore interrupt errors
-    }
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
-
-  let fullText = '';
-  let cut = false;
-  try {
-    const chunks = await mlc.chat.completions.create({
-      messages: messages.map((m) => ({ role: m.role, content: m.content })),
-      temperature: config.temperature,
-      stream: true,
-    });
-    for await (const chunk of chunks) {
-      if (signal?.aborted) break;
-      const delta = chunk.choices?.[0]?.delta?.content ?? '';
-      if (delta) {
-        fullText += delta;
-        onToken(delta);
-      }
-      if (chunk.choices?.[0]?.finish_reason === 'length') cut = true;
-    }
-    emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
-  } catch (err) {
-    if (signal?.aborted) {
-      emitStatus({ phase: 'ready', statusText: 'Geração interrompida' });
-      return fullText;
-    }
-    if (err instanceof Error && err.name === 'ContextWindowSizeExceededError') {
-      // The model is as ready as before: it only refused what was too long for it.
-      emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
-      throw new Error('É texto demais para o modelo offline. Mande um pedaço menor ou limpe a conversa.');
-    }
-    const msg = err instanceof Error ? err.message : 'Erro ao gerar resposta no motor WebGPU.';
-    emitStatus({ phase: 'error', error: msg });
-    throw new Error(msg);
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
+  // Serialize WebGPU generations so concurrent calls never corrupt the shared MLC engine state.
+  while (activeGeneration) {
+    await activeGeneration.catch(() => {});
+    if (signal?.aborted) return '';
   }
-  if (cut && !signal?.aborted) throw new Error(AI_CUT_SHORT);
-  return fullText;
+
+  const run = (async () => {
+    const mlc = await loadWebGpuModel(config.webgpuModel, onProgress);
+    if (signal?.aborted) return '';
+    emitStatus({ phase: 'generating', statusText: 'Gerando resposta offline…' });
+
+    const onAbort = () => {
+      try {
+        mlc.interruptGenerate();
+      } catch {
+        // Ignore interrupt errors
+      }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    let fullText = '';
+    let cut = false;
+    try {
+      const chunks = await mlc.chat.completions.create({
+        messages: messages.map((m) => ({ role: m.role, content: m.content })),
+        temperature: config.temperature,
+        stream: true,
+      });
+      for await (const chunk of chunks) {
+        if (signal?.aborted) break;
+        const delta = chunk.choices?.[0]?.delta?.content ?? '';
+        if (delta) {
+          fullText += delta;
+          onToken(delta);
+        }
+        if (chunk.choices?.[0]?.finish_reason === 'length') cut = true;
+      }
+      if (engine === mlc) {
+        emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        if (engine === mlc) {
+          emitStatus({ phase: 'ready', statusText: 'Geração interrompida' });
+        }
+        return fullText;
+      }
+      if (err instanceof Error && err.name === 'ContextWindowSizeExceededError') {
+        // The model is as ready as before: it only refused what was too long for it.
+        if (engine === mlc) {
+          emitStatus({ phase: 'ready', statusText: 'Modelo pronto offline' });
+        }
+        throw new Error('É texto demais para o modelo offline. Mande um pedaço menor ou limpe a conversa.');
+      }
+      // Fatal runtime / WebGPU device-lost failure: clear and unload so the next call reinitializes cleanly.
+      if (engine === mlc) {
+        engine = null;
+        loadedModel = null;
+      }
+      void mlc.unload().catch(() => {});
+      const msg = err instanceof Error ? err.message : 'Erro ao gerar resposta no motor WebGPU.';
+      emitStatus({ phase: 'error', loadedModelId: null, error: msg });
+      throw new Error(msg);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+    if (cut && !signal?.aborted) throw new Error(AI_CUT_SHORT);
+    return fullText;
+  })();
+
+  activeGeneration = run;
+  try {
+    return await run;
+  } finally {
+    if (activeGeneration === run) activeGeneration = null;
+  }
 }

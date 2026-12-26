@@ -7,7 +7,7 @@ import {
   isManagedDesktopServerSession,
   syncWorkspaceToDirectory,
 } from '../lib/desktopSync';
-import { drainQuickCaptures, hasVaultFailure } from '../lib/persistence';
+import { drainQuickCaptures, hasVaultFailure, whenWritesSettled } from '../lib/persistence';
 import {
   formatRelativeTime,
   normalizeNote,
@@ -394,6 +394,9 @@ export function useWorkspaceSync({
           title: resolution.title,
           content: resolution.content,
         });
+        // Wait for debounced save (~150ms) and in-flight IndexedDB writes before removing the backup copy.
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 220));
+        await whenWritesSettled();
       }
       recordActivity({
         category: 'note',

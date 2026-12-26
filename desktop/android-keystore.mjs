@@ -59,14 +59,14 @@ function ensureKeystore() {
       '2048',
       '-validity',
       '10000',
-      '-storepass',
-      password,
-      '-keypass',
-      password,
+      '-storepass:env',
+      'PORE_KS_PASS',
+      '-keypass:env',
+      'PORE_KS_PASS',
       '-dname',
       'CN=pore. Personal, OU=Personal, O=pore, C=BR',
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'] },
+    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PORE_KS_PASS: password } },
   );
   chmodStrict(KEYSTORE_PATH);
 
@@ -79,8 +79,8 @@ function ensureKeystore() {
 function getSha1(meta) {
   const out = execFileSync(
     'keytool',
-    ['-list', '-v', '-keystore', meta.keystorePath, '-alias', meta.alias, '-storepass', meta.password],
-    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } },
+    ['-list', '-v', '-keystore', meta.keystorePath, '-alias', meta.alias, '-storepass:env', 'PORE_KS_PASS'],
+    { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', PORE_KS_PASS: meta.password } },
   );
   const match = out.match(/SHA1:\s*([0-9A-Fa-f:]{59})/);
   return match ? match[1].toUpperCase() : '';

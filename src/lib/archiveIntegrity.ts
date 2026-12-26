@@ -4,13 +4,36 @@ export async function sha256(bytes: Uint8Array | ArrayBuffer) {
 }
 
 export async function verifyArchive(files: Record<string, Uint8Array>): Promise<boolean> {
-  const checksum = files['checksums.json'];
+  if (
+    !files ||
+    Object.getPrototypeOf(files) !== Object.prototype ||
+    Object.prototype.hasOwnProperty.call(files, '__proto__')
+  ) {
+    return false;
+  }
+  const checksum = Object.prototype.hasOwnProperty.call(files, 'checksums.json')
+    ? files['checksums.json']
+    : undefined;
   if (!checksum) {
-    const manifest = files['workspace.json'];
+    // All project ZIPs include checksums.json.
+    if (Object.prototype.hasOwnProperty.call(files, 'project.json')) {
+      return false;
+    }
+    const manifest = Object.prototype.hasOwnProperty.call(files, 'workspace.json')
+      ? files['workspace.json']
+      : undefined;
     if (manifest) {
       try {
-        const parsed = JSON.parse(new TextDecoder().decode(manifest)) as { version?: unknown };
-        if (typeof parsed?.version === 'number' && parsed.version >= 2) {
+        const parsed = JSON.parse(new TextDecoder().decode(manifest)) as {
+          version?: unknown;
+          mediaManifest?: unknown;
+        };
+        if (
+          (typeof parsed?.version === 'number' && parsed.version >= 2) ||
+          (typeof parsed?.version === 'string' && Number(parsed.version) >= 2) ||
+          Array.isArray(parsed?.mediaManifest) ||
+          Object.keys(files).some((k) => k.startsWith('media/'))
+        ) {
           return false;
         }
       } catch {
@@ -27,11 +50,11 @@ export async function verifyArchive(files: Record<string, Uint8Array>): Promise<
   } catch {
     return false;
   }
-  const entries = Object.keys(files).filter(name => name !== 'checksums.json');
+  const entries = Object.keys(files).filter((name) => name !== 'checksums.json');
   if (entries.length !== Object.keys(hashes).length) return false;
   for (const name of entries) {
     if (!Object.prototype.hasOwnProperty.call(hashes, name)) return false;
-    if (hashes[name] !== await sha256(files[name])) return false;
+    if (hashes[name] !== (await sha256(files[name]))) return false;
   }
   return true;
 }

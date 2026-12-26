@@ -1,5 +1,6 @@
 import '../styles/media-library.css';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { cofreHeaders } from '../lib/cofre';
 import { extensionOf, looksLikeText, readerOf, type ReadableFile, type ReaderId } from '../lib/fileKinds';
 import { HeldBytes } from '../lib/heldBytes';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
@@ -200,7 +201,13 @@ function MediaFile({ kind, ...props }: ContentProps & { kind: 'image' | 'audio' 
 const SNIFF = 4096;
 
 async function beginningOf(url: string): Promise<Blob | null> {
-  const res = await fetch(url, { cache: 'no-store', headers: { Range: `bytes=0-${SNIFF - 1}` } });
+  const isCofreUrl = url.startsWith('/__pore_cofre/');
+  const targetUrl = isCofreUrl ? url.split('?')[0] : url;
+  const headers: Record<string, string> = {
+    ...(isCofreUrl ? cofreHeaders() : {}),
+    Range: `bytes=0-${SNIFF - 1}`,
+  };
+  const res = await fetch(targetUrl, { cache: 'no-store', headers });
   // Nothing of an empty file can be asked for by position.
   if (res.status === 416) return new HeldBytes(new Uint8Array());
   return res.ok ? new HeldBytes(new Uint8Array(await res.arrayBuffer())) : null;

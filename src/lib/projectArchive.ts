@@ -239,7 +239,15 @@ function extractMediaIds(text: string): string[] {
 export function collectProjectMediaIds(notes: readonly Note[]): Set<string> {
   const ids = new Set<string>();
   for (const note of notes) {
-    if (note.lock && !note.content) continue;
+    if (note.icon) {
+      for (const id of extractMediaIds(note.icon)) ids.add(id);
+    }
+    if (note.lock) {
+      for (const id of note.lock.media ?? []) {
+        if (typeof id === 'string' && id) ids.add(id);
+      }
+      if (!note.content) continue;
+    }
     for (const id of extractMediaIds(note.content)) {
       ids.add(id);
     }
@@ -584,6 +592,9 @@ function safeUnzipProject(zipBytes: Uint8Array): Record<string, Uint8Array> {
     filter(file) {
       if (file.compression !== 0 && file.compression !== 8) {
         throw new Error('Formato de compressão não suportado no projeto.');
+      }
+      if (file.name === '__proto__' || file.name === 'constructor' || file.name === 'prototype') {
+        throw new Error('Entrada inválida no projeto.');
       }
       total += Math.max(file.originalSize ?? 0, file.size ?? 0);
       if (++entries > MAX_ZIP_ENTRIES || total > MAX_ZIP_UNCOMPRESSED_BYTES || names.has(file.name)) {
@@ -935,9 +946,21 @@ export function planProjectImport(
     noteIdMap.set(note.id, randomUuid());
   }
 
+  const lockedMediaIds = new Set<string>();
+  for (const note of parsed.notes) {
+    if (note.lock) {
+      for (const mid of note.lock.media ?? []) lockedMediaIds.add(mid);
+    }
+  }
+
   const mediaIdMap = new Map<string, string>();
   for (const rec of parsed.mediaRecords) {
-    mediaIdMap.set(rec.id, makeMediaId());
+    // Locked notes cannot have their ciphertext rewritten at import time, so keep their media IDs intact.
+    if (rec.encrypted || lockedMediaIds.has(rec.id)) {
+      mediaIdMap.set(rec.id, rec.id);
+    } else {
+      mediaIdMap.set(rec.id, makeMediaId());
+    }
   }
 
   const newRootId = folderIdMap.get(parsed.rootFolderId)!;
@@ -991,11 +1014,18 @@ export function planProjectImport(
     const content = n.lock
       ? ''
       : rewriteNoteReferences(n.content, pageType, noteIdMap, mediaIdMap, now);
+    const icon =
+      !n.lock && n.icon
+        ? n.icon.replace(/media:([a-zA-Z0-9_-]+)/g, (full, oldId: string) =>
+            mediaIdMap.has(oldId) ? `media:${mediaIdMap.get(oldId)}` : full,
+          )
+        : n.icon;
 
     return {
       ...n,
       id,
       content,
+      ...(icon !== undefined ? { icon } : {}),
       folderId,
       categoryId,
       parentId,

@@ -1987,7 +1987,8 @@ namespace PoreDesktop
                 try
                 {
                     if (!File.Exists(file) && !Directory.Exists(file)) continue;
-                    Process.Start("explorer.exe", "/select,\"" + file + "\"");
+                    string target = file.Length > 3 ? file.TrimEnd('\\') : file;
+                    Process.Start("explorer.exe", "/select,\"" + target + "\"");
                     return true;
                 }
                 catch

@@ -17,6 +17,7 @@ const CLIENT_ID_RE = /^[\w-]+\.apps\.googleusercontent\.com$/;
 const FLOW_TIMEOUT_MS = 3 * 60 * 1000;
 const WAIT_POLL_MS = 20_000;
 const TOKEN_REFRESH_MARGIN_MS = 120_000;
+const OAUTH_FETCH_TIMEOUT_MS = 15_000;
 /** The registration that comes with the app, put there by google-client.mjs when it is built. */
 const BUILT_IN_CLIENT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'google-client.json');
 
@@ -35,11 +36,13 @@ export function resolveVaultDir(rootDir) {
       ? path.resolve(configured.trim())
       : path.join(os.homedir(), 'Documents', 'PoreVault');
   try {
-    fs.mkdirSync(path.join(primary, 'snapshots'), { recursive: true });
+    fs.mkdirSync(primary, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(primary, 'snapshots'), { recursive: true, mode: 0o700 });
     return primary;
   } catch {
     const fallback = path.join(rootDir, '.pore-vault');
-    fs.mkdirSync(path.join(fallback, 'snapshots'), { recursive: true });
+    fs.mkdirSync(fallback, { recursive: true, mode: 0o700 });
+    fs.mkdirSync(path.join(fallback, 'snapshots'), { recursive: true, mode: 0o700 });
     return fallback;
   }
 }
@@ -72,7 +75,7 @@ function readAuthRecord(vaultDir) {
 
 function writeAuthRecord(vaultDir, record) {
   const filePath = authFilePath(vaultDir);
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const payload = JSON.stringify({ ...record, v: 1, updatedAt: Date.now() }, null, 2);
   fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
@@ -149,7 +152,10 @@ function clientFor(stored) {
 
 async function fetchAccountEmail(accessToken) {
   try {
-    const res = await fetch(ACCOUNT_ENDPOINT, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const res = await fetch(ACCOUNT_ENDPOINT, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
+    });
     if (!res.ok) return undefined;
     const email = (await res.json())?.user?.emailAddress;
     return typeof email === 'string' && email.includes('@') ? email : undefined;
@@ -353,6 +359,7 @@ async function exchangeAuthCode({ clientId, clientSecret, code, codeVerifier, re
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: params.toString(),
+    signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
   });
   const data = await res.json().catch(() => ({}));
   if (data.error === 'invalid_client' || data.error === 'unauthorized_client') {
@@ -590,6 +597,7 @@ async function refreshAccessToken(vaultDir) {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString(),
+        signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
       });
     } catch {
       return {
@@ -668,6 +676,7 @@ async function disconnectGoogle(vaultDir) {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token: tokenToRevoke }).toString(),
+        signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
       });
     } catch {
       // best-effort revoke

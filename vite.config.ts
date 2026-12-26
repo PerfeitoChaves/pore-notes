@@ -19,7 +19,7 @@ const PRODUCTION_CSP = [
   "connect-src 'self' blob: data: https: http://localhost:* http://127.0.0.1:* chrome-extension: moz-extension:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
-  "object-src 'self' blob:",
+  "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; ');
@@ -29,13 +29,13 @@ const ANDROID_CSP = [
   "script-src 'self' 'wasm-unsafe-eval' https://localhost capacitor:",
   "style-src 'self' 'unsafe-inline' https://localhost",
   "font-src 'self' data: blob:",
-  "img-src 'self' https://localhost blob: data: https: http:",
-  "media-src 'self' https://localhost blob: data: https: http:",
+  "img-src 'self' https://localhost blob: data: https:",
+  "media-src 'self' https://localhost blob: data: https:",
   "frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com",
   "connect-src 'self' https://localhost capacitor: blob: data: https:",
   "worker-src 'self' blob:",
   "manifest-src 'self'",
-  "object-src 'self' blob:",
+  "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
 ].join('; ');
@@ -44,15 +44,20 @@ function readDevJsonBody(req: NodeJS.ReadableStream) {
   return new Promise<Record<string, unknown>>((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk: Buffer) => {
+      if (settled) return;
       total += chunk.length;
       if (total > 1024 * 1024) {
+        settled = true;
         reject(new Error('PAYLOAD_TOO_LARGE'));
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString('utf8');
         resolve(raw ? (JSON.parse(raw) as Record<string, unknown>) : {});
@@ -60,7 +65,11 @@ function readDevJsonBody(req: NodeJS.ReadableStream) {
         reject(new Error('INVALID_JSON'));
       }
     });
-    req.on('error', reject);
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -112,7 +121,7 @@ function webBridgeDevPlugin(): Plugin {
           return;
         }
         if (urlObj.pathname === '/__pore_web/preview' && req.method === 'GET') {
-          if (req.headers['x-pore-client'] !== '1') {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
             sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
             return;
           }
@@ -120,7 +129,7 @@ function webBridgeDevPlugin(): Plugin {
           return;
         }
         if (urlObj.pathname === '/__pore_web/ics' && req.method === 'POST') {
-          if (req.headers['x-pore-client'] !== '1') {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
             sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
             return;
           }
@@ -129,7 +138,7 @@ function webBridgeDevPlugin(): Plugin {
           return;
         }
         if (urlObj.pathname === '/__pore_web/places' && req.method === 'GET') {
-          if (req.headers['x-pore-client'] !== '1') {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
             sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
             return;
           }
@@ -138,7 +147,7 @@ function webBridgeDevPlugin(): Plugin {
           return;
         }
         if (urlObj.pathname === '/__pore_web/grammar' && req.method === 'POST') {
-          if (req.headers['x-pore-client'] !== '1') {
+          if (req.headers['x-pore-client'] !== '1' || !isLocalOrigin(req.headers.origin)) {
             sendDevJson(res, 403, { ok: false, error: 'Não autorizado' });
             return;
           }

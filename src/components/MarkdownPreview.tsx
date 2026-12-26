@@ -112,6 +112,7 @@ function renderBlock(
   onCreateLinkedNote?: (title: string) => void,
   onOpenNewNote?: (title: string, content: string) => void,
   isNoteProtected = false,
+  offline = false,
 ): ReactNode {
   const key = `block-${index}`;
   const ordAttr = outlineOrd !== null ? { 'data-outline-ord': outlineOrd } : {};
@@ -361,6 +362,8 @@ function renderBlock(
                       onSelectNote,
                       onCreateLinkedNote,
                       onOpenNewNote,
+                      isNoteProtected,
+                      offline,
                     ),
                   )
                 )}
@@ -371,6 +374,13 @@ function renderBlock(
       );
     }
     case 'gif':
+      if (offline && /^https?:\/\//i.test(block.url.trim())) {
+        return (
+          <p key={key} className="markdown-preview--empty">
+            Imagem externa bloqueada no modo privado ({block.alt || block.url})
+          </p>
+        );
+      }
       return (
         <div key={key} className="preview-block-gap">
           <ImageBlockView
@@ -383,12 +393,26 @@ function renderBlock(
         </div>
       );
     case 'audio':
+      if (offline && /^https?:\/\//i.test(block.src.trim())) {
+        return (
+          <p key={key} className="markdown-preview--empty">
+            Áudio externo bloqueado no modo privado ({block.title || block.src})
+          </p>
+        );
+      }
       return (
         <div key={key} className="preview-block-gap">
           <AudioBlockView src={block.src} title={block.title} sizeLabel={block.sizeLabel} />
         </div>
       );
     case 'video':
+      if (offline && /^https?:\/\//i.test(block.src.trim())) {
+        return (
+          <p key={key} className="markdown-preview--empty">
+            Vídeo externo bloqueado no modo privado ({block.title || block.src})
+          </p>
+        );
+      }
       return (
         <div key={key} className="preview-block-gap">
           <VideoBlockView src={block.src} title={block.title} size={block.size} />
@@ -413,6 +437,7 @@ function renderBlock(
             url={block.url}
             title={block.title}
             description={block.description}
+            disablePreview={isNoteProtected || offline}
           />
         </div>
       );
@@ -451,12 +476,32 @@ function renderBlock(
 const nothing = () => {};
 
 /** The formatted text on its own, without a page around it: a file being looked at. */
-export const MarkdownBody = memo(function MarkdownBody({ content }: { content: string }) {
+export const MarkdownBody = memo(function MarkdownBody({
+  content,
+  offline = false,
+}: {
+  content: string;
+  offline?: boolean;
+}) {
   const blocks = useMemo(() => parseMarkdown(content), [content]);
   return (
     <div className="markdown-preview">
       {blocks.map((block, index) =>
-        renderBlock(block, index, null, [], new Map(), undefined, nothing, nothing, nothing),
+        renderBlock(
+          block,
+          index,
+          null,
+          [],
+          new Map(),
+          undefined,
+          nothing,
+          nothing,
+          nothing,
+          undefined,
+          undefined,
+          offline,
+          offline,
+        ),
       )}
     </div>
   );

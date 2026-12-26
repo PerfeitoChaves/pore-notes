@@ -181,12 +181,17 @@ const markOf = (folder: string, name: string, size: number, modified: number) =>
 function send({ file, folder }: Incoming, onSent: (bytes: number) => void): Promise<CofreItem> {
   const { signal } = stop;
   return new Promise((done, fail) => {
-    const about = new URLSearchParams({ name: file.name, type: file.type, modified: String(file.lastModified), folder });
+    const metaBytes = new TextEncoder().encode(
+      JSON.stringify({ name: file.name, type: file.type, modified: String(file.lastModified), folder }),
+    );
+    let metaBin = '';
+    for (let i = 0; i < metaBytes.length; i++) metaBin += String.fromCharCode(metaBytes[i]);
     const request = new XMLHttpRequest();
     const cancel = () => request.abort();
     signal.addEventListener('abort', cancel);
-    request.open('POST', `${COFRE_ROOT}add?${about}`);
+    request.open('POST', `${COFRE_ROOT}add`);
     for (const [name, value] of Object.entries(cofreHeaders())) request.setRequestHeader(name, value);
+    request.setRequestHeader('X-Pore-Meta', btoa(metaBin));
     request.responseType = 'json';
     request.upload.onprogress = (e) => onSent(e.loaded);
     request.onloadend = () => {
@@ -334,8 +339,9 @@ function tooMuchFor(arrival: Arrival): string | null {
 async function removeEmptied(folder: FolderHandle): Promise<void> {
   const left: (FileHandle | FolderHandle)[] = [];
   for await (const one of folder.values()) left.push(one);
-  for (const one of left) if (one.kind === 'file' && BY_THE_SYSTEM.test(one.name)) await one.remove?.();
-  // Not told to take what is inside along: with anything else in it, the folder stays.
+  // Only drop OS thumbnail/metadata files once we know no user files or subfolders remain.
+  if (left.some((one) => one.kind !== 'file' || !BY_THE_SYSTEM.test(one.name))) return;
+  for (const one of left) await one.remove?.();
   await folder.remove?.();
 }
 
@@ -344,7 +350,9 @@ export const canErase = (originals: Original[]) => originals.length > 0 && origi
 
 /** Deletes what is outside, each one only after its copy was read whole from the disk and found good. */
 export async function eraseOriginals(originals: Original[]): Promise<void> {
+  if (cofre().work || originals.length === 0) return;
   stop = new AbortController();
+  changeCofre({ work: { way: 'erase', name: originals[0].file.name, at: 1, count: originals.length, done: 0 } });
   const troubles: Troubles = [];
   const kept: Original[] = [];
   const emptied = new Set<FolderHandle>();
@@ -353,6 +361,7 @@ export async function eraseOriginals(originals: Original[]): Promise<void> {
   // Asked first and once for each folder: the browser only lets a page ask right after a click.
   const allowed = new Map<FileHandle | FolderHandle, boolean>();
   for (const { handle, inside } of originals) {
+    if (stop.signal.aborted || cofre().phase !== 'open') break;
     const root = inside[0] ?? handle;
     if (allowed.has(root)) continue;
     const answer = await root.requestPermission?.({ mode: 'readwrite' }).catch(() => 'denied' as const);
@@ -415,7 +424,7 @@ async function freeName(folder: FolderHandle, name: string): Promise<string> {
 }
 
 async function answerOf(item: CofreItem, signal?: AbortSignal): Promise<Response> {
-  const res = await fetch(cofreFileUrl(item.id), { cache: 'no-store', signal });
+  const res = await fetch(`${COFRE_ROOT}file/${item.id}`, { cache: 'no-store', headers: cofreHeaders(), signal });
   if (res.ok) return res;
   const said = (await res.json().catch(() => null)) as { code: string; error: string } | null;
   throw new CofreError(said?.code ?? 'unknown', said?.error ?? 'O pore. do PC não respondeu.');
@@ -614,9 +623,19 @@ async function ofFilm(item: CofreItem): Promise<Picture> {
   const film = document.createElement('video');
   const until = (event: string) =>
     new Promise<void>((done, fail) => {
-      film.addEventListener(event, () => done(), { once: true });
-      film.addEventListener('error', fail, { once: true });
-      window.setTimeout(fail, 20_000);
+      const onDone = () => {
+        window.clearTimeout(timer);
+        film.removeEventListener('error', onError);
+        done();
+      };
+      const onError = (err?: Event | Error) => {
+        window.clearTimeout(timer);
+        film.removeEventListener(event, onDone);
+        fail(err);
+      };
+      const timer = window.setTimeout(() => onError(new Error('timeout')), 20_000);
+      film.addEventListener(event, onDone, { once: true });
+      film.addEventListener('error', onError, { once: true });
     });
   film.muted = true;
   film.preload = 'auto';

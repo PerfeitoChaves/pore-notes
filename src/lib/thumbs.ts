@@ -1,6 +1,6 @@
 import type { RefObject } from 'react';
 import type { ImageSize } from './imageSize';
-import { getMediaRecord } from './mediaStore';
+import { getMediaRecord, registerMediaCacheCleaner } from './mediaStore';
 import { OnDemand, useOnDemand } from './onDemand';
 
 /**
@@ -28,13 +28,19 @@ let worker: Worker | null | undefined;
 function shrinker(): Worker | null {
   if (worker !== undefined) return worker;
   try {
-    worker = new Worker(new URL('./thumbs.worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = ({ data }: MessageEvent<{ id: string; thumb: Blob | null }>) => {
+    const created = new Worker(new URL('./thumbs.worker.ts', import.meta.url), { type: 'module' });
+    worker = created;
+    created.onmessage = ({ data }: MessageEvent<{ id: string; thumb: Blob | null }>) => {
       answers.get(data.id)?.(data.thumb);
       answers.delete(data.id);
     };
-    worker.onerror = () => {
-      worker = null;
+    created.onerror = () => {
+      if (worker === created) worker = null;
+      try {
+        created.terminate();
+      } catch {
+        // Ignore termination errors
+      }
       for (const answer of answers.values()) answer(null);
       answers.clear();
     };
@@ -62,7 +68,11 @@ async function shrink({ id, width, height }: ImageSize & { id: string }): Promis
 }
 
 /** Each one being made holds the whole photo decoded, so only a few at a time. */
-const thumbs = new OnDemand(shrink, 2);
+const thumbs = new OnDemand(shrink, 2, {
+  maxReady: 80,
+  onEvict: (_id, url) => URL.revokeObjectURL(url),
+});
+registerMediaCacheCleaner((ids) => thumbs.evict(ids));
 
 /** The copy, if it was already made. */
 export const thumbOf = (id: string): string | null => thumbs.get(id) ?? null;

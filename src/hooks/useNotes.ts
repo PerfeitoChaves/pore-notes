@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { redactNoteTitleInActivityLog } from '../lib/activityLog';
 import { logDiagnostic } from '../lib/diagnostics';
 import { loadDriveState, noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
 import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
@@ -18,6 +19,7 @@ import {
   downloadBlob,
   getMediaRecord,
   decryptNoteMediaRecordsToPlain,
+  deleteMediaRecordsByIds,
   deleteOrphanMediaForNotes,
   encryptNoteMediaRecords,
   listMediaIds,
@@ -342,6 +344,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         notes: backup.notes, workspace: backup.structure, media: backup.mediaRecords, versions: [],
       }, () => latestNotesRef.current === current && latestFoldersRef.current === folders &&
         latestCategoriesRef.current === categories);
+      // Invalidate any stale in-flight writeRecord callbacks started before restore.
+      noteSaveSeqRef.current += 1;
+      structureSaveSeqRef.current += 1;
       latestNotesRef.current = backup.notes;
       latestFoldersRef.current = backup.structure.folders;
       latestCategoriesRef.current = backup.structure.categories;
@@ -357,6 +362,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       hasPendingStructureSaveRef.current = false;
       pendingEncryptRef.current = null;
       pendingCleanup.current.clear();
+      lastSnapshotMetaRef.current.clear();
       clearAllMediaBlobUrls();
       for (const old of current) if (old.lock) revokeNoteMediaBlobUrls(old.id);
       clearAllSessionKeys();
@@ -368,6 +374,40 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         } else if (n.title.trim()) {
           committedTitlesRef.current.set(n.id, n.title.trim());
         }
+      }
+
+      // Clean stale version snapshots for removed notes or notes whose lock key changed,
+      // and drop media records orphaned by the replaced workspace.
+      const restoredById = new Map(backup.notes.map((n) => [n.id, n]));
+      const staleSnapshotNoteIds: string[] = [];
+      for (const old of current) {
+        const next = restoredById.get(old.id);
+        if (!next || Boolean(old.lock) !== Boolean(next.lock) || old.lock?.salt !== next.lock?.salt) {
+          staleSnapshotNoteIds.push(old.id);
+        }
+      }
+      if (staleSnapshotNoteIds.length > 0) {
+        await deleteVersionSnapshotsForNotes(staleSnapshotNoteIds);
+      }
+      try {
+        const backupMediaIds = new Set(backup.mediaRecords.map((r) => r.id));
+        const inUse = mediaInUse(backup.notes, (n) => !n.lock);
+        const restoredNoteIds = new Set(backup.notes.map((n) => n.id));
+        const heads = await readMediaHeads();
+        const orphanIds: string[] = [];
+        for (const [id, head] of heads) {
+          if (backupMediaIds.has(id) || inUse.open.has(id) || inUse.locked.has(id)) continue;
+          if (head.owner && restoredNoteIds.has(head.owner) && (backup.mediaRecords.length === 0 || inUse.silent.has(head.owner))) {
+            continue;
+          }
+          if (!head.owner && inUse.silent.size > 0) continue;
+          orphanIds.push(id);
+        }
+        if (orphanIds.length > 0) {
+          await deleteMediaRecordsByIds(orphanIds);
+        }
+      } catch {
+        // Best-effort cleanup of orphaned media after restore.
       }
 
       setUnlockedIds(new Set());
@@ -686,7 +726,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
         if (changed) {
           anyChanged = true;
-          return { ...candidate, content: updatedContent };
+          return {
+            ...candidate,
+            content: updatedContent,
+            updatedAt: Math.max(Date.now(), candidate.updatedAt + 1),
+          };
         }
         return candidate;
       });
@@ -897,6 +941,10 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     ) => {
       if (readOnly) return null;
       const parentNote = latestNotesRef.current.find((n) => n.id === parentId);
+      const parentSk = getActiveSessionKey(parentId);
+      if (parentNote?.lock && !parentSk) {
+        return null;
+      }
       const pageType = options?.pageType ?? 'note';
       const subpage = createNote({
         title: options?.title ?? '',
@@ -908,7 +956,6 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         icon: ':icon:doc:',
       });
 
-      const parentSk = getActiveSessionKey(parentId);
       const shouldLink =
         (options?.linkInParent ?? true) && getNotePageType(parentNote) === 'note';
       const now = Date.now();
@@ -1034,18 +1081,45 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       }
 
       clearPinAttempts(id);
-      setActiveSessionKey(id, res.sessionKey);
 
       const restoredTitle = target.lock.hideTitle ? res.title ?? '' : target.title;
       const restoredIcon = target.lock.hideTitle ? res.icon || undefined : target.icon;
 
       let activeLock = target.lock;
+      let migratedAt = target.updatedAt;
       if (res.needsMigration && !readOnly) {
         activeLock = await encryptWithSessionKey(
           { content: res.content, title: restoredTitle, icon: restoredIcon },
           res.sessionKey,
         );
+        migratedAt = Math.max(Date.now(), target.updatedAt + 1);
+        if (res.previousSessionKey) {
+          const media: StoredMediaRecord[] = [];
+          const versions: StoredVersionSnapshot[] = [];
+          await reencryptNoteMediaRecords(id, res.previousSessionKey, res.sessionKey, media);
+          await reencryptNoteVersionSnapshots(id, res.previousSessionKey, res.sessionKey, versions);
+          if (media.length > 0 || versions.length > 0) {
+            const snapshot = await getBackupSnapshot();
+            const stored = snapshot.notes.map((n) =>
+              n.id === id
+                ? {
+                    ...n,
+                    content: '',
+                    ...(activeLock.hideTitle ? { title: '', icon: undefined } : {}),
+                    lock: activeLock,
+                    updatedAt: migratedAt,
+                  }
+                : n,
+            );
+            await commitWorkspaceChange(
+              { notes: stored, media, versions },
+              () => latestNotesRef.current.some((n) => n.id === id && n.lock?.salt === target.lock?.salt),
+            );
+          }
+        }
       }
+
+      setActiveSessionKey(id, res.sessionKey);
       encryptedLocksRef.current.set(id, activeLock);
 
       if (restoredTitle.trim()) {
@@ -1061,6 +1135,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         content: res.content,
         ...(target.lock.hideTitle ? { title: restoredTitle, icon: restoredIcon } : {}),
         lock: activeLock,
+        ...(migratedAt !== target.updatedAt ? { updatedAt: migratedAt } : {}),
       };
       setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...opened } : n)));
       if (!readOnly) {
@@ -1071,7 +1146,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       }
       return true;
     },
-    [readOnly, tidyOpenedNote],
+    [getBackupSnapshot, readOnly, tidyOpenedNote],
   );
 
   const lockNote = useCallback(
@@ -1220,6 +1295,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       for (const [targetId, sk] of keys) {
         setActiveSessionKey(targetId, sk);
         encryptedLocksRef.current.set(targetId, updates.get(targetId)!.lock!);
+        if (hideTitle) {
+          void redactNoteTitleInActivityLog(targetId);
+        }
       }
       setUnlockedIds(unlockedNew);
     },
@@ -1289,14 +1367,18 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       if (!current.includes(target)) throw new Error('Página alterada. Tente novamente.');
       const media: StoredMediaRecord[] = [];
       const versions: StoredVersionSnapshot[] = [];
-      await reencryptNoteMediaRecords(id, verified.sessionKey, newSessionKey, media);
-      await reencryptNoteVersionSnapshots(id, verified.sessionKey, newSessionKey, versions);
+      const oldKey = verified.previousSessionKey ?? verified.sessionKey;
+      await reencryptNoteMediaRecords(id, oldKey, newSessionKey, media);
+      await reencryptNoteVersionSnapshots(id, oldKey, newSessionKey, versions);
       const updated = {
         ...target, title: hideTitle && !isUnlocked ? '' : effectiveTitle,
         icon: hideTitle && !isUnlocked ? undefined : effectiveIcon,
         updatedAt: Math.max(Date.now(), target.updatedAt + 1), lock: freshLock,
       };
       await commitProtection(current, new Map([[id, updated]]), media, versions);
+      if (hideTitle) {
+        void redactNoteTitleInActivityLog(id);
+      }
 
       encryptedLocksRef.current.set(id, freshLock);
       if (isUnlocked) {
@@ -1343,8 +1425,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       if (!current.includes(target)) throw new Error('Página alterada. Tente novamente.');
       const media: StoredMediaRecord[] = [];
       const versions: StoredVersionSnapshot[] = [];
-      await decryptNoteMediaRecordsToPlain(id, verified.sessionKey, media);
-      await decryptNoteVersionSnapshotsToPlain(id, verified.sessionKey, versions);
+      const oldKey = verified.previousSessionKey ?? verified.sessionKey;
+      await decryptNoteMediaRecordsToPlain(id, oldKey, media);
+      await decryptNoteVersionSnapshotsToPlain(id, oldKey, versions);
       const updated = { ...target, lock: undefined, title: plainTitle, content: plainContent,
         icon: plainIcon, updatedAt: Math.max(Date.now(), target.updatedAt + 1) };
       await commitProtection(current, new Map([[id, updated]]), media, versions);
@@ -1386,7 +1469,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
       setNotes((prev) =>
         prev.map((n) =>
-          toTrashSet.has(n.id) && !n.trashedAt ? { ...n, trashedAt: now, pinned: false } : n,
+          toTrashSet.has(n.id) && !n.trashedAt
+            ? { ...n, trashedAt: now, pinned: false, updatedAt: Math.max(now, n.updatedAt + 1) }
+            : n,
         ),
       );
 
@@ -1428,12 +1513,13 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       undoTimerRef.current = null;
     }
 
+    const now = Date.now();
     const byId = new Map(lastDeleted.notes.map((item) => [item.id, item]));
     setNotes((prev) =>
       prev.map((n) => {
         const snap = byId.get(n.id);
         if (!snap) return n;
-        const copy = { ...n, pinned: snap.prevPinned };
+        const copy = { ...n, pinned: snap.prevPinned, updatedAt: Math.max(now, n.updatedAt + 1) };
         if (snap.prevTrashedAt !== undefined) {
           copy.trashedAt = snap.prevTrashedAt;
         } else {
@@ -1474,10 +1560,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         parentNote && !targetIds.has(parentNote.id) && parentNote.trashedAt,
       );
 
+      const now = Date.now();
       setNotes((prev) =>
         prev.map((n) => {
           if (!targetIds.has(n.id)) return n;
-          const next = { ...n };
+          const next = { ...n, updatedAt: Math.max(now, n.updatedAt + 1) };
           delete next.trashedAt;
           if (n.id === id && detachParent) {
             next.parentId = null;
@@ -1529,6 +1616,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         ),
       );
 
+      const now = Date.now();
       setNotes((prev) =>
         prev
           .filter((n) => !toRemoveSet.has(n.id))
@@ -1539,7 +1627,9 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
               const tokenRegex = new RegExp(`\\n?\\n?\\[\\[subpage:${removedId}\\]\\]`, 'g');
               nextContent = nextContent.replace(tokenRegex, '');
             }
-            return nextContent !== n.content ? { ...n, content: nextContent.trim() } : n;
+            return nextContent !== n.content
+              ? { ...n, content: nextContent.trim(), updatedAt: Math.max(now, n.updatedAt + 1) }
+              : n;
           }),
       );
 
@@ -1970,8 +2060,13 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         .map((n) => n.id);
       if (archivedIds.length === 0) return [];
 
+      const now = Date.now();
       setNotes((prev) =>
-        prev.map((n) => (toArchive.has(n.id) && !n.trashedAt ? { ...n, archived: true } : n)),
+        prev.map((n) =>
+          toArchive.has(n.id) && !n.trashedAt
+            ? { ...n, archived: true, updatedAt: Math.max(now, n.updatedAt + 1) }
+            : n,
+        ),
       );
 
       if (activeNoteId && toArchive.has(activeNoteId)) {
@@ -2028,6 +2123,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       const effectiveFolderId = cat ? cat.folderId : target.folderId ?? null;
       const detachFolder = Boolean(effectiveFolderId && archFolderIds.has(effectiveFolderId));
 
+      const now = Date.now();
       setNotes((prev) =>
         prev.map((n) => {
           if (!targetIds.has(n.id)) return n;
@@ -2038,6 +2134,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
               parentId: detachFromParent ? null : n.parentId,
               folderId: detachFolder ? null : n.folderId,
               categoryId: detachFolder ? null : n.categoryId,
+              updatedAt: Math.max(now, n.updatedAt + 1),
             };
           }
           return {
@@ -2045,6 +2142,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
             archived: false,
             folderId: detachFolder ? null : n.folderId,
             categoryId: detachFolder ? null : n.categoryId,
+            updatedAt: Math.max(now, n.updatedAt + 1),
           };
         }),
       );
@@ -2171,8 +2269,13 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
           prev.map((f) => (f.id === validTarget ? { ...f, collapsed: false } : f)),
         );
       }
+      const now = Date.now();
       setNotes((prev) =>
-        prev.map((n) => (n.categoryId === categoryId ? { ...n, folderId: validTarget } : n)),
+        prev.map((n) =>
+          n.categoryId === categoryId
+            ? { ...n, folderId: validTarget, updatedAt: Math.max(now, n.updatedAt + 1) }
+            : n,
+        ),
       );
     },
     [readOnly],
@@ -2185,10 +2288,16 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       if (!target) return;
       const inheritedFolderId = target.folderId ?? null;
       setCategories((prev) => prev.filter((c) => c.id !== id));
+      const now = Date.now();
       setNotes((prev) =>
         prev.map((n) =>
           n.categoryId === id
-            ? { ...n, categoryId: null, folderId: inheritedFolderId }
+            ? {
+                ...n,
+                categoryId: null,
+                folderId: inheritedFolderId,
+                updatedAt: Math.max(now, n.updatedAt + 1),
+              }
             : n,
         ),
       );
@@ -2212,6 +2321,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       const current = latestNotesRef.current;
       const descendantIds = new Set(getDescendantIds(current, noteId));
 
+      const now = Date.now();
       setNotes((prev) =>
         prev.map((n) => {
           if (n.id === noteId) {
@@ -2220,6 +2330,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
               parentId: null,
               folderId: validFolderId,
               categoryId: validCatId,
+              updatedAt: Math.max(now, n.updatedAt + 1),
             };
           }
           if (descendantIds.has(n.id)) {
@@ -2227,6 +2338,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
               ...n,
               folderId: validFolderId,
               categoryId: validCatId,
+              updatedAt: Math.max(now, n.updatedAt + 1),
             };
           }
           return n;

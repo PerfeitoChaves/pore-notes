@@ -34,11 +34,11 @@ public class MainActivity extends BridgeActivity {
                 @Override
                 public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                     boolean handled = super.onRenderProcessGone(view, detail);
-                    if (!handled && view != null) {
-                        view.post(() -> {
-                            try {
-                                view.reload();
-                            } catch (Exception ignored) {
+                    if (!handled) {
+                        // A WebView whose renderer died cannot recover via reload(); recreate the activity cleanly.
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                recreate();
                             }
                         });
                     }

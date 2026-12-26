@@ -108,6 +108,7 @@ import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
 import { FileNotHere, openWhenHere, whyNotHere } from '../../lib/mediaArrival';
+import { isSafeLinkUrl } from '../../lib/mediaSafety';
 import {
   extractMediaId,
   formatFileSize,
@@ -2135,7 +2136,7 @@ export function BookPage({
           handlersRef.current.next();
         } else if (a.getAttribute('data-pore-external')) {
           const ext = (a.getAttribute('data-pore-external') ?? '').trim();
-          if (/^(https?|mailto):/i.test(ext)) {
+          if (isSafeLinkUrl(ext)) {
             window.open(ext, '_blank', 'noopener,noreferrer');
           }
         } else if (a.getAttribute('data-pore-href')) {
@@ -2400,6 +2401,7 @@ export function BookPage({
       window.clearTimeout(scrollTimer);
       cancelAnimationFrame(raf);
       cancelAnimationFrame(tickRaf);
+      doc.fonts?.removeEventListener('loadingdone', grown);
     };
     framesRef.current.get(index)?.cleanup();
     framesRef.current.set(index, { el: frame, sheet, cleanup });

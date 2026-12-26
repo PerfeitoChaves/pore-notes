@@ -132,6 +132,7 @@ import {
   base64ToBlob,
   drainInboundNativeActions,
   isNativeAndroid,
+  setNativeSecureScreen,
   subscribeInboundNativeActions,
   syncNativeHomeWidgets,
   type InboundNativeAction,
@@ -1056,6 +1057,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     stageNavDirRef,
     showFeedback,
   });
+
+  useEffect(() => {
+    const viewingUnlockedSecret = Boolean(
+      (activeNote?.lock && unlockedIds.has(activeNote.id)) ||
+        (secondaryNote?.lock && unlockedIds.has(secondaryNote.id)),
+    );
+    void setNativeSecureScreen(viewingUnlockedSecret);
+  }, [activeNote?.id, activeNote?.lock, secondaryNote?.id, secondaryNote?.lock, unlockedIds]);
 
   const handleImportEpubFiles = useCallback(
     async (files: File[], stay = false) => {
@@ -2770,9 +2779,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     async (patches: BatchReplacePatch[], query: string, replacement: string) => {
       if (readOnly || patches.length === 0) return;
       let totalCount = 0;
+      let touchedProtected = false;
       for (const patch of patches) {
         const target = notes.find((n) => n.id === patch.noteId);
         if (!target || target.lockedEdit || isNoteLocked(target)) continue;
+        if (target.lock) touchedProtected = true;
         await saveNoteVersionSnapshot(target, 'pre-restore');
         pushFallbackHistorySnap(target);
         updateNote(target.id, { title: patch.title, content: patch.content });
@@ -2782,7 +2793,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         recordActivity({
           category: 'edit',
           action: `Substituição em massa (${totalCount}×)`,
-          detail: `"${query}" → "${replacement}" em ${patches.length} página(s)`,
+          detail: touchedProtected
+            ? `${patches.length} página(s) atualizada(s) (termos ocultos por proteção)`
+            : `"${query}" → "${replacement}" em ${patches.length} página(s)`,
         });
         showFeedback(
           `${totalCount} substituição(ões) em ${patches.length} página(s)`,
@@ -3084,7 +3097,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onSelect: () => handleToggleSideBySide(note.id),
       },
       { kind: 'separator' },
-      editable && {
+      editable && !isLocked && {
         label: 'Nova subpágina',
         icon: <PlusIcon size={14} />,
         onSelect: () => handleCreateSubpage(note.id),

@@ -300,14 +300,15 @@ export function useArchiveTransfers({
   );
 
   const handleTriggerImport = useCallback(() => {
+    if (readOnly) return;
     fileInputRef.current?.click();
-  }, []);
+  }, [readOnly]);
 
   const handleImportFileChange = useCallback(
     async (e: ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files ? Array.from(e.target.files) : [];
       e.target.value = '';
-      if (files.length === 0) return;
+      if (readOnly || files.length === 0) return;
       try {
         if (files.length === 1 && /\.(json|poreproject|zip|pore)$/i.test(files[0].name)) {
           const { inspectProjectFileDetailed } = await import('../lib/projectArchive');
@@ -350,7 +351,7 @@ export function useArchiveTransfers({
         showFeedback('Falha ao importar arquivos');
       }
     },
-    [importVaultPayload, setActiveFolderId, setMyDayOpen, showFeedback],
+    [importVaultPayload, readOnly, setActiveFolderId, setMyDayOpen, showFeedback],
   );
 
   // Global drag-and-drop for `.pore-project.*` / `.poreproject` files anywhere in the app window.

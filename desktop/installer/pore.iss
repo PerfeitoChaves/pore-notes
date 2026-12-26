@@ -1,4 +1,4 @@
-﻿; Saved as UTF-8 with a BOM so Inno Setup reads the accents right.
+; Saved as UTF-8 with a BOM so Inno Setup reads the accents right.
 ; Windows installer for pore. Built in CI with: ISCC /DAppVersion=1.0.N desktop\installer\pore.iss
 ; Installs per user (no admin prompt) into %LOCALAPPDATA%\Programs\pore.
 ; Notes are never stored in the install folder: the app keeps them in
@@ -104,18 +104,28 @@ Filename: "{app}\Pore.exe"; Description: "Abrir o pore."; WorkingDir: "{app}"; F
 // the Restart Manager, so without this an update over the running app fails with its files
 // in use. Notes are written 150 ms after the last keystroke, so nothing typed is lost.
 // WMI, because Setup is 32-bit and Get-Process cannot read a 64-bit process's path from there.
+function SetEnvironmentVariableW(lpName, lpValue: string): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
 procedure StopPore();
 var
   ResultCode: Integer;
   AppDir: String;
+  PsExe: String;
 begin
-  AppDir := ExpandConstant('{app}');
+  AppDir := RemoveBackslashUnlessRoot(ExpandConstant('{app}'));
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Pore.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('powershell.exe',
-    '-NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | ' +
-    'Where-Object { $_.Name -eq ''node.exe'' -and $_.ExecutablePath -like ''' + AppDir + '\node\*'' } | ' +
-    'Invoke-CimMethod -MethodName Terminate | Out-Null"',
+  SetEnvironmentVariableW('PORE_STOP_APPDIR', AppDir);
+  PsExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+  if not FileExists(PsExe) then PsExe := 'powershell.exe';
+  Exec(PsExe,
+    '-NoProfile -ExecutionPolicy Bypass -Command "$d = $env:PORE_STOP_APPDIR; ' +
+    'if ($d) { $p = $d + ''\node\''; Get-CimInstance Win32_Process | ' +
+    'Where-Object { $_.Name -eq ''node.exe'' -and $_.ExecutablePath -and ' +
+    '$_.ExecutablePath.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase) } | ' +
+    'Invoke-CimMethod -MethodName Terminate | Out-Null }"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  SetEnvironmentVariableW('PORE_STOP_APPDIR', '');
   Sleep(1500);
 end;
 

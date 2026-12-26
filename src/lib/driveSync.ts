@@ -279,7 +279,14 @@ async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
     const cached = readTokenRecord();
     if (cached) return cached.token;
   }
-  if (tokenRefreshInFlight) return tokenRefreshInFlight;
+  if (tokenRefreshInFlight) {
+    if (!forceRefresh || tokenRefreshForced) return tokenRefreshInFlight;
+    try {
+      await tokenRefreshInFlight;
+    } catch {
+      // Fall through to perform the forced refresh.
+    }
+  }
 
   const task = (async () => {
     const res = await PoreGoogleAuth.getToken({ forceRefresh });
@@ -300,8 +307,10 @@ async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
     throw new Error(res?.error || 'Falha temporária ao renovar sessão do Google no Android.');
   })().finally(() => {
     tokenRefreshInFlight = null;
+    tokenRefreshForced = false;
   });
 
+  tokenRefreshForced = forceRefresh;
   tokenRefreshInFlight = task;
   return task;
 }
@@ -326,6 +335,7 @@ const UNAVAILABLE_BACKEND: BackendGoogleStatus = {
 
 let backendAvailableHint: boolean | null = null;
 let tokenRefreshInFlight: Promise<string> | null = null;
+let tokenRefreshForced = false;
 
 function canUseBackendOrigin(): boolean {
   if (typeof window === 'undefined') return false;
@@ -439,7 +449,14 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
     const cached = readTokenRecord();
     if (cached) return cached.token;
   }
-  if (tokenRefreshInFlight) return tokenRefreshInFlight;
+  if (tokenRefreshInFlight) {
+    if (!forceRefresh || tokenRefreshForced) return tokenRefreshInFlight;
+    try {
+      await tokenRefreshInFlight;
+    } catch {
+      // Fall through to perform the forced refresh.
+    }
+  }
 
   const task = (async () => {
     let res: Response;
@@ -480,8 +497,10 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
     throw new Error(body?.error || 'Falha temporária ao renovar sessão do Google.');
   })().finally(() => {
     tokenRefreshInFlight = null;
+    tokenRefreshForced = false;
   });
 
+  tokenRefreshForced = forceRefresh;
   tokenRefreshInFlight = task;
   return task;
 }
@@ -1052,12 +1071,17 @@ function keyDb(): Promise<IDBDatabase> {
 }
 async function keyStore(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest | void): Promise<unknown> {
   const db = await keyDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('kv', mode);
-    const req = fn(tx.objectStore('kv'));
-    tx.oncomplete = () => resolve(req ? req.result : undefined);
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction('kv', mode);
+      const req = fn(tx.objectStore('kv'));
+      tx.oncomplete = () => resolve(req ? req.result : undefined);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('Transação abortada'));
+    });
+  } finally {
+    db.close();
+  }
 }
 
 const getStoredKey = () =>
@@ -1451,6 +1475,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
 
   const result: SyncResult = { uploaded: 0, downloaded: 0, deletedLocal: 0, deletedRemote: 0, conflicts: 0 };
   let needsFollowUp = false;
+  let remoteMutated = false;
+  const extras: Record<string, string[]> = { ...state.extraNoteFiles };
 
   try {
     if (state.encrypted) await openLockedFolder(state);
@@ -1464,7 +1490,6 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
 
     const remoteNotesFull = new Map<string, DriveFile>();
-    const extras: Record<string, string[]> = { ...state.extraNoteFiles };
     const changedRemoteNotes = new Map<string, DriveFile | 'removed'>();
     let remoteStructureFull: DriveFile | undefined;
     let changedRemoteStructure: DriveFile | 'removed' | undefined;
@@ -1637,6 +1662,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       }
       return note;
     };
+    const ownNoteState = (id: string) =>
+      Object.prototype.hasOwnProperty.call(state.notes, id) ? state.notes[id] : undefined;
     const push = async (n: Note, h: string, fileId?: string) => {
       const f = await uploadFile(
         `note-${n.id}.json`,
@@ -1645,20 +1672,24 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         fileId,
       );
       state.notes[n.id] = { h, f, u: n.updatedAt };
+      remoteMutated = true;
       noteUploads.add(n.id);
       result.uploaded += 1;
     };
 
     /** Old copies of a deleted note would bring it back on the next full listing. */
     const dropExtraFiles = async (id: string) => {
-      for (const f of extras[id] ?? []) await deleteFile(f);
+      for (const f of extras[id] ?? []) {
+        await deleteFile(f);
+        remoteMutated = true;
+      }
       delete extras[id];
     };
 
     await pool([...ids], 4, async (id) => {
       const L = local.get(id);
       const R = getRemoteNote(id);
-      const S = state.notes[id];
+      const S = ownNoteState(id);
       const lh = L ? noteHash(L, adapter.normalize) : '';
       const rh = R?.appProperties?.h ?? '';
       const localChanged = !S || lh !== S.h;
@@ -1698,6 +1729,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       } else if (!L && R) {
         if (S && !remoteChanged) {
           await deleteFile(R.id);
+          remoteMutated = true;
           await dropExtraFiles(id);
           delete state.notes[id];
           result.deletedRemote += 1;
@@ -1738,6 +1770,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         remoteStructure?.id,
       );
       state.structure = { h, f, u };
+      remoteMutated = true;
     };
     const fetchStructure = async (): Promise<WorkspaceStructure | null> => {
       if (!remoteStructure) return null;
@@ -1798,6 +1831,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     const pushStudy = async (data: StudySyncData, h: string, fileId?: string) => {
       const f = await uploadFile(STUDY_NAME, { k: 'study', h }, enc.encode(JSON.stringify(data)), fileId);
       state.study = { h, f };
+      remoteMutated = true;
     };
     const localStudy = readStudySyncData();
     const lsth = studyHash(localStudy);
@@ -1958,9 +1992,23 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     return { result, needsFollowUp };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha ao sincronizar.';
-    // Keep the last agreed state: a partial run is simply redone next time.
+    // Checkpoint any remote uploads/deletes that already landed on Drive, without advancing
+    // changePageToken so remaining remote deltas are still replayed on the next pass.
     const latest = loadDriveState();
-    if (latest.enabled) saveDriveState({ ...latest, lastError: message });
+    if (latest.enabled) {
+      if (remoteMutated) {
+        saveDriveState({
+          ...latest,
+          notes: state.notes,
+          extraNoteFiles: Object.fromEntries(Object.entries(extras).filter(([, f]) => f.length)),
+          structure: state.structure,
+          study: state.study,
+          lastError: message,
+        });
+      } else {
+        saveDriveState({ ...latest, lastError: message });
+      }
+    }
     throw err;
   }
 }

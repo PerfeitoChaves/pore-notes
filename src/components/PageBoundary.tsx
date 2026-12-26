@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react';
+import { logDiagnostic } from '../lib/diagnostics';
 
 export class PageBoundary extends Component<{ children: ReactNode; onExport: () => void }> {
   state = { failed: false };
@@ -6,6 +7,10 @@ export class PageBoundary extends Component<{ children: ReactNode; onExport: () 
   static getDerivedStateFromError() {
     // Never send exception details or the note body to an external service.
     return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    logDiagnostic('error', 'app', `Erro ao renderizar página: ${error?.name || 'Error'}`);
   }
 
   render() {

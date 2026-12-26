@@ -38,7 +38,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client chrome-extension: moz-extension:; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style chrome-extension: moz-extension:; font-src 'self' data: blob: chrome-extension: moz-extension:; img-src 'self' blob: data: https: http: chrome-extension: moz-extension:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com chrome-extension: moz-extension:; worker-src 'self' blob:; object-src 'self' blob:; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com chrome-extension: moz-extension:; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self' data: blob:; img-src 'self' blob: data: https: http:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com; base-uri 'self'; frame-ancestors 'none'";
 
 function findDesktopChromium() {
   if (process.platform === 'win32') {
@@ -266,7 +266,7 @@ function resolveSafeFile(urlPathname) {
 
 /** Shows a folder in the system's own window of files. */
 function openFolder(dir) {
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const program = { win32: 'explorer.exe', darwin: 'open' }[process.platform] ?? 'xdg-open';
   const child = spawn(program, [dir], { detached: true, stdio: 'ignore' });
   child.on('error', () => {});
@@ -594,7 +594,10 @@ async function handleRequest(req, res) {
 
   if (url.pathname.startsWith('/__pore_cofre/')) {
     // A picture or a film asks by its address alone. What lets it in is the key of the open Cofre, that goes in it.
-    const byAddress = req.method === 'GET' && url.searchParams.has('k');
+    const byAddress =
+      req.method === 'GET' &&
+      /^\/__pore_cofre\/(?:file|thumb)\/[0-9a-f]{32}$/.test(url.pathname) &&
+      url.searchParams.has('k');
     if (!isTrustedLocalRequest(req, !byAddress)) {
       sendJson(res, 403, { ok: false, error: 'Não autorizado' });
       return;

@@ -780,10 +780,18 @@ function newerPdfPage(a: PdfPageProgress, b: PdfPageProgress): PdfPageProgress {
  * nothing, so devices converge without conflicts: each card keeps its latest review,
  * sessions and review days are united, the goal set last wins, and each PDF keeps its latest page.
  */
+const UNSAFE_STUDY_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function mergeStudySyncData(a: StudySyncData, b: StudySyncData): StudySyncData {
-  const inline: Record<string, SrsScheduleState> = { ...a.inline };
+  const inline: Record<string, SrsScheduleState> = {};
+  for (const [key, srs] of Object.entries(a.inline)) {
+    if (!UNSAFE_STUDY_KEYS.has(key)) inline[key] = srs;
+  }
   for (const [key, srs] of Object.entries(b.inline)) {
-    inline[key] = inline[key] ? newerSchedule(inline[key], srs) : srs;
+    if (UNSAFE_STUDY_KEYS.has(key)) continue;
+    inline[key] = Object.prototype.hasOwnProperty.call(inline, key)
+      ? newerSchedule(inline[key], srs)
+      : srs;
   }
 
   const sessionsById = new Map<string, StudySessionLog>();
@@ -802,9 +810,15 @@ export function mergeStudySyncData(a: StudySyncData, b: StudySyncData): StudySyn
     goal = b.goal.at > a.goal.at || (b.goal.at === a.goal.at && b.goal.min > a.goal.min) ? b.goal : a.goal;
   }
 
-  const mergedPdf: Record<string, PdfPageProgress> = { ...(a.pdfPages ?? {}) };
+  const mergedPdf: Record<string, PdfPageProgress> = {};
+  for (const [src, entry] of Object.entries(a.pdfPages ?? {})) {
+    if (!UNSAFE_STUDY_KEYS.has(src)) mergedPdf[src] = entry;
+  }
   for (const [src, entry] of Object.entries(b.pdfPages ?? {})) {
-    mergedPdf[src] = mergedPdf[src] ? newerPdfPage(mergedPdf[src], entry) : entry;
+    if (UNSAFE_STUDY_KEYS.has(src)) continue;
+    mergedPdf[src] = Object.prototype.hasOwnProperty.call(mergedPdf, src)
+      ? newerPdfPage(mergedPdf[src], entry)
+      : entry;
   }
   const pdfPages = normalizePdfPages(mergedPdf);
 

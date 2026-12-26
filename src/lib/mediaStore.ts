@@ -87,6 +87,9 @@ function openMediaDb(): Promise<IDBDatabase> {
         db.close();
         dbPromise = null;
       };
+      db.onclose = () => {
+        dbPromise = null;
+      };
       resolve(db);
     };
     request.onerror = () => {
@@ -127,35 +130,29 @@ export function inferMimeFromFilename(filename: string): string {
   return 'application/octet-stream';
 }
 
-const DANGEROUS_SVG_TAGS = new Set([
-  'script',
-  'foreignobject',
-  'iframe',
-  'object',
-  'embed',
-  'applet',
-  'meta',
-  'link',
+const ALLOWED_SVG_TAGS = new Set([
+  'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata',
+  'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'textPath', 'textpath',
+  'lineargradient', 'radialgradient', 'stop', 'pattern', 'clippath', 'mask', 'marker',
+  'filter', 'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix', 'fecomponenttransfer',
+  'fefuncr', 'fefuncg', 'fefuncb', 'fefunca', 'fecomposite', 'feflood', 'femerge', 'femergenode',
+  'fedropshadow', 'femorphology', 'feturbulence', 'fedisplacementmap', 'image', 'a', 'switch',
 ]);
 
-function isUnsafeSvgAttrValue(raw: string, isUseTag: boolean): boolean {
-  const cleaned = raw.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
-  if (
-    cleaned.startsWith('javascript:') ||
-    cleaned.startsWith('vbscript:') ||
-    cleaned.startsWith('data:text/html') ||
-    cleaned.startsWith('data:image/svg')
-  ) {
-    return true;
-  }
-  if (isUseTag && (cleaned.startsWith('http://') || cleaned.startsWith('https://') || cleaned.startsWith('//'))) {
-    return true;
-  }
+const SAFE_SVG_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|avif|bmp);base64,[a-z0-9+/=\s]+$/i;
+
+function isSafeSvgHref(raw: string, tag: string): boolean {
+  const cleaned = raw.replace(/[\u0000-\u0020]+/g, '');
+  if (!cleaned) return false;
+  if (cleaned.startsWith('#')) return /^#[a-zA-Z0-9_.:-]+$/.test(cleaned);
+  if (tag === 'image' && SAFE_SVG_DATA_IMAGE_RE.test(cleaned)) return true;
   return false;
 }
 
 /**
- * Strips scripts, foreignObject, event handlers, and unsafe URI attributes from an SVG file.
+ * Sanitizes an SVG file using an explicit static element allowlist and safe attribute checks
+ * (stripping scripts, SMIL animations, foreignObject, styles, event handlers, and unsafe URIs).
  */
 export async function sanitizeSvgBlob(file: Blob): Promise<Blob> {
   const svgText = await file.text();
@@ -173,22 +170,32 @@ export async function sanitizeSvgBlob(file: Blob): Promise<Blob> {
   const toRemove: Element[] = [];
   const walk = (el: Element) => {
     const tag = el.localName.toLowerCase();
-    if (DANGEROUS_SVG_TAGS.has(tag)) {
+    if (!ALLOWED_SVG_TAGS.has(tag)) {
       toRemove.push(el);
       return;
     }
 
-    const attrNames = Array.from(el.attributes).map((a) => a.name);
-    for (const attrName of attrNames) {
-      const lowerAttr = attrName.toLowerCase();
-      if (lowerAttr.startsWith('on')) {
-        el.removeAttribute(attrName);
+    for (const attr of Array.from(el.attributes)) {
+      const local = attr.localName.toLowerCase();
+      const full = attr.name.toLowerCase();
+      const isXlinkNs = attr.namespaceURI === 'http://www.w3.org/1999/xlink';
+
+      if (local.startsWith('on') || full.startsWith('on') || local === 'style' || local === 'src' || local === 'srcdoc') {
+        el.removeAttributeNode(attr);
         continue;
       }
-      if (lowerAttr === 'href' || lowerAttr === 'xlink:href' || lowerAttr === 'src') {
-        const val = el.getAttribute(attrName) ?? '';
-        if (isUnsafeSvgAttrValue(val, tag === 'use')) {
-          el.removeAttribute(attrName);
+      if (local === 'href' || isXlinkNs || full.endsWith(':href')) {
+        if (!isSafeSvgHref(attr.value ?? '', tag)) {
+          el.removeAttributeNode(attr);
+        }
+        continue;
+      }
+      // Block any attribute attempting url(...) external/script fetches (e.g., fill/filter/clip-path with external URL)
+      const val = attr.value ?? '';
+      if (/url\s*\(/i.test(val)) {
+        const cleaned = val.trim();
+        if (!/^url\(\s*['"]?#[a-zA-Z0-9_.:-]+['"]?\s*\)$/i.test(cleaned)) {
+          el.removeAttributeNode(attr);
         }
       }
     }
@@ -561,6 +568,25 @@ export async function listAllRawMediaRecords(): Promise<StoredMediaRecord[]> {
   });
 }
 
+/** Loads only the requested raw media records by ID without reading the whole store into RAM. */
+export async function getRawMediaRecordsByIds(ids: readonly string[]): Promise<StoredMediaRecord[]> {
+  if (ids.length === 0) return [];
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const out: StoredMediaRecord[] = [];
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    for (const id of ids) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (req.result) out.push(req.result as StoredMediaRecord);
+      };
+    }
+    tx.oncomplete = () => resolve(out);
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao ler mídias solicitadas.'));
+  });
+}
+
 /** The ids of all the files here. */
 export async function listMediaIds(): Promise<Set<string>> {
   const db = await openMediaDb();
@@ -805,8 +831,19 @@ export async function downloadMediaSrc(src: string, filename: string): Promise<v
     throw new Error('Falha ao baixar arquivo.');
   }
 
+  const trimmedSrc = src.trim();
+  if (
+    !trimmedSrc.startsWith('blob:') &&
+    !isSafeLinkUrl(trimmedSrc) &&
+    !/^data:(image\/(gif|webp|png|jpeg|avif|bmp)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/pdf);base64,/i.test(
+      trimmedSrc,
+    )
+  ) {
+    throw new Error('Endereço de arquivo inválido ou bloqueado.');
+  }
+
   const link = document.createElement('a');
-  link.href = src;
+  link.href = trimmedSrc;
   link.download = filename || 'arquivo';
   link.target = '_blank';
   link.rel = 'noopener noreferrer';

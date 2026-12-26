@@ -1,5 +1,5 @@
-import { installGlobalDiagnostics } from './lib/diagnostics';
-import { StrictMode, type ReactNode } from 'react';
+import { installGlobalDiagnostics, logDiagnostic } from './lib/diagnostics';
+import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Capacitor } from '@capacitor/core';
 import { App } from './App';
@@ -27,13 +27,46 @@ import './index.css';
 
 installMotion();
 
+class RootBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    logDiagnostic('error', 'app', `Erro fatal na interface: ${error?.name || 'Error'}`);
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <main role="alert" style={{ maxWidth: 460, margin: '12vh auto', padding: 24, fontFamily: 'system-ui, sans-serif' }}>
+        <h1 style={{ fontSize: 20, marginBottom: 8 }}>Algo deu errado ao exibir o pore.</h1>
+        <p style={{ marginBottom: 16, opacity: 0.8 }}>
+          Suas notas permanecem salvas no armazenamento local. Recarregue o aplicativo para continuar.
+        </p>
+        <button
+          type="button"
+          className="primary-mono-btn"
+          onClick={() => window.location.reload()}
+        >
+          Recarregar pore.
+        </button>
+      </main>
+    );
+  }
+}
+
 const container = document.getElementById('root')!;
 let root: Root = createRoot(container);
 
 function render(node: ReactNode): void {
   root.render(
     <StrictMode>
-      <ContextMenuProvider>{node}</ContextMenuProvider>
+      <RootBoundary>
+        <ContextMenuProvider>{node}</ContextMenuProvider>
+      </RootBoundary>
     </StrictMode>,
   );
 }
@@ -72,8 +105,15 @@ const openElsewhere = (
   />
 );
 
+let handedOver = false;
+let stopTakeoverListener: (() => void) | null = null;
+
 /** Another tab asked to take over: save everything, stop writing, then let go. */
 async function handOver(): Promise<void> {
+  if (handedOver) return;
+  handedOver = true;
+  stopTakeoverListener?.();
+  stopTakeoverListener = null;
   replaceRoot(openElsewhere);
   await whenWritesSettled();
   suspendPersistence();
@@ -82,6 +122,9 @@ async function handOver(): Promise<void> {
 
 /** Another tab forced a takeover: stop writing at once, before the app's cleanup can save. */
 function lockLost(): void {
+  handedOver = true;
+  stopTakeoverListener?.();
+  stopTakeoverListener = null;
   suspendPersistence();
   replaceRoot(openElsewhere);
 }
@@ -91,16 +134,17 @@ async function start(): Promise<void> {
 
   if (isTabLockSupported()) {
     const owner = await acquireTabLock('try', lockLost);
-    if (!owner) {
+    if (!owner || handedOver) {
       render(openElsewhere);
       return;
     }
-    onTakeoverRequest(() => void handOver());
+    stopTakeoverListener = onTakeoverRequest(() => void handOver());
   }
 
   // Notes load from IndexedDB before the first render, so the app never shows seed or
   // empty content while real data is still loading.
   await initPersistence();
+  if (handedOver) return;
   if (getPersistenceStatus() === 'unavailable') return render(<StorageUnavailable />);
   // A browser may clear the pages and leave the state of the sync. It is of a workspace that is not here
   // any more: with it, every page would pass for one deleted here, and go from the other devices too.

@@ -122,6 +122,47 @@ function buildProxyPayload(config: AiConfig, messages: AiChatMessage[]) {
   }
 }
 
+const AI_CONNECT_TIMEOUT_MS = 35_000;
+const AI_IDLE_TIMEOUT_MS = 90_000;
+const AI_MODELS_TIMEOUT_MS = 20_000;
+
+function createTimedAbort(
+  external: AbortSignal | undefined,
+  initialMs: number,
+  idleMs = AI_IDLE_TIMEOUT_MS,
+) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const arm = (ms: number) => {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, ms);
+  };
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  if (!controller.signal.aborted) arm(initialMs);
+  return {
+    signal: controller.signal,
+    touch: () => {
+      if (!controller.signal.aborted) arm(idleMs);
+    },
+    wasTimedOut: () => timedOut,
+    cleanup: () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      external?.removeEventListener('abort', onExternalAbort);
+    },
+  };
+}
+
 async function streamViaLocalProxy(
   config: AiConfig,
   messages: AiChatMessage[],
@@ -131,42 +172,38 @@ async function streamViaLocalProxy(
   const payload = buildProxyPayload(config, messages);
   if (!payload) throw new Error('Provedor inválido.');
 
-  const res = await fetch('/__pore_ai/stream', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Pore-Client': '1',
-    },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  const timed = createTimedAbort(signal, AI_CONNECT_TIMEOUT_MS);
+  try {
+    const res = await fetch('/__pore_ai/stream', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Pore-Client': '1',
+      },
+      body: JSON.stringify(payload),
+      signal: timed.signal,
+    });
 
-  if (!res.ok || !res.body) {
-    const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
-    throw new Error(errJson?.error || `Falha no proxy local de IA (HTTP ${res.status}).`);
-  }
+    if (!res.ok || !res.body) {
+      const errJson = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(errJson?.error || `Falha no proxy local de IA (HTTP ${res.status}).`);
+    }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  let full = '';
-  let finished = false;
-  let cut = false;
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let full = '';
+    let finished = false;
+    let cut = false;
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done || signal?.aborted) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
       let parsed: { t?: string; v?: string; cut?: boolean };
       try {
         parsed = JSON.parse(line) as typeof parsed;
       } catch {
-        continue;
+        return;
       }
       if (parsed.t === 'error') {
         throw new Error(parsed.v || 'Erro no provedor de IA.');
@@ -179,11 +216,42 @@ async function streamViaLocalProxy(
         full += parsed.v;
         onToken(parsed.v);
       }
+    };
+
+    try {
+      timed.touch();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || timed.signal.aborted) break;
+        timed.touch();
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          handleLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (!timed.signal.aborted) {
+        buf += decoder.decode();
+        for (const rem of buf.split('\n')) handleLine(rem);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
+    if (cut) throw new Error(AI_CUT_SHORT);
+    return full;
+  } catch (err) {
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    throw err;
+  } finally {
+    timed.cleanup();
   }
-  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
-  if (cut) throw new Error(AI_CUT_SHORT);
-  return full;
 }
 
 /** The SDK's error is Google's JSON, at times inside more JSON: this is the sentence in it. */
@@ -220,29 +288,44 @@ async function streamDirectGemini(
       parts: [{ text: m.content }],
     }));
 
-  const stream = await ai.models.generateContentStream({
-    model: config.geminiModel.trim() || 'gemini-helium',
-    contents,
-    config: {
-      ...(systemParts.length > 0 ? { systemInstruction: systemParts.join('\n\n') } : {}),
-      temperature: config.temperature,
-      abortSignal: signal,
-    },
-  });
+  const timed = createTimedAbort(signal, AI_CONNECT_TIMEOUT_MS);
+  try {
+    const stream = await ai.models.generateContentStream({
+      model: config.geminiModel.trim() || 'gemini-helium',
+      contents,
+      config: {
+        ...(systemParts.length > 0 ? { systemInstruction: systemParts.join('\n\n') } : {}),
+        temperature: config.temperature,
+        abortSignal: timed.signal,
+      },
+    });
 
-  let full = '';
-  let cut = false;
-  for await (const chunk of stream) {
-    if (signal?.aborted) break;
-    const delta = typeof chunk?.text === 'string' ? chunk.text : '';
-    if (delta) {
-      full += delta;
-      onToken(delta);
+    let full = '';
+    let cut = false;
+    timed.touch();
+    for await (const chunk of stream) {
+      if (timed.signal.aborted) break;
+      timed.touch();
+      const delta = typeof chunk?.text === 'string' ? chunk.text : '';
+      if (delta) {
+        full += delta;
+        onToken(delta);
+      }
+      if (chunk?.candidates?.[0]?.finishReason === 'MAX_TOKENS') cut = true;
     }
-    if (chunk?.candidates?.[0]?.finishReason === 'MAX_TOKENS') cut = true;
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    if (cut) throw new Error(AI_CUT_SHORT);
+    return full;
+  } catch (err) {
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    throw err;
+  } finally {
+    timed.cleanup();
   }
-  if (cut) throw new Error(AI_CUT_SHORT);
-  return full;
 }
 
 /** What a provider says went wrong: a sentence, or an object with one in it. */
@@ -264,48 +347,46 @@ async function streamDirectOpenAiCompat(
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (apiKey.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
 
-  const ask = (settings: { temperature?: number }) => fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ model: model.trim(), messages, stream: true, ...settings }),
-    signal,
-  });
-  let res = await ask({ temperature });
-  let refusal = res.ok ? '' : await res.text().catch(() => '');
-  // Models that reason, as OpenAI's now do, refuse any temperature but their own.
-  if (res.status === 400 && refusal.includes('temperature')) {
-    res = await ask({});
-    refusal = res.ok ? '' : await res.text().catch(() => '');
-  }
-
-  if (!res.ok || !res.body) {
-    let said: string | undefined;
-    try {
-      said = errorSaid((JSON.parse(refusal) as { error?: string }).error);
-    } catch {
-      // Not in the usual form: shown as it came
+  const timed = createTimedAbort(signal, AI_CONNECT_TIMEOUT_MS);
+  try {
+    const ask = (settings: { temperature?: number }) => fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ model: model.trim(), messages, stream: true, ...settings }),
+      signal: timed.signal,
+    });
+    let res = await ask({ temperature });
+    let refusal = res.ok ? '' : await res.text().catch(() => '');
+    // Models that reason, as OpenAI's now do, refuse any temperature but their own.
+    if (res.status === 400 && refusal.includes('temperature')) {
+      timed.touch();
+      res = await ask({});
+      refusal = res.ok ? '' : await res.text().catch(() => '');
     }
-    throw new Error(said || `Erro HTTP ${res.status}. ${refusal.slice(0, 220)}`.trim());
-  }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  let full = '';
-  let finished = false;
-  let cut = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done || signal?.aborted) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line.startsWith('data:')) continue;
+    if (!res.ok || !res.body) {
+      let said: string | undefined;
+      try {
+        said = errorSaid((JSON.parse(refusal) as { error?: string }).error);
+      } catch {
+        // Not in the usual form: shown as it came
+      }
+      throw new Error(said || `Erro HTTP ${res.status}. ${refusal.slice(0, 220)}`.trim());
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let full = '';
+    let finished = false;
+    let cut = false;
+
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
       const data = line.slice(5).trim();
       if (data === '[DONE]') finished = true;
-      if (!data || data === '[DONE]') continue;
+      if (!data || data === '[DONE]') return;
       let json: {
         error?: string | { message?: string };
         choices?: Array<{ delta?: { content?: string }; message?: { content?: string }; finish_reason?: string | null }>;
@@ -314,7 +395,7 @@ async function streamDirectOpenAiCompat(
         json = JSON.parse(data) as typeof json;
       } catch {
         // Ignore keepalive
-        continue;
+        return;
       }
       if (json.error) throw new Error(errorSaid(json.error) || 'Erro no provedor de IA.');
       const delta = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.message?.content;
@@ -325,11 +406,42 @@ async function streamDirectOpenAiCompat(
       const reason = json.choices?.[0]?.finish_reason;
       if (reason) finished = true;
       if (reason === 'length') cut = true;
+    };
+
+    try {
+      timed.touch();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || timed.signal.aborted) break;
+        timed.touch();
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          handleLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (!timed.signal.aborted) {
+        buf += decoder.decode();
+        for (const rem of buf.split('\n')) handleLine(rem);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
+    if (cut) throw new Error(AI_CUT_SHORT);
+    return full;
+  } catch (err) {
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    throw err;
+  } finally {
+    timed.cleanup();
   }
-  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
-  if (cut) throw new Error(AI_CUT_SHORT);
-  return full;
 }
 
 async function streamDirectOllama(
@@ -339,35 +451,32 @@ async function streamDirectOllama(
   onToken: (delta: string) => void,
 ): Promise<string> {
   const cleanBase = config.ollamaBaseUrl.trim().replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: config.ollamaModel.trim() || 'llama3.2',
-      messages,
-      stream: true,
-      options: { temperature: config.temperature },
-    }),
-    signal,
-  });
-  if (!res.ok || !res.body) {
-    throw new Error(`Não foi possível conectar ao Ollama em ${cleanBase} (HTTP ${res.status}).`);
-  }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  let full = '';
-  let finished = false;
-  let cut = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done || signal?.aborted) break;
-    buf += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).trim();
-      buf = buf.slice(nl + 1);
-      if (!line) continue;
+  const timed = createTimedAbort(signal, AI_CONNECT_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${cleanBase}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: config.ollamaModel.trim() || 'llama3.2',
+        messages,
+        stream: true,
+        options: { temperature: config.temperature },
+      }),
+      signal: timed.signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`Não foi possível conectar ao Ollama em ${cleanBase} (HTTP ${res.status}).`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    let full = '';
+    let finished = false;
+    let cut = false;
+
+    const handleLine = (rawLine: string) => {
+      const line = rawLine.trim();
+      if (!line) return;
       try {
         const json = JSON.parse(line) as { error?: string; message?: { content?: string }; done?: boolean; done_reason?: string };
         if (json.error) throw new Error(json.error);
@@ -378,14 +487,45 @@ async function streamDirectOllama(
         if (json.done) finished = true;
         if (json.done_reason === 'length') cut = true;
       } catch (err) {
-        if (err instanceof Error && err.message && !line.startsWith('{')) continue;
+        if (err instanceof Error && err.message && !line.startsWith('{')) return;
         if (err instanceof Error && line.includes('"error"')) throw err;
       }
+    };
+
+    try {
+      timed.touch();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || timed.signal.aborted) break;
+        timed.touch();
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) !== -1) {
+          handleLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (!timed.signal.aborted) {
+        buf += decoder.decode();
+        for (const rem of buf.split('\n')) handleLine(rem);
+      }
+    } finally {
+      await reader.cancel().catch(() => {});
     }
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
+    if (cut) throw new Error(AI_CUT_SHORT);
+    return full;
+  } catch (err) {
+    if (timed.wasTimedOut()) {
+      throw new Error('A IA demorou demais para responder. Tente novamente.');
+    }
+    throw err;
+  } finally {
+    timed.cleanup();
   }
-  if (!finished && !signal?.aborted) throw new Error(AI_INTERRUPTED);
-  if (cut) throw new Error(AI_CUT_SHORT);
-  return full;
 }
 
 interface AiChatRequest {
@@ -469,27 +609,38 @@ async function askForModels(config: AiConfig): Promise<string[]> {
 
   if (config.provider !== 'gemini' && await hasLocalAiProxy()) {
     const payload = buildProxyPayload(config, []);
-    const res = await fetch('/__pore_ai/models', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Pore-Client': '1',
-      },
-      body: JSON.stringify(payload),
-    });
-    const data = (await res.json().catch(() => null)) as { ok?: boolean; models?: string[]; error?: string } | null;
-    if (!res.ok || !data?.ok) {
-      throw new Error(data?.error || `Falha ao listar modelos (HTTP ${res.status}).`);
+    const timed = createTimedAbort(undefined, AI_MODELS_TIMEOUT_MS, AI_MODELS_TIMEOUT_MS);
+    try {
+      const res = await fetch('/__pore_ai/models', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Pore-Client': '1',
+        },
+        body: JSON.stringify(payload),
+        signal: timed.signal,
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; models?: string[]; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.error || `Falha ao listar modelos (HTTP ${res.status}).`);
+      }
+      return data.models ?? [];
+    } finally {
+      timed.cleanup();
     }
-    return data.models ?? [];
   }
 
   if (config.provider === 'ollama') {
     const clean = config.ollamaBaseUrl.trim().replace(/\/+$/, '');
-    const res = await fetch(`${clean}/api/tags`);
-    if (!res.ok) throw new Error(`Ollama retornou HTTP ${res.status}.`);
-    const data = (await res.json()) as { models?: Array<{ name?: string }> };
-    return (data.models ?? []).map((m) => m.name || '').filter(Boolean);
+    const timed = createTimedAbort(undefined, AI_MODELS_TIMEOUT_MS, AI_MODELS_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${clean}/api/tags`, { signal: timed.signal });
+      if (!res.ok) throw new Error(`Ollama retornou HTTP ${res.status}.`);
+      const data = (await res.json()) as { models?: Array<{ name?: string }> };
+      return (data.models ?? []).map((m) => m.name || '').filter(Boolean);
+    } finally {
+      timed.cleanup();
+    }
   }
 
   if (config.provider === 'lmstudio' || config.provider === 'openai') {
@@ -498,10 +649,18 @@ async function askForModels(config: AiConfig): Promise<string[]> {
     if (config.provider === 'openai' && config.openaiApiKey.trim()) {
       headers.Authorization = `Bearer ${config.openaiApiKey.trim()}`;
     }
-    const res = await fetch(base.endsWith('/models') ? base : `${base}/models`, { headers });
-    if (!res.ok) throw new Error(`Servidor retornou HTTP ${res.status}.`);
-    const data = (await res.json()) as { data?: Array<{ id?: string }> };
-    return (data.data ?? []).map((m) => m.id || '').filter(Boolean).slice(0, 80);
+    const timed = createTimedAbort(undefined, AI_MODELS_TIMEOUT_MS, AI_MODELS_TIMEOUT_MS);
+    try {
+      const res = await fetch(base.endsWith('/models') ? base : `${base}/models`, {
+        headers,
+        signal: timed.signal,
+      });
+      if (!res.ok) throw new Error(`Servidor retornou HTTP ${res.status}.`);
+      const data = (await res.json()) as { data?: Array<{ id?: string }> };
+      return (data.data ?? []).map((m) => m.id || '').filter(Boolean).slice(0, 80);
+    } finally {
+      timed.cleanup();
+    }
   }
 
   // Direct Gemini test via SDK

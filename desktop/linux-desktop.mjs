@@ -294,7 +294,11 @@ function escapeShDoubleQuoted(val) {
 }
 
 function escapeDesktopExecArg(val) {
-  return String(val).replace(/([\\"$`])/g, '\\$1').replace(/%/g, '%%');
+  return String(val)
+    .replace(/[\r\n\u0000-\u001f\u007f]+/g, '')
+    .replace(/\\/g, '\\\\\\\\')
+    .replace(/(["$`])/g, '\\$1')
+    .replace(/%/g, '%%');
 }
 
 function installLinuxDesktop() {

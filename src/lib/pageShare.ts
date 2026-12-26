@@ -139,8 +139,8 @@ function renderInlineHtml(
   out = out.replace(/!!([^!\n]+)!!/g, '<span class="emph">$1</span>');
   out = out.replace(/\|\|([^|\n]+)\|\|/g, '<span class="spoiler">$1</span>');
   out = out.replace(/\[\[([^\]\n]+)\]\]/g, '<span class="wiki">[[$1]]</span>');
-  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, href: string) => {
-    return `<a href="${escapeHtml(href)}" rel="noopener noreferrer" target="_blank">${label}</a>`;
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)<>"]+)\)/g, (_m, label: string, href: string) => {
+    return `<a href="${href}" rel="noopener noreferrer" target="_blank">${label}</a>`;
   });
   out = out.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx: string) => codePlaceholders[Number(idx)] ?? '');
   return out;
@@ -235,9 +235,12 @@ function markdownBodyToHtml(
     }
 
     if (trimmed.startsWith(':::prompt')) {
-      const m = trimmed.match(/title="([^"]*)"/);
+      const attrTitle = trimmed.match(/title="([^"]*)"/)?.[1];
+      const bracketHeader = trimmed.match(/^:::prompt(?:\[[^\]]*\])?(?:\s+(.*))?$/i)?.[1]?.trim();
+      const label =
+        attrTitle || (bracketHeader && !bracketHeader.startsWith('title=') ? bracketHeader : '');
       html.push(
-        `<div class="prompt-tag">Prompt${m?.[1] ? `: ${escapeHtml(m[1])}` : ''}</div>`,
+        `<div class="prompt-tag">Prompt${label ? `: ${escapeHtml(label)}` : ''}</div>`,
       );
       continue;
     }
@@ -311,9 +314,9 @@ function getSheetCss(
 }
 
 /**
- * Generates and downloads a standalone monochrome HTML snapshot for external sharing.
+ * Builds a standalone monochrome HTML snapshot for external sharing.
  */
-export function exportNoteAsShareableHtml(
+export function renderNoteAsShareableHtml(
   note: Note,
   fallbackTheme: ThemeMode,
   fallbackSurface: SurfaceTone = 'pure',
@@ -321,7 +324,7 @@ export function exportNoteAsShareableHtml(
   fallbackWidth: PageWidth = 'normal',
   fallbackIconAccent?: IconAccent,
   customAccent?: string,
-): void {
+): string {
   const title = note.title.trim() || 'Sem título';
   const appearance = resolveShareAppearance(note, fallbackTheme, fallbackSurface, fallbackSheet);
   const { colorScheme: theme, bg, ink: fg, muted, codeBg: surface, border, sheet } = appearance;
@@ -346,7 +349,7 @@ export function exportNoteAsShareableHtml(
     timeStyle: 'short',
   });
 
-  const doc = `<!doctype html>
+  return `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8" />
@@ -400,7 +403,30 @@ export function exportNoteAsShareableHtml(
 </main>
 </body>
 </html>`;
+}
 
+/**
+ * Generates and downloads a standalone monochrome HTML snapshot for external sharing.
+ */
+export function exportNoteAsShareableHtml(
+  note: Note,
+  fallbackTheme: ThemeMode,
+  fallbackSurface: SurfaceTone = 'pure',
+  fallbackSheet: SheetStyle = 'plain',
+  fallbackWidth: PageWidth = 'normal',
+  fallbackIconAccent?: IconAccent,
+  customAccent?: string,
+): void {
+  const title = note.title.trim() || 'Sem título';
+  const doc = renderNoteAsShareableHtml(
+    note,
+    fallbackTheme,
+    fallbackSurface,
+    fallbackSheet,
+    fallbackWidth,
+    fallbackIconAccent,
+    customAccent,
+  );
   const blob = new Blob([doc], { type: 'text/html;charset=utf-8' });
   void downloadBlob(blob, `${slugifyFilename(title)}.html`);
 }

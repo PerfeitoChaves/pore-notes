@@ -106,14 +106,28 @@ function PdfFile({ file, onDocumentLoaded, ...rest }: PdfReaderProps) {
         close = open.close;
         if (gone) {
           open.close();
+          close = null;
           return true;
         }
-        const { width, height } = (await open.doc.getPage(1)).getViewport({ scale: 1 });
-        if (!gone) {
-          setProblem(null);
-          setOpened({ doc: open.doc, first: { width, height }, blob });
-          onDocLoadedRef.current?.(open.doc);
+        let width: number;
+        let height: number;
+        try {
+          const vp = (await open.doc.getPage(1)).getViewport({ scale: 1 });
+          width = vp.width;
+          height = vp.height;
+        } catch (pageErr) {
+          open.close();
+          close = null;
+          throw pageErr;
         }
+        if (gone) {
+          open.close();
+          close = null;
+          return true;
+        }
+        setProblem(null);
+        setOpened({ doc: open.doc, first: { width, height }, blob });
+        onDocLoadedRef.current?.(open.doc);
         return true;
       } catch (err) {
         const locked = err instanceof PdfLocked;
@@ -724,9 +738,8 @@ const PdfSheet = memo(function PdfSheet({
     // While a zoom goes on, the page already drawn is stretched; it is redrawn at the end.
     const timer = window.setTimeout(
       () => {
-        draw().catch((err) => {
-          // Stopping a drawing halfway makes it fail, and by then nobody waits for it.
-          if (!gone) throw err;
+        void draw().catch(() => {
+          // Drawing cancelled on zoom/unmount or page rendering failed cleanly.
         });
       },
       paperRef.current?.firstChild ? 140 : 0,
