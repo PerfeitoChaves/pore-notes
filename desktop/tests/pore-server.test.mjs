@@ -132,7 +132,7 @@ describe('pore-server', () => {
     const client = { Origin: origin, 'X-Pore-Client': '1' };
     const post = (what, body, headers) => fetch(`${origin}/__pore_cofre/${what}`, { method: 'POST', headers: { ...client, ...headers }, body });
     assert.equal((await get(port, '/__pore_cofre/status')).status, 403, 'another program or page');
-    assert.deepEqual(JSON.parse((await get(port, '/__pore_cofre/status', client)).body), { ok: true, exists: false, open: false });
+    assert.deepEqual(JSON.parse((await get(port, '/__pore_cofre/status', client)).body), { ok: true, exists: false, open: false, idleMs: 300_000 });
 
     const { key } = await (await post('create', JSON.stringify({ password: 'manga verde no quintal' }))).json();
     const { item } = await (await post('add?name=foto.png&type=image%2Fpng', 'uma foto', { 'X-Pore-Cofre': key })).json();
@@ -150,7 +150,7 @@ describe('pore-server', () => {
     assert.equal(erase.status, 403);
 
     const bye = await new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port, path: '/__pore_cofre/lock', method: 'POST', headers: { 'X-Pore-Client': '1', 'Content-Length': 0 } }, resolve);
+      const req = http.request({ host: '127.0.0.1', port, path: '/__pore_cofre/away', method: 'POST', headers: { 'X-Pore-Client': '1', 'Content-Length': 0 } }, resolve);
       req.on('error', reject);
       req.end();
     });

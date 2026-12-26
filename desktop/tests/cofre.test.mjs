@@ -90,7 +90,7 @@ const until = async (what, check) => {
 
 test('gives back what was kept, and only that is on the disk which says nothing', async (t) => {
   const cofre = await makeCofre(t);
-  assert.deepEqual(await cofre.said('status'), { status: 200, ok: true, exists: false, open: false });
+  assert.deepEqual(await cofre.said('status'), { status: 200, ok: true, exists: false, open: false, idleMs: 300_000 });
   await cofre.create();
   const text = Buffer.from('uma linha que ninguém mais pode ler\n'.repeat(9000));
   const photo = randomBytes(3 * PIECE + 77);
@@ -497,6 +497,29 @@ test('locks when the page that opened it goes away', async (t) => {
   page.abort();
   await until('it locks', async () => !(await cofre.said('status')).open);
   assert.equal((await cofre.said('list')).status, 423);
+});
+
+test('tells the page that the window was closed, for it to lock once it is done', { timeout: 20_000 }, async (t) => {
+  const cofre = await makeCofre(t);
+  // The program asks for it without a key, and also when there is nothing to lock.
+  const away = async () => assert.equal((await cofre.said('away', { method: 'POST' })).status, 200);
+  await away();
+  await cofre.create();
+  const line = (await cofre.ask('watch')).body.pipeThrough(new TextDecoderStream()).getReader();
+  const key = cofre.key();
+  cofre.useKey('');
+  await away();
+  assert.equal((await line.read()).value, 'away\n');
+  assert.equal((await cofre.said('status')).open, true);
+  await cofre.lock();
+  assert.equal((await line.read()).value, 'asked');
+  assert.equal((await line.read()).done, true);
+
+  // Nobody is there to be told.
+  await cofre.open();
+  assert.notEqual(cofre.key(), key);
+  await away();
+  assert.equal((await cofre.said('status')).open, false);
 });
 
 test('is open in one page at a time', { timeout: 20_000 }, async (t) => {

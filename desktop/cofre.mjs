@@ -550,7 +550,7 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     switch (`${req.method} ${what}`) {
       case 'GET status':
         if (session && Date.now() - session.usedAt > idleMs) lock('idle');
-        return { exists: exists(), open: Boolean(session) };
+        return { exists: exists(), open: Boolean(session), idleMs };
       case 'POST create': {
         const { password } = await readJson(req);
         return inTurn(() => create(password));
@@ -562,6 +562,11 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
       case 'POST lock':
         // No key needed: closing the window, or the PC, locks it too.
         lock('asked');
+        return {};
+      case 'POST away':
+        // The same, but what is going in or out gets to end first: only the page knows of it.
+        if (session?.pages.size) for (const page of session.pages) page.write('away\n');
+        else lock('asked');
         return {};
       case 'POST start-over':
         if (session) throw new Refusal(409, 'open', 'O Cofre está aberto.');
