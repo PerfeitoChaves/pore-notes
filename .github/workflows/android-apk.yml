@@ -255,7 +255,7 @@ jobs:
 
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
-        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/google-auth.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
+        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/cofre.test.mjs desktop/tests/google-auth.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
 
       - name: Build web bundle & Pore.exe
         env:

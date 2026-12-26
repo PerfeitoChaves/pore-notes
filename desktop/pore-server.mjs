@@ -8,6 +8,7 @@ import { handleGrammarCheck, handleIcsFetch, handleLinkPreview, handlePlaceSearc
 import { handleGoogleAuthRoute, resolveVaultDir } from './google-auth.mjs';
 import { createNeuralVoice } from './neural-voice.mjs';
 import { handleAiRoute } from './ai-bridge.mjs';
+import { createCofre } from './cofre.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,6 +25,7 @@ const VAULT_DIR = resolveVaultDir(ROOT_DIR);
 const SNAPSHOTS_DIR = path.join(VAULT_DIR, 'snapshots');
 const QUICK_CAPTURE_PATH = path.join(VAULT_DIR, 'quick-capture.json');
 const neuralVoice = createNeuralVoice({ assets: path.join(DIST_DIR, 'voice') });
+const cofre = createCofre({ dir: path.join(VAULT_DIR, 'cofre') });
 
 const ALLOWED_ORIGINS = new Set([
   `http://127.0.0.1:${PORT}`,
@@ -262,6 +264,15 @@ function resolveSafeFile(urlPathname) {
   return fs.existsSync(indexHtml) ? indexHtml : null;
 }
 
+/** Shows a folder in the system's own window of files. */
+function openFolder(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const program = { win32: 'explorer.exe', darwin: 'open' }[process.platform] ?? 'xdg-open';
+  const child = spawn(program, [dir], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+}
+
 function sendInternalError(res) {
   if (res.headersSent) {
     res.destroy();
@@ -278,6 +289,9 @@ const server = http.createServer((req, res) => {
     sendInternalError(res);
   });
 });
+
+// Node gives a request five minutes to arrive whole. A long film on its way to the Cofre may take more.
+server.requestTimeout = 0;
 
 async function handleRequest(req, res) {
   let url;
@@ -412,29 +426,7 @@ async function handleRequest(req, res) {
       return;
     }
     try {
-      fs.mkdirSync(VAULT_DIR, { recursive: true });
-      if (process.platform === 'win32') {
-        const child = spawn('explorer.exe', [VAULT_DIR], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        child.on('error', () => {});
-        child.unref();
-      } else if (process.platform === 'darwin') {
-        const child = spawn('open', [VAULT_DIR], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        child.on('error', () => {});
-        child.unref();
-      } else {
-        const child = spawn('xdg-open', [VAULT_DIR], {
-          detached: true,
-          stdio: 'ignore',
-        });
-        child.on('error', () => {});
-        child.unref();
-      }
+      openFolder(VAULT_DIR);
       sendJson(res, 200, { ok: true, vaultDir: VAULT_DIR });
     } catch {
       sendJson(res, 500, { ok: false, error: 'Não foi possível abrir a pasta' });
@@ -597,6 +589,22 @@ async function handleRequest(req, res) {
       return;
     }
     await neuralVoice.handle(req, res, url, readJsonBody, sendJson);
+    return;
+  }
+
+  if (url.pathname.startsWith('/__pore_cofre/')) {
+    // A picture or a film asks by its address alone. What lets it in is the key of the open Cofre, that goes in it.
+    const byAddress = req.method === 'GET' && url.searchParams.has('k');
+    if (!isTrustedLocalRequest(req, !byAddress)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    if (url.pathname === '/__pore_cofre/open-folder' && req.method === 'POST') {
+      openFolder(cofre.dir);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    await cofre.handle(req, res, url, readJsonBody, sendJson);
     return;
   }
 

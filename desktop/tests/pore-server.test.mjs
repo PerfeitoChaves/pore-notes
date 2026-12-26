@@ -36,6 +36,22 @@ function get(port, rawPath, headers = {}) {
   });
 }
 
+it('goes whole into the installer: with one file missing, the installed app would not open', () => {
+  const folder = path.dirname(SERVER);
+  const setup = fs.readFileSync(path.join(folder, 'installer', 'pore.iss'), 'utf8');
+  const needed = new Set();
+  const follow = (name) => {
+    if (needed.has(name)) return;
+    needed.add(name);
+    // What it imports, and what it starts by name, like the worker of the voices.
+    const names = fs.readFileSync(path.join(folder, name), 'utf8').matchAll(/'(?:\.\/)?([\w-]+\.mjs)'/g);
+    for (const [, other] of names) follow(other);
+  };
+  follow(path.basename(SERVER));
+  assert.ok(needed.has('neural-worker.mjs'), 'the files were not followed');
+  assert.deepEqual([...needed].filter((name) => !setup.includes(`Source: "desktop\\${name}"; DestDir: "{app}\\desktop"`)), []);
+});
+
 describe('pore-server', () => {
   let child;
   let port;
@@ -109,6 +125,38 @@ describe('pore-server', () => {
       const res = await get(port, p);
       assert.doesNotMatch(res.body, /root:/, p);
     }
+  });
+
+  it('keeps the Cofre to the app, and locks it as Pore.exe asks when its window closes', async () => {
+    const origin = 'http://127.0.0.1:' + port;
+    const client = { Origin: origin, 'X-Pore-Client': '1' };
+    const post = (what, body, headers) => fetch(`${origin}/__pore_cofre/${what}`, { method: 'POST', headers: { ...client, ...headers }, body });
+    assert.equal((await get(port, '/__pore_cofre/status')).status, 403, 'another program or page');
+    assert.deepEqual(JSON.parse((await get(port, '/__pore_cofre/status', client)).body), { ok: true, exists: false, open: false });
+
+    const { key } = await (await post('create', JSON.stringify({ password: 'manga verde no quintal' }))).json();
+    const { item } = await (await post('add?name=foto.png&type=image%2Fpng', 'uma foto', { 'X-Pore-Cofre': key })).json();
+    assert.equal(fs.existsSync(path.join(vaultDir, 'cofre', 'arquivos', item.id)), true);
+
+    // A picture asks by its address alone, and the key in it is what lets it in.
+    const photo = `/__pore_cofre/file/${item.id}?k=${key}`;
+    assert.deepEqual(await get(port, photo), { status: 200, body: 'uma foto' });
+    assert.equal((await get(port, photo, { Host: 'evil.example' })).status, 403);
+    assert.equal((await get(port, photo, { Origin: 'https://evil.example' })).status, 403);
+    assert.equal((await get(port, photo, { 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    assert.equal((await get(port, `/__pore_cofre/file/${item.id}`)).status, 403);
+    // The key does not stand in for the app where more than a picture is asked for.
+    const erase = await fetch(`${origin}/__pore_cofre/delete?k=${key}`, { method: 'POST', body: JSON.stringify({ ids: [item.id] }) });
+    assert.equal(erase.status, 403);
+
+    const bye = await new Promise((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, path: '/__pore_cofre/lock', method: 'POST', headers: { 'X-Pore-Client': '1', 'Content-Length': 0 } }, resolve);
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(bye.statusCode, 200);
+    bye.resume();
+    assert.equal((await get(port, photo)).status, 423);
   });
 
   it('rejects API calls from other origins', async () => {
