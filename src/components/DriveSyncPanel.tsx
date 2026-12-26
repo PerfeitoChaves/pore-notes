@@ -363,7 +363,9 @@ export function DriveSyncPanel({
                   <button
                     type="button"
                     className="drive-btn drive-btn--primary"
-                    disabled={status.phase === 'syncing' || busy}
+                    // Never off while the app syncs by itself: that can begin in the middle of a click,
+                    // which would be lost. This one goes next, and tries what was refused again.
+                    disabled={busy}
                     onClick={() => void onSyncNow({ interactive: true, forceFull: true })}
                   >
                     {status.phase === 'syncing' ? (

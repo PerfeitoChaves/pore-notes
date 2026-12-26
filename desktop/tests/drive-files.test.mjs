@@ -109,6 +109,36 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       assert.deepEqual(drive.errors, []);
     }),
 
+    // It syncs every few seconds, and as soon as its window is chosen. When that began under the
+    // finger, the button went off before the click, which was lost, and the file waited on.
+    t.test('a click on "Sincronizar agora" counts when the app begins to sync by itself under it', async (t) => {
+      const drive = await openDrive(t, app);
+      const { page } = await drive.openDevice('phone');
+      drive.refuses = (text) => text.includes('"k":"media"') && { status: 413, message: 'Request Entity Too Large' };
+      await addToGallery(page, picture('praia.png', [90, 150, 200]));
+      await page.keyboard.press('Control+Shift+S');
+      const panel = page.getByRole('region', { name: 'Google Drive' });
+      const waiting = panel.getByRole('list', { name: 'Arquivos que ainda não subiram ou desceram' });
+      await waiting.getByText('praia.png').waitFor();
+      drive.refuses = () => undefined;
+      await panel.getByRole('button', { name: 'Sincronizar agora' }).hover();
+      // Drive answers nothing until the finger is up.
+      let answer;
+      const answered = new Promise((resolve) => { answer = resolve; });
+      await page.route('https://www.googleapis.com/**', async (route) => {
+        await answered;
+        await route.fallback();
+      });
+      await page.mouse.down();
+      await syncNow(page);
+      await panel.getByRole('button', { name: 'Sincronizando…' }).waitFor();
+      await page.mouse.up();
+      answer();
+      await waiting.waitFor({ state: 'detached' });
+      assert.equal((await filesOn(drive)).length, 1);
+      assert.deepEqual(drive.errors, []);
+    }),
+
     t.test('a picture in a conversation with a PIN is locked here and on Drive, and opens on the other device', async (t) => {
       const drive = await openDrive(t, app);
       const { page: phone } = await drive.openDevice('phone');
