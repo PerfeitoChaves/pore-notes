@@ -265,9 +265,9 @@ export async function listNoteVersionSnapshots(
       if (item.lock) {
         const decrypted = await decryptSnapshotWithSessionKey(item.lock, noteId);
         if (decrypted) {
-          title = decrypted.title;
+          title = item.lock.hideTitle ? decrypted.title : (decrypted.title || item.title);
           content = decrypted.content;
-          wordCount = countWords(decrypted.title, decrypted.content);
+          wordCount = countWords(title, content);
         } else {
           lockedUnavailable = true;
           wordCount = 0;
@@ -320,9 +320,9 @@ export async function listPendingDriveConflicts(): Promise<DecodedVersionSnapsho
       if (item.lock) {
         const decrypted = await decryptSnapshotWithSessionKey(item.lock, item.noteId);
         if (decrypted) {
-          title = decrypted.title;
+          title = item.lock.hideTitle ? decrypted.title : (decrypted.title || item.title);
           content = decrypted.content;
-          wordCount = countWords(decrypted.title, decrypted.content);
+          wordCount = countWords(title, content);
         } else {
           lockedUnavailable = true;
           wordCount = 0;
@@ -367,6 +367,23 @@ export async function deleteVersionSnapshot(snapshotId: string): Promise<boolean
   }
 }
 
+/** Clears all stored version snapshots when restoring a full workspace backup. */
+export async function clearAllVersionSnapshots(): Promise<void> {
+  try {
+    const database = await openVersionDb();
+    await new Promise<void>((resolve) => {
+      const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
+      tx.objectStore(VERSION_STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+    emitDriveConflictsChanged();
+  } catch {
+    // Ignore clear failure
+  }
+}
+
 export async function unlockVersionSnapshotsWithSecret(
   noteId: string,
   secret: string,
@@ -391,7 +408,11 @@ export async function unlockVersionSnapshotsWithSecret(
         continue;
       }
       const res = await decryptNotePayload(item.lock, secret);
-      const title = res?.title ?? '';
+      const title = res
+        ? item.lock.hideTitle
+          ? (res.title ?? '')
+          : (res.title || item.title)
+        : item.title;
       const content = res?.content ?? '';
       out.push({
         id: item.id,

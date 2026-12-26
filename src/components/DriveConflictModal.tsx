@@ -303,19 +303,37 @@ export function DriveConflictModal({
               <div className="conflict-locked-state">
                 <LockIcon size={20} />
                 <strong>Esta página está protegida por senha/PIN</strong>
-                <p>Desbloqueie a página primeiro para comparar e mesclar as duas versões com segurança.</p>
-                {onJumpToNote && (
-                  <button
-                    type="button"
-                    className="primary-mono-btn"
-                    onClick={() => {
-                      onJumpToNote(currentNote.id);
-                      onClose();
-                    }}
-                  >
-                    Abrir página para desbloquear
-                  </button>
-                )}
+                <p>
+                  {unlockedIds.has(currentNote.id)
+                    ? 'Esta cópia de conflito foi criptografada com um PIN ou senha anterior e não pode ser aberta com a chave atual.'
+                    : 'Desbloqueie a página primeiro para comparar e mesclar as duas versões com segurança.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  {!unlockedIds.has(currentNote.id) && onJumpToNote && (
+                    <button
+                      type="button"
+                      className="primary-mono-btn"
+                      onClick={() => {
+                        onJumpToNote(currentNote.id);
+                        onClose();
+                      }}
+                    >
+                      Abrir página para desbloquear
+                    </button>
+                  )}
+                  {!readOnly && unlockedIds.has(currentNote.id) && (
+                    <button
+                      type="button"
+                      className="secondary-mono-btn"
+                      disabled={busy}
+                      onClick={() =>
+                        void applyResolution('local', currentNote.title, currentNote.content)
+                      }
+                    >
+                      Manter versão atual e descartar conflito
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <>

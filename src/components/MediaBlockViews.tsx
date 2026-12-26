@@ -78,14 +78,23 @@ export function ImageBlockView({
   const bundledCopy = bundledCopyOf(url);
   const [liveWidth, setLiveWidth] = useState<number | undefined>(width);
   const figureRef = useRef<HTMLElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     setLiveWidth(width);
   }, [width]);
 
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+      resizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startResize = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    resizeCleanupRef.current?.();
     const startX = e.clientX;
     const baseWidth = liveWidth ?? figureRef.current?.getBoundingClientRect().width ?? 360;
     let latest = baseWidth;
@@ -95,12 +104,18 @@ export function ImageBlockView({
       setLiveWidth(latest);
     };
 
-    const handleUp = () => {
+    const cleanup = () => {
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
+      if (resizeCleanupRef.current === cleanup) resizeCleanupRef.current = null;
+    };
+
+    const handleUp = () => {
+      cleanup();
       onChange?.({ width: latest });
     };
 
+    resizeCleanupRef.current = cleanup;
     window.addEventListener('mousemove', handleMove);
     window.addEventListener('mouseup', handleUp);
   };
@@ -220,7 +235,7 @@ export function ImageBlockView({
               <button
                 type="button"
                 className="pore-block-remove"
-                onClick={() => downloadMediaSrc(url, alt || 'imagem')}
+                onClick={() => void downloadMediaSrc(url, alt || 'imagem').catch(() => {})}
                 title="Baixar imagem"
                 aria-label="Baixar imagem"
               >
@@ -291,7 +306,7 @@ export function AudioBlockView({
           <button
             type="button"
             className="pore-block-remove"
-            onClick={() => downloadMediaSrc(src, title || 'audio')}
+            onClick={() => void downloadMediaSrc(src, title || 'audio').catch(() => {})}
             title="Baixar áudio"
             aria-label="Baixar áudio"
           >
@@ -402,7 +417,7 @@ export function VideoBlockView({
               <button
                 type="button"
                 className="pore-block-remove"
-                onClick={() => downloadMediaSrc(src, title || 'video')}
+                onClick={() => void downloadMediaSrc(src, title || 'video').catch(() => {})}
                 title="Baixar vídeo"
                 aria-label="Baixar vídeo"
               >
@@ -503,7 +518,7 @@ export function FileBlockView({
           <button
             type="button"
             className="pore-file-btn"
-            onClick={() => downloadMediaSrc(src, name)}
+            onClick={() => void downloadMediaSrc(src, name).catch(() => {})}
             title="Baixar arquivo"
             aria-label="Baixar arquivo"
           >
@@ -542,6 +557,7 @@ interface LinkBookmarkViewProps {
   title: string;
   description: string;
   editable?: boolean;
+  disablePreview?: boolean;
   onChange?: (patch: { url?: string; title?: string; description?: string }) => void;
   onRemove?: () => void;
 }
@@ -551,6 +567,7 @@ export function LinkBookmarkView({
   title,
   description,
   editable = false,
+  disablePreview = false,
   onChange,
   onRemove,
 }: LinkBookmarkViewProps) {
@@ -558,7 +575,7 @@ export function LinkBookmarkView({
   const [copied, setCopied] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [faviconFailed, setFaviconFailed] = useState(false);
-  const previewState = useLinkPreview(url, !editing);
+  const previewState = useLinkPreview(url, !editing && !disablePreview);
   const preview = previewState.status === 'ready' ? previewState.preview : null;
   const autoFilledFor = useRef<string | null>(null);
 

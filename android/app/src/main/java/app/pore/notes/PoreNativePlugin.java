@@ -237,11 +237,43 @@ public class PoreNativePlugin extends Plugin {
         }
     }
 
+    private static String sniffImageMime(byte[] bytes) {
+        if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF) {
+            return "image/jpeg";
+        }
+        if (bytes.length >= 8 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G') {
+            return "image/png";
+        }
+        if (bytes.length >= 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == '8') {
+            return "image/gif";
+        }
+        if (bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+            && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
+            return "image/webp";
+        }
+        if (bytes.length >= 2 && bytes[0] == 'B' && bytes[1] == 'M') {
+            return "image/bmp";
+        }
+        if (bytes.length >= 12 && bytes[4] == 'f' && bytes[5] == 't' && bytes[6] == 'y' && bytes[7] == 'p'
+            && ((bytes[8] == 'a' && bytes[9] == 'v' && bytes[10] == 'i' && bytes[11] == 'f')
+                || (bytes[8] == 'h' && bytes[9] == 'e' && bytes[10] == 'i' && bytes[11] == 'c'))) {
+            return "image/avif";
+        }
+        return null;
+    }
+
     private JSObject readSharedImage(ContentResolver resolver, Uri uri) {
         try {
+            if (uri == null || !ContentResolver.SCHEME_CONTENT.equalsIgnoreCase(uri.getScheme())) {
+                return null;
+            }
+            String ownAuthority = getContext().getPackageName() + ".fileprovider";
+            if (ownAuthority.equalsIgnoreCase(uri.getAuthority())) {
+                return null;
+            }
             String mime = resolver.getType(uri);
-            if (mime == null || !mime.startsWith("image/")) {
-                mime = "image/jpeg";
+            if (mime != null && (!mime.startsWith("image/") || "image/svg+xml".equalsIgnoreCase(mime))) {
+                return null;
             }
             String displayName = "imagem-compartilhada.jpg";
             try (Cursor cursor = resolver.query(uri, null, null, null, null)) {
@@ -250,7 +282,7 @@ public class PoreNativePlugin extends Plugin {
                     if (idx >= 0) {
                         String candidate = cursor.getString(idx);
                         if (candidate != null && !candidate.trim().isEmpty()) {
-                            displayName = candidate.trim();
+                            displayName = sanitizeFilename(candidate);
                         }
                     }
                 }
@@ -272,6 +304,10 @@ public class PoreNativePlugin extends Plugin {
                 }
                 byte[] bytes = bos.toByteArray();
                 if (bytes.length == 0) return null;
+                if (mime == null) {
+                    mime = sniffImageMime(bytes);
+                    if (mime == null) return null;
+                }
                 JSObject out = new JSObject();
                 out.put("name", displayName);
                 out.put("mimeType", mime);
@@ -325,6 +361,24 @@ public class PoreNativePlugin extends Plugin {
                 } else {
                     bars.show(WindowInsetsCompat.Type.statusBars());
                 }
+            });
+        }
+        call.resolve();
+    }
+
+    /**
+     * Prevents screenshots and Android recents thumbnails while sensitive
+     * (PIN-protected) notes are unlocked on screen.
+     */
+    @PluginMethod
+    public void setSecureScreen(PluginCall call) {
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", Boolean.FALSE));
+        final AppCompatActivity activity = getActivity();
+        if (activity != null) {
+            activity.runOnUiThread(() -> {
+                final Window window = activity.getWindow();
+                if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             });
         }
         call.resolve();

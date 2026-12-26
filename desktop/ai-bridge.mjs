@@ -7,19 +7,58 @@
  * Gemini is not here: Google answers the app's page itself, on every platform.
  */
 
+import { lookup as dnsLookup } from 'node:dns/promises';
+import net from 'node:net';
+import { isPrivateOrReservedIp } from './web-bridge.mjs';
+
 const DEFAULT_OLLAMA_BASE = 'http://127.0.0.1:11434';
 const DEFAULT_LMSTUDIO_BASE = 'http://127.0.0.1:1234/v1';
 const DEFAULT_OPENAI_BASE = 'https://api.openai.com/v1';
+
+const AI_CONNECT_TIMEOUT_MS = 60_000;
+const AI_IDLE_TIMEOUT_MS = 60_000;
+const MAX_ERR_BODY_CHARS = 16_384;
+const MAX_STREAM_BUFFER_CHARS = 512 * 1024;
+const MAX_MODELS_BODY_BYTES = 2 * 1024 * 1024;
 
 const BLOCKED_HOSTS = new Set([
   '169.254.169.254',
   'metadata.google.internal',
   'metadata.goog',
   '100.100.100.200',
+  'fd00:ec2::254',
 ]);
 
+function normalizeHost(rawHost) {
+  return String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+}
+
+function isAlwaysBlockedIp(rawIp) {
+  const ip = normalizeHost(rawIp).split('%')[0];
+  if (!ip) return true;
+  if (ip === '0.0.0.0' || ip === '::' || ip === 'fd00:ec2::254') return true;
+  if (ip.startsWith('169.254.') || ip.startsWith('100.100.100.200')) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(ip) || ip.startsWith('ff')) return true;
+  const mapped = ip.match(/^::ffff:(?:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})|([0-9a-f]{1,4}):([0-9a-f]{1,4}))$/);
+  if (mapped) {
+    const v4 = mapped[1] ?? `${parseInt(mapped[2], 16) >> 8}.${parseInt(mapped[2], 16) & 255}.${parseInt(mapped[3], 16) >> 8}.${parseInt(mapped[3], 16) & 255}`;
+    return isAlwaysBlockedIp(v4);
+  }
+  if (net.isIP(ip) === 4) {
+    const first = Number(ip.split('.')[0]);
+    if (first === 0 || first >= 224) return true;
+  }
+  return false;
+}
+
+function isPoreSelfPort(parsed, host) {
+  const porePort = Number(process.env.PORE_PORT || 45771);
+  const port = parsed.port ? Number(parsed.port) : parsed.protocol === 'https:' ? 443 : 80;
+  return port === porePort && (host === 'localhost' || host === '127.0.0.1' || host === '::1');
+}
+
 function isLocalHostname(hostname) {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = normalizeHost(hostname);
   if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
   if (/^10\.\d+\.\d+\.\d+$/.test(h)) return true;
   if (/^192\.168\.\d+\.\d+$/.test(h)) return true;
@@ -35,11 +74,31 @@ export function validateAiBaseUrl(rawUrl, allowLocalHttp) {
   } catch {
     return { ok: false, error: 'URL da API inválida.' };
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host || BLOCKED_HOSTS.has(host) || host.startsWith('169.254.')) {
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: 'Credenciais embutidas na URL não são permitidas.' };
+  }
+  const host = normalizeHost(parsed.hostname);
+  if (
+    !host ||
+    BLOCKED_HOSTS.has(host) ||
+    host.endsWith('.metadata.google.internal') ||
+    isAlwaysBlockedIp(host) ||
+    isPoreSelfPort(parsed, host)
+  ) {
     return { ok: false, error: 'Endereço de destino bloqueado por segurança.' };
   }
   if (parsed.protocol === 'https:') {
+    if (!allowLocalHttp) {
+      if (
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        (net.isIP(host) !== 0 && isPrivateOrReservedIp(host))
+      ) {
+        return { ok: false, error: 'Endereço de destino bloqueado por segurança.' };
+      }
+    }
     return { ok: true, url: parsed.toString().replace(/\/+$/, '') };
   }
   if (parsed.protocol === 'http:' && allowLocalHttp && isLocalHostname(host)) {
@@ -50,6 +109,83 @@ export function validateAiBaseUrl(rawUrl, allowLocalHttp) {
     error: allowLocalHttp
       ? 'Use https:// ou um endereço local (localhost / rede local) em http://.'
       : 'Provedores na nuvem exigem conexão https://.',
+  };
+}
+
+async function assertResolvedAiTarget(urlStr, allowLocalHttp) {
+  const parsed = new URL(urlStr);
+  const host = normalizeHost(parsed.hostname);
+  if (net.isIP(host) !== 0) {
+    if (isAlwaysBlockedIp(host) || (!allowLocalHttp && isPrivateOrReservedIp(host))) {
+      throw new Error('Endereço de destino bloqueado por segurança.');
+    }
+    return;
+  }
+  if (allowLocalHttp && (host === 'localhost' || host.endsWith('.local'))) return;
+  let records;
+  try {
+    records = await dnsLookup(host, { all: true, verbatim: true });
+  } catch {
+    return; // Let fetch report the standard DNS/network error cleanly.
+  }
+  for (const rec of records) {
+    if (isAlwaysBlockedIp(rec.address) || (!allowLocalHttp && isPrivateOrReservedIp(rec.address))) {
+      throw new Error('Endereço de destino bloqueado por segurança.');
+    }
+  }
+}
+
+async function readBoundedText(response, maxBytes) {
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let out = '';
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        out += decoder.decode(value.subarray(0, Math.max(0, maxBytes - (total - value.byteLength))), { stream: false });
+        break;
+      }
+      out += decoder.decode(value, { stream: true });
+    }
+    out += decoder.decode();
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  return out;
+}
+
+async function readWithIdleTimeout(reader, idleMs, parentSignal) {
+  let timer;
+  try {
+    return await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Tempo limite aguardando resposta da IA.')), idleMs);
+        parentSignal?.addEventListener('abort', () => reject(new Error('Abortado')), { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function withConnectTimeout(parentSignal) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(new Error('Tempo limite ao conectar ao servidor de IA.')), AI_CONNECT_TIMEOUT_MS);
+  const onAbort = () => ac.abort(parentSignal.reason);
+  if (parentSignal?.aborted) ac.abort(parentSignal.reason);
+  else parentSignal?.addEventListener('abort', onAbort, { once: true });
+  return {
+    signal: ac.signal,
+    clear: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onAbort);
+    },
   };
 }
 
@@ -81,6 +217,12 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     writeNdjson(res, { t: 'error', v: baseCheck.error });
     return;
   }
+  try {
+    await assertResolvedAiTarget(baseCheck.url, allowLocalHttp);
+  } catch (err) {
+    writeNdjson(res, { t: 'error', v: err instanceof Error ? err.message : 'Endereço bloqueado.' });
+    return;
+  }
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const model = typeof body.model === 'string' ? body.model.trim() : '';
   const messages = normalizeMessages(body.messages);
@@ -99,20 +241,28 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     headers['X-Title'] = 'pore.';
   }
 
-  const ask = (settings) => fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ model, messages, stream: true, ...settings }),
-    signal,
-  });
+  const ask = async (settings) => {
+    const conn = withConnectTimeout(signal);
+    try {
+      return await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ model, messages, stream: true, ...settings }),
+        redirect: 'error',
+        signal: conn.signal,
+      });
+    } finally {
+      conn.clear();
+    }
+  };
   let upstream = await ask(typeof body.temperature === 'number' && Number.isFinite(body.temperature)
     ? { temperature: Math.max(0, Math.min(2, body.temperature)) }
     : {});
-  let errText = upstream.ok ? '' : await upstream.text().catch(() => '');
+  let errText = upstream.ok ? '' : await readBoundedText(upstream, MAX_ERR_BODY_CHARS).catch(() => '');
   // Models that reason, as OpenAI's now do, refuse any temperature but their own.
   if (upstream.status === 400 && errText.includes('temperature')) {
     upstream = await ask({});
-    errText = upstream.ok ? '' : await upstream.text().catch(() => '');
+    errText = upstream.ok ? '' : await readBoundedText(upstream, MAX_ERR_BODY_CHARS).catch(() => '');
   }
 
   if (!upstream.ok || !upstream.body) {
@@ -132,35 +282,51 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
   let buffer = '';
   let ended = false;
   let cut = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done || signal.aborted) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]') ended = true;
-      if (!data || data === '[DONE]') continue;
-      try {
-        const json = JSON.parse(data);
-        if (json?.error) {
-          writeNdjson(res, { t: 'error', v: errorSaid(json.error) || 'Erro no provedor de IA.' });
-          return;
-        }
-        const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content;
-        if (typeof delta === 'string' && delta) {
-          writeNdjson(res, { t: 'token', v: delta });
-        }
-        const reason = json?.choices?.[0]?.finish_reason;
-        if (reason) ended = true;
-        if (reason === 'length') cut = true;
-      } catch {
-        // Ignore partial / keepalive lines
+  const processLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return true;
+    const data = line.slice(5).trim();
+    if (data === '[DONE]') ended = true;
+    if (!data || data === '[DONE]') return true;
+    try {
+      const json = JSON.parse(data);
+      if (json?.error) {
+        writeNdjson(res, { t: 'error', v: errorSaid(json.error) || 'Erro no provedor de IA.' });
+        return false;
+      }
+      const delta = json?.choices?.[0]?.delta?.content ?? json?.choices?.[0]?.message?.content;
+      if (typeof delta === 'string' && delta) {
+        writeNdjson(res, { t: 'token', v: delta });
+      }
+      const reason = json?.choices?.[0]?.finish_reason;
+      if (reason) ended = true;
+      if (reason === 'length') cut = true;
+    } catch {
+      // Ignore partial / keepalive lines
+    }
+    return true;
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readWithIdleTimeout(reader, AI_IDLE_TIMEOUT_MS, signal);
+      if (done || signal.aborted) break;
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+        writeNdjson(res, { t: 'error', v: 'Resposta do provedor de IA excedeu o limite seguro de linha.' });
+        return;
+      }
+      let nl;
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        const rawLine = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (!processLine(rawLine)) return;
       }
     }
+    buffer += decoder.decode();
+    if (buffer.trim() && !processLine(buffer)) return;
+  } finally {
+    await reader.cancel().catch(() => {});
   }
   writeNdjson(res, ended ? { t: 'done', ...(cut && { cut }) } : { t: 'error', v: INTERRUPTED });
 }
@@ -171,6 +337,12 @@ async function streamOllama(res, body, signal) {
     writeNdjson(res, { t: 'error', v: baseCheck.error });
     return;
   }
+  try {
+    await assertResolvedAiTarget(baseCheck.url, true);
+  } catch (err) {
+    writeNdjson(res, { t: 'error', v: err instanceof Error ? err.message : 'Endereço bloqueado.' });
+    return;
+  }
   const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'llama3.2';
   const messages = normalizeMessages(body.messages);
   if (messages.length === 0) {
@@ -179,24 +351,31 @@ async function streamOllama(res, body, signal) {
   }
 
   const endpoint = `${baseCheck.url}/api/chat`;
-  const upstream = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true,
-      options: {
-        ...(typeof body.temperature === 'number' && Number.isFinite(body.temperature)
-          ? { temperature: Math.max(0, Math.min(2, body.temperature)) }
-          : {}),
-      },
-    }),
-    signal,
-  });
+  const conn = withConnectTimeout(signal);
+  let upstream;
+  try {
+    upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages,
+        stream: true,
+        options: {
+          ...(typeof body.temperature === 'number' && Number.isFinite(body.temperature)
+            ? { temperature: Math.max(0, Math.min(2, body.temperature)) }
+            : {}),
+        },
+      }),
+      redirect: 'error',
+      signal: conn.signal,
+    });
+  } finally {
+    conn.clear();
+  }
 
   if (!upstream.ok || !upstream.body) {
-    const errText = await upstream.text().catch(() => '');
+    const errText = await readBoundedText(upstream, MAX_ERR_BODY_CHARS).catch(() => '');
     writeNdjson(res, {
       t: 'error',
       v: errText.trim()
@@ -211,31 +390,47 @@ async function streamOllama(res, body, signal) {
   let buffer = '';
   let ended = false;
   let cut = false;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done || signal.aborted) break;
-    buffer += decoder.decode(value, { stream: true });
-    let nl;
-    while ((nl = buffer.indexOf('\n')) !== -1) {
-      const line = buffer.slice(0, nl).trim();
-      buffer = buffer.slice(nl + 1);
-      if (!line) continue;
-      try {
-        const json = JSON.parse(line);
-        if (json?.error) {
-          writeNdjson(res, { t: 'error', v: String(json.error) });
-          return;
-        }
-        const chunk = json?.message?.content;
-        if (typeof chunk === 'string' && chunk) {
-          writeNdjson(res, { t: 'token', v: chunk });
-        }
-        if (json?.done) ended = true;
-        if (json?.done_reason === 'length') cut = true;
-      } catch {
-        // Ignore malformed NDJSON chunk
+  const processLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) return true;
+    try {
+      const json = JSON.parse(line);
+      if (json?.error) {
+        writeNdjson(res, { t: 'error', v: String(json.error) });
+        return false;
+      }
+      const chunk = json?.message?.content;
+      if (typeof chunk === 'string' && chunk) {
+        writeNdjson(res, { t: 'token', v: chunk });
+      }
+      if (json?.done) ended = true;
+      if (json?.done_reason === 'length') cut = true;
+    } catch {
+      // Ignore malformed NDJSON chunk
+    }
+    return true;
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await readWithIdleTimeout(reader, AI_IDLE_TIMEOUT_MS, signal);
+      if (done || signal.aborted) break;
+      buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_STREAM_BUFFER_CHARS) {
+        writeNdjson(res, { t: 'error', v: 'Resposta do Ollama excedeu o limite seguro de linha.' });
+        return;
+      }
+      let nl;
+      while ((nl = buffer.indexOf('\n')) !== -1) {
+        const rawLine = buffer.slice(0, nl);
+        buffer = buffer.slice(nl + 1);
+        if (!processLine(rawLine)) return;
       }
     }
+    buffer += decoder.decode();
+    if (buffer.trim() && !processLine(buffer)) return;
+  } finally {
+    await reader.cancel().catch(() => {});
   }
   writeNdjson(res, ended ? { t: 'done', ...(cut && { cut }) } : { t: 'error', v: INTERRUPTED });
 }
@@ -248,9 +443,10 @@ async function handleModelsList(body, sendJson, res) {
     if (provider === 'ollama') {
       const baseCheck = validateAiBaseUrl(body.baseUrl || DEFAULT_OLLAMA_BASE, true);
       if (!baseCheck.ok) return sendJson(res, 400, { ok: false, error: baseCheck.error });
-      const r = await fetch(`${baseCheck.url}/api/tags`, { signal });
+      await assertResolvedAiTarget(baseCheck.url, true);
+      const r = await fetch(`${baseCheck.url}/api/tags`, { redirect: 'error', signal });
       if (!r.ok) return sendJson(res, 502, { ok: false, error: `Ollama retornou HTTP ${r.status}.` });
-      const data = await r.json();
+      const data = JSON.parse(await readBoundedText(r, MAX_MODELS_BODY_BYTES));
       const models = Array.isArray(data?.models)
         ? data.models.map((m) => String(m?.name || '')).filter(Boolean)
         : [];
@@ -264,16 +460,17 @@ async function handleModelsList(body, sendJson, res) {
         allowLocal,
       );
       if (!baseCheck.ok) return sendJson(res, 400, { ok: false, error: baseCheck.error });
+      await assertResolvedAiTarget(baseCheck.url, allowLocal);
       const headers = {};
       if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
         headers.Authorization = `Bearer ${body.apiKey.trim()}`;
       }
       const endpoint = baseCheck.url.endsWith('/models') ? baseCheck.url : `${baseCheck.url}/models`;
-      const r = await fetch(endpoint, { headers, signal });
+      const r = await fetch(endpoint, { headers, redirect: 'error', signal });
       if (!r.ok) {
         return sendJson(res, 502, { ok: false, error: `Servidor retornou HTTP ${r.status}.` });
       }
-      const data = await r.json();
+      const data = JSON.parse(await readBoundedText(r, MAX_MODELS_BODY_BYTES));
       const list = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
       const models = list
         .map((m) => String(m?.id || m?.name || ''))

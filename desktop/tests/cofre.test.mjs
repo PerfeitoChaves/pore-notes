@@ -635,3 +635,91 @@ test('takes many files at once without losing one', async (t) => {
   assert.equal(String(await cofre.read(kept[7].id)), 'foto 7.jpg');
   assert.equal(statSync(cofre.fileOf(kept[7].id)).size, 4096 + 10 + 16);
 });
+
+test('racing change-password with lock never zeroes the stored master key (C1)', async (t) => {
+  const cofre = await makeCofre(t, { cost: 2 ** 14 });
+  await cofre.create(PASSWORD);
+  const { id } = await cofre.keep('segredo.txt', Buffer.from('intacto-apos-corrida'));
+  const nextPassword = 'nova senha bem segura para o cofre';
+
+  // Trigger password change and immediate concurrent lock in parallel.
+  const [changeRes, lockRes] = await Promise.all([
+    cofre.said('password', { body: { password: PASSWORD, next: nextPassword } }),
+    cofre.lock(),
+  ]);
+  assert.equal(lockRes.status, 200);
+  assert.ok([200, 423].includes(changeRes.status), `unexpected status ${changeRes.status}`);
+
+  // Whichever password won, the vault must still open cleanly and decrypt the file.
+  const openNext = await cofre.open(nextPassword);
+  const openOld = openNext.status === 200 ? null : await cofre.open(PASSWORD);
+  assert.equal(openNext.status === 200 || openOld?.status === 200, true, 'master key must not be corrupted');
+  assert.equal(String(await cofre.read(id)), 'intacto-apos-corrida');
+});
+
+test('start-over refuses to move an active vault while open races with it (M2)', async (t) => {
+  const cofre = await makeCofre(t);
+  await cofre.create(PASSWORD);
+  const { id } = await cofre.keep('guardado.txt', Buffer.from('fica-no-cofre'));
+  await cofre.lock();
+
+  // Race open() against start-over: either open succeeds (and start-over gets 409) or start-over moves first (and open gets 404/401).
+  const [openRes, resetRes] = await Promise.all([
+    cofre.open(PASSWORD),
+    cofre.said('start-over', { method: 'POST' }),
+  ]);
+  if (openRes.status === 200) {
+    assert.equal(resetRes.status, 409);
+    assert.equal(String(await cofre.read(id)), 'fica-no-cofre');
+  } else {
+    assert.equal(resetRes.status, 200);
+    assert.equal((await cofre.said('status')).exists, false);
+  }
+});
+
+test('rejects malformed or out-of-bounds scrypt parameters in key file (M3)', async (t) => {
+  const cofre = await makeCofre(t);
+  await cofre.create(PASSWORD);
+  await cofre.lock();
+  const keyPath = join(cofre.dir, 'cofre.json');
+  const backupPath = join(cofre.dir, 'cofre.copia.json');
+  const original = JSON.parse(readFileSync(keyPath, 'utf8'));
+
+  for (const badScrypt of [
+    { N: 3, r: 8, p: 1 },
+    { N: 512, r: 8, p: 1 },
+    { N: 2 ** 24, r: 8, p: 1 },
+    { N: 1024, r: 0, p: 1 },
+    { N: 1024, r: 8, p: 0 },
+  ]) {
+    const tampered = JSON.stringify({ ...original, scrypt: badScrypt });
+    writeFileSync(keyPath, tampered);
+    writeFileSync(backupPath, tampered);
+    const res = await cofre.open(PASSWORD);
+    assert.notEqual(res.status, 200, `must reject scrypt ${JSON.stringify(badScrypt)}`);
+  }
+});
+
+test('restricts ?k= query auth strictly to GET file/thumb and accepts X-Pore-Meta header on add (M4)', async (t) => {
+  const cofre = await makeCofre(t);
+  await cofre.create(PASSWORD);
+  const key = cofre.key();
+  const metaHeader = Buffer.from(
+    JSON.stringify({ name: 'via-header.txt', type: 'text/plain', modified: 1700000000000 }),
+    'utf8',
+  ).toString('base64');
+  const added = await cofre.said('add', {
+    method: 'POST',
+    headers: { 'x-pore-meta': metaHeader },
+    body: Buffer.from('cabecalho-seguro'),
+  });
+  assert.equal(added.status, 200);
+  assert.equal(added.item.name, 'via-header.txt');
+
+  // Drop the header key so only ?k= is supplied.
+  cofre.useKey('');
+  assert.equal((await cofre.ask(`list?k=${key}`)).status, 423);
+  assert.equal((await cofre.ask(`delete?k=${key}`, { method: 'POST', body: { ids: [added.item.id] } })).status, 423);
+  assert.equal((await cofre.ask(`file/${added.item.id}?k=${key}`)).status, 200);
+});
+

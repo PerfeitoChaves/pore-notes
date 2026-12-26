@@ -193,6 +193,11 @@ export function TopBar({
     isLocked && activeNote?.lock?.hideTitle
       ? 'Página privada'
       : activeNote?.title.trim() || 'Sem título';
+  const pomodoroNoteTitle = activeNote?.lock?.hideTitle
+    ? 'Estudo Geral'
+    : activeNote?.title?.trim() || 'Estudo Geral';
+  const pomodoroDefaultSubject =
+    activeFolder?.name ?? folderPath[folderPath.length - 1]?.name ?? pomodoroNoteTitle;
   // "Salvo" is reassurance, not news: it only shows when the bar is hovered.
   const savedQuietly = !isLocked && saveState !== 'saving';
 
@@ -271,13 +276,9 @@ export function TopBar({
 
           {showStudyTimer && (
             <PomodoroPill
-              defaultSubject={
-                activeFolder?.name ??
-                folderPath[folderPath.length - 1]?.name ??
-                (activeNote?.title?.trim() || 'Estudo Geral')
-              }
+              defaultSubject={pomodoroDefaultSubject}
               folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
-              noteId={activeNote?.id ?? null}
+              noteId={activeNote?.lock?.hideTitle ? null : (activeNote?.id ?? null)}
               onNotify={onNotify}
             />
           )}
@@ -650,13 +651,9 @@ export function TopBar({
 
         {showStudyTimer && (
           <PomodoroPill
-            defaultSubject={
-              activeFolder?.name ??
-              folderPath[folderPath.length - 1]?.name ??
-              (activeNote?.title?.trim() || 'Estudo Geral')
-            }
+            defaultSubject={pomodoroDefaultSubject}
             folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
-            noteId={activeNote?.id ?? null}
+            noteId={activeNote?.lock?.hideTitle ? null : (activeNote?.id ?? null)}
             onNotify={onNotify}
           />
         )}

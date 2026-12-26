@@ -108,6 +108,9 @@ function decodeRecord(
   let pos = typesStart;
   while (pos < headerSize) {
     const { value: st, nextOffset } = readVarint(payload, pos);
+    if (nextOffset <= pos || nextOffset > headerSize) {
+      throw new Error('Cabeçalho de registro SQLite malformado.');
+    }
     serialTypes.push(Number(st));
     pos = nextOffset;
   }
@@ -115,6 +118,11 @@ function decodeRecord(
   const values: SqliteValue[] = [];
   let bodyPos = headerSize;
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const ensureBytes = (len: number) => {
+    if (!Number.isFinite(len) || len < 0 || bodyPos + len > payload.length) {
+      throw new Error('Registro SQLite truncado ou fora dos limites.');
+    }
+  };
 
   for (const st of serialTypes) {
     switch (st) {
@@ -122,30 +130,37 @@ function decodeRecord(
         values.push(null);
         break;
       case 1:
+        ensureBytes(1);
         values.push(readSignedInt(payload, bodyPos, 1));
         bodyPos += 1;
         break;
       case 2:
+        ensureBytes(2);
         values.push(readSignedInt(payload, bodyPos, 2));
         bodyPos += 2;
         break;
       case 3:
+        ensureBytes(3);
         values.push(readSignedInt(payload, bodyPos, 3));
         bodyPos += 3;
         break;
       case 4:
+        ensureBytes(4);
         values.push(readSignedInt(payload, bodyPos, 4));
         bodyPos += 4;
         break;
       case 5:
+        ensureBytes(6);
         values.push(readSignedInt(payload, bodyPos, 6));
         bodyPos += 6;
         break;
       case 6:
+        ensureBytes(8);
         values.push(readSignedInt(payload, bodyPos, 8));
         bodyPos += 8;
         break;
       case 7:
+        ensureBytes(8);
         values.push(view.getFloat64(bodyPos, false));
         bodyPos += 8;
         break;
@@ -158,10 +173,12 @@ function decodeRecord(
       default:
         if (st >= 12 && st % 2 === 0) {
           const len = (st - 12) / 2;
+          ensureBytes(len);
           values.push(payload.slice(bodyPos, bodyPos + len));
           bodyPos += len;
         } else if (st >= 13 && st % 2 === 1) {
           const len = (st - 13) / 2;
+          ensureBytes(len);
           values.push(decodeString(payload.subarray(bodyPos, bodyPos + len), encoding));
           bodyPos += len;
         } else {
@@ -174,6 +191,10 @@ function decodeRecord(
 }
 
 /* ─────────────────────────── SQLite 3 Reader ─────────────────────────── */
+
+const MAX_SQLITE_PAYLOAD_BYTES = 32 * 1024 * 1024;
+const MAX_SQLITE_BTREE_DEPTH = 64;
+const MAX_SQLITE_TABLE_ROWS = 500_000;
 
 export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
   if (bytes.length < 100) {
@@ -193,12 +214,16 @@ export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
   }
   const reserved = bytes[20];
   const usableSize = pageSize - reserved;
+  if (usableSize < 480) {
+    throw new Error('Tamanho útil de página SQLite inválido.');
+  }
   const maxLocal = usableSize - 35;
   const minLocal = Math.floor(((usableSize - 12) * 32) / 255) - 23;
   const encCode = headerView.getUint32(56, false);
   const encoding: 'utf-8' | 'utf-16le' | 'utf-16be' =
     encCode === 2 ? 'utf-16le' : encCode === 3 ? 'utf-16be' : 'utf-8';
   const totalPages = Math.floor(bytes.length / pageSize);
+  const maxPayloadAllowed = Math.min(MAX_SQLITE_PAYLOAD_BYTES, bytes.length);
 
   const pageOffset = (pageNo: number): number => {
     if (pageNo < 1 || pageNo > totalPages) {
@@ -210,13 +235,26 @@ export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
   const assemblePayload = (
     pageStart: number,
     localOffset: number,
-    payloadSize: number,
+    payloadSizeBig: bigint,
   ): Uint8Array => {
+    if (payloadSizeBig < 0n || payloadSizeBig > BigInt(maxPayloadAllowed)) {
+      throw new Error('Tamanho de registro SQLite inválido ou acima do limite.');
+    }
+    const payloadSize = Number(payloadSizeBig);
+    if (localOffset < 0 || localOffset > usableSize) {
+      throw new Error('Deslocamento de célula SQLite inválido.');
+    }
     if (payloadSize <= maxLocal) {
+      if (localOffset + payloadSize > usableSize || pageStart + localOffset + payloadSize > bytes.length) {
+        throw new Error('Payload local SQLite fora dos limites da página.');
+      }
       return bytes.subarray(pageStart + localOffset, pageStart + localOffset + payloadSize);
     }
     const k = minLocal + ((payloadSize - minLocal) % (usableSize - 4));
     const localSize = k <= maxLocal ? k : minLocal;
+    if (localSize < 0 || localOffset + localSize + 4 > usableSize || pageStart + localOffset + localSize + 4 > bytes.length) {
+      throw new Error('Ponteiro de overflow SQLite fora dos limites da página.');
+    }
     const out = new Uint8Array(payloadSize);
     out.set(bytes.subarray(pageStart + localOffset, pageStart + localOffset + localSize), 0);
 
@@ -229,9 +267,15 @@ export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
       const ovStart = pageOffset(overflowPage);
       const nextOv = headerView.getUint32(ovStart, false);
       const chunkLen = Math.min(usableSize - 4, payloadSize - written);
+      if (ovStart + 4 + chunkLen > bytes.length) {
+        throw new Error('Página de overflow SQLite truncada.');
+      }
       out.set(bytes.subarray(ovStart + 4, ovStart + 4 + chunkLen), written);
       written += chunkLen;
       overflowPage = nextOv;
+    }
+    if (written < payloadSize) {
+      throw new Error('Cadeia de overflow SQLite truncada.');
     }
     return out;
   };
@@ -240,23 +284,38 @@ export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
     const rows: SqliteTableRow[] = [];
     const visited = new Set<number>();
 
-    const visit = (pageNo: number) => {
+    const visit = (pageNo: number, depth: number) => {
+      if (depth > MAX_SQLITE_BTREE_DEPTH) {
+        throw new Error('Profundidade máxima da árvore B-Tree SQLite excedida.');
+      }
       if (visited.has(pageNo)) return;
       visited.add(pageNo);
       const pStart = pageOffset(pageNo);
       const btreeHeader = pStart + (pageNo === 1 ? 100 : 0);
+      if (btreeHeader + 8 > pStart + usableSize) {
+        throw new Error('Cabeçalho de página B-Tree SQLite inválido.');
+      }
       const pageType = bytes[btreeHeader];
       const cellCount = headerView.getUint16(btreeHeader + 3, false);
 
       if (pageType === 0x0d) {
         // Table B-Tree leaf page
         const ptrArray = btreeHeader + 8;
+        if (ptrArray + cellCount * 2 > pStart + usableSize) {
+          throw new Error('Contagem de células SQLite fora dos limites da página.');
+        }
         for (let i = 0; i < cellCount; i += 1) {
+          if (rows.length >= MAX_SQLITE_TABLE_ROWS) {
+            throw new Error('Limite máximo de registros SQLite excedido.');
+          }
           const cellRel = headerView.getUint16(ptrArray + i * 2, false);
+          if (cellRel < btreeHeader - pStart + 8 || cellRel >= usableSize) {
+            throw new Error('Ponteiro de célula SQLite fora dos limites.');
+          }
           const cellAbs = pStart + cellRel;
           const p1 = readVarint(bytes, cellAbs);
           const p2 = readVarint(bytes, p1.nextOffset);
-          const payload = assemblePayload(pStart, p2.nextOffset - pStart, Number(p1.value));
+          const payload = assemblePayload(pStart, p2.nextOffset - pStart, p1.value);
           rows.push({
             rowid: p2.value,
             values: decodeRecord(payload, encoding),
@@ -264,18 +323,27 @@ export function openSqliteDatabase(bytes: Uint8Array): SqliteDatabase {
         }
       } else if (pageType === 0x05) {
         // Table B-Tree interior page
+        if (btreeHeader + 12 > pStart + usableSize) {
+          throw new Error('Cabeçalho interior B-Tree SQLite inválido.');
+        }
         const rightChild = headerView.getUint32(btreeHeader + 8, false);
         const ptrArray = btreeHeader + 12;
+        if (ptrArray + cellCount * 2 > pStart + usableSize) {
+          throw new Error('Contagem de células interiores SQLite fora dos limites.');
+        }
         for (let i = 0; i < cellCount; i += 1) {
           const cellRel = headerView.getUint16(ptrArray + i * 2, false);
+          if (cellRel + 4 > usableSize) {
+            throw new Error('Ponteiro de célula interior SQLite fora dos limites.');
+          }
           const leftChild = headerView.getUint32(pStart + cellRel, false);
-          visit(leftChild);
+          visit(leftChild, depth + 1);
         }
-        if (rightChild > 0) visit(rightChild);
+        if (rightChild > 0) visit(rightChild, depth + 1);
       }
     };
 
-    visit(rootPage);
+    visit(rootPage, 0);
     return rows;
   };
 

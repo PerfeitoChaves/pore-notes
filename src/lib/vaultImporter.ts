@@ -194,14 +194,60 @@ export async function parseVaultImportFiles(files: File[]): Promise<ImportedVaul
     const lowerName = file.name.toLowerCase();
 
     if (lowerName.endsWith('.zip')) {
+      const MAX_VAULT_ZIP_BYTES = 200 * 1024 * 1024;
+      const MAX_VAULT_ZIP_ENTRIES = 5_000;
+      const MAX_VAULT_UNCOMPRESSED_BYTES = 300 * 1024 * 1024;
+      if (file.size > MAX_VAULT_ZIP_BYTES) {
+        throw new Error('Arquivo ZIP acima do limite seguro de importação (200 MB).');
+      }
       const buf = new Uint8Array(await file.arrayBuffer());
-      const entries = unzipSync(buf);
+      let entryCount = 0;
+      let totalEstimated = 0;
+      const seenNames = new Set<string>();
+      const entries = unzipSync(buf, {
+        filter(entry) {
+          if (entry.compression !== 0 && entry.compression !== 8) {
+            throw new Error('Método de compressão ZIP não suportado.');
+          }
+          if (
+            entry.name === '__proto__' ||
+            entry.name === 'constructor' ||
+            entry.name === 'prototype'
+          ) {
+            return false;
+          }
+          totalEstimated += Math.max(entry.originalSize ?? 0, entry.size ?? 0);
+          if (
+            ++entryCount > MAX_VAULT_ZIP_ENTRIES ||
+            totalEstimated > MAX_VAULT_UNCOMPRESSED_BYTES ||
+            seenNames.has(entry.name)
+          ) {
+            throw new Error('Arquivo ZIP excede os limites seguros de importação.');
+          }
+          seenNames.add(entry.name);
+          return true;
+        },
+      });
+      let actualTotal = 0;
+      for (const bytes of Object.values(entries)) {
+        actualTotal += bytes.byteLength;
+        if (actualTotal > MAX_VAULT_UNCOMPRESSED_BYTES) {
+          throw new Error('Arquivo ZIP excede o limite seguro após descompactação.');
+        }
+      }
       const rawPaths = Object.keys(entries).filter(
         (p) =>
           !p.endsWith('/') &&
           !p.startsWith('__MACOSX/') &&
-          !p.split('/').some((seg) => seg.startsWith('.')),
+          !p.split('/').some((seg) => seg.startsWith('.') || seg === '..'),
       );
+
+      // Avoid writing orphan media into IndexedDB if the ZIP carries no importable notes/CSVs.
+      const hasImportableNotes = rawPaths.some((p) => {
+        const fname = p.split('/').pop() ?? p;
+        return /\.(md|markdown|txt|csv)$/i.test(fname);
+      });
+      if (!hasImportableNotes) continue;
 
       // Strip redundant single top-level wrapper directory if every file shares it
       const firstSegs = new Set(rawPaths.map((p) => p.split('/')[0]).filter(Boolean));

@@ -109,6 +109,16 @@ export function isPrivateOrReservedIp(rawIp) {
       const lo = g[7];
       return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
     }
+    // RFC 2765 IPv4-translated ::ffff:0:0:0/96
+    if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+      const hi = g[6];
+      const lo = g[7];
+      return isPrivateOrReservedIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    // Benchmarking (2001:2::/48) and ORCHID / ORCHIDv2 (2001:10::/28, 2001:20::/28)
+    if (g[0] === 0x2001 && (g[1] === 0x0002 || (g[1] & 0xfff0) === 0x0010 || (g[1] & 0xfff0) === 0x0020)) {
+      return true;
+    }
     return false;
   }
   // Not a valid IP literal: refuse rather than guess.
@@ -426,7 +436,13 @@ function toHttpUrl(raw, baseUrl) {
   if (!raw) return '';
   try {
     const abs = new URL(decodeEntities(raw).trim(), baseUrl);
-    return abs.protocol === 'http:' || abs.protocol === 'https:' ? abs.href : '';
+    if (abs.protocol !== 'http:' && abs.protocol !== 'https:') return '';
+    const host = abs.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+      return '';
+    }
+    if (net.isIP(host) !== 0 && isPrivateOrReservedIp(host)) return '';
+    return abs.href;
   } catch {
     return '';
   }

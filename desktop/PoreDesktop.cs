@@ -432,7 +432,11 @@ namespace PoreDesktop
             // At once: a PC going to sleep may write its memory to the disk, and the key would go along.
             Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) =>
             {
-                if (e.Mode == Microsoft.Win32.PowerModes.Suspend) PostSimple(CofreUrl + "lock");
+                if (e.Mode == Microsoft.Win32.PowerModes.Suspend)
+                {
+                    ClipboardWatcher.SuppressCapture = false;
+                    PostSimple(CofreUrl + "lock");
+                }
             };
 
             Application.Run();
@@ -552,7 +556,7 @@ namespace PoreDesktop
             try
             {
                 Directory.CreateDirectory(vaultDir);
-                Process.Start(new ProcessStartInfo("explorer.exe", vaultDir) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo("explorer.exe", "\"" + vaultDir + "\"") { UseShellExecute = true });
             }
             catch
             {
@@ -799,6 +803,7 @@ namespace PoreDesktop
         /// <summary>Locks the Cofre (cofre.mjs), after what is going in or out of it. Does not wait for that.</summary>
         internal static void LockCofreWhenDone()
         {
+            ClipboardWatcher.SuppressCapture = false;
             ThreadPool.QueueUserWorkItem(_ => PostSimple(CofreUrl + "away"));
         }
 
@@ -1206,13 +1211,18 @@ namespace PoreDesktop
             }
         }
 
+        private bool cofreOpen;
+
         /// <summary>
         /// Files the user picked can be deleted once their copies are in the Cofre. The app asks for that once;
         /// Edge would then ask again for each of the files.
         /// </summary>
         private void UiWebView_PermissionRequested(object sender, CoreWebView2PermissionRequestedEventArgs e)
         {
-            if (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite && Program.IsLocalPoreHostUrl(e.Uri))
+            if (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite &&
+                cofreOpen &&
+                e.IsUserInitiated &&
+                Program.IsLocalPoreHostUrl(e.Uri))
             {
                 e.State = CoreWebView2PermissionState.Allow;
             }
@@ -1232,10 +1242,15 @@ namespace PoreDesktop
                 if (string.IsNullOrEmpty(raw)) return;
                 Dictionary<string, object> msg = json.Deserialize<Dictionary<string, object>>(raw);
                 if (msg == null || !msg.ContainsKey("type")) return;
-                // Only cosmetic messages: no privileged wv2-* commands remain active.
-                if ((msg["type"] as string) == "window-frame")
+                string type = msg["type"] as string;
+                if (type == "window-frame")
                 {
                     ApplyWindowFrameMessage(msg);
+                }
+                else if (type == "cofre-state" && msg.ContainsKey("open") && msg["open"] is bool)
+                {
+                    cofreOpen = (bool)msg["open"];
+                    ClipboardWatcher.SuppressCapture = cofreOpen;
                 }
             }
             catch

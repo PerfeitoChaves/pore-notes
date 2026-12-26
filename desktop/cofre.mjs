@@ -190,9 +190,10 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
   }
 
   /** The open Cofre, for whoever brings the key given when it opened. */
-  function enter(req, url) {
+  function enter(req, url, allowQueryKey = false) {
     if (session && Date.now() - session.usedAt > idleMs) lock('idle');
-    const given = Buffer.from(String(req.headers['x-pore-cofre'] || url.searchParams.get('k') || ''));
+    const raw = req.headers['x-pore-cofre'] || (allowQueryKey ? url.searchParams.get('k') : '') || '';
+    const given = Buffer.from(String(raw));
     const right = Buffer.from(session?.key ?? '');
     if (!session || given.length !== right.length || !timingSafeEqual(given, right)) throw locked();
     session.usedAt = Date.now();
@@ -217,8 +218,19 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
       const text = await readFile(file, 'utf8');
       const { scrypt: how, key } = JSON.parse(text);
       // Bounds, so that a changed file cannot ask for all the memory of the PC.
-      const sane = Math.log2(how.N) % 1 === 0 && how.N <= 2 ** 20 && how.r === 8 && how.p >= 1 && how.p <= 4;
-      return sane && how.salt && key ? { text, how, key: Buffer.from(key, 'base64') } : null;
+      const sane =
+        Boolean(how) &&
+        Number.isInteger(how.N) &&
+        how.N >= 2 ** 10 &&
+        how.N <= 2 ** 20 &&
+        (how.N & (how.N - 1)) === 0 &&
+        how.r === 8 &&
+        Number.isInteger(how.p) &&
+        how.p >= 1 &&
+        how.p <= 4;
+      return sane && typeof how.salt === 'string' && how.salt && typeof key === 'string' && key
+        ? { text, how, key: Buffer.from(key, 'base64') }
+        : null;
     } catch {
       return null;
     }
@@ -226,10 +238,14 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
 
   /** The key of the Cofre, or null when the password is not the one. */
   const openKey = async (password, copy) => {
+    let kek = null;
     try {
-      return unpack(await stretch(password, copy.how), copy.key);
+      kek = await stretch(password, copy.how);
+      return unpack(kek, copy.key);
     } catch {
       return null;
+    } finally {
+      kek?.fill(0);
     }
   };
 
@@ -238,9 +254,16 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     for (const file of keyFiles.toReversed()) await replaceFile(file, text);
   }
 
-  async function setPassword(password, master) {
+  async function setPassword(password, master, beforeWrite) {
     const how = { N: cost, r: 8, p: 1, salt: randomBytes(16).toString('base64') };
-    const key = pack(await stretch(password, how), master).toString('base64');
+    const kek = await stretch(password, how);
+    let key;
+    try {
+      key = pack(kek, master).toString('base64');
+    } finally {
+      kek.fill(0);
+    }
+    beforeWrite?.();
     await writeKeyFiles(`${JSON.stringify({ app: 'pore. cofre', version: 1, scrypt: how, key }, null, 2)}\n`);
   }
 
@@ -273,8 +296,13 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     await makeFolders();
     await writeFile(path.join(dir, 'LEIA-ME.txt'), README);
     const master = randomBytes(32);
-    await setPassword(password, master);
-    return { key: start(master, new Map()), lost: [] };
+    try {
+      await setPassword(password, master);
+      return { key: start(master, new Map()), lost: [] };
+    } catch (error) {
+      master.fill(0);
+      throw error;
+    }
   }
 
   async function unlock(password) {
@@ -288,20 +316,33 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     for (const copy of same ? copies.slice(0, 1) : copies.filter(Boolean)) {
       const master = await openKey(password, copy);
       if (!master) continue;
-      if (!same) await writeKeyFiles(copy.text);
-      await makeFolders();
-      const { items, lost } = await takeStock(master);
-      return { key: start(master, items), lost };
+      try {
+        if (!same) await writeKeyFiles(copy.text);
+        await makeFolders();
+        const { items, lost } = await takeStock(master);
+        return { key: start(master, items), lost };
+      } catch (error) {
+        master.fill(0);
+        throw error;
+      }
     }
     throw wrong();
   }
 
   async function changePassword(now, password, next) {
     const [copy] = (await Promise.all(keyFiles.map(readKeyFile))).filter(Boolean);
-    if (typeof password !== 'string' || !copy || !(await openKey(password, copy))) throw wrong();
-    checkNew(next);
-    if (now.stop.signal.aborted) throw locked();
-    await setPassword(next, now.master);
+    if (typeof password !== 'string' || !copy) throw wrong();
+    const master = await openKey(password, copy);
+    if (!master) throw wrong();
+    try {
+      checkNew(next);
+      if (now.stop.signal.aborted) throw locked();
+      await setPassword(next, master, () => {
+        if (now.stop.signal.aborted) throw locked();
+      });
+    } finally {
+      master.fill(0);
+    }
   }
 
   // What there is in it
@@ -315,32 +356,53 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
 
   async function readHead(master, id) {
     const file = await open(path.join(files, id), 'r');
+    const key = keyFor(master, 'arquivo', id);
     try {
-      const { buffer } = await file.read(Buffer.alloc(HEAD), 0, HEAD, 0);
-      const text = unseal(keyFor(master, 'arquivo', id), nonce(0), buffer.subarray(MAGIC.length + 16)).toString('utf8');
-      return JSON.parse(text.slice(0, text.indexOf('\0')));
+      const { buffer, bytesRead } = await file.read(Buffer.alloc(HEAD), 0, HEAD, 0);
+      if (
+        bytesRead < HEAD ||
+        !buffer.subarray(0, MAGIC.length).equals(MAGIC) ||
+        !buffer.subarray(MAGIC.length, MAGIC.length + 16).equals(Buffer.from(id, 'hex'))
+      ) {
+        throw damaged();
+      }
+      const text = unseal(key, nonce(0), buffer.subarray(MAGIC.length + 16)).toString('utf8');
+      const end = text.indexOf('\0');
+      return JSON.parse(end === -1 ? text : text.slice(0, end));
     } finally {
+      key.fill(0);
       await file.close();
     }
   }
 
   async function readIndex(master) {
-    for (const file of [indexFile, `${indexFile}.anterior`]) {
-      try {
-        return JSON.parse(unpack(keyFor(master, 'indice'), await readFile(file)).toString('utf8')).items;
-      } catch {
-        // Missing or damaged: there is the one before it and, last of all, the files themselves.
+    const key = keyFor(master, 'indice');
+    try {
+      for (const file of [indexFile, `${indexFile}.anterior`]) {
+        try {
+          return JSON.parse(unpack(key, await readFile(file)).toString('utf8')).items;
+        } catch {
+          // Missing or damaged: there is the one before it and, last of all, the files themselves.
+        }
       }
+      return [];
+    } finally {
+      key.fill(0);
     }
-    return [];
   }
 
   let saving = Promise.resolve();
   let next = null;
   /** Writes the list as it is now. Of the ones that pile up behind a slow disk, only the last is written. */
-  function saveIndex({ master, items }) {
+  function saveIndex({ master, items, stop }) {
+    if (stop?.signal.aborted) throw locked();
     const waits = next !== null;
-    next = pack(keyFor(master, 'indice'), Buffer.from(JSON.stringify({ items: [...items.values()] })));
+    const key = keyFor(master, 'indice');
+    try {
+      next = pack(key, Buffer.from(JSON.stringify({ items: [...items.values()] })));
+    } finally {
+      key.fill(0);
+    }
     if (!waits) {
       saving = saving.catch(() => {}).then(async () => {
         const bytes = next;
@@ -392,12 +454,15 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
 
   /** Its pieces, open, from one byte to another. */
   async function* read(now, { id, size }, start = 0, end = size) {
+    if (now.stop.signal.aborted) throw locked();
     const key = keyFor(now.master, 'arquivo', id);
-    const file = await open(path.join(files, id), 'r');
+    let file = null;
     try {
+      file = await open(path.join(files, id), 'r');
       if ((await file.stat()).size !== HEAD + size + Math.ceil(size / PIECE) * TAG) throw damaged();
       const sealed = Buffer.alloc(PIECE + TAG);
       for (let n = Math.floor(start / PIECE); n * PIECE < end; n++) {
+        if (now.stop.signal.aborted) throw locked();
         const length = Math.min(PIECE, size - n * PIECE) + TAG;
         await file.read(sealed, 0, length, HEAD + n * (PIECE + TAG));
         let plain;
@@ -409,7 +474,8 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
         yield plain.subarray(Math.max(0, start - n * PIECE), end - n * PIECE);
       }
     } finally {
-      await file.close();
+      key.fill(0);
+      await file?.close().catch(() => {});
     }
   }
 
@@ -417,21 +483,35 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     const size = Number(req.headers['content-length'] ?? 0);
     const disk = await statfs(files);
     if (size > disk.bavail * disk.bsize - 50_000_000) throw noRoom();
+    if (now.stop.signal.aborted) throw locked();
+
+    let headerMeta = null;
+    const rawMeta = req.headers['x-pore-meta'];
+    if (typeof rawMeta === 'string' && rawMeta) {
+      try {
+        headerMeta = JSON.parse(Buffer.from(rawMeta, 'base64').toString('utf8'));
+      } catch {
+        headerMeta = null;
+      }
+    }
+    const metaOf = (k) => (headerMeta && headerMeta[k] != null ? String(headerMeta[k]) : about.get(k));
 
     const id = randomBytes(16).toString('hex');
     const key = keyFor(now.master, 'arquivo', id);
     const part = path.join(files, `${id}.part`);
+    const rawType = metaOf('type') ?? '';
     const item = {
       id,
-      name: cleanName(about.get('name')) || 'sem nome',
-      folder: cleanFolder(about.get('folder')),
-      type: /^[\w.+-]+\/[\w.+-]+$/.test(about.get('type') ?? '') ? about.get('type').toLowerCase().slice(0, 100) : '',
+      name: cleanName(metaOf('name')) || 'sem nome',
+      folder: cleanFolder(metaOf('folder')),
+      type: /^[\w.+-]+\/[\w.+-]+$/.test(rawType) ? rawType.toLowerCase().slice(0, 100) : '',
       size: 0,
-      modified: Number(about.get('modified')) || Date.now(),
+      modified: Number(metaOf('modified')) || Date.now(),
       added: Date.now(),
     };
-    const out = await open(part, 'wx', 0o600);
+    let out = null;
     try {
+      out = await open(part, 'wx', 0o600);
       let n = 0;
       const arriving = inPieces(addAbortSignal(now.stop.signal, req), () => { now.usedAt = Date.now(); });
       for await (const piece of arriving) {
@@ -442,14 +522,18 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
       await out.write(sealHead(key, id, item), 0, HEAD, 0);
       await out.sync();
       await out.close();
+      out = null;
       if (now.stop.signal.aborted) throw locked();
       await patiently(() => rename(part, path.join(files, id)));
     } catch (error) {
-      await out.close().catch(() => {});
+      await out?.close().catch(() => {});
       await removeFile(part);
       if (now.stop.signal.aborted) throw locked();
       throw error;
+    } finally {
+      key.fill(0);
     }
+    if (now.stop.signal.aborted) throw locked();
     now.items.set(id, item);
     await saveIndex(now);
     return item;
@@ -483,9 +567,17 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
     }
     if (size > MAX_THUMB) throw new Refusal(413, 'thumb', 'Miniatura grande demais.');
     if (now.stop.signal.aborted) throw locked();
-    await replaceFile(path.join(thumbs, item.id), pack(keyFor(now.master, 'miniatura', item.id), Buffer.concat(chunks)));
+    const thumbKey = keyFor(now.master, 'miniatura', item.id);
+    let sealedThumb;
+    try {
+      sealedThumb = pack(thumbKey, Buffer.concat(chunks));
+    } finally {
+      thumbKey.fill(0);
+    }
+    await replaceFile(path.join(thumbs, item.id), sealedThumb);
     // Deleted while its picture was being made.
     if (now.items.get(item.id) !== item || item.deleting) return removeFile(path.join(thumbs, item.id));
+    if (now.stop.signal.aborted) throw locked();
     item.thumb = thumb;
     return saveIndex(now);
   }
@@ -569,11 +661,17 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
         else lock('asked');
         return {};
       case 'POST start-over':
-        if (session) throw new Refusal(409, 'open', 'O Cofre está aberto.');
-        return { aside: await inTurn(setAside) };
+        return {
+          aside: await inTurn(async () => {
+            if (session) throw new Refusal(409, 'open', 'O Cofre está aberto.');
+            await saving.catch(() => {});
+            return setAside();
+          }),
+        };
     }
 
-    const now = enter(req, url);
+    const allowQueryKey = req.method === 'GET' && (what === 'file' || what === 'thumb') && /^[0-9a-f]{32}$/.test(id ?? '');
+    const now = enter(req, url, allowQueryKey);
     switch (`${req.method} ${what}`) {
       case 'GET watch':
         // It stays open as long as the page does. Cut, the page is gone, and it locks.
@@ -613,7 +711,23 @@ export function createCofre({ dir, cost = COST, idleMs = IDLE_MS }) {
       case 'GET thumb': {
         const item = itemOf(now, id);
         if (!item.thumb) throw new Refusal(404, 'gone', 'Este arquivo não tem miniatura.');
-        const picture = unpack(keyFor(now.master, 'miniatura', id), await readFile(path.join(thumbs, id)));
+        let rawThumb;
+        try {
+          rawThumb = await readFile(path.join(thumbs, id));
+        } catch (error) {
+          if (error?.code === 'ENOENT') throw new Refusal(404, 'gone', 'Este arquivo não tem miniatura.');
+          throw damaged();
+        }
+        if (now.stop.signal.aborted) throw locked();
+        const thumbKey = keyFor(now.master, 'miniatura', id);
+        let picture;
+        try {
+          picture = unpack(thumbKey, rawThumb);
+        } catch {
+          throw damaged();
+        } finally {
+          thumbKey.fill(0);
+        }
         res.writeHead(200, { ...HEADERS, 'Content-Type': 'image/webp', 'Content-Length': picture.length }).end(picture);
         return null;
       }

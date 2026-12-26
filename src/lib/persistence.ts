@@ -16,7 +16,7 @@
  */
 
 import { Capacitor } from '@capacitor/core';
-import { listAllRawMediaRecords, putRawMediaRecords, type StoredMediaRecord } from './mediaStore';
+import { getRawMediaRecordsByIds, putRawMediaRecords, type StoredMediaRecord } from './mediaStore';
 import { originalsForSnapshots, putUpdatedSnapshots, type StoredVersionSnapshot } from './versionHistory';
 import { notifyWorkspaceUpdated } from './tabLock';
 
@@ -357,12 +357,47 @@ export function commitWorkspaceChange(...args: Parameters<typeof runWorkspaceCha
   return task;
 }
 
+function attachDbLifecycle(database: IDBDatabase): IDBDatabase {
+  const detach = () => {
+    if (db === database) db = null;
+  };
+  database.onversionchange = () => {
+    detach();
+    try {
+      database.close();
+    } catch {
+      // Ignore close errors
+    }
+  };
+  database.onclose = detach;
+  return database;
+}
+
+async function ensureOpenDb(): Promise<IDBDatabase | null> {
+  if (db) return db;
+  if (backend !== 'idb' || suspended) return null;
+  try {
+    const reopened = attachDbLifecycle(await openDb());
+    await readWorkspace(reopened);
+    db = reopened;
+    return reopened;
+  } catch {
+    return null;
+  }
+}
+
 async function runWorkspaceChange(
   changes: { notes: unknown; workspace?: unknown; media: StoredMediaRecord[]; versions: StoredVersionSnapshot[] },
   stillCurrent: () => boolean,
 ) {
-  const database = db;
-  if (!database || backend !== 'idb' || suspended || workspaceChangePromise) {
+  while (workspaceChangePromise) {
+    await workspaceChangePromise;
+  }
+  if (backend === 'unavailable' || suspended) {
+    throw new Error('Armazenamento indisponível ou ocupado. Tente novamente.');
+  }
+  const database = backend === 'idb' ? await ensureOpenDb() : null;
+  if (backend === 'idb' && !database) {
     throw new Error('Armazenamento indisponível ou ocupado. Tente novamente.');
   }
   let releaseBarrier!: () => void;
@@ -375,9 +410,48 @@ async function runWorkspaceChange(
     if (suspended || !stillCurrent()) throw new Error('As notas mudaram durante a operação. Tente novamente.');
   };
   try {
+    if (!database) {
+      const ids = new Set(changes.media.map(r => r.id));
+      let undo: Rollback | null = null;
+      if (ids.size || changes.versions.length) {
+        const media = ids.size ? await getRawMediaRecordsByIds([...ids]) : [];
+        for (const old of media) ids.delete(old.id);
+        undo = { media, added: [...ids], versions: await originalsForSnapshots(changes.versions) };
+        check();
+        await putRawMediaRecords(changes.media);
+        await putUpdatedSnapshots(changes.versions);
+      }
+      try {
+        check();
+        const entries: [RecordKey, StoredRecord][] = [['notes', { data: changes.notes, savedAt: nextSavedAt() }]];
+        if (changes.workspace) entries.push(['workspace', { data: changes.workspace, savedAt: nextSavedAt() }]);
+        for (const [key, record] of entries) {
+          localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(record.data));
+          localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
+          committedChanges[key] += 1;
+          loaded[key] = record.data;
+          removeSnapshotIfSuperseded(key, record.savedAt);
+          if (nativeVaultInfo.active) queueDiskWrite(key, record);
+        }
+        void acknowledgeCaptures(changes.notes);
+        notifyWorkspaceUpdated();
+      } catch (localErr) {
+        if (undo) {
+          try {
+            await putRawMediaRecords(undo.media, undo.added);
+            await putUpdatedSnapshots(undo.versions);
+          } catch {
+            // Best-effort rollback on localStorage fallback failure.
+          }
+        }
+        throw localErr;
+      }
+      return;
+    }
+
     const ids = new Set(changes.media.map(r => r.id));
     if (ids.size || changes.versions.length) {
-      const media = ids.size ? (await listAllRawMediaRecords()).filter(r => ids.has(r.id)) : [];
+      const media = ids.size ? await getRawMediaRecordsByIds([...ids]) : [];
       for (const old of media) ids.delete(old.id);
       const undo: Rollback = { media, added: [...ids], versions: await originalsForSnapshots(changes.versions) };
       check();
@@ -401,7 +475,7 @@ async function runWorkspaceChange(
     void acknowledgeCaptures(changes.notes);
     notifyWorkspaceUpdated();
   } catch (error) {
-    if (journaled) {
+    if (journaled && database) {
       try {
         await recoverPendingChange(database, false);
       } catch {
@@ -441,7 +515,8 @@ export function getStartupProblem(): string | null {
 }
 
 async function initIdb(readOnly = false): Promise<void> {
-  const [database, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
+  const [rawDatabase, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
+  const database = attachDbLifecycle(rawDatabase);
   try {
     await recoverPendingChange(database, readOnly);
   } catch {
@@ -477,7 +552,17 @@ async function initIdb(readOnly = false): Promise<void> {
       try {
         await commitRecords(database, toWrite);
       } catch {
-        throw new DatabaseUnavailable('Não foi possível consolidar as notas.');
+        const canFallback = toWrite.every(([key]) => stored[key] !== undefined);
+        if (canFallback) {
+          for (const [key] of toWrite) {
+            const fallback = stored[key]!;
+            loaded[key] = fallback.data;
+            winners[key] = fallback;
+            removeLocal(PENDING_KEYS[key]);
+          }
+        } else {
+          throw new DatabaseUnavailable('Não foi possível consolidar as notas.');
+        }
       }
     }
     for (const key of keys) {
@@ -556,7 +641,7 @@ export async function reloadReadOnlyRecords(): Promise<boolean> {
     const keys: RecordKey[] = ['notes', 'workspace'];
     const diskVault = nativeVaultInfo.active ? await fetchNativeVaultRecords() : null;
     if (backend === 'idb' || db) {
-      const database = db ?? (await openDb());
+      const database = db ?? attachDbLifecycle(await openDb());
       db = database;
       const stored = await readWorkspace(database);
       keys.forEach((key) => {
@@ -629,8 +714,8 @@ export async function writeRecord(
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
 
-
-  if (backend === 'local' || !db) {
+  const activeDb = backend === 'idb' ? await ensureOpenDb() : null;
+  if (backend === 'local' || !activeDb) {
     try {
       localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(data));
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
@@ -653,7 +738,7 @@ export async function writeRecord(
     }
   }
 
-  const write = commitRecords(db, [[key, record]], undefined, () => !suspended).then(() => {
+  const write = commitRecords(activeDb, [[key, record]], undefined, () => !suspended).then(() => {
     markIdbHoldsData();
     removeSnapshotIfSuperseded(key, record.savedAt);
     if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));

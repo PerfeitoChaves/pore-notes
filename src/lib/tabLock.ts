@@ -71,15 +71,20 @@ export function releaseTabLock(): void {
 }
 
 /** Called in the owning tab when another tab asks to take over. */
-export function onTakeoverRequest(handler: () => void): void {
+export function onTakeoverRequest(handler: () => void): () => void {
   const ch = getChannel();
   if (takeoverListener) {
     ch.removeEventListener('message', takeoverListener);
   }
-  takeoverListener = (event: MessageEvent) => {
+  const listener = (event: MessageEvent) => {
     if (event.data === TAKEOVER_MESSAGE) handler();
   };
-  ch.addEventListener('message', takeoverListener);
+  takeoverListener = listener;
+  ch.addEventListener('message', listener);
+  return () => {
+    ch.removeEventListener('message', listener);
+    if (takeoverListener === listener) takeoverListener = null;
+  };
 }
 
 export function requestTakeover(): void {

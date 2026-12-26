@@ -1,7 +1,7 @@
 import type { RefObject } from 'react';
 import { decodeText, looksLikeText, readerOf, textLanguageOf, type ReaderId } from './fileKinds';
 import type { DocxBlock } from './officeParsers';
-import { getMediaRecord } from './mediaStore';
+import { getMediaRecord, registerMediaCacheCleaner } from './mediaStore';
 import { OnDemand, useOnDemand } from './onDemand';
 import type { Slide, SlideDeck } from './slides';
 
@@ -98,7 +98,15 @@ async function makePeek(item: { id: string; name: string; mime: string }): Promi
   }
 }
 
-const peeks = new OnDemand(makePeek, 2);
+const peeks = new OnDemand(makePeek, 2, {
+  maxReady: 60,
+  onEvict: (_id, peek) => {
+    if (peek.kind === 'page' && peek.url.startsWith('blob:')) {
+      URL.revokeObjectURL(peek.url);
+    }
+  },
+});
+registerMediaCacheCleaner((ids) => peeks.evict(ids));
 
 /** The beginning of a file, read once its place on the page is near the screen. */
 export function useFilePeek(

@@ -98,30 +98,45 @@ function openDesktopDb(): Promise<IDBDatabase> {
 }
 
 async function readSavedHandle(): Promise<DirectoryHandleLike | null> {
+  let db: IDBDatabase | null = null;
   try {
-    const db = await openDesktopDb();
+    db = await openDesktopDb();
     return await new Promise((resolve) => {
-      const tx = db.transaction(HANDLE_STORE, 'readonly');
+      const tx = db!.transaction(HANDLE_STORE, 'readonly');
       const req = tx.objectStore(HANDLE_STORE).get(MIRROR_KEY);
       req.onsuccess = () => resolve((req.result as DirectoryHandleLike | undefined) ?? null);
       req.onerror = () => resolve(null);
     });
   } catch {
     return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore close errors
+    }
   }
 }
 
 async function writeSavedHandle(handle: DirectoryHandleLike | null): Promise<void> {
   const db = await openDesktopDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(HANDLE_STORE, 'readwrite');
-    const store = tx.objectStore(HANDLE_STORE);
-    if (handle) store.put(handle, MIRROR_KEY);
-    else store.delete(MIRROR_KEY);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(HANDLE_STORE, 'readwrite');
+      const store = tx.objectStore(HANDLE_STORE);
+      if (handle) store.put(handle, MIRROR_KEY);
+      else store.delete(MIRROR_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    try {
+      db.close();
+    } catch {
+      // Ignore close errors
+    }
+  }
 }
 
 export async function getSavedMirrorDirectory(): Promise<MirrorDirectoryInfo> {

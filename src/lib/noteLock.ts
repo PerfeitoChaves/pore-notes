@@ -55,6 +55,9 @@ export function isValidPin(pin: string): boolean {
   return /^\d{4}$/.test(pin) || /^\d{6}$/.test(pin);
 }
 
+export const MIN_PBKDF2_ITERATIONS = 10_000;
+export const MAX_PBKDF2_ITERATIONS = 5_000_000;
+
 /** The lock of a stored or imported page, or nothing if it is not one. */
 export function normalizeLockPayload(raw: unknown): NoteLockPayload | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -70,9 +73,13 @@ export function normalizeLockPayload(raw: unknown): NoteLockPayload | undefined 
         ? (candidate.mode as LockSecretMode)
         : undefined;
     const iter =
-      typeof candidate.iter === 'number' && Number.isFinite(candidate.iter) && candidate.iter > 0
+      typeof candidate.iter === 'number' &&
+      Number.isInteger(candidate.iter) &&
+      candidate.iter >= MIN_PBKDF2_ITERATIONS &&
+      candidate.iter <= MAX_PBKDF2_ITERATIONS
         ? candidate.iter
         : undefined;
+    if (candidate.iter !== undefined && iter === undefined) return undefined;
     const hideTitle = Boolean(candidate.hideTitle);
     // A list that is not whole is worse than none: what it lacks would look unused.
     const media =
@@ -296,6 +303,7 @@ export async function decryptNotePayload(
   title?: string;
   icon?: string;
   sessionKey: SessionNoteKey;
+  previousSessionKey?: SessionNoteKey;
   needsMigration: boolean;
 } | null> {
   if (!isValidSecret(secret, lock.mode, true)) return null;
@@ -310,8 +318,14 @@ export async function decryptNotePayload(
       const salt = base64ToBytes(lock.salt);
       const iv = base64ToBytes(lock.iv);
       const cipherBytes = base64ToBytes(lock.ciphertext);
+      if (
+        typeof lock.iter === 'number' &&
+        (!Number.isInteger(lock.iter) || lock.iter < MIN_PBKDF2_ITERATIONS || lock.iter > MAX_PBKDF2_ITERATIONS)
+      ) {
+        return null;
+      }
       const iterations =
-        typeof lock.iter === 'number' && lock.iter > 0 ? lock.iter : LEGACY_PBKDF2_ITERATIONS;
+        typeof lock.iter === 'number' ? lock.iter : LEGACY_PBKDF2_ITERATIONS;
       const key = await deriveAesKey(secret, salt, iterations);
       const decrypted = await crypto.subtle.decrypt(
         { name: 'AES-GCM', iv: toArrayBuffer(iv) },
@@ -326,21 +340,23 @@ export async function decryptNotePayload(
       };
       if (parsed.ok !== 'pore' || typeof parsed.content !== 'string') return null;
 
+      const currentKey: SessionNoteKey = {
+        key,
+        salt: lock.salt,
+        iter: iterations,
+        mode: effectiveMode,
+        hideTitle,
+      };
       const needsMigration = iterations < PBKDF2_ITERATIONS;
       const sessionKey = needsMigration
         ? await createSessionKeyForSecret(secret, effectiveMode, hideTitle)
-        : {
-            key,
-            salt: lock.salt,
-            iter: iterations,
-            mode: effectiveMode,
-            hideTitle,
-          };
+        : currentKey;
 
       return {
         content: parsed.content,
         ...(hideTitle ? { title: parsed.title ?? '', icon: parsed.icon ?? '' } : {}),
         sessionKey,
+        ...(needsMigration ? { previousSessionKey: currentKey } : {}),
         needsMigration,
       };
     }
@@ -464,7 +480,7 @@ function computeCooldownMs(attempts: number): number {
 
 export function getPinLockoutRemainingMs(noteId: string): number {
   const map = readAttemptMap();
-  const entry = map[noteId];
+  const entry = Object.prototype.hasOwnProperty.call(map, noteId) ? map[noteId] : undefined;
   if (!entry) return 0;
   return Math.max(0, entry.lockedUntil - Date.now());
 }
@@ -474,7 +490,7 @@ export function recordFailedPinAttempt(noteId: string): {
   cooldownMs: number;
 } {
   const map = readAttemptMap();
-  const prev = map[noteId];
+  const prev = Object.prototype.hasOwnProperty.call(map, noteId) ? map[noteId] : undefined;
   const attempts = (prev?.attempts ?? 0) + 1;
   const cooldownMs = computeCooldownMs(attempts);
   map[noteId] = {
@@ -487,7 +503,7 @@ export function recordFailedPinAttempt(noteId: string): {
 
 export function clearPinAttempts(noteId: string): void {
   const map = readAttemptMap();
-  if (!(noteId in map)) return;
+  if (!Object.prototype.hasOwnProperty.call(map, noteId)) return;
   delete map[noteId];
   writeAttemptMap(map);
 }

@@ -134,6 +134,12 @@ export class WebSpeaker implements Speaker {
   stop(): void {
     this.sleep(null);
     this.hush();
+    if (this.audio?.src) {
+      if (this.audio.src.startsWith('blob:')) URL.revokeObjectURL(this.audio.src);
+      this.audio.onended = null;
+      this.audio.removeAttribute('src');
+      this.audio.load();
+    }
     this.speaking = false;
     this.cues = [];
     this.at = 0;

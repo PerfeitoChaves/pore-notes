@@ -1,0 +1,208 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { registerHooks } from 'node:module';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { unzipSync, zipSync } from 'fflate';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    try {
+      return nextResolve(specifier, context);
+    } catch (err) {
+      if (
+        (specifier.startsWith('./') || specifier.startsWith('../')) &&
+        context.parentURL?.startsWith('file:') &&
+        !/\.[a-z0-9]+$/i.test(specifier)
+      ) {
+        const candidate = new URL(`${specifier}.ts`, context.parentURL);
+        if (existsSync(fileURLToPath(candidate))) {
+          return nextResolve(`${specifier}.ts`, context);
+        }
+      }
+      throw err;
+    }
+  },
+});
+
+const { openSqliteDatabase, buildSqliteDatabase } = await import('../src/lib/sqliteMini.ts');
+const { zipTree } = await import('../src/lib/zipFile.ts');
+const { buildAnkiApkgBytes, parseAnkiApkgBytes } = await import('../src/lib/ankiCodec.ts');
+const { verifyArchive, sha256 } = await import('../src/lib/archiveIntegrity.ts');
+const { parseWorkspaceBackup, createNote } = await import('../src/lib/storage.ts');
+const { mergeStudySyncData } = await import('../src/lib/studySystem.ts');
+const {
+  normalizeLockPayload,
+  recordFailedPinAttempt,
+  getPinLockoutRemainingMs,
+  clearPinAttempts,
+} = await import('../src/lib/noteLock.ts');
+const { renderNoteAsShareableHtml } = await import('../src/lib/pageShare.ts');
+import type { ZipEntry } from '../src/lib/zipFile.ts';
+
+describe('SQLite parser bounds (C2)', () => {
+  it('rejects crafted huge payload varint without OOM', () => {
+    const valid = buildSqliteDatabase([
+      {
+        name: 't',
+        sql: 'CREATE TABLE t (a TEXT)',
+        rows: [{ rowid: 1, values: ['hello'] }],
+      },
+    ]);
+    const crafted = new Uint8Array(valid);
+    const dv = new DataView(crafted.buffer);
+    const cellOffset = 4096 + dv.getUint16(4096 + 8, false);
+    // Overwrite payloadSize varint with 0x82 0x80 0x80 0x80 0x00 (~536,870,912 bytes).
+    crafted[cellOffset] = 0x82;
+    crafted[cellOffset + 1] = 0x80;
+    crafted[cellOffset + 2] = 0x80;
+    crafted[cellOffset + 3] = 0x80;
+    crafted[cellOffset + 4] = 0x00;
+
+    const db = openSqliteDatabase(crafted);
+    assert.throws(() => db.readTable('t'), /SQLite|payload|corrompido|limite/i);
+  });
+
+  it('rejects self-referencing interior table B-Tree cycles safely', () => {
+    const valid = buildSqliteDatabase([
+      {
+        name: 'loop',
+        sql: 'CREATE TABLE loop (a TEXT)',
+        rows: [{ rowid: 1, values: ['x'] }],
+      },
+    ]);
+    const crafted = new Uint8Array(valid);
+    const dv = new DataView(crafted.buffer);
+    crafted[4096] = 0x05;
+    dv.setUint16(4096 + 3, 0, false);
+    dv.setUint32(4096 + 8, 2, false);
+
+    const db = openSqliteDatabase(crafted);
+    const rows = db.readTable('loop');
+    assert.deepEqual(rows, []);
+  });
+});
+
+describe('Archive, ZIP, Anki, backup and study prototype hardening (M11)', () => {
+  it('handles deeply nested ZIP paths iteratively without stack overflow', () => {
+    const deepPath = Array.from({ length: 12_000 }, (_, i) => `d${i}`).join('/') + '/leaf.txt';
+    const entry: ZipEntry = {
+      path: deepPath,
+      name: 'leaf.txt',
+      size: 1,
+      packed: 1,
+      method: 0,
+      offset: 0,
+      encrypted: false,
+    };
+    const root = zipTree([entry]);
+    let cur = root;
+    let depth = 0;
+    while (cur.folders.length === 1) {
+      cur = cur.folders[0];
+      depth += 1;
+    }
+    assert.equal(depth, 12_000);
+    assert.equal(cur.files.length, 1);
+    assert.equal(cur.files[0].name, 'leaf.txt');
+  });
+
+  it('ignores inherited Object.prototype keys in Anki media map', () => {
+    const validApkg = buildAnkiApkgBytes('Teste', [
+      { front: 'Pergunta ![img](a.png)', back: 'Resposta', tags: [] },
+    ]);
+    const unzipped = unzipSync(validApkg);
+    unzipped.media = new TextEncoder().encode(JSON.stringify({ toString: 'a.png', constructor: 'b.png' }));
+    const tampered = zipSync(unzipped);
+    const parsed = parseAnkiApkgBytes(tampered, 'test.apkg');
+    assert.equal(parsed.cards.length, 1);
+    assert.equal(parsed.images.size, 0);
+  });
+
+  it('requires checksums.json on project archives and v2/media backups, and rejects __proto__ entries', async () => {
+    const enc = (s: string) => new TextEncoder().encode(s);
+    assert.equal(await verifyArchive({ 'project.json': enc('{"version":1}') }), false);
+    assert.equal(
+      await verifyArchive({
+        'workspace.json': enc('{"notes":[]}'),
+        'media/a.png': enc('bytes'),
+      }),
+      false,
+    );
+    const ws = enc('{"notes":[]}');
+    const checksums = enc(JSON.stringify({ 'workspace.json': await sha256(ws) }));
+    const withProto: Record<string, Uint8Array> = Object.create(null);
+    withProto['workspace.json'] = ws;
+    withProto['checksums.json'] = checksums;
+    withProto['__proto__'] = enc('evil');
+    assert.equal(await verifyArchive(withProto), false);
+  });
+
+  it('rejects prototype-polluting IDs in parseWorkspaceBackup', () => {
+    const payload = JSON.stringify({
+      notes: [
+        {
+          id: '__proto__',
+          title: 'Bad',
+          content: 'x',
+          pinned: false,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      structure: { folders: [], categories: [] },
+    });
+    assert.equal(parseWorkspaceBackup(payload), null);
+  });
+
+  it('guards mergeStudySyncData against prototype key collisions', () => {
+    const evilInline = JSON.parse(
+      '{"__proto__":{"dueAt":1},"constructor":{"dueAt":2},"card1":{"dueAt":5,"stability":1,"difficulty":5,"reps":1,"lapses":0,"state":"review","lastReviewAt":4}}',
+    );
+    const merged = mergeStudySyncData(
+      { inline: {}, sessions: [], reviewDays: [] },
+      { inline: evilInline, sessions: [], reviewDays: [] },
+    );
+    assert.equal(Object.prototype.hasOwnProperty.call(merged.inline, '__proto__'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(merged.inline, 'constructor'), false);
+    assert.equal(merged.inline.card1?.dueAt, 5);
+  });
+});
+
+describe('Lock parameters and PIN attempt hygiene (A12)', () => {
+  it('rejects out-of-range or non-integer PBKDF2 iterations', () => {
+    const base = {
+      v: 'aes-gcm',
+      mode: 'pin6',
+      salt: 'AAAA',
+      iv: 'BBBB',
+      ciphertext: 'CCCC',
+    };
+    assert.equal(normalizeLockPayload({ ...base, iter: 100 }), undefined);
+    assert.equal(normalizeLockPayload({ ...base, iter: 99_999_999 }), undefined);
+    assert.equal(normalizeLockPayload({ ...base, iter: 100_000.5 }), undefined);
+    assert.equal(normalizeLockPayload({ ...base, iter: 600_000 })?.iter, 600_000);
+  });
+
+  it('handles prototype property names safely in PIN attempt lockout map', () => {
+    clearPinAttempts('constructor');
+    assert.equal(getPinLockoutRemainingMs('constructor'), 0);
+    const res = recordFailedPinAttempt('constructor');
+    assert.equal(res.attempts, 1);
+    clearPinAttempts('constructor');
+  });
+});
+
+describe('Shareable HTML link escaping and :::prompt header rendering (M13)', () => {
+  it('does not double-escape ampersands in link href and parses :::prompt[meta] titles', () => {
+    const note = createNote({
+      title: 'Compartilhado',
+      content:
+        'Veja [link](https://example.com/search?a=1&b=2)\n\n:::prompt[model=fast] Resumo Executivo\nCorpo\n:::',
+    });
+    const html = renderNoteAsShareableHtml(note, 'light');
+    assert.ok(html.includes('href="https://example.com/search?a=1&amp;b=2"'), 'href should escape & once');
+    assert.equal(html.includes('&amp;amp;'), false, 'href must not double-escape &');
+    assert.ok(html.includes('Prompt: Resumo Executivo'), ':::prompt[meta] title should be displayed');
+  });
+});

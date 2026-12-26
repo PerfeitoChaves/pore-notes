@@ -113,16 +113,17 @@ export function PageAiPopover({
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      abortRef.current?.abort();
-      setMode({ kind: 'menu' });
-      setOutput('');
-      setError(null);
-      setBusy(false);
-      setProgress(null);
-      setFcDrafts([]);
-      setFcSelected(new Set());
-    } else {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setMode({ kind: 'menu' });
+    setRead(null);
+    setOutput('');
+    setError(null);
+    setBusy(false);
+    setProgress(null);
+    setFcDrafts([]);
+    setFcSelected(new Set());
+    if (open) {
       setConfig(loadAiConfig());
     }
   }, [open, note?.id]);

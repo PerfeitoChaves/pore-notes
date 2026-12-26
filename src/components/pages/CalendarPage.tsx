@@ -1967,7 +1967,12 @@ export function CalendarPage({
     [
       { kind: 'label', label: c.name },
       { label: 'Editar contato', icon: <EditIcon size={14} />, onSelect: () => setContactEditor({ contact: c, isNew: false }) },
-      c.email && { label: 'Enviar e-mail', icon: <ExternalLinkIcon size={14} />, onSelect: () => window.open(`mailto:${c.email}`, '_self') },
+      c.email &&
+        /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(c.email.trim()) && {
+          label: 'Enviar e-mail',
+          icon: <ExternalLinkIcon size={14} />,
+          onSelect: () => window.open(`mailto:${c.email!.trim()}`, '_self'),
+        },
       c.email && { label: 'Copiar e-mail', icon: <CopyIcon size={14} />, onSelect: () => void navigator.clipboard?.writeText(c.email as string) },
       { kind: 'separator' },
       !readOnly && { label: 'Excluir contato', icon: <TrashIcon size={14} />, danger: true, onSelect: () => deleteContact(c.id) },

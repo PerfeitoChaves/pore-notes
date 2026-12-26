@@ -819,6 +819,8 @@ export function exportWorkspaceBackup(
   void downloadBlob(blob, `pore-backup-${getLocalDateStamp()}.json`);
 }
 
+const UNSAFE_BACKUP_IDS = new Set(['__proto__', 'constructor', 'prototype']);
+
 export function parseWorkspaceBackup(
   raw: string,
 ): { notes: Note[]; structure: WorkspaceStructure; prefs: UserPrefs } | null {
@@ -830,14 +832,16 @@ export function parseWorkspaceBackup(
     const notes: Note[] = [];
     for (const item of parsed.notes) {
       const note = normalizeNote(item);
-      if (!note || !note.id || (item.lock && !note.lock)) return null;
+      if (!note || !note.id || UNSAFE_BACKUP_IDS.has(note.id) || (item.lock && !note.lock)) return null;
       notes.push(note);
     }
 
     const rawStruct = parsed.structure as Record<string, unknown>;
     if (!Array.isArray(rawStruct.folders) || !Array.isArray(rawStruct.categories)) return null;
     const rawFolders = Array.isArray(rawStruct.folders)
-      ? rawStruct.folders.map(normalizeFolder).filter((f): f is WorkspaceFolder => f !== null)
+      ? rawStruct.folders
+          .map(normalizeFolder)
+          .filter((f): f is WorkspaceFolder => f !== null && !UNSAFE_BACKUP_IDS.has(f.id))
       : [];
     const folderIds = new Set(rawFolders.map((f) => f.id));
     const safeFolders = rawFolders.map((f) => ({
@@ -849,7 +853,7 @@ export function parseWorkspaceBackup(
     const rawCats = Array.isArray(rawStruct.categories)
       ? rawStruct.categories
           .map(normalizeCategory)
-          .filter((c): c is WorkspaceCategory => c !== null)
+          .filter((c): c is WorkspaceCategory => c !== null && !UNSAFE_BACKUP_IDS.has(c.id))
           .map((c) => ({
             ...c,
             folderId: c.folderId && folderIds.has(c.folderId) ? c.folderId : null,

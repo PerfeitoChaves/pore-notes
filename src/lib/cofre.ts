@@ -160,12 +160,22 @@ export async function findCofre(): Promise<void> {
 
 /* ── Opening and locking ── */
 
+function notifyHostCofreState(open: boolean): void {
+  try {
+    const wv = (window as unknown as { chrome?: { webview?: { postMessage?: (msg: string) => void } } }).chrome?.webview;
+    wv?.postMessage?.(JSON.stringify({ type: 'cofre-state', open }));
+  } catch {
+    // Web or non-WebView2 desktop host
+  }
+}
+
 function shut(why: LockReason): void {
   if (!key) return;
   key = '';
   lockAfterWork = false;
   line?.abort();
   line = null;
+  notifyHostCofreState(false);
   // The browser keeps a list of the addresses it asked for, and those of new files carry their names.
   performance.clearResourceTimings();
   changeCofre({ phase: 'locked', why, items: [], free: 0, lost: [], notice: null });
@@ -197,6 +207,7 @@ async function enter(how: 'create' | 'open', password: string): Promise<void> {
   try {
     const { key: opened, lost } = await askCofre<{ key: string; lost: string[] }>(how, { password });
     key = opened;
+    notifyHostCofreState(true);
     void watch(opened);
     const { items, free } = await askCofre<Pick<CofreState, 'items' | 'free'>>('list');
     if (key !== opened) return;

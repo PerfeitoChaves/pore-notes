@@ -64,7 +64,17 @@ function openActivityDb(): Promise<IDBDatabase> {
         store.createIndex('byTime', 'timestamp', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
     req.onerror = () => {
       dbPromise = null;
       reject(req.error ?? new Error('Erro ao abrir log de atividades.'));
@@ -97,10 +107,19 @@ async function ensureLoaded(): Promise<void> {
       for (const item of memoryEntries) {
         byId.set(item.id, item);
       }
-      memoryEntries = Array.from(byId.values())
-        .sort((a, b) => b.timestamp - a.timestamp)
-        .slice(0, MAX_ACTIVITY_ENTRIES);
+      const sorted = Array.from(byId.values()).sort((a, b) => b.timestamp - a.timestamp);
+      const excessIds = sorted.slice(MAX_ACTIVITY_ENTRIES).map((item) => item.id);
+      memoryEntries = sorted.slice(0, MAX_ACTIVITY_ENTRIES);
       loadedFromDb = true;
+      if (excessIds.length > 0) {
+        try {
+          const tx = db.transaction(ACTIVITY_STORE_NAME, 'readwrite');
+          const store = tx.objectStore(ACTIVITY_STORE_NAME);
+          for (const oldId of excessIds) store.delete(oldId);
+        } catch {
+          // Ignore background pruning failure
+        }
+      }
     } catch {
       loadedFromDb = true;
     } finally {
@@ -126,6 +145,41 @@ async function persistEntryAndPrune(entry: ActivityLogEntry, pruneIds: string[])
     });
   } catch {
     // Graceful fallback to in-memory history
+  }
+}
+
+/**
+ * Redacts previously recorded plaintext note titles in memory and IndexedDB
+ * when PIN protection with `hideTitle: true` is enabled on a note.
+ */
+export async function redactNoteTitleInActivityLog(noteId: string): Promise<void> {
+  if (!noteId) return;
+  await ensureLoaded();
+  let changed = false;
+  const updated: ActivityLogEntry[] = [];
+  memoryEntries = memoryEntries.map((entry) => {
+    if (entry.noteId === noteId && entry.noteTitle && entry.noteTitle !== 'Página privada') {
+      changed = true;
+      const redacted: ActivityLogEntry = { ...entry, noteTitle: 'Página privada' };
+      updated.push(redacted);
+      return redacted;
+    }
+    return entry;
+  });
+  if (!changed) return;
+  notifyListeners();
+  try {
+    const db = await openActivityDb();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(ACTIVITY_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(ACTIVITY_STORE_NAME);
+      for (const entry of updated) store.put(entry);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    });
+  } catch {
+    // Ignore IDB redaction failure
   }
 }
 

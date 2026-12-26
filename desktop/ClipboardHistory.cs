@@ -1071,10 +1071,13 @@ namespace PoreDesktop
             return null;
         }
 
+        /// <summary>True while the Cofre is open in Pore.exe: never record clipboard copies to disk.</summary>
+        internal static volatile bool SuppressCapture;
+
         private void ReadClipboard()
         {
             readTimer.Stop();
-            if (store.Paused || pendingOwn) return;
+            if (store.Paused || pendingOwn || SuppressCapture) return;
             string source = pendingSource;
             try
             {

@@ -160,11 +160,23 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
         if (!job.abort.signal.aborted) {
           errors.set(id, e.code === 'ENOSPC' ? 'space' : (e.reason ?? 'network'));
           // What did arrive serves the next try, unless there is no room for it.
-          if (e.code === 'ENOSPC') fs.rmSync(part, { recursive: true, force: true });
+          if (e.code === 'ENOSPC') {
+            try {
+              fs.rmSync(part, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+            } catch {
+              // Ignore Windows handle lock during cleanup
+            }
+          }
         }
       } finally {
         // Unless it was asked for again in the meantime.
-        if (job.abort.signal.aborted && !arriving.has(id)) fs.rmSync(part, { recursive: true, force: true });
+        if (job.abort.signal.aborted && !arriving.has(id)) {
+          try {
+            fs.rmSync(part, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+          } catch {
+            // Ignore Windows handle lock during cleanup
+          }
+        }
         if (arriving.get(id) === job) arriving.delete(id);
       }
     })();
@@ -178,7 +190,11 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
       job.abort.abort();
       arriving.delete(id);
     } else if (packs().some((p) => p.id === id)) {
-      fs.rmSync(`${folder(id)}.part`, { recursive: true, force: true });
+      try {
+        fs.rmSync(`${folder(id)}.part`, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      } catch {
+        // Ignore cleanup errors
+      }
     }
   }
 
@@ -188,7 +204,11 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
     // Windows does not delete files that are open.
     if (worker?.pack === id) hush();
     setSpeed(id, 0);
-    fs.rmSync(folder(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    try {
+      fs.rmSync(folder(id), { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    } catch {
+      // Ignore busy file removal error
+    }
   }
 
   function status() {
@@ -373,7 +393,8 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
       }
       const body = (await readJsonBody(req).catch(() => null)) ?? {};
       const id = String(body.id ?? '');
-      const change = { install, cancel, remove }[route];
+      const actions = { install, cancel, remove };
+      const change = Object.prototype.hasOwnProperty.call(actions, route) ? actions[route] : null;
       if (change) {
         change(id);
         sendJson(res, 200, { ok: true, packs: status(), voices: voices() });

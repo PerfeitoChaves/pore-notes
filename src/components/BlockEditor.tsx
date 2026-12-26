@@ -2269,7 +2269,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         typeItems.push(...buildTextFieldMenu(field), { kind: 'separator' });
       }
       const img = target.closest('img') as HTMLImageElement | null;
-      if (img && /^(https?:|blob:|data:image\/(?!svg\+xml))/i.test(img.src) && block.type !== 'linkCard') {
+      if (img && /^https?:\/\//i.test(img.src) && block.type !== 'linkCard') {
         typeItems.push(
           { label: 'Abrir imagem', onSelect: () => window.open(img.src, '_blank', 'noopener,noreferrer') },
           { kind: 'separator' },
@@ -4001,6 +4001,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                       title={block.title}
                       description={block.description}
                       editable
+                      disablePreview={Boolean(note.lock)}
                       onChange={(patch) =>
                         commitBlocks(
                           blocks.map((b) => (b.id === block.id ? { ...b, ...patch } : b)),

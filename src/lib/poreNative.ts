@@ -83,6 +83,8 @@ interface PoreNativePluginContract {
   setReading(options: { keepAwake: boolean; fullScreen: boolean }): Promise<void>;
   // Field names must match PoreNativePlugin.setFrame (checked by tests/nativeBridge.test.ts).
   setFrame(options: { color: string; dark: boolean }): Promise<void>;
+  // Field names must match PoreNativePlugin.setSecureScreen (checked by tests/nativeBridge.test.ts).
+  setSecureScreen(options: { enabled: boolean }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -96,6 +98,7 @@ export function isNativeAndroid(): boolean {
 }
 
 let reportedBackHandling: boolean | null = null;
+let reportedSecureScreen: boolean | null = null;
 
 /**
  * Tells Android whether the page has a use for back right now (something to
@@ -125,6 +128,15 @@ export function setNativeFrame(options: { color: string; dark: boolean }): void 
   if (!isNativeAndroid()) return;
   PoreNative.setFrame({ color: options.color, dark: options.dark }).catch(() => {
     // The page is the same; around it stay the phone's own colours.
+  });
+}
+
+/** Prevents Android recents thumbnails and screenshots while viewing sensitive unlocked notes. */
+export function setNativeSecureScreen(enabled: boolean): void {
+  if (!isNativeAndroid() || reportedSecureScreen === enabled) return;
+  reportedSecureScreen = enabled;
+  PoreNative.setSecureScreen({ enabled }).catch(() => {
+    reportedSecureScreen = null;
   });
 }
 

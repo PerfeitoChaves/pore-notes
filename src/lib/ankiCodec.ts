@@ -522,6 +522,9 @@ export function parseAnkiApkgBytes(
       if (file.compression !== 0 && file.compression !== 8) {
         throw new Error('Compressão não suportada no pacote .apkg.');
       }
+      if (file.name === '__proto__' || file.name === 'constructor' || file.name === 'prototype') {
+        return false;
+      }
       entries += 1;
       totalSize += Math.max(file.originalSize ?? 0, file.size ?? 0);
       if (entries > MAX_APKG_ENTRIES || totalSize > MAX_APKG_BYTES) {
@@ -543,12 +546,16 @@ export function parseAnkiApkgBytes(
 
   // Parse optional media JSON map (`{ "0": "image.png", ... }`)
   const mediaMap = new Map<string, Uint8Array>();
-  if (unzipped['media']) {
+  if (Object.prototype.hasOwnProperty.call(unzipped, 'media') && unzipped['media'] instanceof Uint8Array) {
     try {
       const mapping = JSON.parse(strFromU8(unzipped['media'])) as Record<string, string>;
-      if (mapping && typeof mapping === 'object') {
+      if (mapping && typeof mapping === 'object' && !Array.isArray(mapping)) {
         for (const [key, filename] of Object.entries(mapping)) {
-          if (typeof filename === 'string' && unzipped[key]) {
+          if (
+            typeof filename === 'string' &&
+            Object.prototype.hasOwnProperty.call(unzipped, key) &&
+            unzipped[key] instanceof Uint8Array
+          ) {
             mediaMap.set(filename, unzipped[key]);
           }
         }

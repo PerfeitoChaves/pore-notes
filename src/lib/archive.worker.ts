@@ -18,6 +18,9 @@ self.onmessage = ({ data: job }: MessageEvent<Job>) => {
         if (file.compression !== 0 && file.compression !== 8) {
           throw new Error('Formato de compressão não suportado no backup.');
         }
+        if (file.name === '__proto__' || file.name === 'constructor' || file.name === 'prototype') {
+          throw new Error('Entrada inválida no backup.');
+        }
         total += Math.max(file.originalSize ?? 0, file.size ?? 0);
         if (++entries > job.maxEntries || total > job.maxSize || names.has(file.name)) {
           throw new Error('Backup duplicado ou acima do limite.');
