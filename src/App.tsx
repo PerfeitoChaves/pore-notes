@@ -3508,7 +3508,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             studyRecallMode={studyRecallMode}
             onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
             cloudPhase={driveStatus.phase}
-            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0}
+            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0 || driveStatus.stuck.length > 0}
             cloudTitle={driveCloudTitle}
             onOpenSync={() => setDesktopSyncOpen(true)}
           />

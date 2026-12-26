@@ -31,6 +31,7 @@ function driveSummary() {
     lastError: s.lastError ? redact(s.lastError) : null,
     trackedNotes: Object.keys(s.notes).length,
     trackedMedia: Object.keys(s.media).length,
+    stuckFiles: Object.values(s.stuck ?? {}).map(({ way, why, tries }) => ({ way, why: redact(why), tries })),
   };
 }
 

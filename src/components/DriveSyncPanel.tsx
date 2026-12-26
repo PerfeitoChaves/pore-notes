@@ -7,6 +7,7 @@ import {
   loadDriveState,
   signInWithGoogle,
 } from '../lib/driveSync';
+import type { StuckFile } from '../lib/driveFiles';
 import { formatRelativeTime } from '../lib/storage';
 import type { DriveStatus } from '../hooks/useDriveSync';
 import { GoogleSignIn } from './GoogleSignIn';
@@ -24,7 +25,51 @@ function describeResult(status: DriveStatus): string {
   if (r.conflicts) {
     parts.push(`${r.conflicts} conflito${r.conflicts === 1 ? '' : 's'} resolvido${r.conflicts === 1 ? '' : 's'} (versão anterior no histórico)`);
   }
-  return parts.length ? `Última vez: ${parts.join(', ')}.` : 'Tudo em dia.';
+  if (parts.length) return `Última vez: ${parts.join(', ')}.`;
+  return status.stuck.length ? '' : 'Tudo em dia.';
+}
+
+/** The first names, and how many there are besides them. */
+function listNames(files: StuckFile[]): string {
+  const times = new Map<string, number>();
+  for (const { name } of files) times.set(name, (times.get(name) ?? 0) + 1);
+  const names = [...times].map(([name, n]) => (n > 1 ? `${name} (${n})` : name))
+    .sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  return names.slice(0, 3).join(', ') + (names.length > 3 ? ` e mais ${names.length - 3}` : '');
+}
+
+function nextTry(files: StuckFile[]): string {
+  const next = Math.min(...files.map((file) => file.next));
+  if (!next) return '';
+  const minutes = Math.ceil((next - Date.now()) / 60_000);
+  if (minutes <= 0) return ' Nova tentativa na próxima sincronização.';
+  return ` Nova tentativa em ${minutes > 90 ? `${Math.round(minutes / 60)} h` : `${minutes} min`}.`;
+}
+
+/** The files that did not go or come. Those that wait for the same reason are told together. */
+function StuckFiles({ files }: { files: StuckFile[] }) {
+  const groups = new Map<string, StuckFile[]>();
+  for (const file of files) {
+    const reason = `${file.way} ${file.why}`;
+    groups.set(reason, [...(groups.get(reason) ?? []), file]);
+  }
+  return (
+    <ul className="drive-warn drive-stuck" aria-label="Arquivos que ainda não subiram ou desceram">
+      {[...groups].map(([reason, same]) => {
+        const [{ way, why }] = same;
+        const one = same.length === 1;
+        return (
+          <li key={reason}>
+            <strong>{way === 'up' ? listNames(same) : `${one ? 'Arquivo' : 'Arquivos'} de ${listNames(same)}`}</strong>
+            <span>
+              {way === 'up' ? (one ? 'Não subiu' : 'Não subiram') : one ? 'Não desceu' : 'Não desceram'}. {why}
+              {nextTry(same)}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function DriveSyncPanel({
@@ -252,6 +297,8 @@ export function DriveSyncPanel({
             {status.phase === 'error' && (status.lastError ?? 'Falha ao sincronizar.')}
           </p>
 
+          {status.stuck.length > 0 && <StuckFiles files={status.stuck} />}
+
           {status.phase === 'needs-auth' ? (
             <GoogleSignIn
               busy={busy}
@@ -333,7 +380,7 @@ export function DriveSyncPanel({
           </div>
           {status.phase === 'idle' && status.lastSyncAt && (
             <span className="drive-ok">
-              <CheckIcon size={12} /> Notas, pastas, calendário e mídias
+              <CheckIcon size={12} /> Notas, pastas{status.stuck.length ? ' e calendário' : ', calendário e arquivos'}
             </span>
           )}
         </div>

@@ -446,12 +446,13 @@ export function useWorkspaceSync({
               : driveStatus.lastSyncAt
                 ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
                 : 'Google Drive';
-    if (pendingDriveConflicts.length > 0) {
-      return `${base} · ${pendingDriveConflicts.length} ${
-        pendingDriveConflicts.length === 1 ? 'conflito pendente' : 'conflitos pendentes'
-      }`;
-    }
-    return base;
+    const conflicts = pendingDriveConflicts.length;
+    const files = driveStatus.stuck.length;
+    return [
+      base,
+      ...(conflicts ? [`${conflicts} ${conflicts === 1 ? 'conflito pendente' : 'conflitos pendentes'}`] : []),
+      ...(files ? [`${files} ${files === 1 ? 'arquivo esperando' : 'arquivos esperando'}`] : []),
+    ].join(' · ');
   }, [driveStatus, pendingDriveConflicts.length]);
 
   return {
