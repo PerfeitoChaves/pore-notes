@@ -13,6 +13,7 @@ import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useMediaUrl } from '../hooks/useMediaUrl';
 import { usePresence } from '../hooks/usePresence';
 import type { DriveStatus } from '../hooks/useDriveSync';
+import { useCofre } from '../lib/cofre';
 import { isAndroidAppRuntime } from '../lib/desktopSync';
 import {
   inspectWorkspaceMedia,
@@ -150,6 +151,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
   { id: 'books', label: 'Livros' },
   { id: 'gallery', label: 'Galeria' },
   { id: 'files', label: 'Arquivos' },
+  { id: 'cofre', label: 'Cofre' },
   { id: 'myday', label: 'Meu Dia' },
   { id: 'calendar', label: 'Calendário' },
   { id: 'graph', label: 'Galáxia' },
@@ -228,7 +230,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['appearance', 'reduceTransparency', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
   ['appearance', 'resetVisual', 'Restaurar aparência padrão', 'reset cores tema visual'],
   ['sidebar', 'railLabels', 'Nomes sob os ícones', 'rótulos barra lateral ícones'],
-  ['sidebar', 'railHidden', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário'],
+  ['sidebar', 'railHidden', 'Itens da barra de ícones', 'esconder mostrar galáxia calendário cofre'],
   ['sidebar', 'railBadge', 'Contador do Meu Dia', 'badge número pendentes'],
   ['sidebar', 'showTabsBar', 'Barra de abas abertas', 'guias'],
   ['sidebar', 'startupView', 'Ao iniciar o pore.', 'inicialização tela inicial'],
@@ -266,7 +268,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['ai', 'aiLockedNotes', 'Enviar páginas com PIN à IA', 'privacidade protegidas nuvem'],
   ['privacy', 'autoLockMinutes', 'Trava automática', 'bloqueio senha PIN'],
   ['privacy', 'lockOnHide', 'Trancar ao sair da aba', 'bloqueio'],
-  ['privacy', 'vaultSession', 'Sessão do cofre', 'protegidas'],
+  ['privacy', 'vaultSession', 'Páginas protegidas', 'trancar todas abertas PIN'],
   ['data', 'googleAccount', 'Entrar com o Google', 'conta login drive nuvem sincronização celular pc'],
   ['data', 'dataSync', 'Sincronização e backup', 'dados nuvem importar exportar drive pasta lixeira'],
   ['data', 'importProject', 'Importar projeto', 'projeto pasta caderno plano json zip poreproject exportar'],
@@ -371,6 +373,7 @@ export function AppSettingsModal({
   onNotify,
 }: AppSettingsModalProps) {
   const { mounted, stage } = usePresence(open, 190);
+  const hasCofre = useCofre((c) => c.phase !== 'absent');
   const [rawSection, setSection] = useState<AppSettingsSection>(initialSection);
   const section = TAB_OF[rawSection];
   const [query, setQuery] = useState('');
@@ -1388,7 +1391,7 @@ export function AppSettingsModal({
                       </span>
                     </div>
                     <VisibilityChips<RailItem>
-                      options={RAIL_ITEM_OPTIONS}
+                      options={RAIL_ITEM_OPTIONS.filter(({ id }) => id !== 'cofre' || hasCofre)}
                       hidden={prefs.railHidden}
                       label="Itens visíveis na barra de ícones"
                       onChange={(railHidden) => onUpdatePrefs({ railHidden })}
@@ -1562,7 +1565,7 @@ export function AppSettingsModal({
                     <div className="page-settings-row-info">
                       <span className="page-settings-row-title">Trancar ao sair da aba</span>
                       <span className="page-settings-row-sub">
-                        Protege imediatamente ao trocar de janela
+                        Protege {hasCofre ? 'as páginas e o Cofre ' : ''}imediatamente ao trocar de janela
                       </span>
                     </div>
                     <button
@@ -1579,7 +1582,7 @@ export function AppSettingsModal({
 
                   <div className={`page-settings-row${hitClass('vaultSession')}`} {...settingRowProps('vaultSession')}>
                     <div className="page-settings-row-info">
-                      <span className="page-settings-row-title">Sessão do cofre</span>
+                      <span className="page-settings-row-title">Páginas protegidas</span>
                       <span className="page-settings-row-sub">
                         {stats.unlockedProtectedCount === 0
                           ? 'Nenhuma página protegida aberta no momento'

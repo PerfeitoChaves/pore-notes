@@ -85,7 +85,8 @@ let nativeVaultInfo: NativeVaultInfo = {
   snapshotCount: 0,
 };
 
-function canUseNativeVaultOrigin(): boolean {
+/** Whether the page came from the app's local server on the PC. */
+export function canUseNativeVaultOrigin(): boolean {
   if (typeof window === 'undefined') return false;
   if (Capacitor.isNativePlatform()) return false;
   return (

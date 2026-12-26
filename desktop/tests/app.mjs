@@ -91,15 +91,27 @@ export async function launch() {
   return chromium.launch({ executablePath: chrome, headless: true });
 }
 
+/** A Chrome that writes to the disk what it does on a PC, in this folder. */
+export async function launchKeeping(folder, options) {
+  assert.ok(chrome, 'Set CHROME_BIN to run browser tests');
+  const { chromium } = await import('playwright-core');
+  return chromium.launchPersistentContext(folder, { executablePath: chrome, headless: true, ...options });
+}
+
 /** A Chrome and the address the app is at. Both go away with the test. */
-export async function openApp(t) {
-  const dir = await buildApp();
+export async function openApp(t, options) {
   const browser = await launch();
   t.after(() => browser.close());
+  return { browser, url: await serveApp(t, options) };
+}
+
+/** The address the app is at. `local` answers for the PC's local server, and says whether it did. */
+export async function serveApp(t, { local } = {}) {
+  const dir = await buildApp();
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
     // Paths of the PC's local server: they answer 404, as anywhere but the desktop app.
-    if (/^[/\\]__/.test(path)) return res.writeHead(404).end();
+    if (/^[/\\]__/.test(path)) return local?.(req, res) || res.writeHead(404).end();
     let file = join(dir, path);
     if (!file.startsWith(dir) || !existsSync(file) || /[\\/]$/.test(path)) file = join(dir, 'index.html');
     res.writeHead(200, { 'Content-Type': TYPES[extname(file)] || 'application/octet-stream' });
@@ -111,7 +123,7 @@ export async function openApp(t) {
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
-  return { browser, url: `http://127.0.0.1:${server.address().port}/` };
+  return `http://127.0.0.1:${server.address().port}/`;
 }
 
 /** Counts the pictures a Chrome draws of the screen: with nobody touching it, the app draws none. */

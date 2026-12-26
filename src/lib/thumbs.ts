@@ -10,7 +10,7 @@ import { OnDemand, useOnDemand } from './onDemand';
  */
 
 /** Shortest side of a copy; enough for the largest tile on a sharp screen. */
-const THUMB_SIDE = 560;
+export const THUMB_SIDE = 560;
 /** Pictures up to this many pixels are quick enough as they are. */
 const LARGE_PIXELS = 2_000_000;
 

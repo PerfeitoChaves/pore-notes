@@ -15,9 +15,9 @@ import {
   visit,
   type PlaceHistory,
 } from '../lib/placeHistory';
-import type { Note, WorkspaceFolder } from '../types/note';
+import type { LibraryScreen, Note, WorkspaceFolder } from '../types/note';
 
-type LibraryScreen = 'books' | 'gallery' | 'files' | null;
+const LIBRARY_SCREENS: readonly string[] = ['books', 'gallery', 'files', 'cofre'] satisfies LibraryScreen[];
 
 interface UseNavigationAndTabsOptions {
   activeNotes: Note[];
@@ -26,13 +26,13 @@ interface UseNavigationAndTabsOptions {
   activeNoteId: string | null;
   activeFolderId: string | null;
   myDayOpen: boolean;
-  libraryScreen: LibraryScreen;
+  libraryScreen: LibraryScreen | null;
   setActiveNoteId: (id: string | null) => void;
   setActiveFolderId: Dispatch<SetStateAction<string | null>>;
   setMyDayOpen: Dispatch<SetStateAction<boolean>>;
-  setLibraryScreen: Dispatch<SetStateAction<LibraryScreen>>;
+  setLibraryScreen: Dispatch<SetStateAction<LibraryScreen | null>>;
   setSidebarOpen: (open: boolean) => void;
-  handleOpenLibrary: (screen: 'books' | 'gallery' | 'files') => void;
+  handleOpenLibrary: (screen: LibraryScreen) => void;
   stageNavDirRef: MutableRefObject<{ dir: 'back' | 'forward'; at: number } | null>;
   showFeedback: (message: string, durationMs?: number) => void;
 }
@@ -151,7 +151,7 @@ export function useNavigationAndTabs({
       setNavHistory((prev) => ({ ...prev, index }));
       const { kind, id } = parsePlace(target);
       setActiveFolderId(kind === 'folder' ? id : null);
-      setLibraryScreen(id === 'books' || id === 'gallery' || id === 'files' ? id : null);
+      setLibraryScreen(LIBRARY_SCREENS.includes(id) ? (id as LibraryScreen) : null);
       setMyDayOpen(kind === 'screen');
       if (kind === 'note') setActiveNoteId(id);
     },

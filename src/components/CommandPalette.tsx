@@ -31,8 +31,10 @@ import { getSearchSnippet, matchesSearch } from '../lib/search';
 import { getFolderPath } from '../lib/storage';
 import { getBookSummaryFromNote } from '../lib/bookLibrary';
 import { listReadingNow } from '../lib/bookLinks';
+import { lockCofre, useCofre } from '../lib/cofre';
 import type {
   EditorFont,
+  LibraryScreen,
   Note,
   PageType,
   SheetStyle,
@@ -84,6 +86,7 @@ import {
   QuadrantIcon,
   RedoIcon,
   ReplaceAllIcon,
+  SafeIcon,
   SearchIcon,
   SettingsIcon,
   SheetIcon,
@@ -144,8 +147,8 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
-  /** Opens the full Books, Gallery or Files screen. */
-  onOpenLibrary?: (screen: 'books' | 'gallery' | 'files') => void;
+  /** Opens the full Books, Gallery, Files or Cofre screen. */
+  onOpenLibrary?: (screen: LibraryScreen) => void;
   onOpenStudyDeck?: () => void;
   onToggleStudyRecall?: () => void;
   onOpenStudyPdfPicker?: () => void;
@@ -201,6 +204,7 @@ interface PaletteEntry {
     | 'folderPlus'
     | 'categoryPlus'
     | 'folder'
+    | 'safe'
     | 'subpage'
     | 'sidebar'
     | 'focus'
@@ -338,6 +342,7 @@ export function CommandPalette({
   onInstallPwa,
 }: CommandPaletteProps) {
   const { mounted, stage } = usePresence(open, 190);
+  const cofre = useCofre((c) => c.phase);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -447,6 +452,30 @@ export function CommandPalette({
               keywords: 'arquivos anexos pdf epub livros audio video biblioteca',
               icon: 'folder' as const,
               run: () => onOpenLibrary('files'),
+            },
+          ]
+        : []),
+      ...(onOpenLibrary && cofre !== 'absent'
+        ? [
+            {
+              id: 'action-cofre',
+              section: 'Ações' as const,
+              label: 'Abrir o Cofre',
+              keywords: 'cofre senha arquivos secretos privados íntimos escondidos trancados pasta segura',
+              icon: 'safe' as const,
+              run: () => onOpenLibrary('cofre'),
+            },
+          ]
+        : []),
+      ...(cofre === 'open'
+        ? [
+            {
+              id: 'action-cofre-lock',
+              section: 'Ações' as const,
+              label: 'Trancar o Cofre',
+              keywords: 'cofre fechar trancar bloquear privacidade',
+              icon: 'lock' as const,
+              run: lockCofre,
             },
           ]
         : []),
@@ -865,7 +894,7 @@ export function CommandPalette({
           id: 'action-lock-all',
           section: 'Ações',
           label: 'Bloquear todas as páginas protegidas',
-          keywords: 'bloquear todas trancar cofre pin',
+          keywords: 'bloquear todas trancar pin',
           icon: 'lock',
           run: onLockAll,
         });
@@ -1493,6 +1522,7 @@ export function CommandPalette({
     onDeleteNote,
     onOpenMyDay,
     onOpenLibrary,
+    cofre,
     onOpenStudyDeck,
     onToggleStudyRecall,
     onOpenStudyPdfPicker,
@@ -1575,6 +1605,8 @@ export function CommandPalette({
         return <LayersIcon size={14} />;
       case 'folder':
         return <FolderIcon size={14} />;
+      case 'safe':
+        return <SafeIcon size={14} />;
       case 'subpage':
         return <FilePlusIcon size={14} />;
       case 'sidebar':

@@ -18,7 +18,7 @@ import { cancelPeek, peekBack } from '../lib/motion/pages';
 import { getNotePageType } from '../lib/pageTypes';
 import { parsePlace, type PlaceHistory } from '../lib/placeHistory';
 import { isNativeAndroid, reportNativeBackHandling } from '../lib/poreNative';
-import type { Note, SideView } from '../types/note';
+import type { LibraryScreen, Note, SideView } from '../types/note';
 
 /** For stores App reads but need not re-render for. */
 const subscribeNothing = () => () => {};
@@ -29,7 +29,7 @@ interface UseAppShortcutsAndBackOptions {
   activeNote: Note | null;
   activeFolderId: string | null;
   myDayOpen: boolean;
-  libraryScreen: 'books' | 'gallery' | 'files' | null;
+  libraryScreen: LibraryScreen | null;
   isMobileScreen: boolean;
   sidebarOpen: boolean;
   focusMode: boolean;
@@ -84,7 +84,7 @@ interface UseAppShortcutsAndBackOptions {
   setSidebarOpen: (open: boolean) => void;
   setActiveFolderId: Dispatch<SetStateAction<string | null>>;
   setMyDayOpen: Dispatch<SetStateAction<boolean>>;
-  setLibraryScreen: Dispatch<SetStateAction<'books' | 'gallery' | 'files' | null>>;
+  setLibraryScreen: Dispatch<SetStateAction<LibraryScreen | null>>;
   setPaletteOpen: Dispatch<SetStateAction<boolean>>;
   setAppSettingsOpen: Dispatch<SetStateAction<boolean>>;
   setWorkspaceSearchOpen: Dispatch<SetStateAction<boolean>>;

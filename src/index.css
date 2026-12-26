@@ -17784,6 +17784,17 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   background: #e37400;
 }
 
+/* While the Cofre is open its handle lies down, lit: a reminder from any page. */
+.app-rail-cofre .safe-handle {
+  transform-origin: 12px 11px;
+  transition: transform var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-cofre--open .safe-handle {
+  stroke: var(--rail-accent);
+  transform: rotate(90deg);
+}
+
 /* The rail owns these, so the notes panel drops its duplicates. */
 .sidebar-panel-title {
   display: none;
