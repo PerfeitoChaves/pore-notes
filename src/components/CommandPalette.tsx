@@ -58,6 +58,7 @@ import {
   CodeIcon,
   CloudIcon,
   CopyIcon,
+  CreditCardIcon,
   DatabaseIcon,
   DownloadIcon,
   DumbbellIcon,
@@ -244,6 +245,7 @@ interface PaletteEntry {
     | 'checklist'
     | 'routine'
     | 'calendar'
+    | 'finances'
     | 'book'
     | 'stream'
     | 'canvas'
@@ -1690,6 +1692,8 @@ export function CommandPalette({
         return <BookOpenIcon size={14} />;
       case 'calendar':
         return <CalendarGridIcon size={14} />;
+      case 'finances':
+        return <CreditCardIcon size={14} />;
       case 'myday':
         return <TodayIcon size={14} />;
       case 'smartphone':

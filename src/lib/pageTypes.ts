@@ -22,6 +22,14 @@ import {
   isCardDue,
   parseFlashcardsData,
 } from './studySystem';
+import {
+  countTodayUnpaidFinances,
+  createDefaultFinancesData,
+  exportFinancesToMarkdown,
+  getFinancesExcerpt,
+  getFinancesSearchText,
+  serializeFinancesData,
+} from './finances';
 
 export interface PageTypeMeta {
   type: PageType;
@@ -66,6 +74,13 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Calendário',
     description: 'Dia, semana, mês e ano com eventos, tarefas e rotinas de todas as agendas',
     defaultTitle: 'Calendário',
+  },
+  {
+    type: 'finances',
+    label: 'Gastos & Assinaturas',
+    shortLabel: 'Gastos',
+    description: 'Calendário em espiral de assinaturas, contas recorrentes, parcelas e orçamento mensal',
+    defaultTitle: 'Gastos & Assinaturas',
   },
   {
     type: 'agenda',
@@ -1807,6 +1822,8 @@ export function createDefaultPageContent(pageType: PageType): string {
       return JSON.stringify(createDefaultBookData());
     case 'calendar':
       return serializeCalendarData(createDefaultCalendarData());
+    case 'finances':
+      return serializeFinancesData(createDefaultFinancesData());
     case 'stream':
       return JSON.stringify(createDefaultStreamData());
     case 'canvas':
@@ -1844,6 +1861,10 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
 
   if (pageType === 'calendar') {
     return getCalendarExcerpt(note.content);
+  }
+
+  if (pageType === 'finances') {
+    return getFinancesExcerpt(note.content);
   }
 
   if (pageType === 'agenda') {
@@ -1959,6 +1980,7 @@ export function getNoteSearchableText(note: Note): string {
   }
   if (pageType === 'book') return getBookSearchText(parseBookData(note.content));
   if (pageType === 'calendar') return getCalendarSearchText(note.content);
+  if (pageType === 'finances') return getFinancesSearchText(note.content);
 
   if (pageType === 'agenda') {
     const data = parseAgendaData(note.content);
@@ -2070,6 +2092,10 @@ export function exportPageToMarkdown(note: Note): string {
 
   if (pageType === 'calendar') {
     return exportCalendarToMarkdown(note.content);
+  }
+
+  if (pageType === 'finances') {
+    return exportFinancesToMarkdown(note.content);
   }
 
   if (pageType === 'agenda') {
@@ -2288,6 +2314,9 @@ export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>):
 
   // Due study flashcards across readable decks and inline study notes
   pending += collectWorkspaceStudyCards(notes, unlockedIds).filter((c) => isCardDue(c.srs)).length;
+
+  // Unpaid bills/subscriptions due today or overdue in the current month
+  pending += countTodayUnpaidFinances(notes, unlockedIds, todayIso);
 
   return pending;
 }

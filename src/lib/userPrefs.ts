@@ -120,7 +120,7 @@ const VALID_RAIL_ITEMS: ReadonlySet<RailItem> = new Set<RailItem>([
 ]);
 const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'books']);
 const VALID_MY_DAY_SECTIONS: ReadonlySet<MyDaySection> = new Set<MyDaySection>([
-  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights',
+  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights', 'finances',
 ]);
 const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
 const VALID_UI_DENSITIES = new Set<UiDensity>(['compact', 'comfortable', 'spacious']);

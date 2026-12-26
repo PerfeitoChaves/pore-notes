@@ -209,6 +209,10 @@ const ChecklistPage = lazyScreen(() =>
 const RoutinePage = lazyScreen(() =>
   import('./components/pages/RoutinePage').then((m) => ({ default: m.RoutinePage })),
 );
+const FinancesPage = lazyScreen(() =>
+  import('./components/pages/FinancesPage').then((m) => ({ default: m.FinancesPage })),
+  'first',
+);
 const StreamPage = lazyScreen(() =>
   import('./components/pages/StreamPage').then((m) => ({ default: m.StreamPage })),
 );
@@ -3923,6 +3927,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateNoteContent={(id, content) => !isEditLocked && updateNote(id, { content })}
                 onSelectNote={handleSelectNote}
                 focusRequest={calendarFocus?.noteId === activeNote.id ? calendarFocus : null}
+              />
+            ) : activePageType === 'finances' ? (
+              <FinancesPage
+                note={activeNote}
+                childSubpages={childSubpages}
+                readOnly={isEditLocked}
+                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
+                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
+                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onSelectNote={handleSelectNote}
+                onNotify={showFeedback}
               />
             ) : activePageType === 'agenda' ? (
               <AgendaPage
