@@ -1327,3 +1327,258 @@ export function exportFinancesToMarkdown(
 
   return lines.join('\n');
 }
+
+/* ─────────────────────────── Analytics, Installments & CSV ─────────────────────────── */
+
+export interface MonthlyTrendPoint {
+  year: number;
+  monthIndex0: number;
+  key: string;
+  shortLabel: string;
+  fullLabel: string;
+  totalCents: number;
+  paidCents: number;
+  remainingCents: number;
+  count: number;
+  isCurrent: boolean;
+  isSelected: boolean;
+}
+
+/**
+ * Computes a rolling window of monthly totals centered around `(anchorYear, anchorMonth0)`
+ * (default: 3 prior months, the viewed month, and 2 upcoming months).
+ */
+export function getMonthlyTrend(
+  data: FinancesData,
+  anchorYear: number,
+  anchorMonth0: number,
+  todayIso: string,
+  pastMonths = 3,
+  futureMonths = 2,
+): MonthlyTrendPoint[] {
+  const today = parseIsoDateParts(todayIso);
+  const points: MonthlyTrendPoint[] = [];
+
+  for (let offset = -pastMonths; offset <= futureMonths; offset += 1) {
+    const dt = new Date(anchorYear, anchorMonth0 + offset, 1);
+    const y = dt.getFullYear();
+    const m0 = dt.getMonth();
+    const occs = getOccurrencesForMonth(data, y, m0, todayIso);
+    const sum = summarizeMonth(data, occs);
+    const shortMonth = MONTHS_SHORT_PT[m0] ?? '';
+    const shortCap = shortMonth ? `${shortMonth[0].toUpperCase()}${shortMonth.slice(1)}` : '';
+
+    points.push({
+      year: y,
+      monthIndex0: m0,
+      key: `${y}-${String(m0 + 1).padStart(2, '0')}`,
+      shortLabel: shortCap,
+      fullLabel: `${getMonthNamePt(m0)} ${y}`,
+      totalCents: sum.totalCents,
+      paidCents: sum.paidCents,
+      remainingCents: sum.remainingCents,
+      count: occs.length,
+      isCurrent: y === today.year && m0 === today.monthIndex0,
+      isSelected: y === anchorYear && m0 === anchorMonth0,
+    });
+  }
+
+  return points;
+}
+
+export interface InstallmentProgress {
+  item: FinanceItem;
+  totalInstallments: number;
+  paidCount: number;
+  remainingCount: number;
+  totalCents: number;
+  paidCents: number;
+  remainingCents: number;
+  payoffDate: string;
+  payoffLabel: string;
+}
+
+/**
+ * Evaluates full installment schedule and payoff timeline for a parcelado item.
+ */
+export function getInstallmentProgress(
+  item: FinanceItem,
+  todayIso: string,
+): InstallmentProgress | null {
+  if (!item.installments || item.installments < 2) return null;
+  const totalInstallments = item.installments;
+  const start = parseIsoDateParts(item.startDate);
+  const singleData: FinancesData = { version: 1, currency: 'BRL', items: [item] };
+
+  let paidCount = 0;
+  let payoffDate = item.startDate;
+  let payoffMonth0 = start.monthIndex0;
+  let payoffYear = start.year;
+
+  for (let i = 0; i < totalInstallments; i += 1) {
+    const dt = new Date(start.year, start.monthIndex0 + i, 1);
+    const y = dt.getFullYear();
+    const m0 = dt.getMonth();
+    const day = clampDayToMonth(y, m0, start.day);
+    const occDate = formatIsoDate(y, m0, day);
+    if (i === totalInstallments - 1) {
+      payoffDate = occDate;
+      payoffMonth0 = m0;
+      payoffYear = y;
+    }
+    const occs = getOccurrencesForMonth(singleData, y, m0, todayIso);
+    if (occs[0]?.paid) {
+      paidCount += 1;
+    }
+  }
+
+  const remainingCount = Math.max(0, totalInstallments - paidCount);
+  const shortMonth = MONTHS_SHORT_PT[payoffMonth0] ?? '';
+  const payoffMonthCap = shortMonth ? `${shortMonth[0].toUpperCase()}${shortMonth.slice(1)}` : '';
+
+  return {
+    item,
+    totalInstallments,
+    paidCount,
+    remainingCount,
+    totalCents: item.amountCents * totalInstallments,
+    paidCents: item.amountCents * paidCount,
+    remainingCents: item.amountCents * remainingCount,
+    payoffDate,
+    payoffLabel: `${payoffMonthCap} ${payoffYear}`,
+  };
+}
+
+export interface KindBreakdown {
+  subscriptionsCents: number;
+  subscriptionsCount: number;
+  installmentsCents: number;
+  installmentsCount: number;
+  recurringExpensesCents: number;
+  recurringExpensesCount: number;
+  oneOffCents: number;
+  oneOffCount: number;
+}
+
+export function getBreakdownByKind(
+  occurrences: readonly FinanceOccurrence[],
+): KindBreakdown {
+  const out: KindBreakdown = {
+    subscriptionsCents: 0,
+    subscriptionsCount: 0,
+    installmentsCents: 0,
+    installmentsCount: 0,
+    recurringExpensesCents: 0,
+    recurringExpensesCount: 0,
+    oneOffCents: 0,
+    oneOffCount: 0,
+  };
+
+  for (const occ of occurrences) {
+    if (occ.item.kind === 'subscription') {
+      out.subscriptionsCents += occ.amountCents;
+      out.subscriptionsCount += 1;
+    } else if (occ.item.installments && occ.item.installments >= 2) {
+      out.installmentsCents += occ.amountCents;
+      out.installmentsCount += 1;
+    } else if (occ.item.cycle !== 'once') {
+      out.recurringExpensesCents += occ.amountCents;
+      out.recurringExpensesCount += 1;
+    } else {
+      out.oneOffCents += occ.amountCents;
+      out.oneOffCount += 1;
+    }
+  }
+
+  return out;
+}
+
+export function toggleFinanceItemActive(data: FinancesData, itemId: string): FinancesData {
+  return {
+    ...data,
+    items: data.items.map((it) => (it.id === itemId ? { ...it, active: !it.active } : it)),
+  };
+}
+
+export function duplicateFinanceItem(data: FinancesData, itemId: string): FinancesData {
+  const idx = data.items.findIndex((it) => it.id === itemId);
+  if (idx === -1 || data.items.length >= MAX_FINANCE_ITEMS) return data;
+  const src = data.items[idx];
+  const copy: FinanceItem = {
+    ...src,
+    id: makeFinanceItemId(),
+    name: `${src.name} (cópia)`.slice(0, 80),
+    paidDates: [],
+    unpaidDates: undefined,
+  };
+  const next = [...data.items];
+  next.splice(idx + 1, 0, copy);
+  return { ...data, items: next };
+}
+
+function escapeCsvCell(raw: string): string {
+  // Defuse spreadsheet formula injection when exported CSV is opened in Excel/Sheets.
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  if (/[",\r\n;]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+  return safe;
+}
+
+/**
+ * Exports all occurrences for the viewed month (or full catalog when empty) as UTF-8 BOM CSV.
+ */
+export function exportFinancesToCsv(
+  data: FinancesData,
+  viewYear: number,
+  viewMonth0: number,
+  todayIso: string,
+): string {
+  const occs = getOccurrencesForMonth(data, viewYear, viewMonth0, todayIso);
+  const header = [
+    'Data',
+    'Nome',
+    'Tipo',
+    'Categoria',
+    'Frequência',
+    'Parcela',
+    'Valor',
+    'Moeda',
+    'Status',
+    'Pagamento',
+    'Observações',
+  ];
+
+  const rows: string[][] =
+    occs.length > 0
+      ? occs.map((occ) => [
+          occ.date,
+          occ.item.name,
+          occ.item.kind === 'subscription' ? 'Assinatura' : 'Gasto',
+          getCategoryMeta(occ.item.category).label,
+          getCycleLabel(occ.item.cycle),
+          occ.installmentTotal ? `${occ.installmentIndex}/${occ.installmentTotal}` : '',
+          (occ.amountCents / 100).toFixed(2),
+          data.currency,
+          occ.paid ? 'Pago' : occ.status === 'overdue' ? 'Vencida' : 'Pendente',
+          occ.item.paymentMethod ?? '',
+          occ.item.notes ?? '',
+        ])
+      : data.items.map((item) => [
+          item.startDate,
+          item.name,
+          item.kind === 'subscription' ? 'Assinatura' : 'Gasto',
+          getCategoryMeta(item.category).label,
+          getCycleLabel(item.cycle),
+          item.installments ? `${item.installments}x` : '',
+          (item.amountCents / 100).toFixed(2),
+          data.currency,
+          item.active ? 'Ativo' : 'Pausado',
+          item.paymentMethod ?? '',
+          item.notes ?? '',
+        ]);
+
+  const lines = [header, ...rows].map((cols) => cols.map(escapeCsvCell).join(','));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+

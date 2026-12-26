@@ -14,14 +14,20 @@ import {
   FINANCE_CYCLES,
   FINANCE_SERVICE_PRESETS,
   daysInMonth,
+  duplicateFinanceItem,
+  exportFinancesToCsv,
   formatCentsForInput,
   formatIsoDate,
   formatMoney,
   formatMoneyParts,
   formatShortDateLabelPt,
+  getBreakdownByKind,
   getCategoryMeta,
   getCycleLabel,
+  getInstallmentProgress,
   getMonthNamePt,
+  getMonthlyEquivalentCents,
+  getMonthlyTrend,
   getNextOccurrenceDate,
   getOccurrencesForMonth,
   makeFinanceItemId,
@@ -29,6 +35,7 @@ import {
   parseIsoDateParts,
   parseMoneyInputToCents,
   summarizeMonth,
+  toggleFinanceItemActive,
   toggleOccurrencePaid,
   type BillingCycle,
   type CurrencyCode,
@@ -45,11 +52,17 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  CopyIcon,
+  DownloadIcon,
   EditIcon,
+  FilePlusIcon,
+  MoreHorizontalIcon,
   PlusIcon,
-  SettingsIcon,
+  SearchIcon,
   TrashIcon,
 } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
+import { SegmentedControl } from '../SegmentedControl';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
 interface FinancesPageProps {
@@ -63,9 +76,17 @@ interface FinancesPageProps {
   onNotify?: (msg: string) => void;
 }
 
-type ListTab = 'upcoming' | 'month' | 'catalog';
+type MainView = 'calendar' | 'summary' | 'catalog';
+type MonthListTab = 'upcoming' | 'month';
 type SortMode = 'date' | 'amount' | 'category';
+type CatalogSortMode = 'name' | 'amount' | 'monthly' | 'category';
 type KindFilter = 'all' | 'subscription' | 'expense';
+
+const MAIN_VIEW_OPTIONS = [
+  { value: 'calendar' as const, label: 'Calendário' },
+  { value: 'summary' as const, label: 'Resumo' },
+  { value: 'catalog' as const, label: 'Catálogo' },
+];
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
 
@@ -150,6 +171,17 @@ function buildMonthCells(year: number, monthIndex0: number): CalendarCell[] {
   return cells;
 }
 
+function formatCompactMoney(cents: number, currency: CurrencyCode): string {
+  const meta = FINANCE_CURRENCIES.find((c) => c.code === currency) ?? FINANCE_CURRENCIES[0];
+  const val = cents / 100;
+  if (val >= 1000) {
+    const k = val / 1000;
+    const str = k >= 10 ? Math.round(k).toString() : k.toFixed(1).replace('.', meta.decimalSep);
+    return `${meta.symbol}${str}k`;
+  }
+  return `${meta.symbol}${Math.round(val)}`;
+}
+
 /* ─────────────────────────── Item Editor Modal ─────────────────────────── */
 
 interface EditorDraft {
@@ -190,7 +222,11 @@ function createDraftFromItem(item: FinanceItem, currency: CurrencyCode): EditorD
   };
 }
 
-function createEmptyDraft(defaultDate: string, preset?: FinanceServicePreset, currency: CurrencyCode = 'BRL'): EditorDraft {
+function createEmptyDraft(
+  defaultDate: string,
+  preset?: FinanceServicePreset,
+  currency: CurrencyCode = 'BRL',
+): EditorDraft {
   if (preset) {
     return {
       editingId: null,
@@ -300,11 +336,7 @@ function FinanceItemModal({
   };
 
   return (
-    <div
-      className="picker-backdrop"
-      role="presentation"
-      onClick={onClose}
-    >
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
         className="fin-modal"
@@ -328,7 +360,6 @@ function FinanceItemModal({
         </div>
 
         <form onSubmit={handleSubmit} className="fin-modal-body">
-          {/* Quick service presets */}
           <div className="fin-form-field">
             <label>Atalhos populares</label>
             <div className="fin-preset-strip">
@@ -354,7 +385,6 @@ function FinanceItemModal({
             </div>
           </div>
 
-          {/* Kind toggle */}
           <div className="fin-kind-toggle" role="radiogroup" aria-label="Tipo de lançamento">
             <button
               type="button"
@@ -410,7 +440,9 @@ function FinanceItemModal({
 
             <div className="fin-form-field">
               <label htmlFor="fin-amount-input">
-                {draft.isInstallment ? `Valor da parcela (${currencySymbol})` : `Valor (${currencySymbol})`}
+                {draft.isInstallment
+                  ? `Valor da parcela (${currencySymbol})`
+                  : `Valor (${currencySymbol})`}
               </label>
               <input
                 id="fin-amount-input"
@@ -430,7 +462,11 @@ function FinanceItemModal({
           <div className="fin-form-row">
             <div className="fin-form-field">
               <label htmlFor="fin-date-input">
-                {draft.isInstallment ? '1ª parcela' : draft.cycle === 'once' ? 'Data' : 'Data de cobrança'}
+                {draft.isInstallment
+                  ? '1ª parcela'
+                  : draft.cycle === 'once'
+                    ? 'Data'
+                    : 'Data de cobrança'}
               </label>
               <input
                 id="fin-date-input"
@@ -461,7 +497,6 @@ function FinanceItemModal({
             </div>
           </div>
 
-          {/* Installments toggle for expenses */}
           {draft.kind === 'expense' && (
             <div className="fin-form-row">
               <label className="fin-check-row">
@@ -519,7 +554,8 @@ function FinanceItemModal({
                   setDraft((p) => {
                     const prevCatColor = getCategoryMeta(p.category).color.toUpperCase();
                     const isDefaultColor =
-                      p.color.toUpperCase() === '#18181B' || p.color.toUpperCase() === prevCatColor;
+                      p.color.toUpperCase() === '#18181B' ||
+                      p.color.toUpperCase() === prevCatColor;
                     return {
                       ...p,
                       category: nextCat,
@@ -612,7 +648,7 @@ function FinanceItemModal({
                 checked={!draft.active}
                 onChange={(e) => setDraft((p) => ({ ...p, active: !e.target.checked }))}
               />
-              <span>Pausar assinatura / gasto (mantém histórico sem gerar novas cobranças)</span>
+              <span>Pausar lançamento (mantém histórico sem gerar novas cobranças)</span>
             </label>
           )}
 
@@ -622,7 +658,7 @@ function FinanceItemModal({
             </p>
           )}
 
-          <div className="fin-modal-foot" style={{ padding: '12px 0 0', borderTop: '1px solid var(--border-hairline)' }}>
+          <div className="fin-modal-foot">
             <div className="fin-modal-foot-left">
               {draft.editingId && onDelete && (
                 <button
@@ -630,8 +666,8 @@ function FinanceItemModal({
                   className="fin-btn-danger"
                   onClick={() => onDelete(draft.editingId!)}
                 >
-                  <TrashIcon size={14} style={{ marginRight: 5, verticalAlign: '-2px' }} />
-                  Excluir
+                  <TrashIcon size={14} />
+                  <span>Excluir</span>
                 </button>
               )}
             </div>
@@ -671,34 +707,37 @@ export function FinancesPage({
   const todayIso = useTodayIso();
   const todayParts = useMemo(() => parseIsoDateParts(todayIso), [todayIso]);
 
+  const [mainView, setMainView] = useState<MainView>('calendar');
   const [viewYear, setViewYear] = useState(todayParts.year);
   const [viewMonth0, setViewMonth0] = useState(todayParts.monthIndex0);
   const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [heroShowsTotal, setHeroShowsTotal] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<ListTab>('upcoming');
+  const [monthTab, setMonthTab] = useState<MonthListTab>('upcoming');
   const [sortMode, setSortMode] = useState<SortMode>('date');
+  const [catalogSort, setCatalogSort] = useState<CatalogSortMode>('name');
+  const [catalogQuery, setCatalogQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<FinanceCategory | 'all'>('all');
 
   const [editorDraft, setEditorDraft] = useState<EditorDraft | null>(null);
-  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState('');
-  const prefsRef = useRef<HTMLDivElement>(null);
+  const pageMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!prefsOpen) return;
+    if (!pageMenuOpen) return;
     setBudgetDraft(
       data.monthlyBudgetCents ? formatCentsForInput(data.monthlyBudgetCents, data.currency) : '',
     );
     const onPointerDown = (e: MouseEvent) => {
-      if (prefsRef.current && !prefsRef.current.contains(e.target as Node)) {
-        setPrefsOpen(false);
+      if (pageMenuRef.current && !pageMenuRef.current.contains(e.target as Node)) {
+        setPageMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPrefsOpen(false);
+      if (e.key === 'Escape') setPageMenuOpen(false);
     };
     window.addEventListener('mousedown', onPointerDown);
     window.addEventListener('keydown', onKey);
@@ -706,7 +745,7 @@ export function FinancesPage({
       window.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [prefsOpen, data.monthlyBudgetCents, data.currency]);
+  }, [pageMenuOpen, data.monthlyBudgetCents, data.currency]);
 
   const isCurrentMonth =
     viewYear === todayParts.year && viewMonth0 === todayParts.monthIndex0;
@@ -722,13 +761,18 @@ export function FinancesPage({
     setSelectedDate(null);
   };
 
-  const jumpToToday = () => {
-    const currentKey = viewYear * 12 + viewMonth0;
-    const todayKey = todayParts.year * 12 + todayParts.monthIndex0;
-    setFlipDir(todayKey >= currentKey ? 'next' : 'prev');
-    setViewYear(todayParts.year);
-    setViewMonth0(todayParts.monthIndex0);
+  const jumpToMonth = (year: number, monthIndex0: number, switchToCalendar = false) => {
+    const curKey = viewYear * 12 + viewMonth0;
+    const targetKey = year * 12 + monthIndex0;
+    setFlipDir(targetKey >= curKey ? 'next' : 'prev');
+    setViewYear(year);
+    setViewMonth0(monthIndex0);
     setSelectedDate(null);
+    if (switchToCalendar) setMainView('calendar');
+  };
+
+  const jumpToToday = () => {
+    jumpToMonth(todayParts.year, todayParts.monthIndex0);
   };
 
   const monthOccurrences = useMemo(
@@ -739,6 +783,26 @@ export function FinancesPage({
   const summary = useMemo(
     () => summarizeMonth(data, monthOccurrences),
     [data, monthOccurrences],
+  );
+
+  const trend = useMemo(
+    () => getMonthlyTrend(data, viewYear, viewMonth0, todayIso, 3, 2),
+    [data, viewYear, viewMonth0, todayIso],
+  );
+
+  const kindBreakdown = useMemo(
+    () => getBreakdownByKind(monthOccurrences),
+    [monthOccurrences],
+  );
+
+  const activeInstallments = useMemo(
+    () =>
+      data.items
+        .filter((it) => it.active && it.installments && it.installments >= 2)
+        .map((it) => getInstallmentProgress(it, todayIso))
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && p.remainingCount > 0))
+        .sort((a, b) => b.remainingCents - a.remainingCents),
+    [data.items, todayIso],
   );
 
   const occurrencesByDate = useMemo(() => {
@@ -762,8 +826,8 @@ export function FinancesPage({
     return FINANCE_CATEGORIES.filter((c) => set.has(c.id));
   }, [data.items]);
 
-  // Hero metric amount & caption (mirrors Big Numbers iOS pattern)
-  const heroCents = isCurrentMonth && !heroShowsTotal ? summary.remainingCents : summary.totalCents;
+  const heroCents =
+    isCurrentMonth && !heroShowsTotal ? summary.remainingCents : summary.totalCents;
   const heroParts = formatMoneyParts(heroCents, data.currency);
   const monthNameLower = getMonthNamePt(viewMonth0).toLowerCase();
   const heroCaption = isCurrentMonth
@@ -776,12 +840,24 @@ export function FinancesPage({
       ? `Previsto em ${monthNameLower}`
       : `Total em ${monthNameLower}`;
 
-  // Filtered occurrence rows for "Próximas" and "No mês" tabs
+  const upcomingCount = useMemo(
+    () => monthOccurrences.filter((o) => !o.paid).length,
+    [monthOccurrences],
+  );
+
+  const monthListOptions = useMemo(
+    () => [
+      { value: 'upcoming' as const, label: `Próximas (${upcomingCount})` },
+      { value: 'month' as const, label: `No mês (${monthOccurrences.length})` },
+    ],
+    [upcomingCount, monthOccurrences.length],
+  );
+
   const visibleOccurrences = useMemo(() => {
     let list = monthOccurrences;
     if (selectedDate) {
       list = list.filter((occ) => occ.date === selectedDate);
-    } else if (activeTab === 'upcoming') {
+    } else if (monthTab === 'upcoming') {
       list = list.filter((occ) => !occ.paid);
     }
     if (kindFilter !== 'all') {
@@ -809,10 +885,10 @@ export function FinancesPage({
       });
     }
     return sorted;
-  }, [monthOccurrences, selectedDate, activeTab, kindFilter, categoryFilter, sortMode]);
+  }, [monthOccurrences, selectedDate, monthTab, kindFilter, categoryFilter, sortMode]);
 
-  // Catalog items (all items across the page, including annual/paused)
   const catalogItems = useMemo(() => {
+    const q = catalogQuery.trim().toLowerCase();
     let list = data.items;
     if (kindFilter !== 'all') {
       list = list.filter((it) => it.kind === kindFilter);
@@ -820,10 +896,20 @@ export function FinancesPage({
     if (categoryFilter !== 'all') {
       list = list.filter((it) => it.category === categoryFilter);
     }
+    if (q) {
+      list = list.filter((it) => {
+        const hay = `${it.name} ${getCategoryMeta(it.category).label} ${it.paymentMethod ?? ''} ${
+          it.notes ?? ''
+        }`.toLowerCase();
+        return hay.includes(q);
+      });
+    }
     const sorted = [...list];
-    if (sortMode === 'amount') {
+    if (catalogSort === 'amount') {
       sorted.sort((a, b) => b.amountCents - a.amountCents);
-    } else if (sortMode === 'category') {
+    } else if (catalogSort === 'monthly') {
+      sorted.sort((a, b) => getMonthlyEquivalentCents(b) - getMonthlyEquivalentCents(a));
+    } else if (catalogSort === 'category') {
       sorted.sort((a, b) =>
         getCategoryMeta(a.category).label.localeCompare(
           getCategoryMeta(b.category).label,
@@ -837,12 +923,7 @@ export function FinancesPage({
       });
     }
     return sorted;
-  }, [data.items, kindFilter, categoryFilter, sortMode]);
-
-  const upcomingCount = useMemo(
-    () => monthOccurrences.filter((o) => !o.paid).length,
-    [monthOccurrences],
-  );
+  }, [data.items, kindFilter, categoryFilter, catalogQuery, catalogSort]);
 
   const selectedDayTotal = useMemo(() => {
     if (!selectedDate) return 0;
@@ -926,9 +1007,7 @@ export function FinancesPage({
       return { ...prev, items: [created, ...prev.items] };
     });
 
-    onNotify?.(
-      draft.editingId ? `Atualizado: ${cleanedName}` : `Adicionado: ${cleanedName}`,
-    );
+    onNotify?.(draft.editingId ? `Atualizado: ${cleanedName}` : `Adicionado: ${cleanedName}`);
     setEditorDraft(null);
   };
 
@@ -947,6 +1026,18 @@ export function FinancesPage({
     commit((prev) => toggleOccurrencePaid(prev, occ.item.id, occ.date, todayIso));
   };
 
+  const handleToggleActive = (item: FinanceItem) => {
+    if (readOnly) return;
+    commit((prev) => toggleFinanceItemActive(prev, item.id));
+    onNotify?.(item.active ? `Pausado: ${item.name}` : `Reativado: ${item.name}`);
+  };
+
+  const handleDuplicate = (item: FinanceItem) => {
+    if (readOnly) return;
+    commit((prev) => duplicateFinanceItem(prev, item.id));
+    onNotify?.(`Duplicado: ${item.name}`);
+  };
+
   const handleChangeCurrency = (currency: CurrencyCode) => {
     if (readOnly) return;
     commit((prev) => ({ ...prev, currency }));
@@ -960,7 +1051,7 @@ export function FinancesPage({
       ...prev,
       monthlyBudgetCents: cents > 0 ? cents : undefined,
     }));
-    setPrefsOpen(false);
+    setPageMenuOpen(false);
     onNotify?.(
       cents > 0
         ? `Orçamento mensal definido: ${formatMoney(cents, data.currency)}`
@@ -968,13 +1059,29 @@ export function FinancesPage({
     );
   };
 
+  const handleExportCsv = () => {
+    const csv = exportFinancesToCsv(data, viewYear, viewMonth0, todayIso);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const monthTag = `${viewYear}-${String(viewMonth0 + 1).padStart(2, '0')}`;
+    const safeTitle = (note.title.trim() || 'gastos-assinaturas')
+      .toLowerCase()
+      .replace(/[^a-z0-9-_]+/gi, '-')
+      .replace(/^-+|-+$/g, '');
+    a.href = url;
+    a.download = `${safeTitle || 'financas'}-${monthTag}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setPageMenuOpen(false);
+    onNotify?.('Planilha CSV exportada');
+  };
+
   const handleDayClick = (cell: CalendarCell) => {
     if (!cell.inCurrentMonth) {
-      const targetKey = cell.year * 12 + cell.monthIndex0;
-      const curKey = viewYear * 12 + viewMonth0;
-      setFlipDir(targetKey >= curKey ? 'next' : 'prev');
-      setViewYear(cell.year);
-      setViewMonth0(cell.monthIndex0);
+      jumpToMonth(cell.year, cell.monthIndex0);
       setSelectedDate(cell.iso);
       return;
     }
@@ -990,397 +1097,909 @@ export function FinancesPage({
           ? ' is-warn'
           : ''
       : '';
+  const budgetDiffCents =
+    summary.budgetCents > 0 ? summary.budgetCents - summary.totalCents : 0;
+
+  const trendMaxCents = Math.max(
+    100,
+    summary.budgetCents,
+    ...trend.map((pt) => pt.totalCents),
+  );
 
   return (
     <div className="spec-page-scroll">
-      <div className="fin-page">
-        {/* Top bar */}
-        <header className="fin-topbar">
-          <input
-            type="text"
-            className="fin-title-input"
-            value={note.title}
-            readOnly={readOnly}
-            placeholder="Gastos & Assinaturas"
-            aria-label="Título da página"
-            onChange={(e) => onUpdateTitle(e.target.value)}
-          />
+      <div className="spec-page-container spec-page-container--wide fin-page">
+        {/* Pore-native page header */}
+        <header className="spec-page-header fin-header">
+          <div className="spec-page-title-row">
+            <input
+              type="text"
+              className="spec-title-input"
+              value={note.title}
+              readOnly={readOnly}
+              placeholder="Gastos & Assinaturas"
+              aria-label="Título da página"
+              onChange={(e) => onUpdateTitle(e.target.value)}
+            />
 
-          <div className="fin-topbar-actions" ref={prefsRef}>
-            {!readOnly && (
-              <button
-                type="button"
-                className={`fin-pill-btn${prefsOpen ? ' is-active' : ''}`}
-                onClick={() => setPrefsOpen((o) => !o)}
-                aria-expanded={prefsOpen}
-                title="Moeda e orçamento mensal"
-              >
-                <SettingsIcon size={14} />
-                <span>{data.currency}</span>
-              </button>
-            )}
+            <div className="spec-header-actions">
+              <SegmentedControl
+                options={MAIN_VIEW_OPTIONS}
+                value={mainView}
+                onChange={setMainView}
+                ariaLabel="Visualização de Gastos & Assinaturas"
+              />
 
-            {!readOnly && (
-              <button
-                type="button"
-                className="fin-add-fab"
-                onClick={() => handleOpenAdd()}
-                aria-label="Adicionar gasto ou assinatura"
-                title="Adicionar gasto ou assinatura"
-              >
-                <PlusIcon size={16} />
-              </button>
-            )}
-
-            {prefsOpen && (
-              <div className="fin-prefs-popover" role="dialog" aria-label="Preferências de finanças">
-                <div className="fin-prefs-group">
-                  <span className="fin-prefs-label">Moeda</span>
-                  <div className="fin-currency-row">
-                    {FINANCE_CURRENCIES.map((cur) => (
-                      <button
-                        key={cur.code}
-                        type="button"
-                        className={`fin-currency-opt${
-                          data.currency === cur.code ? ' is-selected' : ''
-                        }`}
-                        onClick={() => handleChangeCurrency(cur.code)}
-                      >
-                        {cur.symbol} {cur.code}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <form onSubmit={handleSaveBudget} className="fin-prefs-group">
-                  <label htmlFor="fin-budget-input" className="fin-prefs-label">
-                    Orçamento mensal (opcional)
-                  </label>
-                  <div className="fin-budget-input-row">
-                    <input
-                      id="fin-budget-input"
-                      type="text"
-                      inputMode="decimal"
-                      className="fin-input"
-                      placeholder="Ex.: 800,00"
-                      value={budgetDraft}
-                      onChange={(e) => setBudgetDraft(e.target.value)}
-                    />
-                    <button type="submit" className="spec-primary-btn" style={{ height: 36 }}>
-                      OK
-                    </button>
-                  </div>
-                </form>
-              </div>
-            )}
-          </div>
-        </header>
-
-        {/* Hero metric (Big Numbers aesthetic) */}
-        <section className="fin-hero" aria-label="Resumo do mês">
-          <button
-            type="button"
-            className="fin-hero-amount"
-            onClick={() => isCurrentMonth && setHeroShowsTotal((v) => !v)}
-            title={
-              isCurrentMonth
-                ? 'Clique para alternar entre restante e total do mês'
-                : undefined
-            }
-          >
-            <span className="fin-hero-symbol">
-              {heroParts.negative ? '-' : ''}
-              {heroParts.symbol}
-            </span>
-            <span className="fin-hero-whole">{heroParts.whole}</span>
-            <span className="fin-hero-decimal">{heroParts.decimal}</span>
-          </button>
-
-          <span className="fin-hero-caption">{heroCaption}</span>
-
-          {data.items.length > 0 && (
-            <div className="fin-hero-meta">
-              <span>
-                Total no mês <strong>{formatMoney(summary.totalCents, data.currency)}</strong>
-              </span>
-              {summary.paidCount > 0 && (
-                <>
-                  <span className="fin-hero-dot" aria-hidden="true">·</span>
-                  <span>
-                    Pago <strong>{formatMoney(summary.paidCents, data.currency)}</strong>
-                  </span>
-                </>
-              )}
-              {summary.annualizedRecurringCents > 0 && (
-                <>
-                  <span className="fin-hero-dot" aria-hidden="true">·</span>
-                  <span>
-                    Anual <strong>{formatMoney(summary.annualizedRecurringCents, data.currency)}</strong>
-                  </span>
-                </>
-              )}
-            </div>
-          )}
-
-          {summary.budgetCents > 0 && summary.budgetPercent !== null && (
-            <div className="fin-budget-bar-wrap">
-              <div className={`fin-budget-bar-head${budgetStateClass}`}>
-                <span>
-                  Orçamento ({formatMoney(summary.budgetCents, data.currency)})
-                </span>
-                <strong>{summary.budgetPercent}% usado</strong>
-              </div>
-              <div className="fin-budget-track" aria-hidden="true">
-                <div
-                  className={`fin-budget-fill${budgetStateClass}`}
-                  style={{ width: `${Math.min(100, summary.budgetPercent)}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* Tactile Spiral-Bound Monthly Calendar */}
-        <section className="fin-cal-shell" aria-label="Calendário de cobranças">
-          <div className="fin-cal-rings" aria-hidden="true">
-            {Array.from({ length: 12 }, (_, idx) => (
-              <span key={idx} className="fin-ring">
-                <span className="fin-ring-hole" />
-                <span className="fin-ring-wire" />
-              </span>
-            ))}
-          </div>
-
-          <div
-            key={monthKey}
-            className={`fin-cal-sheet${flipDir ? ` fin-cal-sheet--flip-${flipDir}` : ''}`}
-          >
-            <div className="fin-cal-header">
-              <h2 className="fin-cal-month-title">
-                <span className="fin-cal-month-name">{getMonthNamePt(viewMonth0)}</span>
-                <span className="fin-cal-month-year">{viewYear}</span>
-              </h2>
-
-              <div className="fin-cal-nav">
-                {!isCurrentMonth && (
-                  <button
-                    type="button"
-                    className="fin-cal-today-btn"
-                    onClick={jumpToToday}
-                  >
-                    Hoje
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="fin-cal-nav-btn"
-                  onClick={() => shiftMonth(-1)}
-                  aria-label="Mês anterior"
-                >
-                  <ChevronLeftIcon size={16} />
-                </button>
-                <button
-                  type="button"
-                  className="fin-cal-nav-btn"
-                  onClick={() => shiftMonth(1)}
-                  aria-label="Próximo mês"
-                >
-                  <ChevronRightIcon size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div className="fin-cal-weekdays" aria-hidden="true">
-              {WEEKDAYS_SHORT.map((wd) => (
-                <span key={wd} className="fin-cal-weekday">
-                  {wd}
-                </span>
-              ))}
-            </div>
-
-            <div className="fin-cal-grid" role="grid">
-              {calendarCells.map((cell) => {
-                const occs = cell.inCurrentMonth ? occurrencesByDate.get(cell.iso) ?? [] : [];
-                const isToday = cell.iso === todayIso;
-                const isSelected = selectedDate === cell.iso;
-                const primary = occs[0];
-                const allPaid = occs.length > 0 && occs.every((o) => o.paid);
-                const hasOverdue = occs.some((o) => o.status === 'overdue');
-
-                let pillVariant: 'paid' | 'overdue' | 'active' | 'future' = 'active';
-                if (allPaid) pillVariant = 'paid';
-                else if (hasOverdue) pillVariant = 'overdue';
-                else if (isFutureMonth) pillVariant = 'future';
-
-                const dayLabel =
-                  occs.length > 0
-                    ? `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}: ${occs
-                        .map((o) => `${o.item.name} ${formatMoney(o.amountCents, data.currency)}`)
-                        .join(', ')}`
-                    : `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}`;
-
-                return (
-                  <button
-                    key={cell.iso}
-                    type="button"
-                    className={`fin-day${!cell.inCurrentMonth ? ' fin-day--outside' : ''}${
-                      isToday && occs.length === 0 ? ' fin-day--today' : ''
-                    }${isSelected ? ' fin-day--selected' : ''}`}
-                    aria-label={dayLabel}
-                    aria-pressed={isSelected}
-                    onClick={() => handleDayClick(cell)}
-                    onDoubleClick={() => {
-                      if (cell.inCurrentMonth && !readOnly) {
-                        handleOpenAdd(cell.iso);
-                      }
-                    }}
-                  >
-                    {primary ? (
-                      <span
-                        className="fin-day-tile-wrap"
-                        style={{ animationDelay: `${Math.min(cell.day * 7, 160)}ms` }}
-                      >
-                        {occs.length > 1 && <span className="fin-day-stack-ghost" aria-hidden="true" />}
-                        <FinanceBadge
-                          item={primary.item}
-                          size="cal"
-                          tiltDeg={tileTiltForId(primary.item.id)}
-                        />
-                        {occs.length > 1 && (
-                          <span className="fin-day-extra-count">+{occs.length - 1}</span>
-                        )}
-                        <span className={`fin-day-pill fin-day-pill--${pillVariant}`}>
-                          {pillVariant === 'paid' && (
-                            <span className="fin-day-pill-check" aria-hidden="true">
-                              <CheckIcon size={12} style={{ width: 9, height: 9 }} />
-                            </span>
-                          )}
-                          <span>{cell.day}</span>
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="fin-day-num">{cell.day}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* Focused day bar when user clicks a specific day */}
-        {selectedDate && (
-          <div className="fin-day-focus">
-            <div className="fin-day-focus-title">
-              <span>{formatShortDateLabelPt(selectedDate, todayIso)}</span>
-              {selectedDayTotal > 0 && (
-                <span className="fin-day-focus-sub">
-                  · {formatMoney(selectedDayTotal, data.currency)}
-                </span>
-              )}
-            </div>
-            <div className="fin-day-focus-actions">
               {!readOnly && (
                 <button
                   type="button"
-                  className="spec-ghost-btn"
-                  onClick={() => handleOpenAdd(selectedDate)}
+                  className="spec-primary-btn"
+                  onClick={() => handleOpenAdd()}
+                  title="Adicionar gasto ou assinatura"
                 >
-                  <PlusIcon size={12} />
-                  <span>Lançar neste dia</span>
+                  <PlusIcon size={14} />
+                  <span>Novo</span>
                 </button>
               )}
-              <button
-                type="button"
-                className="icon-btn"
-                onClick={() => setSelectedDate(null)}
-                aria-label="Limpar filtro do dia"
-              >
-                <CloseIcon size={14} />
-              </button>
+
+              <div className="cascade-wrap" ref={pageMenuRef}>
+                <button
+                  type="button"
+                  className={`icon-btn${pageMenuOpen ? ' icon-btn--active' : ''}`}
+                  onClick={() => setPageMenuOpen((o) => !o)}
+                  aria-label="Opções de Gastos & Assinaturas"
+                  aria-expanded={pageMenuOpen}
+                  title="Moeda, orçamento e exportação"
+                >
+                  <MoreHorizontalIcon size={16} />
+                </button>
+
+                {pageMenuOpen && (
+                  <div
+                    className="cascade-menu cascade-menu--right"
+                    role="menu"
+                    aria-label="Opções da página"
+                    style={{ width: 256 }}
+                  >
+                    {!readOnly && (
+                      <>
+                        <div className="fin-menu-section">
+                          <span className="fin-menu-label">Moeda</span>
+                          <div className="fin-currency-row">
+                            {FINANCE_CURRENCIES.map((cur) => (
+                              <button
+                                key={cur.code}
+                                type="button"
+                                className={`fin-currency-opt${
+                                  data.currency === cur.code ? ' is-selected' : ''
+                                }`}
+                                onClick={() => handleChangeCurrency(cur.code)}
+                              >
+                                {cur.symbol} {cur.code}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <form onSubmit={handleSaveBudget} className="fin-menu-section">
+                          <label htmlFor="fin-budget-input" className="fin-menu-label">
+                            Orçamento mensal
+                          </label>
+                          <div className="fin-budget-input-row">
+                            <input
+                              id="fin-budget-input"
+                              type="text"
+                              inputMode="decimal"
+                              className="fin-input"
+                              placeholder="Ex.: 800,00"
+                              value={budgetDraft}
+                              onChange={(e) => setBudgetDraft(e.target.value)}
+                            />
+                            <button type="submit" className="spec-primary-btn">
+                              OK
+                            </button>
+                          </div>
+                        </form>
+
+                        <div className="fin-menu-divider" />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="cascade-item"
+                      onClick={handleExportCsv}
+                    >
+                      <DownloadIcon size={14} />
+                      <span>Exportar CSV ({getMonthNamePt(viewMonth0)})</span>
+                    </button>
+
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setPageMenuOpen(false);
+                          onCreateSubpage();
+                        }}
+                      >
+                        <FilePlusIcon size={14} />
+                        <span>Criar subpágina</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* ═══════════════════════ VIEW 1: CALENDÁRIO ═══════════════════════ */}
+        {mainView === 'calendar' && (
+          <div className="fin-cal-layout">
+            {/* Left stage: Big Numbers hero + tactile spiral calendar */}
+            <div className="fin-cal-stage">
+              <section className="fin-hero" aria-label="Resumo do mês">
+                <button
+                  type="button"
+                  className="fin-hero-amount"
+                  onClick={() => isCurrentMonth && setHeroShowsTotal((v) => !v)}
+                  title={
+                    isCurrentMonth
+                      ? 'Clique para alternar entre restante e total do mês'
+                      : undefined
+                  }
+                >
+                  <span className="fin-hero-symbol">
+                    {heroParts.negative ? '-' : ''}
+                    {heroParts.symbol}
+                  </span>
+                  <span className="fin-hero-whole">{heroParts.whole}</span>
+                  <span className="fin-hero-decimal">{heroParts.decimal}</span>
+                </button>
+
+                <span className="fin-hero-caption">{heroCaption}</span>
+
+                {summary.budgetCents > 0 && summary.budgetPercent !== null && (
+                  <div className="fin-budget-bar-wrap">
+                    <div className={`fin-budget-bar-head${budgetStateClass}`}>
+                      <span>
+                        Orçamento ({formatMoney(summary.budgetCents, data.currency)})
+                      </span>
+                      <strong>
+                        {budgetDiffCents >= 0
+                          ? `${summary.budgetPercent}% · sobram ${formatMoney(budgetDiffCents, data.currency)}`
+                          : `${summary.budgetPercent}% · +${formatMoney(Math.abs(budgetDiffCents), data.currency)}`}
+                      </strong>
+                    </div>
+                    <div className="fin-budget-track" aria-hidden="true">
+                      <div
+                        className={`fin-budget-fill${budgetStateClass}`}
+                        style={{ width: `${Math.min(100, summary.budgetPercent)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              <section className="fin-cal-shell" aria-label="Calendário de cobranças">
+                <div className="fin-cal-rings" aria-hidden="true">
+                  {Array.from({ length: 12 }, (_, idx) => (
+                    <span key={idx} className="fin-ring">
+                      <span className="fin-ring-hole" />
+                      <span className="fin-ring-wire" />
+                    </span>
+                  ))}
+                </div>
+
+                <div
+                  key={monthKey}
+                  className={`fin-cal-sheet${flipDir ? ` fin-cal-sheet--flip-${flipDir}` : ''}`}
+                >
+                  <div className="fin-cal-header">
+                    <h2 className="fin-cal-month-title">
+                      <span className="fin-cal-month-name">{getMonthNamePt(viewMonth0)}</span>
+                      <span className="fin-cal-month-year">{viewYear}</span>
+                    </h2>
+
+                    <div className="fin-cal-nav">
+                      {!isCurrentMonth && (
+                        <button
+                          type="button"
+                          className="fin-cal-today-btn"
+                          onClick={jumpToToday}
+                        >
+                          Hoje
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="fin-cal-nav-btn"
+                        onClick={() => shiftMonth(-1)}
+                        aria-label="Mês anterior"
+                      >
+                        <ChevronLeftIcon size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="fin-cal-nav-btn"
+                        onClick={() => shiftMonth(1)}
+                        aria-label="Próximo mês"
+                      >
+                        <ChevronRightIcon size={16} />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="fin-cal-weekdays" aria-hidden="true">
+                    {WEEKDAYS_SHORT.map((wd) => (
+                      <span key={wd} className="fin-cal-weekday">
+                        {wd}
+                      </span>
+                    ))}
+                  </div>
+
+                  <div className="fin-cal-grid" role="grid">
+                    {calendarCells.map((cell) => {
+                      const occs = cell.inCurrentMonth
+                        ? occurrencesByDate.get(cell.iso) ?? []
+                        : [];
+                      const isToday = cell.iso === todayIso;
+                      const isSelected = selectedDate === cell.iso;
+                      const primary = occs[0];
+                      const allPaid = occs.length > 0 && occs.every((o) => o.paid);
+                      const hasOverdue = occs.some((o) => o.status === 'overdue');
+
+                      let pillVariant: 'paid' | 'overdue' | 'active' | 'future' = 'active';
+                      if (allPaid) pillVariant = 'paid';
+                      else if (hasOverdue) pillVariant = 'overdue';
+                      else if (isFutureMonth) pillVariant = 'future';
+
+                      const dayLabel =
+                        occs.length > 0
+                          ? `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}: ${occs
+                              .map((o) => `${o.item.name} ${formatMoney(o.amountCents, data.currency)}`)
+                              .join(', ')}`
+                          : `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}`;
+
+                      return (
+                        <button
+                          key={cell.iso}
+                          type="button"
+                          className={`fin-day${!cell.inCurrentMonth ? ' fin-day--outside' : ''}${
+                            isToday && occs.length === 0 ? ' fin-day--today' : ''
+                          }${isSelected ? ' fin-day--selected' : ''}`}
+                          aria-label={dayLabel}
+                          aria-pressed={isSelected}
+                          onClick={() => handleDayClick(cell)}
+                          onDoubleClick={() => {
+                            if (cell.inCurrentMonth && !readOnly) {
+                              handleOpenAdd(cell.iso);
+                            }
+                          }}
+                        >
+                          {primary ? (
+                            <span
+                              className="fin-day-tile-wrap"
+                              style={{ animationDelay: `${Math.min(cell.day * 6, 150)}ms` }}
+                            >
+                              {occs.length > 1 && (
+                                <span className="fin-day-stack-ghost" aria-hidden="true" />
+                              )}
+                              <FinanceBadge
+                                item={primary.item}
+                                size="cal"
+                                tiltDeg={tileTiltForId(primary.item.id)}
+                              />
+                              {occs.length > 1 && (
+                                <span className="fin-day-extra-count">+{occs.length - 1}</span>
+                              )}
+                              <span className={`fin-day-pill fin-day-pill--${pillVariant}`}>
+                                {pillVariant === 'paid' && (
+                                  <span className="fin-day-pill-check" aria-hidden="true">
+                                    <CheckIcon size={12} style={{ width: 9, height: 9 }} />
+                                  </span>
+                                )}
+                                <span>{cell.day}</span>
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="fin-day-num">{cell.day}</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </section>
+            </div>
+
+            {/* Right editorial panel: compact KPIs + upcoming/month charges */}
+            <div className="fin-side-panel">
+              {data.items.length > 0 && (
+                <div className="fin-kpi-strip" aria-label="Indicadores do mês">
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Pago no mês</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.paidCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {summary.paidCount} de {monthOccurrences.length}{' '}
+                      {monthOccurrences.length === 1 ? 'pago' : 'pagos'}
+                    </span>
+                  </div>
+
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Total no mês</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.totalCents, data.currency)}
+                    </span>
+                    <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                      {summary.overdueCount > 0
+                        ? `${summary.overdueCount} ${summary.overdueCount === 1 ? 'vencida' : 'vencidas'}`
+                        : `${upcomingCount} ${upcomingCount === 1 ? 'pendente' : 'pendentes'}`}
+                    </span>
+                  </div>
+
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Projeção anual</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.annualizedRecurringCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}/mês
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {selectedDate && (
+                <div className="fin-day-focus">
+                  <div className="fin-day-focus-title">
+                    <span>{formatShortDateLabelPt(selectedDate, todayIso)}</span>
+                    {selectedDayTotal > 0 && (
+                      <span className="fin-day-focus-sub">
+                        · {formatMoney(selectedDayTotal, data.currency)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="fin-day-focus-actions">
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => handleOpenAdd(selectedDate)}
+                      >
+                        <PlusIcon size={12} />
+                        <span>Lançar neste dia</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setSelectedDate(null)}
+                      aria-label="Limpar filtro do dia"
+                    >
+                      <CloseIcon size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {data.items.length === 0 ? (
+                <section className="fin-empty-box">
+                  <p className="fin-empty-title">Comece adicionando suas assinaturas ou contas</p>
+                  <p className="fin-empty-desc">
+                    Cada cobrança ganha um selo no calendário ao lado, com controle automático do que já foi pago e quanto falta no mês.
+                  </p>
+                  {!readOnly && (
+                    <div className="fin-quick-presets">
+                      {QUICK_START_IDS.map((pid) => {
+                        const preset = FINANCE_SERVICE_PRESETS.find((p) => p.id === pid);
+                        if (!preset) return null;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            className="fin-quick-preset-btn"
+                            onClick={() => handleOpenAdd(undefined, preset)}
+                          >
+                            <FinanceBadge
+                              item={{
+                                name: preset.name,
+                                icon: preset.id,
+                                color: preset.color,
+                                category: preset.category,
+                              }}
+                              size="xs"
+                            />
+                            <span>+ {preset.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              ) : (
+                <section className="fin-panel-card" aria-label="Lançamentos do mês">
+                  <div className="fin-list-bar">
+                    <SegmentedControl
+                      options={monthListOptions}
+                      value={monthTab}
+                      onChange={(next) => {
+                        setSelectedDate(null);
+                        setMonthTab(next);
+                      }}
+                      ariaLabel="Filtrar lançamentos do mês"
+                    />
+
+                    <div className="fin-sort-controls">
+                      <select
+                        className="fin-select"
+                        aria-label="Filtrar por tipo"
+                        value={kindFilter}
+                        onChange={(e) => setKindFilter(e.target.value as KindFilter)}
+                      >
+                        <option value="all">Tudo</option>
+                        <option value="subscription">Assinaturas</option>
+                        <option value="expense">Gastos</option>
+                      </select>
+
+                      <select
+                        className="fin-select"
+                        aria-label="Ordenar lançamentos"
+                        value={sortMode}
+                        onChange={(e) => setSortMode(e.target.value as SortMode)}
+                      >
+                        <option value="date">Por data</option>
+                        <option value="amount">Maior valor</option>
+                        <option value="category">Categoria</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {usedCategories.length > 1 && (
+                    <div className="fin-cat-strip" role="group" aria-label="Filtrar por categoria">
+                      <button
+                        type="button"
+                        className={`fin-cat-chip${categoryFilter === 'all' ? ' is-active' : ''}`}
+                        onClick={() => setCategoryFilter('all')}
+                      >
+                        Todas
+                      </button>
+                      {usedCategories.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          className={`fin-cat-chip${categoryFilter === cat.id ? ' is-active' : ''}`}
+                          onClick={() =>
+                            setCategoryFilter((prev) => (prev === cat.id ? 'all' : cat.id))
+                          }
+                        >
+                          <span
+                            className="fin-cat-dot"
+                            style={{ background: cat.color }}
+                            aria-hidden="true"
+                          />
+                          <span>{cat.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {visibleOccurrences.length === 0 ? (
+                    <div className="fin-empty-box">
+                      <p className="fin-empty-title">
+                        {selectedDate
+                          ? 'Nenhum lançamento neste dia'
+                          : monthTab === 'upcoming'
+                            ? 'Nenhuma cobrança pendente neste mês'
+                            : 'Nenhum lançamento corresponde aos filtros'}
+                      </p>
+                      {!readOnly && selectedDate && (
+                        <button
+                          type="button"
+                          className="spec-primary-btn"
+                          onClick={() => handleOpenAdd(selectedDate)}
+                        >
+                          <PlusIcon size={14} />
+                          <span>Adicionar neste dia</span>
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <ul className="fin-list">
+                      {visibleOccurrences.map((occ) => {
+                        const parts = formatMoneyParts(occ.amountCents, data.currency);
+                        const dateLabel = formatShortDateLabelPt(occ.date, todayIso);
+                        const cycleLabel = occ.installmentTotal
+                          ? `Parcela ${occ.installmentIndex}/${occ.installmentTotal}`
+                          : getCycleLabel(occ.item.cycle);
+
+                        return (
+                          <li
+                            key={occ.key}
+                            className={`fin-row${occ.paid ? ' is-paid' : ''}`}
+                          >
+                            <FinanceBadge item={occ.item} size="md" />
+                            <button
+                              type="button"
+                              className="fin-row-body"
+                              onClick={() => handleOpenEdit(occ.item)}
+                            >
+                              <span className="fin-row-title-line">
+                                <span className="fin-row-title">{occ.item.name}</span>
+                                {occ.installmentTotal && (
+                                  <span className="fin-row-tag">
+                                    {occ.installmentIndex}/{occ.installmentTotal}
+                                  </span>
+                                )}
+                                {occ.status === 'overdue' && (
+                                  <span className="fin-row-tag fin-row-tag--overdue">Vencida</span>
+                                )}
+                                {occ.status === 'today' && (
+                                  <span className="fin-row-tag fin-row-tag--today">Hoje</span>
+                                )}
+                              </span>
+                              <span className="fin-row-sub">
+                                {dateLabel} · {cycleLabel}
+                                {occ.item.paymentMethod ? ` · ${occ.item.paymentMethod}` : ''}
+                              </span>
+                            </button>
+
+                            <div className="fin-row-right">
+                              <span className="fin-row-amount">
+                                {parts.symbol}
+                                {data.currency === 'USD' ? '' : ' '}
+                                {parts.whole}
+                                <span className="fin-row-amount-dec">{parts.decimal}</span>
+                              </span>
+
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  className={`fin-pay-toggle${occ.paid ? ' is-paid' : ''}`}
+                                  onClick={() => handleTogglePaid(occ)}
+                                  aria-pressed={occ.paid}
+                                  aria-label={
+                                    occ.paid
+                                      ? `Desmarcar ${occ.item.name} como paga`
+                                      : `Marcar ${occ.item.name} como paga`
+                                  }
+                                  title={
+                                    occ.paid ? 'Pago (clique para desmarcar)' : 'Marcar como pago'
+                                  }
+                                >
+                                  <CheckIcon size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
             </div>
           </div>
         )}
 
-        {/* Quick-start empty state */}
-        {data.items.length === 0 ? (
-          <section className="fin-empty-box">
-            <p className="fin-empty-title">Comece adicionando suas assinaturas ou contas</p>
-            <p className="fin-empty-desc">
-              Cada cobrança ganha um selo no calendário acima, com acompanhamento automático do quanto falta pagar no mês.
-            </p>
-            {!readOnly && (
-              <div className="fin-quick-presets">
-                {QUICK_START_IDS.map((pid) => {
-                  const preset = FINANCE_SERVICE_PRESETS.find((p) => p.id === pid);
-                  if (!preset) return null;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      className="fin-quick-preset-btn"
-                      onClick={() => handleOpenAdd(undefined, preset)}
-                    >
-                      <FinanceBadge
-                        item={{
-                          name: preset.name,
-                          icon: preset.id,
-                          color: preset.color,
-                          category: preset.category,
-                        }}
-                        size="xs"
-                      />
-                      <span>+ {preset.name}</span>
-                    </button>
-                  );
-                })}
+        {/* ═══════════════════════ VIEW 2: RESUMO (ANALYTICS) ═══════════════════════ */}
+        {mainView === 'summary' && (
+          <>
+            <div className="fin-summary-kpis">
+              <div className="fin-kpi-card">
+                <span className="fin-kpi-label">Total em {monthNameLower}</span>
+                <span className="fin-kpi-value">
+                  {formatMoney(summary.totalCents, data.currency)}
+                </span>
+                <span className="fin-kpi-sub">
+                  {monthOccurrences.length}{' '}
+                  {monthOccurrences.length === 1 ? 'lançamento' : 'lançamentos'}
+                </span>
               </div>
-            )}
-          </section>
-        ) : (
-          /* List controls + items */
-          <section className="fin-list-section" aria-label="Lista de gastos e assinaturas">
-            <div className="fin-list-bar">
-              <div className="fin-tabs" role="tablist" aria-label="Visualização da lista">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'upcoming' && !selectedDate}
-                  className={`fin-tab${activeTab === 'upcoming' && !selectedDate ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setSelectedDate(null);
-                    setActiveTab('upcoming');
-                  }}
-                >
-                  <span>Próximas</span>
-                  <span className="fin-tab-count">{upcomingCount}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'month' && !selectedDate}
-                  className={`fin-tab${activeTab === 'month' && !selectedDate ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setSelectedDate(null);
-                    setActiveTab('month');
-                  }}
-                >
-                  <span>No mês</span>
-                  <span className="fin-tab-count">{monthOccurrences.length}</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'catalog' && !selectedDate}
-                  className={`fin-tab${activeTab === 'catalog' && !selectedDate ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setSelectedDate(null);
-                    setActiveTab('catalog');
-                  }}
-                >
-                  <span>Todas</span>
-                  <span className="fin-tab-count">{data.items.length}</span>
-                </button>
+              <div className="fin-kpi-card">
+                <span className="fin-kpi-label">Restante a pagar</span>
+                <span className="fin-kpi-value">
+                  {formatMoney(summary.remainingCents, data.currency)}
+                </span>
+                <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                  {summary.overdueCount > 0
+                    ? `${summary.overdueCount} vencida(s)`
+                    : `${summary.paidCount}/${monthOccurrences.length} pagos`}
+                </span>
+              </div>
+              <div className="fin-kpi-card">
+                <span className="fin-kpi-label">Base recorrente / mês</span>
+                <span className="fin-kpi-value">
+                  {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}
+                </span>
+                <span className="fin-kpi-sub">
+                  {data.items.filter((i) => i.active).length} ativos
+                </span>
+              </div>
+              <div className="fin-kpi-card">
+                <span className="fin-kpi-label">Projeção anual</span>
+                <span className="fin-kpi-value">
+                  {formatMoney(summary.annualizedRecurringCents, data.currency)}
+                </span>
+                <span className="fin-kpi-sub">Recorrentes + parcelas</span>
+              </div>
+            </div>
+
+            <div className="fin-analytics-grid">
+              {/* 6-month evolution chart */}
+              <section className="fin-panel-card" aria-label="Evolução mensal">
+                <div className="fin-card-head">
+                  <h3 className="fin-card-title">Evolução de 6 meses</h3>
+                  <span className="fin-card-subtitle">Clique em um mês para abrir no calendário</span>
+                </div>
+
+                <div className="fin-trend-chart">
+                  {summary.budgetCents > 0 && (
+                    <div
+                      className="fin-trend-budget-line"
+                      style={{
+                        bottom: `${Math.min(
+                          92,
+                          Math.max(12, Math.round((summary.budgetCents / trendMaxCents) * 100) * 0.72 + 18),
+                        )}%`,
+                      }}
+                    >
+                      <span className="fin-trend-budget-tag">
+                        Meta {formatCompactMoney(summary.budgetCents, data.currency)}
+                      </span>
+                    </div>
+                  )}
+
+                  {trend.map((pt) => {
+                    const heightPct =
+                      pt.totalCents > 0
+                        ? Math.max(8, Math.round((pt.totalCents / trendMaxCents) * 100))
+                        : 0;
+                    const paidRatio = pt.totalCents > 0 ? (pt.paidCents / pt.totalCents) * 100 : 0;
+                    return (
+                      <button
+                        key={pt.key}
+                        type="button"
+                        className={`fin-trend-col${pt.isSelected ? ' is-selected' : ''}`}
+                        title={`${pt.fullLabel}: ${formatMoney(pt.totalCents, data.currency)} (${pt.count} itens)`}
+                        onClick={() => jumpToMonth(pt.year, pt.monthIndex0, true)}
+                      >
+                        <span className="fin-trend-val">
+                          {pt.totalCents > 0
+                            ? formatCompactMoney(pt.totalCents, data.currency)
+                            : '—'}
+                        </span>
+                        <span className="fin-trend-bar-track">
+                          {heightPct > 0 && (
+                            <span
+                              className="fin-trend-bar-stack"
+                              style={{ height: `${heightPct}%` }}
+                            >
+                              {paidRatio < 100 && (
+                                <span
+                                  className="fin-trend-bar-rem"
+                                  style={{ height: `${100 - paidRatio}%` }}
+                                />
+                              )}
+                              {paidRatio > 0 && (
+                                <span
+                                  className="fin-trend-bar-paid"
+                                  style={{ height: `${paidRatio}%` }}
+                                />
+                              )}
+                            </span>
+                          )}
+                        </span>
+                        <span className="fin-trend-month">{pt.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Category breakdown */}
+              <section className="fin-panel-card" aria-label="Gastos por categoria">
+                <div className="fin-card-head">
+                  <h3 className="fin-card-title">Por categoria ({getMonthNamePt(viewMonth0)})</h3>
+                  <span className="fin-card-subtitle">Clique para filtrar</span>
+                </div>
+
+                {summary.byCategory.length === 0 ? (
+                  <p className="fin-empty-desc">Nenhum lançamento registrado neste mês.</p>
+                ) : (
+                  <div className="fin-cat-bars">
+                    {summary.byCategory.map((entry) => {
+                      const cat = getCategoryMeta(entry.category);
+                      const pct = Math.round(entry.share * 100);
+                      return (
+                        <button
+                          key={entry.category}
+                          type="button"
+                          className="fin-cat-bar-row"
+                          onClick={() => {
+                            setCategoryFilter(entry.category);
+                            setMonthTab('month');
+                            setMainView('calendar');
+                          }}
+                        >
+                          <div className="fin-cat-bar-head">
+                            <span className="fin-cat-bar-name">
+                              <span
+                                className="fin-cat-dot"
+                                style={{ background: cat.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{cat.label}</span>
+                              <span className="fin-cat-bar-count">({entry.count})</span>
+                            </span>
+                            <span className="fin-cat-bar-val">
+                              {formatMoney(entry.amountCents, data.currency)}
+                              <span className="fin-cat-bar-pct">{pct}%</span>
+                            </span>
+                          </div>
+                          <div className="fin-cat-bar-track" aria-hidden="true">
+                            <div
+                              className="fin-cat-bar-fill"
+                              style={{ width: `${Math.max(3, pct)}%`, background: cat.color }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Kind distribution */}
+              <section className="fin-panel-card" aria-label="Distribuição por tipo">
+                <div className="fin-card-head">
+                  <h3 className="fin-card-title">Composição do mês</h3>
+                  <span className="fin-card-subtitle">Fixo, parcelado e avulso</span>
+                </div>
+
+                {summary.totalCents === 0 ? (
+                  <p className="fin-empty-desc">Adicione assinaturas ou contas para visualizar a composição.</p>
+                ) : (
+                  <>
+                    <div className="fin-split-track" aria-hidden="true">
+                      {[
+                        { val: kindBreakdown.subscriptionsCents, color: '#2563EB' },
+                        { val: kindBreakdown.installmentsCents, color: '#9333EA' },
+                        { val: kindBreakdown.recurringExpensesCents, color: '#16A34A' },
+                        { val: kindBreakdown.oneOffCents, color: '#EA580C' },
+                      ]
+                        .filter((s) => s.val > 0)
+                        .map((seg, i) => (
+                          <span
+                            key={i}
+                            className="fin-split-seg"
+                            style={{
+                              width: `${(seg.val / summary.totalCents) * 100}%`,
+                              background: seg.color,
+                            }}
+                          />
+                        ))}
+                    </div>
+
+                    <div className="fin-split-legend">
+                      <div className="fin-split-item">
+                        <span className="fin-split-dot" style={{ background: '#2563EB' }} />
+                        <div className="fin-split-text">
+                          <span className="fin-split-label">
+                            Assinaturas ({kindBreakdown.subscriptionsCount})
+                          </span>
+                          <span className="fin-split-val">
+                            {formatMoney(kindBreakdown.subscriptionsCents, data.currency)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="fin-split-item">
+                        <span className="fin-split-dot" style={{ background: '#9333EA' }} />
+                        <div className="fin-split-text">
+                          <span className="fin-split-label">
+                            Parcelamentos ({kindBreakdown.installmentsCount})
+                          </span>
+                          <span className="fin-split-val">
+                            {formatMoney(kindBreakdown.installmentsCents, data.currency)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="fin-split-item">
+                        <span className="fin-split-dot" style={{ background: '#16A34A' }} />
+                        <div className="fin-split-text">
+                          <span className="fin-split-label">
+                            Contas fixas ({kindBreakdown.recurringExpensesCount})
+                          </span>
+                          <span className="fin-split-val">
+                            {formatMoney(kindBreakdown.recurringExpensesCents, data.currency)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="fin-split-item">
+                        <span className="fin-split-dot" style={{ background: '#EA580C' }} />
+                        <div className="fin-split-text">
+                          <span className="fin-split-label">
+                            Gastos avulsos ({kindBreakdown.oneOffCount})
+                          </span>
+                          <span className="fin-split-val">
+                            {formatMoney(kindBreakdown.oneOffCents, data.currency)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </section>
+
+              {/* Active installments tracker */}
+              <section className="fin-panel-card" aria-label="Parcelamentos em andamento">
+                <div className="fin-card-head">
+                  <h3 className="fin-card-title">Parcelamentos em andamento</h3>
+                  <span className="fin-card-subtitle">
+                    {activeInstallments.length > 0
+                      ? `Restante: ${formatMoney(
+                          activeInstallments.reduce((s, p) => s + p.remainingCents, 0),
+                          data.currency,
+                        )}`
+                      : 'Nenhum parcelamento ativo'}
+                  </span>
+                </div>
+
+                {activeInstallments.length === 0 ? (
+                  <p className="fin-empty-desc">
+                    Compras marcadas como parceladas aparecem aqui com saldo restante e previsão de quitação.
+                  </p>
+                ) : (
+                  <div className="fin-inst-list">
+                    {activeInstallments.map((prog) => (
+                        <div key={prog.item.id} className="fin-inst-card">
+                          <div className="fin-inst-head">
+                            <div className="fin-inst-left">
+                              <FinanceBadge item={prog.item} size="sm" />
+                              <div>
+                                <div className="fin-inst-name">{prog.item.name}</div>
+                                <div className="fin-inst-meta">
+                                  {prog.paidCount}/{prog.totalInstallments} pagas · quita em{' '}
+                                  {prog.payoffLabel}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="fin-inst-remaining">
+                              Faltam {formatMoney(prog.remainingCents, data.currency)}
+                            </span>
+                          </div>
+                          <PoreMeter
+                            done={prog.paidCount}
+                            total={prog.totalInstallments}
+                            label={`${prog.paidCount} de ${prog.totalInstallments} parcelas pagas`}
+                          />
+                        </div>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* ═══════════════════════ VIEW 3: CATÁLOGO ═══════════════════════ */}
+        {mainView === 'catalog' && (
+          <section className="fin-panel-card" aria-label="Catálogo completo">
+            <div className="fin-catalog-bar">
+              <div className="kanban-search-box fin-catalog-search">
+                <SearchIcon size={14} />
+                <input
+                  type="text"
+                  placeholder="Buscar assinatura, categoria ou cartão…"
+                  value={catalogQuery}
+                  onChange={(e) => setCatalogQuery(e.target.value)}
+                  aria-label="Buscar no catálogo de gastos e assinaturas"
+                />
               </div>
 
               <div className="fin-sort-controls">
@@ -1390,21 +2009,32 @@ export function FinancesPage({
                   value={kindFilter}
                   onChange={(e) => setKindFilter(e.target.value as KindFilter)}
                 >
-                  <option value="all">Tudo</option>
+                  <option value="all">Tudo ({data.items.length})</option>
                   <option value="subscription">Assinaturas</option>
                   <option value="expense">Gastos</option>
                 </select>
 
                 <select
                   className="fin-select"
-                  aria-label="Ordenar lançamentos"
-                  value={sortMode}
-                  onChange={(e) => setSortMode(e.target.value as SortMode)}
+                  aria-label="Ordenar catálogo"
+                  value={catalogSort}
+                  onChange={(e) => setCatalogSort(e.target.value as CatalogSortMode)}
                 >
-                  <option value="date">Por data</option>
+                  <option value="name">Por nome</option>
                   <option value="amount">Maior valor</option>
+                  <option value="monthly">Impacto mensal</option>
                   <option value="category">Categoria</option>
                 </select>
+
+                <button
+                  type="button"
+                  className="spec-ghost-btn"
+                  onClick={handleExportCsv}
+                  title="Exportar lançamentos em CSV"
+                >
+                  <DownloadIcon size={14} />
+                  <span>CSV</span>
+                </button>
               </div>
             </div>
 
@@ -1437,7 +2067,25 @@ export function FinancesPage({
               </div>
             )}
 
-            {activeTab === 'catalog' && !selectedDate ? (
+            {catalogItems.length === 0 ? (
+              <div className="fin-empty-box">
+                <p className="fin-empty-title">
+                  {data.items.length === 0
+                    ? 'Nenhum item cadastrado ainda'
+                    : 'Nenhum item encontrado para essa busca'}
+                </p>
+                {!readOnly && data.items.length === 0 && (
+                  <button
+                    type="button"
+                    className="spec-primary-btn"
+                    onClick={() => handleOpenAdd()}
+                  >
+                    <PlusIcon size={14} />
+                    <span>Adicionar primeiro item</span>
+                  </button>
+                )}
+              </div>
+            ) : (
               <ul className="fin-list">
                 {catalogItems.map((item) => {
                   const parts = formatMoneyParts(item.amountCents, data.currency);
@@ -1446,6 +2094,13 @@ export function FinancesPage({
                   const cycleText = item.installments
                     ? `${item.installments}x parcelado`
                     : getCycleLabel(item.cycle);
+                  const monthlyEq = getMonthlyEquivalentCents(item);
+                  const showMonthlyEq =
+                    item.active &&
+                    !item.installments &&
+                    item.cycle !== 'monthly' &&
+                    item.cycle !== 'once' &&
+                    monthlyEq > 0;
 
                   return (
                     <li
@@ -1460,10 +2115,10 @@ export function FinancesPage({
                       >
                         <span className="fin-row-title-line">
                           <span className="fin-row-title">{item.name}</span>
-                          {!item.active && <span className="fin-row-tag">Pausada</span>}
                           {item.installments && (
                             <span className="fin-row-tag">{item.installments}x</span>
                           )}
+                          {!item.active && <span className="fin-row-tag">Pausada</span>}
                         </span>
                         <span className="fin-row-sub">
                           {cycleText} · {catLabel}
@@ -1475,110 +2130,49 @@ export function FinancesPage({
                       </button>
 
                       <div className="fin-row-right">
-                        <span className="fin-row-amount">
-                          {parts.symbol}
-                          {data.currency === 'USD' ? '' : ' '}
-                          {parts.whole}
-                          <span className="fin-row-amount-dec">{parts.decimal}</span>
-                        </span>
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            className="fin-row-edit-btn"
-                            onClick={() => handleOpenEdit(item)}
-                            aria-label={`Editar ${item.name}`}
-                          >
-                            <EditIcon size={14} />
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : visibleOccurrences.length === 0 ? (
-              <div className="fin-empty-box">
-                <p className="fin-empty-title">
-                  {selectedDate
-                    ? 'Nenhum lançamento neste dia'
-                    : activeTab === 'upcoming'
-                      ? 'Nenhuma cobrança pendente neste mês'
-                      : 'Nenhum lançamento corresponde aos filtros'}
-                </p>
-                {!readOnly && selectedDate && (
-                  <button
-                    type="button"
-                    className="spec-primary-btn"
-                    onClick={() => handleOpenAdd(selectedDate)}
-                  >
-                    <PlusIcon size={14} />
-                    <span>Adicionar neste dia</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              <ul className="fin-list">
-                {visibleOccurrences.map((occ) => {
-                  const parts = formatMoneyParts(occ.amountCents, data.currency);
-                  const dateLabel = formatShortDateLabelPt(occ.date, todayIso);
-                  const cycleLabel = occ.installmentTotal
-                    ? `Parcela ${occ.installmentIndex}/${occ.installmentTotal}`
-                    : getCycleLabel(occ.item.cycle);
-
-                  return (
-                    <li
-                      key={occ.key}
-                      className={`fin-row${occ.paid ? ' is-paid' : ''}`}
-                    >
-                      <FinanceBadge item={occ.item} size="md" />
-                      <button
-                        type="button"
-                        className="fin-row-body"
-                        onClick={() => handleOpenEdit(occ.item)}
-                      >
-                        <span className="fin-row-title-line">
-                          <span className="fin-row-title">{occ.item.name}</span>
-                          {occ.installmentTotal && (
-                            <span className="fin-row-tag">
-                              {occ.installmentIndex}/{occ.installmentTotal}
+                        <div className="fin-row-amount-col">
+                          <span className="fin-row-amount">
+                            {parts.symbol}
+                            {data.currency === 'USD' ? '' : ' '}
+                            {parts.whole}
+                            <span className="fin-row-amount-dec">{parts.decimal}</span>
+                          </span>
+                          {showMonthlyEq && (
+                            <span className="fin-row-equiv">
+                              equiv. {formatMoney(monthlyEq, data.currency)}/mês
                             </span>
                           )}
-                          {occ.status === 'overdue' && (
-                            <span className="fin-row-tag fin-row-tag--overdue">Vencida</span>
-                          )}
-                          {occ.status === 'today' && (
-                            <span className="fin-row-tag fin-row-tag--today">Hoje</span>
-                          )}
-                        </span>
-                        <span className="fin-row-sub">
-                          {dateLabel} · {cycleLabel}
-                          {occ.item.paymentMethod ? ` · ${occ.item.paymentMethod}` : ''}
-                        </span>
-                      </button>
-
-                      <div className="fin-row-right">
-                        <span className="fin-row-amount">
-                          {parts.symbol}
-                          {data.currency === 'USD' ? '' : ' '}
-                          {parts.whole}
-                          <span className="fin-row-amount-dec">{parts.decimal}</span>
-                        </span>
+                        </div>
 
                         {!readOnly && (
-                          <button
-                            type="button"
-                            className={`fin-pay-toggle${occ.paid ? ' is-paid' : ''}`}
-                            onClick={() => handleTogglePaid(occ)}
-                            aria-pressed={occ.paid}
-                            aria-label={
-                              occ.paid
-                                ? `Desmarcar ${occ.item.name} como paga`
-                                : `Marcar ${occ.item.name} como paga`
-                            }
-                            title={occ.paid ? 'Pago (clique para desmarcar)' : 'Marcar como pago'}
-                          >
-                            <CheckIcon size={14} />
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              className={`fin-status-pill${item.active ? ' is-active' : ''}`}
+                              onClick={() => handleToggleActive(item)}
+                              title={item.active ? 'Pausar cobranças futuras' : 'Reativar item'}
+                            >
+                              {item.active ? 'Ativa' : 'Pausada'}
+                            </button>
+                            <button
+                              type="button"
+                              className="fin-row-action-btn"
+                              onClick={() => handleDuplicate(item)}
+                              aria-label={`Duplicar ${item.name}`}
+                              title="Duplicar"
+                            >
+                              <CopyIcon size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="fin-row-action-btn"
+                              onClick={() => handleOpenEdit(item)}
+                              aria-label={`Editar ${item.name}`}
+                              title="Editar"
+                            >
+                              <EditIcon size={14} />
+                            </button>
+                          </>
                         )}
                       </div>
                     </li>
