@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import type { ReadableFile } from '../lib/fileKinds';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { stretch } from '../lib/motion/expand';
@@ -26,8 +27,15 @@ import {
 import { mediaDayLabel } from '../lib/sidePanel';
 import { thumbOf } from '../lib/thumbs';
 import { syncWindowFrame } from '../lib/windowFrame';
-import { FilePreview } from './FilePreview';
+import { FilePreview, storedFile } from './FilePreview';
 import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from './Icons';
+
+/** A file to look at: one that the app keeps with the pages, or one of the Cofre, which says how it is read. */
+export interface ViewedFile extends MediaDiagnosticItem {
+  file?: ReadableFile;
+  /** Its small picture, shown while the whole of it comes. */
+  preview?: string;
+}
 
 const MAX_ZOOM = 6;
 /** What a double tap or double click zooms to. */
@@ -109,14 +117,14 @@ function ImageSlide({
   current,
   onReady,
 }: {
-  item: MediaDiagnosticItem;
+  item: ViewedFile;
   current: boolean;
   onReady: () => void;
 }) {
   const { url, error } = useMediaUrl(item.src);
   const [broken, setBroken] = useState(false);
   // Shown through the picture until all of it is decoded, so it never opens blank.
-  const [preview, setPreview] = useState(() => thumbOf(item.id));
+  const [preview, setPreview] = useState(() => item.preview ?? thumbOf(item.id));
   if (error || broken) return <p className="viewer-note">Não foi possível abrir esta imagem.</p>;
   if (!url) return null;
   return (
@@ -154,22 +162,23 @@ export function MediaViewer({
   onOpenPage,
   onNotify,
 }: {
-  items: MediaDiagnosticItem[];
+  items: ViewedFile[];
   index: number;
   onIndex: (i: number) => void;
   onClose: () => void;
-  onOpenPage: (noteId: string, src: string) => void;
+  /** Files that are on no page lead to none. */
+  onOpenPage?: (noteId: string, src: string) => void;
   onNotify?: (msg: string) => void;
 }) {
   const item = items[index];
   const isImage = item?.kind === 'image';
   const rootRef = useRef<HTMLDivElement>(null);
-  const backdropRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<View>(REST);
   const enteredRef = useRef(false);
-  const closingRef = useRef(false);
+  /** Its way out, while it is on one. Each has its own, to be told from one that was given up. */
+  const closingRef = useRef<object | null>(null);
   const [zoomed, setZoomed] = useState(false);
   /** Bars put away to see only the picture (a tap brings them back). */
   const [bare, setBare] = useState(false);
@@ -232,6 +241,16 @@ export function MediaViewer({
     [index, items, onIndex],
   );
 
+  /** Everything around the file, which comes and goes with the viewer. */
+  const around = () =>
+    rootRef.current?.querySelectorAll<HTMLElement>('.viewer-backdrop, .viewer-bar, .viewer-foot, .viewer-arrow') ?? [];
+  const bringSheet = () => {
+    const sheet = rootRef.current?.querySelector<HTMLElement>('.viewer-slide.is-current .viewer-sheet');
+    if (!sheet) return;
+    springTranslate(sheet, 'y', 48, 0, 'move');
+    fade(sheet, 0, 1, 200);
+  };
+
   // The new one is already in front when this runs: it only has to travel there.
   const shown = useRef({ index, id: item?.id, drag: 0, speed: 0 });
   useLayoutEffect(() => {
@@ -244,6 +263,16 @@ export function MediaViewer({
     viewRef.current = REST;
     setZoomed(false);
     for (const box of stageRef.current?.querySelectorAll<HTMLElement>('.viewer-zoom') ?? []) box.style.transform = '';
+    if (rootRef.current && closingRef.current) {
+      // Opened from below while the one before was on its way out: it takes its place.
+      closingRef.current = null;
+      rootRef.current.style.pointerEvents = '';
+      const parts = Array.from(around(), (el) => ({ el, seen: Number(getComputedStyle(el).opacity) }));
+      for (const leaving of rootRef.current.getAnimations({ subtree: true })) leaving.cancel();
+      for (const { el, seen } of parts) fade(el, seen, 1, 200);
+      bringSheet();
+      return;
+    }
     const track = trackRef.current;
     if (!track || !springsOn() || Math.abs(index - before.index) !== 1) return;
     const width = track.clientWidth + GAP;
@@ -259,15 +288,9 @@ export function MediaViewer({
   useFocusTrap(rootRef, true);
   useEffect(() => rootRef.current?.focus({ preventScroll: true }), []);
   useLayoutEffect(() => {
-    const root = rootRef.current;
-    if (!root || !springsOn()) return;
-    if (backdropRef.current) fade(backdropRef.current, 0, 1, 260);
-    root.querySelectorAll<HTMLElement>('.viewer-bar, .viewer-foot, .viewer-arrow').forEach((bar) => fade(bar, 0, 1, 260));
-    const sheet = root.querySelector<HTMLElement>('.viewer-slide.is-current .viewer-sheet');
-    if (sheet) {
-      springTranslate(sheet, 'y', 48, 0, 'move');
-      fade(sheet, 0, 1, 200);
-    }
+    if (!springsOn()) return;
+    around().forEach((el) => fade(el, 0, 1, 260));
+    bringSheet();
   }, []);
 
   const onReady = () => {
@@ -298,7 +321,8 @@ export function MediaViewer({
       onClose();
       return;
     }
-    closingRef.current = true;
+    const way = {};
+    closingRef.current = way;
     root.style.pointerEvents = 'none';
     const box = zoomBox();
     const img = picture();
@@ -321,12 +345,11 @@ export function MediaViewer({
       }
     }
     const gone = { duration: 200, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' } as const;
-    root
-      .querySelectorAll<HTMLElement>('.viewer-backdrop, .viewer-bar, .viewer-foot, .viewer-arrow')
-      .forEach((el) => el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], gone));
+    around().forEach((el) => el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], gone));
     const done = () => {
       if (thumb) thumb.style.visibility = '';
-      onClose();
+      // Unless another one was opened meanwhile.
+      if (closingRef.current === way) onClose();
     };
     if (leaving) leaving.finished.then(done, done);
     else window.setTimeout(done, 200);
@@ -548,8 +571,9 @@ export function MediaViewer({
   };
 
   if (!item) return null;
-  const around = [index - 1, index, index + 1].filter((i) => items[i] && (i === index || items[i].kind === 'image'));
+  const slides = [index - 1, index, index + 1].filter((i) => items[i] && (i === index || items[i].kind === 'image'));
   const hasMany = items.length > 1;
+  const saveOutside = item.file?.saveOutside;
 
   return createPortal(
     <div
@@ -562,7 +586,7 @@ export function MediaViewer({
       data-pending={isImage && !enteredRef.current && springsOn() ? '' : undefined}
       data-no-drawer-swipe=""
     >
-      <div ref={backdropRef} className="viewer-backdrop" />
+      <div className="viewer-backdrop" />
 
       <header className="viewer-bar">
         <button type="button" className="viewer-btn" onClick={requestClose} aria-label="Fechar" title="Fechar (Esc)">
@@ -577,9 +601,10 @@ export function MediaViewer({
         <button
           type="button"
           className="viewer-btn"
-          title="Baixar"
-          aria-label={`Baixar ${item.name}`}
+          title={saveOutside ? 'Salvar fora do Cofre' : 'Baixar'}
+          aria-label={saveOutside ? 'Salvar fora do Cofre' : `Baixar ${item.name}`}
           onClick={() => {
+            if (saveOutside) return saveOutside();
             downloadMediaSrc(item.src, item.name).catch(() => onNotify?.('Não foi possível baixar o arquivo.'));
           }}
         >
@@ -600,7 +625,7 @@ export function MediaViewer({
         }}
       >
         <div ref={trackRef} className="viewer-track">
-          {around.map((i) => (
+          {slides.map((i) => (
             <div
               key={items[i].id}
               className={`viewer-slide${i === index ? ' is-current' : ''}`}
@@ -612,7 +637,7 @@ export function MediaViewer({
                 {items[i].kind === 'image' ? (
                   <ImageSlide item={items[i]} current={i === index} onReady={onReady} />
                 ) : (
-                  <FilePreview item={items[i]} onNotify={onNotify} />
+                  <FilePreview file={items[i].file ?? storedFile(items[i])} onNotify={onNotify} />
                 )}
               </div>
             </div>
@@ -653,7 +678,7 @@ export function MediaViewer({
               title={`Ir para “${ref.title}”`}
               onClick={() => {
                 onClose();
-                onOpenPage(ref.id, item.src);
+                onOpenPage?.(ref.id, item.src);
               }}
             >
               <span>{ref.title}</span>

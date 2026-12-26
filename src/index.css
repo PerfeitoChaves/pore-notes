@@ -14753,6 +14753,8 @@ html[data-density='spacious'] .sidebar-list {
 .drive-check strong { color: var(--ink-primary); }
 .drive-warn { margin: 0; padding: 9px 11px; border-radius: 8px; background: rgba(227, 116, 0, 0.1); color: var(--ink-secondary); font-size: 12px; line-height: 1.5; }
 .drive-warn strong { color: var(--ink-primary); }
+.drive-stuck { display: flex; flex-direction: column; gap: 8px; list-style: none; }
+.drive-stuck li { display: flex; flex-direction: column; overflow-wrap: anywhere; }
 .drive-error { margin: 0; font-size: 12.5px; color: var(--danger); }
 .drive-link { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--ink-secondary); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .drive-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
@@ -17780,6 +17782,17 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   height: 7px;
   border-radius: 50%;
   background: #e37400;
+}
+
+/* While the Cofre is open its handle lies down, lit: a reminder from any page. */
+.app-rail-cofre .safe-handle {
+  transform-origin: 12px 11px;
+  transition: transform var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-cofre--open .safe-handle {
+  stroke: var(--rail-accent);
+  transform: rotate(90deg);
 }
 
 /* The rail owns these, so the notes panel drops its duplicates. */

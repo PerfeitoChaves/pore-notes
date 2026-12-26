@@ -33,6 +33,19 @@ test('The screen comes to rest when nobody touches it', { skip, timeout: 60000 }
   await rests('the field');
 });
 
+// A busy phone runs what React left for after the drawing later than the picture comes. That used to
+// forget that it had come, and the emoji stayed a still one for good.
+test('An animated emoji plays also when its picture comes before React is done', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 412, height: 839 } });
+  await page.addInitScript(() => {
+    const send = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (...what) { setTimeout(() => send.apply(this, what), 300); };
+  });
+  await page.goto(url);
+  await page.locator('.animated-emoji--ready img').first().waitFor({ timeout: 15000 });
+});
+
 test('Every animated emoji plays for some seconds and stops whole', { skip, timeout: 60000 }, async (t) => {
   const { browser, url } = await openApp(t);
   const page = await browser.newPage();

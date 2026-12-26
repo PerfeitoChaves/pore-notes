@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { logDiagnostic } from '../lib/diagnostics';
-import { noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
+import { loadDriveState, noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
 import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
 import { commitWorkspaceChange, trackPendingWrite } from '../lib/persistence';
 import type { StoredMediaRecord } from '../lib/mediaStore';
@@ -20,13 +20,18 @@ import {
   decryptNoteMediaRecordsToPlain,
   deleteOrphanMediaForNotes,
   encryptNoteMediaRecords,
+  listMediaIds,
+  lockMediaWithPage,
   putRawMediaRecords,
+  readMediaHeads,
   reencryptNoteMediaRecords,
   revokeNoteMediaBlobUrls,
 } from '../lib/mediaStore';
+import { extractAllMediaIdsFromText, mediaInUse } from '../lib/mediaRefs';
 import {
   decryptNoteVersionSnapshotsToPlain,
   encryptNoteVersionSnapshots,
+  listFilesOfLockedVersions,
   reencryptNoteVersionSnapshots,
 } from '../lib/versionHistory';
 import {
@@ -58,7 +63,6 @@ import {
   createNote,
   exportNoteAsMarkdown,
   extractAllNoteTags,
-  extractMediaIdsFromContent,
   getArchivedFolderIdSet,
   getDescendantIds,
   getFolderDescendantIds,
@@ -167,6 +171,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   latestFoldersRef.current = folders;
   latestCategoriesRef.current = categories;
   unlockedIdsRef.current = unlockedIds;
+  const canReadNote = useCallback((n: Note) => !n.lock || unlockedIdsRef.current.has(n.id), []);
 
   // Keep IDs until the deletion is durable. A failed save must leave attachments
   // and history available to the last version that can be reopened.
@@ -174,22 +179,14 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   const cleanupAfterSave = useCallback(async (saved: Note[]) => {
     const pending = pendingCleanup.current;
     if (!pending.size || latestNotesRef.current !== saved) return;
-    const activeMedia = new Set<string>();
-    for (const n of saved) {
-      pending.delete(n.id);
-      for (const id of extractMediaIdsFromContent(n.content + '\n' + (n.icon ?? ''))) activeMedia.add(id);
-    }
+    for (const n of saved) pending.delete(n.id);
     if (!pending.size) return;
-    const removed = new Set(pending.keys());
-    const removedMedia = new Set<string>();
-    for (const n of pending.values()) {
-      for (const id of extractMediaIdsFromContent(n.content + '\n' + (n.icon ?? ''))) removedMedia.add(id);
-    }
+    const removed = new Map(pending);
     pending.clear();
-    await deleteVersionSnapshotsForNotes(removed);
-    await deleteOrphanMediaForNotes(removed, activeMedia, removedMedia, saved.some(n => !!n.lock),
+    await deleteVersionSnapshotsForNotes(removed.keys());
+    await deleteOrphanMediaForNotes([...removed.values()], saved, canReadNote,
       () => latestNotesRef.current === saved);
-  }, []);
+  }, [canReadNote]);
 
   useEffect(() => {
     for (const n of initialSetup.kept) {
@@ -426,7 +423,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       for (const id of removed) byId.delete(id);
       for (const note of incoming.values()) byId.set(note.id, note);
       await commitWorkspaceChange({
-        notes: [...byId.values()], workspace: changes.structure, media: changes.media, versions: [],
+        notes: [...byId.values()], workspace: changes.structure, media: [], versions: [],
       }, () => current === latestNotesRef.current && folders === latestFoldersRef.current &&
         categories === latestCategoriesRef.current);
       const relock: string[] = [];
@@ -444,13 +441,15 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         revokeNoteMediaBlobUrls(id);
       }
       if (relock.length || removed.size) {
-        setUnlockedIds((prev) => {
+        const locked = (prev: Set<string>) => {
           const next = new Set(prev);
           for (const id of [...relock, ...removed]) next.delete(id);
           return next;
-        });
+        };
+        unlockedIdsRef.current = locked(unlockedIdsRef.current);
+        setUnlockedIds(locked);
       }
-      setNotes((prev) => {
+      const merged = (prev: Note[]) => {
         const seen = new Set<string>();
         const next: Note[] = [];
         for (const n of prev) {
@@ -461,12 +460,17 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
         for (const n of changes.upserts) if (!seen.has(n.id) && !removed.has(n.id)) next.push(n);
         return next;
-      });
+      };
+      // Right now, and not only when it is drawn: the sync goes on from what is here.
+      latestNotesRef.current = merged(latestNotesRef.current);
+      setNotes(merged);
       if (changes.structure) {
         const collapsedF = new Map(latestFoldersRef.current.map((f) => [f.id, f.collapsed]));
         const collapsedC = new Map(latestCategoriesRef.current.map((c) => [c.id, c.collapsed]));
-        setFolders(changes.structure.folders.map((f) => ({ ...f, collapsed: collapsedF.get(f.id) ?? f.collapsed })));
-        setCategories(changes.structure.categories.map((c) => ({ ...c, collapsed: collapsedC.get(c.id) ?? c.collapsed })));
+        latestFoldersRef.current = changes.structure.folders.map((f) => ({ ...f, collapsed: collapsedF.get(f.id) ?? f.collapsed }));
+        latestCategoriesRef.current = changes.structure.categories.map((c) => ({ ...c, collapsed: collapsedC.get(c.id) ?? c.collapsed }));
+        setFolders(latestFoldersRef.current);
+        setCategories(latestCategoriesRef.current);
       }
       setActiveNoteId((prevId) => (prevId && removed.has(prevId) ? null : prevId));
     },
@@ -999,6 +1003,23 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  /** What is put in order when a page with a PIN opens. A change of its PIN waits for it. */
+  const tidying = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * What only the text and the key of an open page can put in order: the files it uses that were left
+   * open here are locked with it, and its old versions say from now on which files they show.
+   */
+  const tidyOpenedNote = useCallback(async (page: Note, sk: SessionNoteKey) => {
+    const others = latestNotesRef.current.filter((n) => n.id !== page.id);
+    const pages = new Set(others.map((n) => n.id));
+    const elsewhere = mediaInUse(others, canReadNote);
+    const heads = await readMediaHeads([...mediaInUse([page], () => true).locked]);
+    const strays = [...heads.values()].filter(({ id, owner, iv }) =>
+      !iv && (owner === page.id || (!pages.has(owner) && !elsewhere.open.has(id) && !elsewhere.locked.has(id))));
+    await lockMediaWithPage(strays.map((head) => head.id), page.id, sk);
+    await listFilesOfLockedVersions(page.id, sk);
+  }, [canReadNote]);
+
   const unlockNote = useCallback(
     async (id: string, secret: string): Promise<boolean> => {
       if (getPinLockoutRemainingMs(id) > 0) return false;
@@ -1036,23 +1057,21 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         next.add(id);
         return next;
       });
-      setNotes((prev) =>
-        prev.map((n) =>
-          n.id === id
-            ? {
-                ...n,
-                content: res.content,
-                ...(target.lock?.hideTitle
-                  ? { title: restoredTitle, icon: restoredIcon }
-                  : {}),
-                lock: activeLock,
-              }
-            : n,
-        ),
-      );
+      const opened = {
+        content: res.content,
+        ...(target.lock.hideTitle ? { title: restoredTitle, icon: restoredIcon } : {}),
+        lock: activeLock,
+      };
+      setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...opened } : n)));
+      if (!readOnly) {
+        // Nobody waits for it, and what it could not do is done the next time the page opens.
+        tidying.current = tidying.current
+          .then(() => tidyOpenedNote({ ...target, ...opened }, res.sessionKey))
+          .catch((error) => logDiagnostic('warn', 'save', `Arquivos da página com PIN: ${String(error)}`));
+      }
       return true;
     },
-    [readOnly],
+    [readOnly, tidyOpenedNote],
   );
 
   const lockNote = useCallback(
@@ -1192,7 +1211,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         updates.set(targetId, { ...target, lock: payload, updatedAt: Math.max(Date.now(), target.updatedAt + 1) });
         const snapMediaIds = await encryptNoteVersionSnapshots(targetId, sessionKey, versions);
         const allMediaIds = Array.from(
-          new Set([...extractMediaIdsFromContent(target.content + '\n' + (target.icon ?? '')), ...snapMediaIds]),
+          new Set([...extractAllMediaIdsFromText(target.content + '\n' + (target.icon ?? '')), ...snapMediaIds]),
         );
         await encryptNoteMediaRecords(targetId, allMediaIds, sessionKey, media);
       }
@@ -1206,6 +1225,21 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     },
     [commitProtection, readOnly],
   );
+
+  /**
+   * A file still to come from Drive is locked with the PIN of now. It would come after the change, and
+   * nothing would open it.
+   */
+  const refuseBeforeFilesCome = useCallback(async (text: string) => {
+    const { enabled, remoteMedia = {}, mediaVersions = {} } = loadDriveState();
+    if (!enabled) return;
+    const locked = extractAllMediaIdsFromText(text).filter((id) => remoteMedia[id] && mediaVersions[id]?.rev !== 'plain');
+    if (!locked.length) return;
+    const here = await listMediaIds();
+    if (!locked.every((id) => here.has(id))) {
+      throw new Error('Um arquivo desta página ainda não chegou do Drive. Espere ele chegar, ou tire ele da página, antes de mexer no PIN.');
+    }
+  }, []);
 
   const changePinForNote = useCallback(
     async (
@@ -1242,6 +1276,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
           ? verified.icon || undefined
           : target.icon;
       const hideTitle = options?.hideTitle ?? Boolean(target.lock.hideTitle);
+      await refuseBeforeFilesCome(effectiveContent + '\n' + (effectiveIcon ?? ''));
+      await tidying.current;
 
       const { payload: freshLock, sessionKey: newSessionKey } = await createLockedNoteSession(
         { content: effectiveContent, title: effectiveTitle, icon: effectiveIcon },
@@ -1271,7 +1307,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
       return true;
     },
-    [commitProtection, readOnly],
+    [commitProtection, readOnly, refuseBeforeFilesCome],
   );
 
   const removePinForNote = useCallback(
@@ -1300,6 +1336,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         : target.lock.hideTitle
           ? verified.icon || undefined
           : target.icon;
+      await refuseBeforeFilesCome(plainContent + '\n' + (plainIcon ?? ''));
+      await tidying.current;
 
       const current = latestNotesRef.current;
       if (!current.includes(target)) throw new Error('Página alterada. Tente novamente.');
@@ -1324,7 +1362,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
       return true;
     },
-    [commitProtection, readOnly],
+    [commitProtection, readOnly, refuseBeforeFilesCome],
   );
 
   /** Soft-deletes notes (moves to 30-day Trash) with quick 6s Undo toast. */
@@ -1609,7 +1647,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       if (original.lock && !key) throw new Error('Desbloqueie a página antes de duplicar.');
       const media: StoredMediaRecord[] = [];
       const replacements = new Map<string, string>();
-      for (const mediaId of extractMediaIdsFromContent(copy.content + '\n' + (copy.icon ?? ''))) {
+      for (const mediaId of extractAllMediaIdsFromText(copy.content + '\n' + (copy.icon ?? ''))) {
         if (!mediaId.startsWith('media_')) continue;
         const record = await getMediaRecord(mediaId);
         if (!record?.blob) throw new Error('Um anexo está indisponível. Cópia cancelada.');

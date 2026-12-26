@@ -166,6 +166,18 @@ describe('project archive parsing and validation', () => {
     assert.equal(parseProjectJson('{not json'), null);
   });
 
+  it('keeps what a page with a PIN says it uses, unless a part of the list is damaged', () => {
+    const [page] = makeMinimalProject().notes;
+    const after = (media: unknown) => {
+      const lock = { v: 'aes-gcm', salt: 's', iv: 'i', ciphertext: 'c', media } as Note['lock'];
+      return parseProjectJson(JSON.stringify(makeMinimalProject({ notes: [{ ...page, lock }] })))?.notes[0].lock;
+    };
+    assert.deepEqual(after(['media_1', 'media_2'])?.media, ['media_1', 'media_2']);
+    assert.deepEqual(after([])?.media, []);
+    // What the list lacks would look unused, and be erased.
+    assert.ok(!('media' in after(['media_1', 2])!));
+  });
+
   it('breaks parent cycles safely in folders and notes', () => {
     const base = makeMinimalProject({
       folders: [

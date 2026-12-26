@@ -343,7 +343,7 @@ Name=Nova Captura Rápida
 Exec="${safeBin}" --capture
 
 [Desktop Action OpenVault]
-Name=Abrir Pasta do Cofre
+Name=Abrir Pasta das Notas
 Exec=xdg-open "${safeVault}"
 `;
   fs.writeFileSync(DESKTOP_ENTRY_PATH, desktopFile, { encoding: 'utf8', mode: 0o644 });
@@ -364,7 +364,7 @@ Exec=xdg-open "${safeVault}"
   console.log('✓ App Desktop Linux do pore. instalado com sucesso!');
   console.log(`  • Atalho no menu do sistema: ${DESKTOP_ENTRY_PATH}`);
   console.log(`  • Comando de terminal/atalho global: ${LOCAL_BIN_PATH}`);
-  console.log(`  • Cofre local automatico: ${vaultDir}`);
+  console.log(`  • Copia das notas neste PC: ${vaultDir}`);
 }
 
 function uninstallLinuxDesktop() {
@@ -393,7 +393,7 @@ async function printStatus() {
   console.log(`  • Atalho .desktop instalado: ${fs.existsSync(DESKTOP_ENTRY_PATH) ? 'SIM' : 'NAO'}`);
   console.log(`  • CLI ~/.local/bin/pore: ${fs.existsSync(LOCAL_BIN_PATH) ? 'SIM' : 'NAO'}`);
   console.log(`  • Motor de janela: ${browser.kind} (${browser.bin})`);
-  console.log(`  • Diretorio do cofre: ${vaultDir}`);
+  console.log(`  • Pasta das notas: ${vaultDir}`);
 }
 
 async function main() {
@@ -432,7 +432,7 @@ async function main() {
     const viaServer = (await pingServer()) ? await postQuickCapture(text) : null;
     const count = viaServer ?? saveQuickCaptureOffline(text).count;
     notifyDesktop('Captura salva no pore.', text.slice(0, 120));
-    console.log(`✓ Captura salva na fila do cofre (${count} pendente(s)).`);
+    console.log(`✓ Captura salva na fila (${count} pendente(s)).`);
     return;
   }
 

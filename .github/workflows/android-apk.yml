@@ -26,10 +26,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -44,7 +44,7 @@ jobs:
         run: npm ci
 
       - name: Keep the test voices and the pretend Androids from one build to the next
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/voices
@@ -54,7 +54,7 @@ jobs:
       # Fetched again on every build, they end up refused: to the servers that have them, all the
       # builds of GitHub are one visitor who asks too much.
       - name: Keep Gradle and the Android libraries from one build to the next
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/wrapper
@@ -133,7 +133,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Pore.apk artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Android-APK
           path: Pore.apk
@@ -169,10 +169,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -181,7 +181,7 @@ jobs:
         run: npm ci
 
       - name: Download Pore.apk
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Pore-Android-APK
 
@@ -206,13 +206,19 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -accel-check
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # Two cores, however many the runner has: with four, the voices' library (libonnxruntime.so)
+          # brought the app down as it loaded. It asks two places about the processor, and writes to
+          # room it never reserved when /proc/cpuinfo lists other cores than /sys/devices/system/cpu
+          # does. Only an ARM that is translated may tell it so. On a phone a core that sleeps is
+          # gone from both, and the library loads whichever of them are awake.
           nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
-            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
+            -no-metrics -gpu swiftshader_indirect -cores 2 -memory 4096 > emulator.log 2>&1 &
           until [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
             kill -0 $! && [ $SECONDS -lt 600 ] || { cat emulator.log; exit 1; }
             sleep 2
           done
           echo "Android $(adb shell getprop ro.build.version.release), $(adb shell getprop ro.product.cpu.abilist), pronto em ${SECONDS} s"
+          echo "Núcleos: $(adb shell nproc | tr -d '\r')"
 
       - name: Use the app on it
         env:
@@ -224,7 +230,7 @@ jobs:
 
       - name: Keep the pictures and Android's own log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Android-Shots
           path: |
@@ -239,10 +245,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -255,7 +261,7 @@ jobs:
 
       # What talks to the system itself: files, processes, the voices' library.
       - name: Test what depends on Windows
-        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/google-auth.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
+        run: node --test "tests/*.test.ts" desktop/tests/pore-server.test.mjs desktop/tests/cofre.test.mjs desktop/tests/google-auth.test.mjs desktop/tests/neural-voice.test.mjs desktop/tests/web-bridge.test.mjs
 
       - name: Build web bundle & Pore.exe
         env:
@@ -447,7 +453,7 @@ jobs:
           Write-Host 'Instalar, abrir e desinstalar: ok'
 
       - name: Upload Pore-Setup.exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Windows-Setup
           path: Pore-Setup.exe
@@ -461,7 +467,7 @@ jobs:
       contents: write
     steps:
       - name: Download Pore-Setup.exe
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Pore-Windows-Setup
 

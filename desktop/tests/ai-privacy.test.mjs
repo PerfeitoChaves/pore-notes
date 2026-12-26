@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openApp, skip } from './app.mjs';
 import { newPage } from './new-page.mjs';
+import { protect } from './pin.mjs';
 
 const SECRET = 'jabuticaba';
 
@@ -46,23 +47,12 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
     return sent.at(-1);
   };
   const said = (request) => request.messages.map((m) => m.content).join('\n');
-  /** Puts a PIN on the page that is open. */
-  const protect = async () => {
-    await page.getByRole('button', { name: 'Proteger com PIN' }).click();
-    const pin = page.getByRole('dialog', { name: 'Proteger página com bloqueio' });
-    for (const label of ['Novo PIN dígito 1 de 6', 'Confirmar PIN dígito 1 de 6']) {
-      await pin.getByLabel(label).focus();
-      await page.keyboard.type('135790');
-    }
-    await pin.getByRole('button', { name: 'Salvar proteção' }).click();
-    await pin.waitFor({ state: 'detached' });
-  };
 
   await newPage(page);
   await page.keyboard.type('Cofre');
   await page.keyboard.press('Enter');
   await page.keyboard.type(`a senha do cofre: ${SECRET}`);
-  await protect();
+  await protect(page);
 
   await engine('Ollama');
   const local = await ask('Qual é a senha do cofre?', `A senha é ${SECRET}.`, 'Página');
@@ -91,7 +81,7 @@ test('the AI takes nothing of a protected page to the cloud, and says what it le
 
   await page.getByText('Anotações da Casa').first().click();
   await page.waitForFunction(() => document.querySelector('.title-input')?.value === 'Anotações da Casa');
-  await protect();
+  await protect(page);
   answers.push('[{"front":"Quando regar?","back":"Cedo, antes do sol."}]');
   await chat.getByRole('tab', { name: 'Flashcards' }).click();
   await chat.getByRole('button', { name: /^Fonte: Projeto/ }).click();

@@ -512,6 +512,20 @@ export function UnlockIcon(props: IconProps) {
   );
 }
 
+/** A safe. Its handle is on its own, to turn when it opens. */
+export function SafeIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="3" width="18" height="16" rx="2.5" />
+      <path d="M7 19v2M17 19v2" />
+      <g className="safe-handle">
+        <circle cx="12" cy="11" r="3.5" />
+        <path d="M12 7.5V11" />
+      </g>
+    </SvgBase>
+  );
+}
+
 export function PromptIcon(props: IconProps) {
   return (
     <SvgBase {...props}>

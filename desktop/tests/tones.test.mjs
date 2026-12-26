@@ -156,7 +156,8 @@ test('the background tones', { skip, timeout: 120000 }, async (t) => {
   /** Everything on the screen can be read in these looks, and these words are on it. */
   const reads = async (page, looks, ...sure) => {
     for (const text of sure) await page.getByText(text).or(page.getByPlaceholder(text)).first().waitFor();
-    // What is opening is not there yet.
+    // What is opening is not there yet: it is seen through at first, and starts to show two frames later.
+    await page.waitForFunction(() => !document.querySelector('[data-motion=exit]'));
     await page.evaluate(() => Promise.all(document.getAnimations()
       .filter((it) => it.effect.getComputedTiming().endTime !== Infinity).map((it) => it.finished.catch(() => {}))));
     assert.deepEqual(await page.evaluate(readScreen, looks), []);

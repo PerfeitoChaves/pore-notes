@@ -18,6 +18,7 @@ for (const [entry, title] of [
   ['storage', 'migration, 10k note delta, rollback, backup and PIN rotation'],
   ['drive', 'two clients, offline conflicts and rotated media'],
   ['driveCopies', 'duplicate Drive files, reconnecting, merged folders, a new workspace, another account and the lock of older versions'],
+  ['driveFiles', 'files erased, refused, big, locked and left behind on Drive'],
 ]) test('Chrome: ' + title, {
   skip: !chrome && !process.env.CI ? 'Install Chrome or set CHROME_BIN' : false, timeout: 60000,
 }, async t => {

@@ -6,9 +6,7 @@ import {
 } from '../data/appearanceCatalog.ts';
 import type {
   EditorFont,
-  LockSecretMode,
   Note,
-  NoteLockPayload,
   PageCoverId,
   PageTheme,
   PageType,
@@ -30,6 +28,7 @@ import {
 import { sha256, verifyArchive } from './archiveIntegrity.ts';
 import { isSvgMedia } from './mediaSafety.ts';
 import type { StoredMediaRecord } from './mediaStore.ts';
+import { normalizeLockPayload } from './noteLock.ts';
 import { VALID_FONTS, VALID_PAGE_WIDTHS } from './userPrefs.ts';
 
 export const PROJECT_FILE_EXTENSION_RE = /(?:\.pore-project\.(?:json|zip|pore)|\.poreproject)$/i;
@@ -67,7 +66,6 @@ const ALL_PAGE_TYPES = [
 ] as const satisfies readonly PageType[];
 
 const VALID_PROJECT_PAGE_TYPES = new Set<PageType>(ALL_PAGE_TYPES);
-const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
 
 export interface PoreProjectArea {
   name: string;
@@ -187,37 +185,6 @@ export function resolveRelativeDateToken(value: string, now = Date.now()): strin
   if (!Number.isFinite(rawOffset)) return value;
   const clamped = Math.min(rawOffset, MAX_DATE_OFFSET_DAYS) * sign;
   return formatLocalIsoDate(now + clamped * 86_400_000);
-}
-
-function normalizeLockPayload(raw: unknown): NoteLockPayload | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const candidate = raw as Record<string, unknown>;
-  if (
-    (candidate.v === 'aes-gcm' || candidate.v === 'fallback') &&
-    typeof candidate.salt === 'string' &&
-    typeof candidate.iv === 'string' &&
-    typeof candidate.ciphertext === 'string'
-  ) {
-    const mode =
-      typeof candidate.mode === 'string' && VALID_LOCK_MODES.has(candidate.mode as LockSecretMode)
-        ? (candidate.mode as LockSecretMode)
-        : undefined;
-    const iter =
-      typeof candidate.iter === 'number' && Number.isFinite(candidate.iter) && candidate.iter > 0
-        ? candidate.iter
-        : undefined;
-    const hideTitle = Boolean(candidate.hideTitle);
-    return {
-      v: candidate.v,
-      salt: candidate.salt,
-      iv: candidate.iv,
-      ciphertext: candidate.ciphertext,
-      ...(iter !== undefined ? { iter } : {}),
-      ...(mode !== undefined ? { mode } : {}),
-      ...(hideTitle ? { hideTitle: true } : {}),
-    };
-  }
-  return undefined;
 }
 
 function redactLockedNote(note: Note): Note {

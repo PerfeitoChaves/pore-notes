@@ -254,7 +254,7 @@ export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerPro
             >
               <UploadIcon size={20} />
               <span>Escolher arquivo .gif, .webp ou imagem</span>
-              <small>Salvo no cofre local da nota (até 15 MB)</small>
+              <small>Fica guardado com a nota (até 15 MB)</small>
             </button>
             {errorMsg && <p className="picker-error">{errorMsg}</p>}
             <input

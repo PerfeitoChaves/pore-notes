@@ -1,6 +1,7 @@
 import '../styles/media-library.css';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { looksLikeText, readerOf, type ReadableFile, type ReaderId } from '../lib/fileKinds';
+import { extensionOf, looksLikeText, readerOf, type ReadableFile, type ReaderId } from '../lib/fileKinds';
+import { HeldBytes } from '../lib/heldBytes';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadBlob, resolveSrcToBlob } from '../lib/mediaStore';
 import { fileBadgeOf, fileGroupOf } from '../lib/sidePanel';
@@ -119,6 +120,10 @@ interface ContentProps extends NoteActions {
   onNotify?: (msg: string) => void;
 }
 
+/** What to do with a file that does not open here. */
+const elsewhere = (file: ReadableFile, why: string) =>
+  file.saveOutside ? `Salve fora do Cofre para ${why}.` : `Baixe para ${why}.`;
+
 /** What a file shows when it has no reader: its name, and a way to take it elsewhere. */
 function FileCard({ file, note, onNotify, children }: ContentProps & { note?: string; children?: React.ReactNode }) {
   return (
@@ -135,6 +140,7 @@ function FileCard({ file, note, onNotify, children }: ContentProps & { note?: st
             type="button"
             className="primary-mono-btn"
             onClick={() => {
+              if (file.saveOutside) return file.saveOutside();
               file
                 .load()
                 .then((blob) => (blob ? downloadBlob(blob, file.name) : false))
@@ -145,7 +151,7 @@ function FileCard({ file, note, onNotify, children }: ContentProps & { note?: st
             }}
           >
             <DownloadIcon size={14} />
-            <span>Baixar</span>
+            <span>{file.saveOutside ? 'Salvar fora do Cofre' : 'Baixar'}</span>
           </button>
         </>
       )}
@@ -159,14 +165,23 @@ const Broken = () => (
   </div>
 );
 
+/**
+ * The type a file is shown as. From inside a ZIP comes only a name, and what has no type may be refused
+ * before it is looked at; once it is, the bytes tell which film or sound it really is.
+ */
+function shownAs({ name, mime }: ReadableFile, kind: 'image' | 'audio' | 'video'): string {
+  if (mime || kind !== 'image') return mime || (kind === 'video' ? 'video/mp4' : 'audio/mpeg');
+  return extensionOf(name) === 'svg' ? 'image/svg+xml' : '';
+}
+
 function MediaFile({ kind, ...props }: ContentProps & { kind: 'image' | 'audio' | 'video' }) {
   const { file, alone = false } = props;
-  const read = useFileUrl(file);
+  const read = useFileUrl({ ...file, mime: shownAs(file, kind) });
   const [failed, setFailed] = useState(false);
   if (read.status === 'broken') return <Broken />;
   const url = read.status === 'ready' ? read.value : null;
   if (failed) {
-    return <FileCard {...props} note="Este aparelho não reconhece o formato deste arquivo. Baixe para abrir em outro programa." />;
+    return <FileCard {...props} note={`Este aparelho não reconhece o formato deste arquivo. ${elsewhere(file, 'abrir em outro programa')}`} />;
   }
   if (kind === 'audio') {
     return <FileCard {...props}>{url && <AudioPlayer key={file.key} url={url} name={file.name} autoPlay={alone} />}</FileCard>;
@@ -181,13 +196,25 @@ function MediaFile({ kind, ...props }: ContentProps & { kind: 'image' | 'audio' 
   return <div className="file-picture">{url && <img src={url} alt={file.name} onError={() => setFailed(true)} />}</div>;
 }
 
+/** Bytes at the beginning of a file that tell whether it is text. */
+const SNIFF = 4096;
+
+async function beginningOf(url: string): Promise<Blob | null> {
+  const res = await fetch(url, { cache: 'no-store', headers: { Range: `bytes=0-${SNIFF - 1}` } });
+  // Nothing of an empty file can be asked for by position.
+  if (res.status === 416) return new HeldBytes(new Uint8Array());
+  return res.ok ? new HeldBytes(new Uint8Array(await res.arrayBuffer())) : null;
+}
+
 /** A name that says nothing: the first bytes tell whether it can be read as text. */
 function UnknownFile(props: ContentProps) {
   const { file } = props;
-  const read = useFile(file, async (blob) => looksLikeText(new Uint8Array(await blob.slice(0, 4096).arrayBuffer())));
+  const read = useFile(file.url ? { ...file, load: () => beginningOf(file.url!) } : file, async (blob) =>
+    looksLikeText(new Uint8Array(await blob.slice(0, SNIFF).arrayBuffer())),
+  );
   if (read.status === 'reading') return null;
   if (read.status === 'ready' && read.value) return <TextReader file={file} shape="text" />;
-  return <FileCard {...props} note={`O pore. não abre arquivos ${fileBadgeOf(file)}. Baixe para usar em outro programa.`} />;
+  return <FileCard {...props} note={`O pore. não abre arquivos ${fileBadgeOf(file)}. ${elsewhere(file, 'usar em outro programa')}`} />;
 }
 
 const TEXT_SHAPES: Partial<Record<ReaderId, TextShape>> = { text: 'text', markdown: 'markdown', web: 'web', json: 'json' };
@@ -232,7 +259,12 @@ export function FileContent(props: ContentProps) {
     case 'zip':
       return (
         <ZipReader key={file.key} file={file}>
-          {(inside) => <FileContent file={inside} onNotify={onNotify} />}
+          {(inside) => (
+            <FileContent
+              file={file.saveOutside ? { ...inside, saveOutside: () => file.saveOutside?.(inside) } : inside}
+              onNotify={onNotify}
+            />
+          )}
         </ZipReader>
       );
     case 'image':
@@ -240,7 +272,12 @@ export function FileContent(props: ContentProps) {
     case 'video':
       return <MediaFile key={file.key} {...props} kind={reader} />;
     case 'book':
-      return <FileCard {...props} note="Livros abrem no leitor do pore. Baixe este e adicione em Arquivos para ler." />;
+      return (
+        <FileCard
+          {...props}
+          note={`Livros abrem no leitor do pore. ${file.saveOutside ? 'Salve este fora do Cofre' : 'Baixe este'} e adicione em Arquivos para ler.`}
+        />
+      );
     default:
       return <UnknownFile key={file.key} {...props} />;
   }
@@ -254,10 +291,10 @@ function sheetOf(file: { name: string; mime: string }): 'full' | 'text' | 'fit' 
 }
 
 /** A file on its sheet, over the dark of the viewer. */
-export function FilePreview({ item, onNotify }: { item: MediaDiagnosticItem; onNotify?: (msg: string) => void }) {
+export function FilePreview({ file, onNotify }: { file: ReadableFile; onNotify?: (msg: string) => void }) {
   return (
-    <div className={`viewer-sheet viewer-sheet--${sheetOf(item)}`}>
-      <FileContent file={storedFile(item)} alone onNotify={onNotify} />
+    <div className={`viewer-sheet viewer-sheet--${sheetOf(file)}`}>
+      <FileContent file={file} alone onNotify={onNotify} />
     </div>
   );
 }

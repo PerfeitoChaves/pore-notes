@@ -1,0 +1,434 @@
+/* The Cofre: its door (components/CofreDoor.tsx) and what is particular to its
+   inside (components/CofreScreen.tsx). The rest of the inside is a library like
+   the others, in media-library.css. */
+
+/* The door */
+.cofre-door {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  padding: 32px 20px;
+  overflow-y: auto;
+}
+
+.cofre-door-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(340px, 100%);
+  margin: auto;
+}
+
+.cofre-door-card h1 {
+  margin: 12px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
+  color: var(--ink-primary);
+}
+
+.cofre-door-card p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: pretty;
+  color: var(--ink-secondary);
+}
+
+.cofre-door-card .primary-mono-btn {
+  height: 38px;
+  font-size: 14px;
+}
+
+/* Cut from the same skin as the frame around the app. */
+.cofre-dial {
+  --plate: var(--frame, #0c0c0d);
+  display: block;
+  width: 176px;
+  height: 176px;
+  margin: 0 auto;
+  border-radius: 50%;
+  box-shadow: var(--shadow-floating);
+  user-select: none;
+}
+
+.cofre-dial-plate {
+  fill: var(--plate);
+  stroke: rgb(255 255 255 / 0.14);
+  stroke-width: 1;
+}
+
+.cofre-dial-turn {
+  transform-origin: 100px 100px;
+  transform: rotate(var(--turn));
+  transition: transform var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.cofre-dial-turn line {
+  stroke: rgb(255 255 255 / 0.62);
+  stroke-width: 0.9;
+}
+
+.cofre-dial-turn line.is-ten {
+  stroke: #fff;
+  stroke-width: 1.7;
+}
+
+.cofre-dial-turn text {
+  fill: rgb(255 255 255 / 0.86);
+  font-size: 9.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+
+.cofre-dial-knob {
+  fill: color-mix(in srgb, var(--plate) 82%, #fff);
+  stroke: rgb(255 255 255 / 0.16);
+  stroke-width: 1;
+}
+
+.cofre-dial-turn .cofre-dial-grip {
+  stroke: rgb(255 255 255 / 0.34);
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.cofre-dial-turn .cofre-dial-hand {
+  stroke: var(--frame-accent, var(--icon-accent));
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.cofre-dial-index {
+  fill: var(--frame-accent, var(--icon-accent));
+}
+
+/* A wrong password: it swings back to where it was. */
+.cofre-door-card.pin-shake .cofre-dial-turn {
+  animation: cofre-swing var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+@keyframes cofre-swing {
+  from {
+    transform: rotate(-150deg);
+  }
+}
+
+.cofre-field {
+  display: grid;
+  gap: 6px;
+}
+
+.cofre-field > span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.cofre-door-card .cofre-hint,
+.cofre-password .cofre-hint {
+  margin: -6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  color: var(--ink-muted);
+}
+
+.cofre-agree {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.cofre-door-card .cofre-trouble,
+.cofre-password .cofre-trouble {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+  color: var(--danger);
+}
+
+.cofre-door-links {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+}
+
+.cofre-door-links button,
+.cofre-door-aside button {
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.cofre-door-links button:hover,
+.cofre-door-aside button:hover {
+  color: var(--ink-primary);
+  text-decoration-color: currentColor;
+}
+
+.cofre-password {
+  gap: 14px;
+}
+
+/* The inside */
+.cofre-library {
+  min-height: 100%;
+  padding-bottom: 24px;
+}
+
+.cofre-library.is-opening {
+  animation: cofre-in 260ms ease-out;
+}
+
+@keyframes cofre-in {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+.media-tools .cofre-options {
+  width: 34px;
+  padding: 0;
+}
+
+/* Small pictures, whole and scrambled on the disk, one for each file that has any. */
+.file-tile-look > img,
+.file-glyph > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A white page has an edge in a line too, as it has in a tile. */
+.file-glyph > img {
+  border: 1px solid var(--border-hairline);
+  border-radius: inherit;
+}
+
+.cofre-one .is-page {
+  object-position: top;
+}
+
+.cofre-one .is-drawing {
+  object-fit: contain;
+}
+
+.file-tile-look > .is-drawing {
+  padding: 8%;
+}
+
+.cofre-play {
+  position: relative;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background-color: rgb(0 0 0 / 0.55);
+  color: #fff;
+}
+
+.file-glyph > .cofre-play {
+  width: 22px;
+  height: 22px;
+}
+
+/* Picking: the check comes with the mouse, and stays while anything is picked. */
+.cofre-one .cofre-check {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  background-color: var(--bg-canvas);
+  opacity: 0;
+}
+
+.cofre-one:hover .cofre-check,
+.cofre-one.is-picking .cofre-check,
+.cofre-one .cofre-check:focus-visible {
+  opacity: 1;
+}
+
+.file-row .cofre-check {
+  top: 50%;
+  left: 1px;
+  width: 18px;
+  height: 18px;
+  transform: translateY(-50%);
+}
+
+.file-tile.is-picked .file-tile-look::after {
+  box-shadow: inset 0 0 0 3px var(--icon-accent);
+}
+
+.file-row.is-picked {
+  background-color: var(--icon-accent-soft);
+}
+
+/* Thousands of lines: what is off the screen is neither laid out nor painted, as with the tiles. */
+.file-row.cofre-one {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 58px;
+}
+
+.cofre-rename {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin: -3px 0 -3px -7px;
+  font-size: 13.5px;
+  color: var(--ink-muted);
+}
+
+.cofre-rename input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  border: 1px solid var(--icon-accent);
+  border-radius: 6px;
+  outline: none;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+}
+
+/* What is going on, always in sight at the foot of the screen. */
+.cofre-dock {
+  position: sticky;
+  bottom: 24px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  pointer-events: none;
+}
+
+.cofre-dock:empty {
+  display: none;
+}
+
+.cofre-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(680px, 100%);
+  padding: 9px 10px 9px 16px;
+  border-radius: 14px;
+  background-color: var(--bg-canvas);
+  box-shadow: var(--shadow-floating), inset 0 0 0 1px var(--border-specular);
+  color: var(--ink-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+
+.cofre-card-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+  padding: 4px 8px 4px 0;
+}
+
+.cofre-card :is(p, ul) {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.cofre-card ul {
+  padding-left: 16px;
+}
+
+.cofre-card li {
+  overflow-wrap: anywhere;
+}
+
+.cofre-card strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.cofre-card-name {
+  width: min(360px, 60vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cofre-card .is-danger {
+  color: var(--danger);
+}
+
+.cofre-bar {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  overflow: hidden;
+  background-color: var(--bg-active);
+}
+
+.cofre-bar::before {
+  content: '';
+  display: block;
+  height: 100%;
+  background-color: var(--icon-accent);
+  transform: scaleX(var(--done));
+  transform-origin: 0 50%;
+  transition: transform 160ms linear;
+}
+
+@media (max-width: 767px) {
+  .cofre-door {
+    padding: 20px 16px;
+  }
+
+  .cofre-dial {
+    width: 148px;
+    height: 148px;
+  }
+
+  .media-tools .cofre-options {
+    width: 42px;
+  }
+
+  .cofre-card {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .cofre-card-text {
+    flex-basis: calc(100% - 40px);
+  }
+}

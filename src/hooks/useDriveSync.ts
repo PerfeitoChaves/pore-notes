@@ -11,6 +11,7 @@ import {
   type SyncResult,
 } from '../lib/driveSync';
 import { logDiagnostic } from '../lib/diagnostics';
+import type { StuckFile } from '../lib/driveFiles';
 import { STUDY_UPDATED_EVENT, type StudyUpdateSource } from '../lib/studySystem';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
 
@@ -25,6 +26,8 @@ export interface DriveStatus {
   backendAvailable?: boolean;
   /** Local edits not yet on Drive (set by an edit, cleared by a sync that sent it). */
   pending?: boolean;
+  /** The files that the last sync could not send or bring. */
+  stuck: StuckFile[];
 }
 
 const ACTIVE_POLL_MS = 10_000;
@@ -33,15 +36,18 @@ const EDIT_DEBOUNCE_MS = 1_500;
 const MAX_EDIT_WAIT_MS = 6_000;
 const FOCUS_SYNC_COOLDOWN_MS = 2_000;
 
+const stuckFiles = () => Object.values(loadDriveState().stuck ?? {});
+
 function initialStatus(): DriveStatus {
   const s = loadDriveState();
-  if (!s.enabled) return { phase: 'off' };
+  if (!s.enabled) return { phase: 'off', stuck: [] };
   const likelyReady = hasValidDriveToken() || s.authMode === 'backend' || s.authMode === 'android';
   return {
     phase: likelyReady ? 'idle' : 'needs-auth',
     lastSyncAt: s.lastSyncAt,
     lastError: s.lastError,
     accountEmail: s.accountEmail,
+    stuck: stuckFiles(),
   };
 }
 
@@ -103,7 +109,7 @@ export function useDriveSync(
       if (readOnly) return false;
       const state = loadDriveState();
       if (!state.enabled) {
-        setStatus((s) => ({ phase: 'off', backendAvailable: s.backendAvailable }));
+        setStatus((s) => ({ phase: 'off', backendAvailable: s.backendAvailable, stuck: [] }));
         return false;
       }
 
@@ -169,6 +175,7 @@ export function useDriveSync(
           backendAvailable: s.backendAvailable,
           // Edits made while this sync ran still wait for the next one.
           pending: dirtyRef.current,
+          stuck: stuckFiles(),
         }));
         return true;
       } catch (err) {
@@ -180,6 +187,7 @@ export function useDriveSync(
           ...s,
           phase: err instanceof DriveAuthError ? 'needs-auth' : 'error',
           lastError: message,
+          stuck: stuckFiles(),
         }));
         return false;
       }
@@ -192,7 +200,7 @@ export function useDriveSync(
     const state = loadDriveState();
     const info = await checkDriveAuthReady();
     if (!state.enabled) {
-      setStatus({ phase: 'off', backendAvailable: info.backendAvailable });
+      setStatus({ phase: 'off', backendAvailable: info.backendAvailable, stuck: [] });
       return;
     }
     setStatus((s) => ({

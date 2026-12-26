@@ -1,9 +1,11 @@
 import type { LockSecretMode, NoteLockPayload } from '../types/note';
+import { extractAllMediaIdsFromText } from './mediaRefs.ts';
 
 export const PBKDF2_ITERATIONS = 600_000;
 export const LEGACY_PBKDF2_ITERATIONS = 100_000;
 
 const PIN_ATTEMPTS_STORAGE_KEY = 'pore.pinAttempts.v1';
+const VALID_LOCK_MODES = new Set<LockSecretMode>(['pin4', 'pin6', 'passphrase']);
 
 interface PinAttemptEntry {
   attempts: number;
@@ -51,6 +53,44 @@ export function isValidSecret(
 
 export function isValidPin(pin: string): boolean {
   return /^\d{4}$/.test(pin) || /^\d{6}$/.test(pin);
+}
+
+/** The lock of a stored or imported page, or nothing if it is not one. */
+export function normalizeLockPayload(raw: unknown): NoteLockPayload | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Record<string, unknown>;
+  if (
+    (candidate.v === 'aes-gcm' || candidate.v === 'fallback') &&
+    typeof candidate.salt === 'string' &&
+    typeof candidate.iv === 'string' &&
+    typeof candidate.ciphertext === 'string'
+  ) {
+    const mode =
+      typeof candidate.mode === 'string' && VALID_LOCK_MODES.has(candidate.mode as LockSecretMode)
+        ? (candidate.mode as LockSecretMode)
+        : undefined;
+    const iter =
+      typeof candidate.iter === 'number' && Number.isFinite(candidate.iter) && candidate.iter > 0
+        ? candidate.iter
+        : undefined;
+    const hideTitle = Boolean(candidate.hideTitle);
+    // A list that is not whole is worse than none: what it lacks would look unused.
+    const media =
+      Array.isArray(candidate.media) && candidate.media.every((id): id is string => typeof id === 'string')
+        ? candidate.media
+        : undefined;
+    return {
+      v: candidate.v,
+      salt: candidate.salt,
+      iv: candidate.iv,
+      ciphertext: candidate.ciphertext,
+      ...(iter !== undefined ? { iter } : {}),
+      ...(mode !== undefined ? { mode } : {}),
+      ...(hideTitle ? { hideTitle: true } : {}),
+      ...(media ? { media } : {}),
+    };
+  }
+  return undefined;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -211,6 +251,8 @@ export async function encryptWithSessionKey(
     iter: sk.iter,
     mode: sk.mode,
     ...(sk.hideTitle ? { hideTitle: true } : {}),
+    // In the open, or no file could ever be erased: any of them might be used in here.
+    media: extractAllMediaIdsFromText(`${data.content}\n${data.icon ?? ''}`),
   };
 }
 

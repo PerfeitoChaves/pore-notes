@@ -224,7 +224,7 @@ function backgroundOf(parts: (Part | null)[], theme: Map<string, string>): strin
   return null;
 }
 
-function readSlide(entries: Entries, path: string, width: number, height: number): Slide {
+function readSlide(file: Blob, entries: Entries, path: string, width: number, height: number): Slide {
   const slide = openPart(entries, path);
   if (!slide) return { background: null, boxes: [] };
   const layout = openPart(entries, targetLike(slide, /slideLayouts\//i));
@@ -262,7 +262,7 @@ function readSlide(entries: Entries, path: string, width: number, height: number
       height: rect.height / height,
       fill: colorOf(spPr, theme),
       round: geometry === 'ellipse',
-      picture: officePicture(entries, part.targets.get(blip?.getAttribute('r:embed') ?? '')),
+      picture: officePicture(file, entries, part.targets.get(blip?.getAttribute('r:embed') ?? '')),
       anchor: anchor === 'ctr' ? 'center' : anchor === 'b' ? 'end' : 'start',
       paragraphs: paragraphs.some((p) => p.runs.length > 0) ? paragraphs : [],
       rows: table
@@ -314,6 +314,6 @@ export async function parseSlides(blob: Blob, limit = Infinity): Promise<SlideDe
   return {
     ratio: width / height,
     points: width / EMU_PER_POINT,
-    slides: paths.slice(0, limit).map((path) => readSlide(entries, path, width, height)),
+    slides: paths.slice(0, limit).map((path) => readSlide(blob, entries, path, width, height)),
   };
 }

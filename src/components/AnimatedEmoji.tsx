@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { bundledEmojiUrl } from '../lib/localMedia';
 
 interface AnimatedEmojiProps {
@@ -8,13 +8,11 @@ interface AnimatedEmojiProps {
 
 /** Sized by CSS: as the text around it, or as the box of the icon slot it is in. */
 export function AnimatedEmoji({ code, fallback }: AnimatedEmojiProps) {
-  const [loaded, setLoaded] = useState(false);
-  const [errored, setErrored] = useState(false);
-
-  useEffect(() => {
-    setLoaded(false);
-    setErrored(false);
-  }, [code]);
+  // Whose picture came, or did not. An effect that cleared this for a new code would also run after
+  // mounting, and forget a picture that had already come.
+  const [last, setLast] = useState({ code: '', came: false });
+  const loaded = last.code === code && last.came;
+  const errored = last.code === code && !last.came;
 
   const validCode = /^[0-9a-f_]{1,24}$/i.test(code);
   // The emoji the app offers ship with it; any other code still comes from Google.
@@ -35,8 +33,8 @@ export function AnimatedEmoji({ code, fallback }: AnimatedEmojiProps) {
           <img
             src={bundled ?? `${base}/512.gif`}
             alt={fallback}
-            onLoad={() => setLoaded(true)}
-            onError={() => setErrored(true)}
+            onLoad={() => setLast({ code, came: true })}
+            onError={() => setLast({ code, came: false })}
           />
         </picture>
       )}

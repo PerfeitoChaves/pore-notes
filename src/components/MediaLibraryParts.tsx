@@ -120,6 +120,12 @@ export function LibraryFrame<View extends string>({
   dropHint,
   readOnly,
   onAddFiles,
+  onDropData,
+  onPick,
+  searchLabel = 'Buscar por nome ou página',
+  searchHint = 'Buscar nome ou página',
+  tools,
+  className = '',
   children,
   scrollRef,
 }: {
@@ -139,13 +145,23 @@ export function LibraryFrame<View extends string>({
   dropHint: string;
   readOnly: boolean;
   onAddFiles: (files: File[]) => void;
+  /** Takes the drop as it came, instead of only the files in it: folders come this way. */
+  onDropData?: (data: DataTransfer) => void;
+  /** Its own way of asking for files. Given the plain one, for where its own does not work. */
+  onPick?: (plain: () => void) => void;
+  searchLabel?: string;
+  searchHint?: string;
+  /** Buttons of this screen only, before the one that adds. */
+  tools?: ReactNode;
+  className?: string;
   children: (openPicker: () => void) => ReactNode;
   scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const menuButton = useMenuButton();
   const inputRef = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const openPicker = () => inputRef.current?.click();
+  const openPlain = () => inputRef.current?.click();
+  const openPicker = () => (onPick ? onPick(openPlain) : openPlain());
 
   const carriesFiles = (e: DragEvent) => !readOnly && Array.from(e.dataTransfer.types).includes('Files');
   return (
@@ -165,11 +181,12 @@ export function LibraryFrame<View extends string>({
         if (!carriesFiles(e)) return;
         e.preventDefault();
         setOver(false);
+        if (onDropData) return onDropData(e.dataTransfer);
         const files = Array.from(e.dataTransfer.files);
         if (files.length > 0) onAddFiles(files);
       }}
     >
-      <div className={`library-screen media-library${fixed ? ' is-fixed' : ''}`}>
+      <div className={`library-screen media-library${fixed ? ' is-fixed' : ''}${className && ` ${className}`}`}>
         <header className="media-head">
           <div className="library-head-text">
             <h1>{title}</h1>
@@ -188,9 +205,10 @@ export function LibraryFrame<View extends string>({
               <SearchIcon size={14} />
               <input
                 type="search"
+                autoComplete="off"
                 value={query}
-                placeholder="Buscar nome ou página"
-                aria-label="Buscar por nome ou página"
+                placeholder={searchHint}
+                aria-label={searchLabel}
                 onChange={(e) => onQuery(e.target.value)}
               />
               {query && (
@@ -210,6 +228,7 @@ export function LibraryFrame<View extends string>({
               <SortIcon size={14} />
               <span>{viewLabel}</span>
             </button>
+            {tools}
             {!readOnly && (
               <button type="button" className="primary-mono-btn" aria-label={addLabel} onClick={openPicker}>
                 <PlusIcon size={14} />
@@ -348,7 +367,7 @@ export function MediaRow({
 }
 
 /** Column titles that sort. The date turns around when pressed again. */
-export function MediaColumns({ sort, onSort }: { sort: MediaSort; onSort: (sort: MediaSort) => void }) {
+export function MediaColumns({ sort, onSort, place = 'Página' }: { sort: MediaSort; onSort: (sort: MediaSort) => void; place?: string }) {
   const column = (label: string, active: boolean, next: MediaSort, up: boolean, className: string) => (
     <button
       type="button"
@@ -363,7 +382,7 @@ export function MediaColumns({ sort, onSort }: { sort: MediaSort; onSort: (sort:
   return (
     <div className="files-columns" role="group" aria-label="Ordenar">
       {column('Nome', sort === 'name', 'name', true, 'files-column--name')}
-      <span className="files-column files-column--page">Página</span>
+      <span className="files-column files-column--page">{place}</span>
       {column(
         'Adicionado',
         sort === 'newest' || sort === 'oldest',

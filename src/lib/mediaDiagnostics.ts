@@ -1,8 +1,5 @@
-import {
-  deleteMediaRecordsByIds,
-  extractAllMediaIdsFromText,
-  listAllRawMediaRecords,
-} from './mediaStore';
+import { deleteMediaRecordsByIds, listAllRawMediaRecords } from './mediaStore';
+import { mediaInUse } from './mediaRefs.ts';
 import { readMediaHistory } from './versionHistory';
 import { getSafeActivityNoteLabel } from './activityLog';
 import type { Note } from '../types/note';
@@ -34,6 +31,8 @@ export interface MediaDiagnosticsReport {
   orphanCount: number;
   orphanBytes: number;
   hasLockedNotes: boolean;
+  /** A page or a version with a PIN does not say which files it uses, so none is known to be unused. */
+  unsaid: boolean;
   quotaUsedBytes?: number;
   quotaTotalBytes?: number;
 }
@@ -57,19 +56,19 @@ export async function inspectWorkspaceMedia(
 ): Promise<MediaDiagnosticsReport> {
   const [rawRecords, history] = await Promise.all([
     listAllRawMediaRecords(),
-    readMediaHistory(),
+    readMediaHistory(new Set(notes.map((n) => n.id))),
   ]);
 
   const noteRefsByMedia = new Map<string, { id: string; title: string }[]>();
-  let hasLockedNotes = false;
+  const canRead = (n: Note) => !n.lock || unlockedIds.has(n.id);
+  const hasLockedNotes = !notes.every(canRead);
+  let unsaid = history.protectedOwners.size > 0;
 
   for (const n of notes) {
-    if (n.lock && !unlockedIds.has(n.id)) {
-      hasLockedNotes = true;
-      continue;
-    }
+    const { open, locked, silent } = mediaInUse([n], canRead);
+    if (silent.size) unsaid = true;
     const label = getSafeActivityNoteLabel(n, unlockedIds);
-    for (const mediaId of extractAllMediaIdsFromText(n.content + '\n' + (n.icon ?? ''))) {
+    for (const mediaId of [...open, ...locked]) {
       const arr = noteRefsByMedia.get(mediaId) ?? [];
       arr.push({ id: n.id, title: label });
       noteRefsByMedia.set(mediaId, arr);
@@ -89,8 +88,7 @@ export async function inspectWorkspaceMedia(
       const refs = noteRefsByMedia.get(rec.id) ?? [];
       const inSnap = history.references.has(rec.id);
       const ownerId = rec.ownerNoteId ?? rec.encrypted?.noteId;
-      const isOrphan = refs.length === 0 && !inSnap && !rec.encrypted &&
-        !hasLockedNotes && !history.protectedOwners.size;
+      const isOrphan = refs.length === 0 && !inSnap && !rec.encrypted && !unsaid;
       const hidden = Boolean(rec.encrypted && (!ownerId || !unlockedIds.has(ownerId)));
 
       totalBytes += rec.size;
@@ -141,7 +139,8 @@ export async function inspectWorkspaceMedia(
     docBytes,
     orphanCount,
     orphanBytes,
-    hasLockedNotes: hasLockedNotes || history.protectedOwners.size > 0,
+    hasLockedNotes,
+    unsaid,
     quotaUsedBytes,
     quotaTotalBytes,
   };

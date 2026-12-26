@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useCofre } from '../lib/cofre';
 import type { RailItem, SideView, ThemeMode } from '../types/note';
 import {
   BookOpenIcon,
@@ -10,6 +11,7 @@ import {
   ImageIcon,
   LockIcon,
   MoonIcon,
+  SafeIcon,
   SearchIcon,
   SettingsIcon,
   SunIcon,
@@ -20,7 +22,7 @@ import {
  * Desktop navigation rail, laid out like an editor's activity bar. The top
  * group picks what the side panel shows (pages, search, books); clicking the
  * view that is already open hides the panel. The middle group opens full-page
- * destinations (Meu Dia, calendar, gallery, files, galaxy). Phones keep
+ * destinations (Meu Dia, calendar, gallery, files, Cofre, galaxy). Phones keep
  * MobileBottomNav instead.
  */
 interface AppRailProps {
@@ -34,6 +36,7 @@ interface AppRailProps {
   calendarActive: boolean;
   galleryActive: boolean;
   filesActive: boolean;
+  cofreActive: boolean;
   galaxyOpen: boolean;
   unlockedProtectedCount: number;
   cloudPhase?: 'off' | 'idle' | 'syncing' | 'error' | 'needs-auth';
@@ -42,6 +45,7 @@ interface AppRailProps {
   onOpenCalendar: () => void;
   onOpenGallery: () => void;
   onOpenFiles: () => void;
+  onOpenCofre: () => void;
   onOpenGraph: () => void;
   onToggleTheme: (origin?: { x: number; y: number }) => void;
   onOpenSettings: () => void;
@@ -177,6 +181,7 @@ export function AppRail({
   calendarActive,
   galleryActive,
   filesActive,
+  cofreActive,
   galaxyOpen,
   unlockedProtectedCount,
   cloudPhase,
@@ -185,6 +190,7 @@ export function AppRail({
   onOpenCalendar,
   onOpenGallery,
   onOpenFiles,
+  onOpenCofre,
   onOpenGraph,
   onToggleTheme,
   onOpenSettings,
@@ -198,7 +204,9 @@ export function AppRail({
   const nameOf = (text: string) => (showLabels ? text : undefined);
   const viewsRef = useRef<HTMLDivElement>(null);
   const placesRef = useRef<HTMLDivElement>(null);
-  const layoutKey = `${showLabels}:${hiddenItems.join(',')}`;
+  // Only on the PC, and known a moment after the rail is there.
+  const cofre = useCofre((c) => c.phase);
+  const layoutKey = `${showLabels}:${cofre === 'absent'}:${hiddenItems.join(',')}`;
   useGlider(viewsRef, panelOpen ? sideView : null, layoutKey);
   useGlider(
     placesRef,
@@ -210,9 +218,11 @@ export function AppRail({
           ? 'gallery'
           : filesActive
             ? 'files'
-            : galaxyOpen
-              ? 'graph'
-              : null,
+            : cofreActive
+              ? 'cofre'
+              : galaxyOpen
+                ? 'graph'
+                : null,
     layoutKey,
   );
   return (
@@ -300,6 +310,18 @@ export function AppRail({
             onClick={onOpenFiles}
           >
             <FolderIcon size={20} />
+          </RailButton>
+        )}
+        {cofre !== 'absent' && shows('cofre') && (
+          <RailButton
+            name={nameOf('Cofre')}
+            label={cofre === 'open' ? 'Cofre aberto' : cofre === 'locked' ? 'Cofre trancado' : 'Cofre'}
+            active={cofreActive}
+            className={`app-rail-cofre${cofre === 'open' ? ' app-rail-cofre--open' : ''}`}
+            opens="screen:cofre"
+            onClick={onOpenCofre}
+          >
+            <SafeIcon size={20} />
           </RailButton>
         )}
         {shows('graph') && (

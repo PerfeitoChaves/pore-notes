@@ -196,7 +196,7 @@ export function DesktopSyncModal({
           {vaultInfo.active && (
             <div className="desktop-sync-card">
               <div className="desktop-sync-row">
-                <span className="desktop-sync-label">Cofre Nativo em Disco (Automático)</span>
+                <span className="desktop-sync-label">Cópia das notas neste PC (automática)</span>
                 <span className="desktop-runtime-badge">
                   <CheckIcon size={12} />
                   <span>Gravando no PC</span>
@@ -223,7 +223,7 @@ export function DesktopSyncModal({
                   onClick={() => void openNativeVaultFolder()}
                 >
                   <FolderIcon size={14} />
-                  <span>Abrir pasta do Cofre</span>
+                  <span>Abrir pasta das notas</span>
                 </button>
               </div>
             </div>

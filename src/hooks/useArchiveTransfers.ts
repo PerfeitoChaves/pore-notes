@@ -24,6 +24,8 @@ interface ImportProjectResult {
 
 export interface UseArchiveTransfersOptions {
   readOnly: boolean;
+  /** The screen on show takes whatever is dropped, a project file as well. */
+  dropsTaken: boolean;
   folders: WorkspaceFolder[];
   prefs: UserPrefs;
   getBackupSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
@@ -39,6 +41,7 @@ export interface UseArchiveTransfersOptions {
 
 export function useArchiveTransfers({
   readOnly,
+  dropsTaken,
   folders,
   prefs,
   getBackupSnapshot,
@@ -352,7 +355,7 @@ export function useArchiveTransfers({
 
   // Global drag-and-drop for `.pore-project.*` / `.poreproject` files anywhere in the app window.
   useEffect(() => {
-    if (readOnly) return;
+    if (readOnly || dropsTaken) return;
     let dragDepth = 0;
 
     const mayBeProjectDrag = (dt: DataTransfer | null): boolean => {
@@ -417,7 +420,7 @@ export function useArchiveTransfers({
       window.removeEventListener('drop', onDropCapture, true);
       window.removeEventListener('drop', onDropEnd);
     };
-  }, [handleOpenProjectFile, readOnly]);
+  }, [dropsTaken, handleOpenProjectFile, readOnly]);
 
   return {
     backupModal,

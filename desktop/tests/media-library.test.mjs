@@ -152,6 +152,7 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
       { name: 'projeto.zip', mimeType: 'application/zip', buffer: Buffer.from(zipSync({
         'projeto/leia.md': strToU8('# Homelab\n\nComo subir.'),
         'projeto/app/main.py': strToU8('import os\nprint(os.name)\n'),
+        'projeto/app/logo.svg': strToU8('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60" fill="teal"/></svg>'),
       })) },
       MANUAL,
     ]);
@@ -165,7 +166,29 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
       await page.keyboard.press('Escape');
       await page.locator('.viewer').waitFor({ state: 'detached' });
     };
-    await close();
+    // Another one, opened while this is still on its way out, takes its place and stays.
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Ver firmware.bin' }).click();
+    await page.waitForTimeout(700);
+    await page.locator('.viewer').getByText('não abre arquivos BIN').waitFor();
+    // Two in a row on their way out, and a third opened between the end of one and of the other.
+    await page.evaluate(async () => {
+      const wait = (ms) => new Promise((done) => { setTimeout(done, ms); });
+      const press = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const open = (name) => document.querySelector(`.file-row-open[aria-label="Ver ${name}"]`).click();
+      press();
+      await wait(100);
+      open('leituras.csv');
+      await wait(40);
+      press();
+      // The first takes some 275 ms to be gone, counted from its own key.
+      await wait(200);
+      open('firmware.bin');
+    });
+    await page.waitForTimeout(700);
+    await page.locator('.viewer').getByText('não abre arquivos BIN').waitFor({ timeout: 1000 });
+    await page.locator('.viewer').getByRole('button', { name: 'Fechar' }).click();
+    await page.locator('.viewer').waitFor({ state: 'detached' });
 
     // A file of a ZIP opens without leaving it.
     await page.getByRole('button', { name: 'Ver projeto.zip' }).click();
@@ -173,6 +196,12 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
     await page.locator('.zip-row', { hasText: 'main.py' }).click();
     await page.locator('.source-line').first().waitFor();
     assert.equal(await page.locator('.source-line').count(), 2);
+    await page.locator('.zip-back').click();
+    await page.locator('.zip-row', { hasText: 'app' }).click();
+    await page.locator('.zip-row', { hasText: 'logo.svg' }).click();
+    const drawing = page.locator('.zip-inside img');
+    await drawing.waitFor();
+    assert.equal(await drawing.evaluate((img) => img.decode().then(() => img.naturalWidth)), 90);
     await page.locator('.zip-back').click();
     await page.locator('.zip-row', { hasText: 'leia.md' }).click();
     await page.locator('.zip-inside h1, .zip-inside h2', { hasText: 'Homelab' }).waitFor();

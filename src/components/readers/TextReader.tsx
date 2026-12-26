@@ -98,7 +98,7 @@ export function TextReader({ file, shape, actions }: { file: ReadableFile; shape
         </div>
       </div>
       {now === 'source' ? (
-        <SourceLines text={text} language={languageOf(file.name, shape)} cut={read.value.cut} />
+        <SourceLines text={text} language={languageOf(file.name, shape)} rest={read.value.cut && restOf(file)} />
       ) : shape === 'web' ? (
         <iframe
           className="reader-page-frame"
@@ -135,8 +135,12 @@ function languageOf(name: string, shape: TextShape): string {
   return textLanguageOf(name) ?? (extensionOf(name) || 'texto');
 }
 
-/** The text as written, one numbered row per line, coloured when it is code. */
-export const SourceLines = memo(function SourceLines({ text, language, cut }: { text: string; language: string; cut: boolean }) {
+/** What to say under a text too long to show whole. */
+export const restOf = (file: ReadableFile) =>
+  `Só os primeiros 3 MB aparecem aqui. ${file.saveOutside ? 'Salve fora do Cofre' : 'Baixe'} para ver o resto.`;
+
+/** The text as written, one numbered row per line, coloured when it is code. `rest` says what is missing of it. */
+export const SourceLines = memo(function SourceLines({ text, language, rest }: { text: string; language: string; rest: string | false }) {
   const [shown, setShown] = useState(LINES);
   const lines = useMemo(() => text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n'), [text]);
   const rows = useMemo(() => {
@@ -169,7 +173,7 @@ export const SourceLines = memo(function SourceLines({ text, language, cut }: { 
           Mostrar mais {Math.min(LINES, lines.length - shown).toLocaleString('pt-BR')} linhas
         </button>
       ) : (
-        cut && <p className="reader-note">Só os primeiros 3 MB aparecem aqui. Baixe para ver o resto.</p>
+        rest && <p className="reader-note">{rest}</p>
       )}
     </div>
   );

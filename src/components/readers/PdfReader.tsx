@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { ReadableFile } from '../../lib/fileKinds';
+import { FileNotHere, openWhenHere, whyNotHere } from '../../lib/mediaArrival';
 import { isSafeLinkUrl } from '../../lib/markdown';
 import {
   PdfLocked,
@@ -86,9 +87,10 @@ export function PdfReader(props: PdfReaderProps) {
 
 function PdfFile({ file, onDocumentLoaded, ...rest }: PdfReaderProps) {
   const [opened, setOpened] = useState<{ doc: PDFDocumentProxy; first: Size; blob: Blob } | null>(null);
-  const [problem, setProblem] = useState<'locked' | 'wrong' | 'broken' | null>(null);
+  const [problem, setProblem] = useState<'locked' | 'wrong' | FileNotHere | 'broken' | null>(null);
   const [password, setPassword] = useState<string>();
-  const load = useRef(file.load);
+  const { key, load: loadNow } = file;
+  const load = useRef(loadNow);
   const onDocLoadedRef = useRef(onDocumentLoaded);
   onDocLoadedRef.current = onDocumentLoaded;
 
@@ -96,38 +98,51 @@ function PdfFile({ file, onDocumentLoaded, ...rest }: PdfReaderProps) {
     let gone = false;
     let close: (() => void) | null = null;
     setProblem(null);
-    void (async () => {
+    const stop = openWhenHere(key, async () => {
       try {
         const blob = await load.current();
-        if (!blob) throw new Error('Arquivo indisponível');
+        if (!blob) throw await whyNotHere(key);
         const open = await openPdf(blob, password);
         close = open.close;
-        if (gone) return open.close();
+        if (gone) {
+          open.close();
+          return true;
+        }
         const { width, height } = (await open.doc.getPage(1)).getViewport({ scale: 1 });
         if (!gone) {
+          setProblem(null);
           setOpened({ doc: open.doc, first: { width, height }, blob });
           onDocLoadedRef.current?.(open.doc);
         }
+        return true;
       } catch (err) {
-        if (!gone) setProblem(err instanceof PdfLocked ? (err.wrong ? 'wrong' : 'locked') : 'broken');
+        const locked = err instanceof PdfLocked;
+        if (!gone) setProblem(locked ? (err.wrong ? 'wrong' : 'locked') : err instanceof FileNotHere ? err : 'broken');
+        return locked;
       }
-    })();
+    });
     return () => {
       gone = true;
+      stop();
       close?.();
     };
-  }, [password]);
+  }, [key, password]);
 
-  if (problem === 'broken') {
+  if (problem === 'broken' || problem instanceof FileNotHere) {
     return (
       <div className="reader reader--message">
-        <p>Não foi possível abrir este PDF. O arquivo pode estar danificado ou fora do ar.</p>
+        <p>
+          {problem === 'broken'
+            ? 'Não foi possível abrir este PDF. O arquivo pode estar danificado ou fora do ar.'
+            : problem.message}
+        </p>
       </div>
     );
   }
   if (problem) return <PdfPassword wrong={problem === 'wrong'} onTry={setPassword} />;
   if (!opened) return <div className="reader reader--message" role="status">Abrindo PDF…</div>;
-  return <PdfPages {...opened} name={file.name} {...rest} />;
+  // A new tab shows a Blob, and nothing of the Cofre may become one.
+  return <PdfPages {...opened} name={file.name} printable={!file.saveOutside && !isNativeAndroid()} {...rest} />;
 }
 
 function PdfPassword({ wrong, onTry }: { wrong: boolean; onTry: (password: string) => void }) {
@@ -165,11 +180,18 @@ function PdfPages({
   first,
   blob,
   name,
+  printable,
   page: wantedPage,
   onPage,
   onSelectText,
   autoFocus,
-}: Omit<PdfReaderProps, 'file' | 'onDocumentLoaded'> & { doc: PDFDocumentProxy; first: Size; blob: Blob; name: string }) {
+}: Omit<PdfReaderProps, 'file' | 'onDocumentLoaded'> & {
+  doc: PDFDocumentProxy;
+  first: Size;
+  blob: Blob;
+  name: string;
+  printable: boolean;
+}) {
   const count = doc.numPages;
   const scrollRef = useRef<HTMLDivElement>(null);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -479,6 +501,7 @@ function PdfPages({
             <input
               ref={searchRef}
               type="search"
+              autoComplete="off"
               // Takes the keyboard as it appears, or the first letters typed after Ctrl+F would be lost.
               autoFocus
               value={phrase}
@@ -542,7 +565,7 @@ function PdfPages({
                   <QuadrantIcon size={16} />
                 </button>
               )}
-              {!isNativeAndroid() && (
+              {printable && (
                 <button type="button" className="reader-btn" onClick={openOutside} title="Abrir em nova aba, para imprimir" aria-label="Abrir em nova aba">
                   <ExternalLinkIcon size={16} />
                 </button>

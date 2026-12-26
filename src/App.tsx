@@ -33,6 +33,7 @@ import {
   PinIcon,
   PlusIcon,
   RefreshCwIcon,
+  SafeIcon,
   SearchIcon,
   SettingsIcon,
   SplitPaneIcon,
@@ -154,7 +155,8 @@ import {
 import { StageTransition } from './components/StageTransition';
 import { lazyScreen, preloadScreens } from './lib/lazyScreen';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
-import type { Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
+import { findCofre, lockCofreWhenDone, useCofre } from './lib/cofre';
+import type { LibraryScreen, Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
 const BooksScreen = lazyScreen(() =>
   import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
@@ -164,6 +166,9 @@ const GalleryScreen = lazyScreen(() =>
 );
 const FilesScreen = lazyScreen(() =>
   import('./components/FilesScreen').then((m) => ({ default: m.FilesScreen })),
+);
+const CofreScreen = lazyScreen(() =>
+  import('./components/CofreScreen').then((m) => ({ default: m.CofreScreen })),
 );
 const CalendarPage = lazyScreen(() =>
   import('./components/pages/CalendarPage').then((m) => ({ default: m.CalendarPage })),
@@ -419,15 +424,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [myDayOpen, setMyDayOpen] = useState(false);
   /**
-   * Full-page Gallery or Files. They ride on the Meu Dia slot of the stage
+   * Full-page Gallery, Files or Cofre. They ride on the Meu Dia slot of the stage
    * (myDayOpen stays true while one shows), so every path that leaves Meu Dia
    * for a page or folder also leaves these screens.
    */
-  const [libraryScreen, setLibraryScreen] = useState<'books' | 'gallery' | 'files' | null>(null);
+  const [libraryScreen, setLibraryScreen] = useState<LibraryScreen | null>(null);
   useEffect(() => {
     if (!myDayOpen) setLibraryScreen(null);
   }, [myDayOpen]);
   const myDayShown = myDayOpen && !libraryScreen;
+  const cofreShown = myDayOpen && libraryScreen === 'cofre';
+  const cofrePhase = useCofre((c) => c.phase);
+  useEffect(() => void findCofre(), []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [emojiPicker, setEmojiPicker] = useState<{
     open: boolean;
@@ -1000,7 +1008,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   }, [setSidebarOpen]);
 
   const handleOpenLibrary = useCallback(
-    (screen: 'books' | 'gallery' | 'files') => {
+    (screen: LibraryScreen) => {
       setActiveFolderId(null);
       setLibraryScreen(screen);
       setMyDayOpen(true);
@@ -1314,6 +1322,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleImportFileChange,
   } = useArchiveTransfers({
     readOnly,
+    dropsTaken: cofreShown,
     folders,
     prefs,
     getBackupSnapshot,
@@ -1357,6 +1366,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [lockAllNotes, prefs.lockOnHide, unlockedProtectedCount]);
+
+  // The Cofre too, once what is going in or out of it is done.
+  useEffect(() => {
+    if (!prefs.lockOnHide || cofrePhase !== 'open') return;
+    const onChange = () => lockCofreWhenDone(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', onChange);
+    return () => document.removeEventListener('visibilitychange', onChange);
+  }, [cofrePhase, prefs.lockOnHide]);
 
   const handleInstallPwa = useCallback(() => {
     void promptInstall().then((accepted) => {
@@ -3197,6 +3214,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       { label: 'Livros (Estante)', icon: <BookOpenIcon size={14} />, onSelect: () => handleOpenLibrary('books') },
       { label: 'Galeria', icon: <ImageIcon size={14} />, onSelect: () => handleOpenLibrary('gallery') },
       { label: 'Arquivos', icon: <FolderIcon size={14} />, onSelect: () => handleOpenLibrary('files') },
+      cofrePhase !== 'absent' && { label: 'Cofre', icon: <SafeIcon size={14} />, onSelect: () => handleOpenLibrary('cofre') },
       pageItems.length > 0 && { kind: 'separator' },
       pageItems.length > 0 && { label: 'Esta página', submenu: pageItems },
       { kind: 'separator' },
@@ -3250,6 +3268,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           calendarActive={calendarActive && !graphOpen}
           galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
           filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
+          cofreActive={cofreShown && !graphOpen}
           galaxyOpen={graphOpen}
           unlockedProtectedCount={unlockedProtectedCount}
           cloudPhase={driveStatus.phase}
@@ -3258,6 +3277,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
           onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
           onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
+          onOpenCofre={leaveGalaxy(() => handleOpenLibrary('cofre'))}
           onOpenGraph={() => setGraphOpen((prev) => !prev)}
           onToggleTheme={handleThemeToggle}
           onOpenSettings={leaveGalaxy(() => setAppSettingsOpen(true))}
@@ -3425,7 +3445,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
         {!readOnly && (vaultFailed || mirrorWarning) && (
           <button type="button" className="save-error-pill" onClick={() => setDesktopSyncOpen(true)}>
-            <span role="status">{vaultFailed ? 'Falha no cofre em disco' : mirrorWarning} · Ver detalhes</span>
+            <span role="status">{vaultFailed ? 'Falha ao gravar as notas no disco' : mirrorWarning} · Ver detalhes</span>
           </button>
         )}
         {!bookReading && (
@@ -3457,7 +3477,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   ? 'Galeria'
                   : libraryScreen === 'files'
                     ? 'Arquivos'
-                    : undefined
+                    : libraryScreen === 'cofre'
+                      ? 'Cofre'
+                      : undefined
             }
             unlockedProtectedCount={unlockedProtectedCount}
             isPinned={Boolean(activeNote?.pinned)}
@@ -3508,7 +3530,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             studyRecallMode={studyRecallMode}
             onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
             cloudPhase={driveStatus.phase}
-            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0}
+            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0 || driveStatus.stuck.length > 0}
             cloudTitle={driveCloudTitle}
             onOpenSync={() => setDesktopSyncOpen(true)}
           />
@@ -3746,6 +3768,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onAddFiles={(files) => void handleAddFiles(files)}
                 onNotify={showFeedback}
               />
+            ) : libraryScreen === 'cofre' ? (
+              <CofreScreen onNotify={showFeedback} />
             ) : (
               <MyDayView
                 notes={activeNotes}

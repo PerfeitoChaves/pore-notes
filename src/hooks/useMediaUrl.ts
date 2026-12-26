@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { onMediaUpdated } from '../lib/mediaArrival';
 import { extractMediaId, getMediaBlobUrl } from '../lib/mediaStore';
 
 export function useMediaUrl(
@@ -47,19 +48,12 @@ export function useMediaUrl(
       });
     };
 
+    const off = onMediaUpdated(src, load);
     load();
-
-    const onMediaUpdated = (evt: Event) => {
-      const detail = (evt as CustomEvent<{ ids?: string[] }>).detail;
-      if (!detail?.ids || detail.ids.includes(mediaId)) {
-        load();
-      }
-    };
-    window.addEventListener('pore:media-updated', onMediaUpdated);
 
     return () => {
       cancelled = true;
-      window.removeEventListener('pore:media-updated', onMediaUpdated);
+      off();
     };
   }, [src, mediaId, expectedMime]);
 

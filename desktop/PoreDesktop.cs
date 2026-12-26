@@ -26,6 +26,7 @@ namespace PoreDesktop
         private const string HeartbeatUrl = BaseUrl + "/__pore_heartbeat";
         private const string ByeUrl = BaseUrl + "/__pore_bye";
         private const string QuickCaptureUrl = BaseUrl + "/__pore_quick_capture";
+        private const string CofreUrl = BaseUrl + "/__pore_cofre/";
         private const string AppUrl = BaseUrl + "/?desktop=1";
         private const string ExtensionsStoreUrl = "https://chromewebstore.google.com/search/QuillBot";
         private const string TrayMutexName = "Local\\PoreNotesTrayApp_v1";
@@ -257,7 +258,7 @@ namespace PoreDesktop
             ToolStripMenuItem captureItem = PoreMenu.Item("Captura rapida", "edit", "Ctrl+Alt+N");
             captureItem.Click += (s, e) => ShowQuickCaptureDialog();
 
-            ToolStripMenuItem vaultItem = PoreMenu.Item("Abrir pasta do Cofre", "folder", null);
+            ToolStripMenuItem vaultItem = PoreMenu.Item("Abrir pasta das notas", "folder", null);
             vaultItem.Click += (s, e) => OpenVaultFolder();
 
             ToolStripMenuItem extensionsItem = PoreMenu.Item("Extensoes e corretor", "grid", null);
@@ -419,6 +420,20 @@ namespace PoreDesktop
             // Windows shutting down or signing out ends the loop too: keep the last copies.
             Application.ApplicationExit += (s, e) => clipStore.SaveNow();
             Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => clipStore.SaveNow();
+            Microsoft.Win32.SystemEvents.SessionSwitch += (s, e) =>
+            {
+                if (e.Reason == Microsoft.Win32.SessionSwitchReason.SessionLock ||
+                    e.Reason == Microsoft.Win32.SessionSwitchReason.ConsoleDisconnect ||
+                    e.Reason == Microsoft.Win32.SessionSwitchReason.RemoteDisconnect)
+                {
+                    LockCofreWhenDone();
+                }
+            };
+            // At once: a PC going to sleep may write its memory to the disk, and the key would go along.
+            Microsoft.Win32.SystemEvents.PowerModeChanged += (s, e) =>
+            {
+                if (e.Mode == Microsoft.Win32.PowerModes.Suspend) PostSimple(CofreUrl + "lock");
+            };
 
             Application.Run();
             ipcTimer.Dispose();
@@ -781,6 +796,12 @@ namespace PoreDesktop
             }
         }
 
+        /// <summary>Locks the Cofre (cofre.mjs), after what is going in or out of it. Does not wait for that.</summary>
+        internal static void LockCofreWhenDone()
+        {
+            ThreadPool.QueueUserWorkItem(_ => PostSimple(CofreUrl + "away"));
+        }
+
         internal static bool SendQuickCapture(string title, string content)
         {
             try
@@ -1065,6 +1086,7 @@ namespace PoreDesktop
             {
                 e.Cancel = true;
                 Hide();
+                Program.LockCofreWhenDone();
                 return;
             }
             try
@@ -1109,6 +1131,7 @@ namespace PoreDesktop
                 uiWebView.CoreWebView2.ProcessFailed += UiWebView_ProcessFailed;
                 uiWebView.CoreWebView2.WebMessageReceived += UiWebView_WebMessageReceived;
                 uiWebView.CoreWebView2.NewWindowRequested += UiWebView_NewWindowRequested;
+                uiWebView.CoreWebView2.PermissionRequested += UiWebView_PermissionRequested;
 
                 webViewsReady = true;
                 uiWebView.CoreWebView2.Navigate(Program.GetAppStartUrl());
@@ -1180,6 +1203,18 @@ namespace PoreDesktop
                 {
                     // ignore shell failure
                 }
+            }
+        }
+
+        /// <summary>
+        /// Files the user picked can be deleted once their copies are in the Cofre. The app asks for that once;
+        /// Edge would then ask again for each of the files.
+        /// </summary>
+        private void UiWebView_PermissionRequested(object sender, CoreWebView2PermissionRequestedEventArgs e)
+        {
+            if (e.PermissionKind == CoreWebView2PermissionKind.FileReadWrite && Program.IsLocalPoreHostUrl(e.Uri))
+            {
+                e.State = CoreWebView2PermissionState.Allow;
             }
         }
 
@@ -1300,7 +1335,7 @@ namespace PoreDesktop
             KeyPreview = true;
 
             Label hint = new Label();
-            hint.Text = "Anotacao rapida para o cofre (Ctrl+Enter para salvar)";
+            hint.Text = "Anotacao rapida (Ctrl+Enter para salvar)";
             hint.ForeColor = Color.FromArgb(150, 150, 150);
             hint.Location = new Point(16, 12);
             hint.Size = new Size(416, 18);
