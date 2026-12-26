@@ -26,10 +26,10 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -44,7 +44,7 @@ jobs:
         run: npm ci
 
       - name: Keep the test voices and the pretend Androids from one build to the next
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ runner.temp }}/voices
@@ -54,7 +54,7 @@ jobs:
       # Fetched again on every build, they end up refused: to the servers that have them, all the
       # builds of GitHub are one visitor who asks too much.
       - name: Keep Gradle and the Android libraries from one build to the next
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/wrapper
@@ -133,7 +133,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Pore.apk artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Android-APK
           path: Pore.apk
@@ -169,10 +169,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -181,7 +181,7 @@ jobs:
         run: npm ci
 
       - name: Download Pore.apk
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Pore-Android-APK
 
@@ -229,7 +229,7 @@ jobs:
 
       - name: Keep the pictures and Android's own log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Android-Shots
           path: |
@@ -244,10 +244,10 @@ jobs:
       contents: read
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -452,7 +452,7 @@ jobs:
           Write-Host 'Instalar, abrir e desinstalar: ok'
 
       - name: Upload Pore-Setup.exe artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Pore-Windows-Setup
           path: Pore-Setup.exe
@@ -466,7 +466,7 @@ jobs:
       contents: write
     steps:
       - name: Download Pore-Setup.exe
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: Pore-Windows-Setup
 
