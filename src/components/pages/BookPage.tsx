@@ -107,6 +107,7 @@ import { EmojiPicker } from '../EmojiPicker';
 import { BookCover } from '../BookCover';
 import { BookCoverSearchModal, type BookMetaDraft } from '../BookCoverSearchModal';
 import { buildClozeLine, passageToMarkdown, readingNoteIntro, wikiLinkTo } from '../../lib/bookLinks';
+import { FileNotHere, openWhenHere, whyNotHere } from '../../lib/mediaArrival';
 import {
   extractMediaId,
   formatFileSize,
@@ -327,9 +328,7 @@ function loadBook(src: string): Promise<EpubBook> {
   const promise = (async () => {
     if (!id) throw new EpubError('Referência do arquivo inválida.');
     const record = await getMediaRecord(id);
-    if (!record?.blob) {
-      throw new EpubError('O arquivo do livro não está neste dispositivo (ou a página está bloqueada).');
-    }
+    if (!record?.blob) throw await whyNotHere(src);
     return openEpub(record.blob);
   })();
   bookCache.set(src, promise);
@@ -533,7 +532,7 @@ export function BookPage({
   bookRef.current = book;
   const bookRtlRef = useRef(false);
   bookRtlRef.current = Boolean(book?.rtl);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Error | null>(null);
   const [importing, setImporting] = useState(false);
   const resRef = useRef<EpubResources | null>(null);
   /** Tells the frames of one opened file from those of the next. */
@@ -562,21 +561,27 @@ export function BookPage({
     }
     let cancelled = false;
     setLoadError(null);
-    loadBook(data.src).then(
+    const stop = openWhenHere(data.src, () => loadBook(data.src).then(
       (opened) => {
-        if (cancelled) return;
-        resRef.current?.dispose();
-        resRef.current = new EpubResources(opened);
-        setBook(opened);
+        if (!cancelled) {
+          resRef.current?.dispose();
+          resRef.current = new EpubResources(opened);
+          setBook(opened);
+          setLoadError(null);
+        }
+        return true;
       },
       (err: unknown) => {
-        if (cancelled) return;
-        setBook(null);
-        setLoadError(err instanceof Error ? err.message : 'Não foi possível abrir o livro.');
+        if (!cancelled) {
+          setBook(null);
+          setLoadError(err instanceof Error ? err : new Error('Não foi possível abrir o livro.'));
+        }
+        return false;
       },
-    );
+    ));
     return () => {
       cancelled = true;
+      stop();
     };
   }, [data.src, isPdf]);
 
@@ -3290,8 +3295,12 @@ export function BookPage({
           <span className="book-empty-icon">
             <BookOpenIcon size={28} />
           </span>
-          <h2 className="book-empty-title">Não foi possível abrir {data.title || 'o livro'}</h2>
-          <p className="book-empty-sub">{loadError}</p>
+          <h2 className="book-empty-title">
+            {loadError instanceof FileNotHere && loadError.coming
+              ? `${data.title || 'O livro'} ainda não chegou`
+              : `Não foi possível abrir ${data.title || 'o livro'}`}
+          </h2>
+          <p className="book-empty-sub">{loadError.message}</p>
           {!readOnly && (
             <button type="button" className="primary-mono-btn" onClick={() => fileInputRef.current?.click()}>
               <UploadIcon size={16} />

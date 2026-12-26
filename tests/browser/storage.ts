@@ -8,6 +8,7 @@ import { noteHash } from '../../src/lib/driveSync';
 import { createBackupBlob, inspectBackupFile, decryptEncryptedBackup } from '../../src/lib/backupArchive';
 import { commitWorkspaceChange, initPersistence, readRecord, whenWritesSettled } from '../../src/lib/persistence';
 import { putRawMediaRecords, listAllRawMediaRecords, getMediaRecord } from '../../src/lib/mediaStore';
+import { whyNotHere } from '../../src/lib/mediaArrival';
 import { inspectWorkspaceMedia, purgeOrphanMedia } from '../../src/lib/mediaDiagnostics';
 import { readMediaHistory, saveNoteVersionSnapshot } from '../../src/lib/versionHistory';
 import { decryptNotePayload } from '../../src/lib/noteLock';
@@ -132,6 +133,8 @@ async function testOldPinPage(app: () => ReturnType<typeof useNotes>, id: string
   await settle();
   await app().lockNote(id);
   await settle();
+  check((await whyNotHere('media:media_sample')).message.includes('PIN de outra página'), 'A locked file passes for one that is not here');
+  check((await whyNotHere('media:media_far')).message === 'O arquivo não está neste aparelho.', 'Without Drive, a file passes for one on its way');
   // A picture sent to a conversation used to be left open, and with no page to its name.
   await putRawMediaRecords([{ id: 'media_stray', name: 'stray.txt', mime: 'text/plain', size: 5, createdAt: 1, blob: new Blob(['stray']) }]);
   await forgetLists();
@@ -149,6 +152,7 @@ async function testOldPinPage(app: () => ReturnType<typeof useNotes>, id: string
   }));
   check((await why(app().changePinForNote(id, '654321', '111111'))).includes('ainda não chegou'), 'New PIN before the file came');
   check((await why(app().removePinForNote(id, '654321'))).includes('ainda não chegou'), 'No PIN before the file came');
+  check((await whyNotHere('media:media_far')).coming && !(await whyNotHere('media:media_lost')).coming, 'What is on Drive is not told from what is nowhere');
   flushSync(() => app().updateNote(id, { content: 'media:media_sample media:media_stray' }));
   await settle();
   check(await app().changePinForNote(id, '654321', '111111'), 'New PIN with every file here');

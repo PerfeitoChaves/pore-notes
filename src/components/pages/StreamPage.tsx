@@ -8,7 +8,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
+import { useMediaUrl } from '../../hooks/useMediaUrl';
+import { saveMediaFile } from '../../lib/mediaStore';
 import {
   getChannelIdsInCategory,
   getChannelIdsInFolder,
@@ -56,27 +57,9 @@ interface StreamBlock {
 }
 
 function StreamMediaImage({ url }: { url: string }) {
-  const [resolved, setResolved] = useState<string | null>(() =>
-    url.startsWith('media:') ? null : url,
-  );
-
-  useEffect(() => {
-    if (!url.startsWith('media:')) {
-      setResolved(url);
-      return;
-    }
-    const id = url.slice('media:'.length);
-    let active = true;
-    void getMediaBlobUrl(id).then((blobUrl) => {
-      if (active) setResolved(blobUrl);
-    });
-    return () => {
-      active = false;
-    };
-  }, [url]);
-
+  const { url: resolved, loading } = useMediaUrl(url);
   if (!resolved) {
-    return <div className="stream-img-loading">Carregando imagem…</div>;
+    return <div className="stream-img-loading">{loading ? 'Carregando imagem…' : 'Imagem indisponível.'}</div>;
   }
   return <img src={resolved} alt="Anexo no feed" className="stream-msg-image" />;
 }
