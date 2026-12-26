@@ -1,3 +1,4 @@
+import '../styles/finances.css';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useTodayIso } from '../hooks/useTodayIso';
 import {
@@ -6,6 +7,14 @@ import {
   toggleCalendarItemInContent,
   type CalendarDayItem,
 } from '../lib/calendar';
+import {
+  collectUpcomingFinances,
+  formatMoney,
+  formatMoneyParts,
+  formatShortDateLabelPt,
+  toggleFinanceOccurrencePaidInContent,
+  type CurrencyCode,
+} from '../lib/finances';
 import {
   getNotePageType,
   getTodayIso,
@@ -32,6 +41,7 @@ import { listReadingNow } from '../lib/bookLinks';
 import type { MyDaySection, Note } from '../types/note';
 import { BookCover } from './BookCover';
 import { DayField } from './DayField';
+import { FinanceBadge } from './FinanceBadge';
 import { CalendarGridIcon, CheckIcon, FlashcardsIcon, LockIcon, PlusIcon } from './Icons';
 
 interface MyDayViewProps {
@@ -202,6 +212,10 @@ export function MyDayView({
         3,
       ),
     [notes, unlockedIds],
+  );
+  const financesOverview = useMemo(
+    () => collectUpcomingFinances(notes, unlockedIds, todayIso, 7),
+    [notes, unlockedIds, todayIso],
   );
   const todayDow = useMemo(
     () => parseIsoLocal(todayIso).getDay() as WeekdayIndex,
@@ -428,6 +442,18 @@ export function MyDayView({
     const target = notes.find((n) => n.id === noteId);
     if (!target) return;
     onUpdateNoteContent(noteId, toggleCalendarItemInContent(target.content, itemId, date));
+  };
+
+  const toggleFinancePaid = (noteId: string, itemId: string, date: string, title: string, wasPaid: boolean) => {
+    const target = notes.find((n) => n.id === noteId);
+    if (!target) return;
+    onUpdateNoteContent(
+      noteId,
+      toggleFinanceOccurrencePaidInContent(target.content, itemId, date, todayIso),
+    );
+    if (!wasPaid) {
+      onNotify?.(`Pago: ${title}`);
+    }
   };
 
   const toggleAgendaEvent = (noteId: string, eventId: string) => {
@@ -683,7 +709,14 @@ export function MyDayView({
   const showsLoose = shows('routine') || shows('matrix') || shows('highlights');
   const workouts = shows('routine') ? summary.routineWorkouts : [];
   const reading = shows('reading') ? readingNow : [];
-  const hasAside = workouts.length > 0 || reading.length > 0 || shows('study');
+  const showFinances = shows('finances') && financesOverview.pageCount > 0;
+  const financeCurrencies = (
+    Object.entries(financesOverview.remainingByCurrency) as [CurrencyCode, number][]
+  );
+  const primaryFinanceCurrency: CurrencyCode = financeCurrencies[0]?.[0] ?? 'BRL';
+  const primaryFinanceRemaining = financeCurrencies[0]?.[1] ?? 0;
+  const primaryFinanceParts = formatMoneyParts(primaryFinanceRemaining, primaryFinanceCurrency);
+  const hasAside = workouts.length > 0 || reading.length > 0 || showFinances || shows('study');
 
   return (
     <div className="spec-page-scroll">
@@ -794,6 +827,94 @@ export function MyDayView({
 
           {hasAside && (
             <aside className="day-aside">
+              {showFinances && (
+                <section className="day-section">
+                  <h2>
+                    Gastos & Assinaturas
+                    {financesOverview.primaryNoteId && (
+                      <button
+                        type="button"
+                        className="day-row-source"
+                        data-opens={`note:${financesOverview.primaryNoteId}`}
+                        onClick={() => onSelectNote(financesOverview.primaryNoteId!)}
+                      >
+                        Abrir
+                      </button>
+                    )}
+                  </h2>
+
+                  <div className="day-fin-header-total">
+                    <span className="day-fin-amount">
+                      {primaryFinanceParts.symbol}
+                      {primaryFinanceCurrency === 'USD' ? '' : ' '}
+                      {primaryFinanceParts.whole}
+                      <span className="day-fin-amount-dec">{primaryFinanceParts.decimal}</span>
+                    </span>
+                    <span className="day-fin-sub">
+                      {primaryFinanceRemaining > 0 ? 'restante no mês' : 'tudo pago no mês'}
+                    </span>
+                  </div>
+
+                  {financesOverview.entries.length === 0 ? (
+                    <p className="day-empty">Nenhuma cobrança nos próximos 7 dias.</p>
+                  ) : (
+                    <ul className="day-fin-list">
+                      {financesOverview.entries.slice(0, 5).map((entry) => {
+                        const occ = entry.occurrence;
+                        const isOverdue = occ.status === 'overdue';
+                        const dateText = formatShortDateLabelPt(occ.date, todayIso);
+                        return (
+                          <li
+                            key={entry.key}
+                            className={`day-fin-item${occ.paid ? ' is-paid' : ''}`}
+                            data-opens={`note:${entry.noteId}`}
+                          >
+                            <button
+                              type="button"
+                              className={`routine-check${occ.paid ? ' is-checked' : ''}`}
+                              onClick={() =>
+                                toggleFinancePaid(
+                                  entry.noteId,
+                                  occ.item.id,
+                                  occ.date,
+                                  occ.item.name,
+                                  occ.paid,
+                                )
+                              }
+                              aria-pressed={occ.paid}
+                              aria-label={
+                                occ.paid
+                                  ? `Desmarcar ${occ.item.name} como paga`
+                                  : `Marcar ${occ.item.name} como paga`
+                              }
+                            >
+                              {occ.paid && <CheckIcon size={12} />}
+                            </button>
+                            <FinanceBadge item={occ.item} size="xs" />
+                            <button
+                              type="button"
+                              className="day-fin-item-main"
+                              onClick={() => onSelectNote(entry.noteId)}
+                            >
+                              <span className="day-fin-item-name">{occ.item.name}</span>
+                              <span className={`day-fin-item-meta${isOverdue ? ' is-overdue' : ''}`}>
+                                {isOverdue ? `Vencida · ${dateText}` : dateText}
+                                {occ.installmentTotal
+                                  ? ` · ${occ.installmentIndex}/${occ.installmentTotal}`
+                                  : ''}
+                              </span>
+                            </button>
+                            <span className="day-fin-item-val">
+                              {formatMoney(occ.amountCents, entry.currency)}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </section>
+              )}
+
               {workouts.length > 0 && (
                 <section className="day-section">
                   <h2>Treino</h2>

@@ -1,0 +1,456 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  collectUpcomingFinances,
+  countTodayUnpaidFinances,
+  createDefaultFinancesData,
+  duplicateFinanceItem,
+  exportFinancesToCsv,
+  exportFinancesToMarkdown,
+  formatMoney,
+  formatMoneyParts,
+  getBreakdownByKind,
+  getFinancesExcerpt,
+  getFinancesSearchText,
+  getInstallmentProgress,
+  getMonthlyTrend,
+  getNextOccurrenceDate,
+  getOccurrencesForMonth,
+  parseFinancesData,
+  parseMoneyInputToCents,
+  serializeFinancesData,
+  summarizeMonth,
+  toggleFinanceItemActive,
+  toggleFinanceOccurrencePaidInContent,
+  toggleOccurrencePaid,
+  type FinanceItem,
+  type FinancesData,
+} from '../src/lib/finances.ts';
+import type { Note } from '../src/types/note.ts';
+
+function makeItem(overrides: Partial<FinanceItem> = {}): FinanceItem {
+  return {
+    id: 'item_1',
+    name: 'Netflix',
+    amountCents: 4490,
+    kind: 'subscription',
+    cycle: 'monthly',
+    category: 'streaming',
+    startDate: '2026-01-10',
+    active: true,
+    autoPay: true,
+    paidDates: [],
+    ...overrides,
+  };
+}
+
+function makeNote(overrides: Partial<Note> = {}): Note {
+  return {
+    id: 'note_fin_1',
+    title: 'Minhas Assinaturas',
+    content: serializeFinancesData(createDefaultFinancesData()),
+    pageType: 'finances',
+    folderId: null,
+    parentId: null,
+    pinned: false,
+    archived: false,
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+    ...overrides,
+  };
+}
+
+describe('finances money formatting and parsing', () => {
+  it('formats BRL, USD, and EUR parts cleanly', () => {
+    const brl = formatMoneyParts(124990, 'BRL');
+    assert.equal(brl.symbol, 'R$');
+    assert.equal(brl.whole, '1.249');
+    assert.equal(brl.decimal, ',90');
+    assert.equal(brl.formatted, 'R$ 1.249,90');
+
+    const usd = formatMoneyParts(3198, 'USD');
+    assert.equal(usd.symbol, '$');
+    assert.equal(usd.whole, '31');
+    assert.equal(usd.decimal, '.98');
+    assert.equal(usd.formatted, '$31.98');
+
+    assert.equal(formatMoney(500, 'EUR'), '€ 5,00');
+    assert.equal(formatMoney(0, 'BRL'), 'R$ 0,00');
+  });
+
+  it('parses pt-BR and en-US currency inputs into exact integer cents', () => {
+    assert.equal(parseMoneyInputToCents('31,98'), 3198);
+    assert.equal(parseMoneyInputToCents('31.98'), 3198);
+    assert.equal(parseMoneyInputToCents('R$ 1.250,50'), 125050);
+    assert.equal(parseMoneyInputToCents('$1,250.50'), 125050);
+    assert.equal(parseMoneyInputToCents('50'), 5000);
+    assert.equal(parseMoneyInputToCents(''), 0);
+    assert.equal(parseMoneyInputToCents('abc'), 0);
+  });
+});
+
+describe('finances recurrence and installment engine', () => {
+  it('clamps monthly billing day on short months and leap years', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [makeItem({ id: 'rent', name: 'Aluguel', startDate: '2026-01-31' })],
+    };
+
+    const feb2026 = getOccurrencesForMonth(data, 2026, 1, '2026-02-01');
+    assert.equal(feb2026.length, 1);
+    assert.equal(feb2026[0].date, '2026-02-28');
+
+    const apr2026 = getOccurrencesForMonth(data, 2026, 3, '2026-04-01');
+    assert.equal(apr2026[0].date, '2026-04-30');
+
+    const feb2028 = getOccurrencesForMonth(data, 2028, 1, '2028-02-01');
+    assert.equal(feb2028[0].date, '2028-02-29');
+  });
+
+  it('handles yearly, quarterly, semiannual, weekly, and one-off cycles accurately', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({ id: 'yr', name: 'Domínio', cycle: 'yearly', startDate: '2025-12-05' }),
+        makeItem({ id: 'qt', name: 'Trimestral', cycle: 'quarterly', startDate: '2026-03-10' }),
+        makeItem({ id: 'sm', name: 'Semestral', cycle: 'semiannual', startDate: '2026-06-12' }),
+        makeItem({ id: 'wk', name: 'Feira', cycle: 'weekly', startDate: '2026-12-03', autoPay: false }),
+        makeItem({ id: 'one', name: 'Teclado', kind: 'expense', cycle: 'once', startDate: '2026-12-18', autoPay: false }),
+      ],
+    };
+
+    const dec = getOccurrencesForMonth(data, 2026, 11, '2026-12-15');
+    const byId = (id: string) => dec.filter((o) => o.item.id === id);
+
+    assert.equal(byId('yr').length, 1);
+    assert.equal(byId('yr')[0].date, '2026-12-05');
+    assert.equal(byId('qt').length, 1);
+    assert.equal(byId('qt')[0].date, '2026-12-10');
+    assert.equal(byId('sm').length, 1);
+    assert.equal(byId('sm')[0].date, '2026-12-12');
+    // Dec 2026 Thursdays: 3, 10, 17, 24, 31
+    assert.deepEqual(
+      byId('wk').map((o) => o.date),
+      ['2026-12-03', '2026-12-10', '2026-12-17', '2026-12-24', '2026-12-31'],
+    );
+    assert.equal(byId('one').length, 1);
+
+    // Next month: yearly, quarterly, semiannual, and one-off should not fire in Jan 2027
+    const jan = getOccurrencesForMonth(data, 2027, 0, '2027-01-01');
+    assert.equal(jan.filter((o) => o.item.id === 'yr').length, 0);
+    assert.equal(jan.filter((o) => o.item.id === 'qt').length, 0);
+    assert.equal(jan.filter((o) => o.item.id === 'sm').length, 0);
+    assert.equal(jan.filter((o) => o.item.id === 'one').length, 0);
+  });
+
+  it('tracks multi-month installments (1/N..N/N) and stops after the final installment', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({
+          id: 'notebook',
+          name: 'Notebook',
+          kind: 'expense',
+          cycle: 'monthly',
+          amountCents: 45000,
+          startDate: '2026-10-15',
+          installments: 3,
+          autoPay: false,
+        }),
+      ],
+    };
+
+    const oct = getOccurrencesForMonth(data, 2026, 9, '2026-10-01');
+    assert.equal(oct[0].installmentIndex, 1);
+    assert.equal(oct[0].installmentTotal, 3);
+
+    const dec = getOccurrencesForMonth(data, 2026, 11, '2026-12-01');
+    assert.equal(dec[0].installmentIndex, 3);
+    assert.equal(dec[0].installmentTotal, 3);
+
+    const jan = getOccurrencesForMonth(data, 2027, 0, '2027-01-01');
+    assert.equal(jan.length, 0);
+  });
+
+  it('stops generating future occurrences for paused items while preserving paid history', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({
+          id: 'paused',
+          name: 'HBO',
+          active: false,
+          startDate: '2026-01-10',
+          paidDates: ['2026-11-10'],
+        }),
+      ],
+    };
+
+    const nov = getOccurrencesForMonth(data, 2026, 10, '2026-12-26');
+    assert.equal(nov.length, 1);
+    assert.equal(nov[0].paid, true);
+
+    const dec = getOccurrencesForMonth(data, 2026, 11, '2026-12-26');
+    assert.equal(dec.length, 0);
+    assert.equal(getNextOccurrenceDate(data.items[0], '2026-12-26'), null);
+  });
+});
+
+describe('paid toggles, summaries, and Meu Dia aggregation', () => {
+  it('reversibly toggles both auto-paid past dates and manual future dates', () => {
+    const today = '2026-12-26';
+    let data: FinancesData = {
+      version: 1,
+      currency: 'USD',
+      monthlyBudgetCents: 10000,
+      items: [
+        makeItem({ id: 'past', name: 'Notion', amountCents: 1000, startDate: '2026-01-02', autoPay: true }),
+        makeItem({ id: 'future', name: 'Netflix', amountCents: 1599, startDate: '2026-01-28', autoPay: true }),
+      ],
+    };
+
+    let occs = getOccurrencesForMonth(data, 2026, 11, today);
+    assert.equal(occs[0].paid, true);
+    assert.equal(occs[0].status, 'paid');
+    assert.equal(occs[1].paid, false);
+    assert.equal(occs[1].status, 'upcoming');
+
+    const initialSummary = summarizeMonth(data, occs);
+    assert.equal(initialSummary.totalCents, 2599);
+    assert.equal(initialSummary.paidCents, 1000);
+    assert.equal(initialSummary.remainingCents, 1599);
+    assert.equal(initialSummary.budgetPercent, 26);
+
+    // Unmark auto-paid past date -> becomes overdue
+    data = toggleOccurrencePaid(data, 'past', '2026-12-02', today);
+    occs = getOccurrencesForMonth(data, 2026, 11, today);
+    assert.equal(occs[0].paid, false);
+    assert.equal(occs[0].status, 'overdue');
+
+    // Mark it paid again -> restores paid status cleanly
+    data = toggleOccurrencePaid(data, 'past', '2026-12-02', today);
+    occs = getOccurrencesForMonth(data, 2026, 11, today);
+    assert.equal(occs[0].paid, true);
+
+    // Mark future date paid early via content helper
+    const rawUpdated = toggleFinanceOccurrencePaidInContent(
+      serializeFinancesData(data),
+      'future',
+      '2026-12-28',
+      today,
+    );
+    const reparsed = parseFinancesData(rawUpdated);
+    const updatedOccs = getOccurrencesForMonth(reparsed, 2026, 11, today);
+    assert.equal(updatedOccs[1].paid, true);
+    assert.equal(summarizeMonth(reparsed, updatedOccs).remainingCents, 0);
+  });
+
+  it('respects PIN lock, archive, and trash in Meu Dia collectors', () => {
+    const today = '2026-12-26';
+    const openData: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({ id: 'due_today', name: 'Spotify', amountCents: 2190, startDate: '2026-12-26', autoPay: false }),
+        makeItem({ id: 'due_soon', name: 'Netflix', amountCents: 4490, startDate: '2026-12-28', autoPay: true }),
+      ],
+    };
+    const lockedData: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({ id: 'secret', name: 'Cofre', amountCents: 9900, startDate: '2026-12-26', autoPay: false }),
+      ],
+    };
+
+    const notes: Note[] = [
+      makeNote({ id: 'open', content: serializeFinancesData(openData) }),
+      makeNote({
+        id: 'locked',
+        content: serializeFinancesData(lockedData),
+        lock: { v: 'aes-gcm', salt: 's', iv: 'i', ciphertext: 'c' },
+      }),
+      makeNote({ id: 'archived', archived: true, content: serializeFinancesData(lockedData) }),
+      makeNote({ id: 'trashed', trashedAt: Date.now(), content: serializeFinancesData(lockedData) }),
+    ];
+
+    const overviewLocked = collectUpcomingFinances(notes, new Set(), today, 7);
+    assert.equal(overviewLocked.pageCount, 1);
+    assert.equal(overviewLocked.entries.length, 2);
+    assert.equal(overviewLocked.remainingByCurrency.BRL, 6680);
+    assert.equal(countTodayUnpaidFinances(notes, new Set(), today), 1);
+
+    // Unlocking reveals the locked page
+    const overviewUnlocked = collectUpcomingFinances(notes, new Set(['locked']), today, 7);
+    assert.equal(overviewUnlocked.pageCount, 2);
+    assert.equal(overviewUnlocked.entries.length, 3);
+    assert.equal(countTodayUnpaidFinances(notes, new Set(['locked']), today), 2);
+  });
+});
+
+describe('defensive parsing, search text, excerpt, and markdown export', () => {
+  it('safely handles malformed JSON and invalid fields', () => {
+    assert.deepEqual(parseFinancesData('not-json{').items, []);
+    assert.deepEqual(parseFinancesData('[]').items, []);
+
+    const parsed = parseFinancesData(
+      JSON.stringify({
+        version: 1,
+        currency: 'XYZ',
+        monthlyBudgetCents: -50,
+        items: [
+          {
+            id: 'dup',
+            name: '  Academia  ',
+            amountCents: -100,
+            kind: 'invalid',
+            cycle: 'bogus',
+            category: 'unknown',
+            startDate: '9999-99-99',
+            color: 'javascript:alert(1)',
+            installments: 1,
+            paidDates: ['2026-12-01', 'bad-date', '2026-12-01'],
+          },
+          { id: 'dup', name: 'Outro', amountCents: 1990 },
+        ],
+      }),
+    );
+
+    assert.equal(parsed.currency, 'BRL');
+    assert.equal(parsed.monthlyBudgetCents, undefined);
+    assert.equal(parsed.items.length, 2);
+    assert.equal(parsed.items[0].amountCents, 0);
+    assert.equal(parsed.items[0].color, undefined);
+    assert.equal(parsed.items[0].installments, undefined);
+    assert.deepEqual(parsed.items[0].paidDates, ['2026-12-01']);
+    assert.notEqual(parsed.items[0].id, parsed.items[1].id);
+  });
+
+  it('produces readable excerpt, searchable text, and markdown export', () => {
+    const raw = serializeFinancesData({
+      version: 1,
+      currency: 'BRL',
+      monthlyBudgetCents: 50000,
+      items: [
+        makeItem({
+          id: 'nf',
+          name: 'Netflix',
+          amountCents: 4490,
+          startDate: '2026-12-28',
+          paymentMethod: 'Nubank',
+          notes: 'Plano 4K',
+        }),
+      ],
+    });
+
+    const excerpt = getFinancesExcerpt(raw, '2026-12-26');
+    assert.match(excerpt, /R\$ 44,90 restante/);
+
+    const searchText = getFinancesSearchText(raw);
+    assert.match(searchText, /Netflix/);
+    assert.match(searchText, /Nubank/);
+    assert.match(searchText, /Plano 4K/);
+
+    const md = exportFinancesToMarkdown(raw, '2026-12-26');
+    assert.match(md, /## Resumo — Dezembro 2026/);
+    assert.match(md, /Orçamento mensal/);
+    assert.match(md, /\*\*Netflix\*\*/);
+  });
+});
+
+describe('analytics, installment progress, catalog mutations, and safe CSV export', () => {
+  it('computes 6-month trend window and installment payoff schedule', () => {
+    const today = '2026-12-26';
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({ id: 'sub', name: 'Spotify', amountCents: 2190, startDate: '2026-09-10', autoPay: true }),
+        makeItem({
+          id: 'inst',
+          name: 'Fone',
+          kind: 'expense',
+          cycle: 'monthly',
+          amountCents: 10000,
+          startDate: '2026-11-15',
+          installments: 3,
+          autoPay: false,
+          paidDates: ['2026-11-15'],
+        }),
+      ],
+    };
+
+    const trend = getMonthlyTrend(data, 2026, 11, today, 3, 2);
+    assert.equal(trend.length, 6);
+    // Sep, Oct, Nov, Dec, Jan, Feb
+    assert.deepEqual(
+      trend.map((t) => t.key),
+      ['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02'],
+    );
+    // Feb 2027 only has Spotify after 3-month installment finishes in Jan 2027
+    assert.equal(trend[3].totalCents, 12190);
+    assert.equal(trend[4].totalCents, 12190);
+    assert.equal(trend[5].totalCents, 2190);
+
+    const progress = getInstallmentProgress(data.items[1], today);
+    assert.ok(progress);
+    assert.equal(progress.paidCount, 1);
+    assert.equal(progress.remainingCount, 2);
+    assert.equal(progress.remainingCents, 20000);
+    assert.equal(progress.payoffDate, '2027-01-15');
+  });
+
+  it('breaks down occurrences by kind and supports duplicate/pause mutations', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({ id: 's1', name: 'Netflix', kind: 'subscription', cycle: 'monthly', amountCents: 4490, startDate: '2026-12-05' }),
+        makeItem({ id: 'i1', name: 'Monitor', kind: 'expense', cycle: 'monthly', installments: 4, amountCents: 25000, startDate: '2026-12-10' }),
+        makeItem({ id: 'r1', name: 'Internet', kind: 'expense', cycle: 'monthly', amountCents: 11990, startDate: '2026-12-12' }),
+        makeItem({ id: 'o1', name: 'Livro', kind: 'expense', cycle: 'once', amountCents: 6500, startDate: '2026-12-20' }),
+      ],
+    };
+
+    const occs = getOccurrencesForMonth(data, 2026, 11, '2026-12-26');
+    const breakdown = getBreakdownByKind(occs);
+    assert.equal(breakdown.subscriptionsCents, 4490);
+    assert.equal(breakdown.installmentsCents, 25000);
+    assert.equal(breakdown.recurringExpensesCents, 11990);
+    assert.equal(breakdown.oneOffCents, 6500);
+
+    const toggled = toggleFinanceItemActive(data, 's1');
+    assert.equal(toggled.items[0].active, false);
+
+    const duped = duplicateFinanceItem(data, 's1');
+    assert.equal(duped.items.length, 5);
+    assert.equal(duped.items[1].name, 'Netflix (cópia)');
+    assert.notEqual(duped.items[1].id, 's1');
+  });
+
+  it('exports UTF-8 BOM CSV and neutralizes spreadsheet formula injection', () => {
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({
+          id: 'evil',
+          name: '=HYPERLINK("http://evil.example","Click")',
+          amountCents: 1990,
+          startDate: '2026-12-28',
+          notes: '+cmd|calc',
+        }),
+      ],
+    };
+
+    const csv = exportFinancesToCsv(data, 2026, 11, '2026-12-26');
+    assert.ok(csv.startsWith('\uFEFFData,Nome,'));
+    assert.match(csv, /'=HYPERLINK/);
+    assert.match(csv, /'\+cmd\|calc/);
+  });
+});
+

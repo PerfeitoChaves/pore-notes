@@ -1491,3 +1491,14 @@ export function ListPreviewIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+/** Payment card for subscriptions and expenses pages. */
+export function CreditCardIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+      <line x1="2.5" y1="9.8" x2="21.5" y2="9.8" />
+      <line x1="6.5" y1="14.5" x2="10.5" y2="14.5" />
+    </SvgBase>
+  );
+}

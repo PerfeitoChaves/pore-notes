@@ -26,7 +26,8 @@ export type PageType =
   | 'canvas'
   | 'routine'
   | 'calendar'
-  | 'book';
+  | 'book'
+  | 'finances';
 
 export type PageWidth = 'normal' | 'wide' | 'full';
 
@@ -192,7 +193,8 @@ export type MyDaySection =
   | 'agenda'
   | 'routine'
   | 'matrix'
-  | 'highlights';
+  | 'highlights'
+  | 'finances';
 
 export type HighlightColor =
   | 'amarelo'

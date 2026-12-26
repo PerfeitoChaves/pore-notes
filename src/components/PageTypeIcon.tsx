@@ -5,6 +5,7 @@ import {
   CalendarGridIcon,
   CalendarIcon,
   CanvasBoardIcon,
+  CreditCardIcon,
   DatabaseIcon,
   DumbbellIcon,
   FileDocIcon,
@@ -32,6 +33,8 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
       return <BookOpenIcon size={size} />;
     case 'calendar':
       return <CalendarGridIcon size={size} />;
+    case 'finances':
+      return <CreditCardIcon size={size} />;
     case 'kanban':
       return <KanbanIcon size={size} />;
     case 'matrix':

@@ -63,6 +63,7 @@ const ALL_PAGE_TYPES = [
   'routine',
   'calendar',
   'book',
+  'finances',
 ] as const satisfies readonly PageType[];
 
 const VALID_PROJECT_PAGE_TYPES = new Set<PageType>(ALL_PAGE_TYPES);

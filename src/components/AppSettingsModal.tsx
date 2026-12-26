@@ -161,6 +161,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
 const MY_DAY_SECTION_OPTIONS: { id: MyDaySection; label: string }[] = [
   { id: 'overdue', label: 'Atrasadas' },
   { id: 'agenda', label: 'Agenda de hoje' },
+  { id: 'finances', label: 'Gastos & Assinaturas' },
   { id: 'reading', label: 'Lendo agora' },
   { id: 'study', label: 'Estudos' },
   { id: 'routine', label: 'Rotinas' },
