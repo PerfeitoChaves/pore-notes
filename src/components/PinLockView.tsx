@@ -44,7 +44,10 @@ export function PinDigitsInput({
 
   useEffect(() => {
     if (autoFocus) {
-      window.requestAnimationFrame(() => inputRefs.current[0]?.focus());
+      window.requestAnimationFrame(() => {
+        // Whoever was faster, and is in a box already, is not taken back to one that is filled.
+        if (!document.activeElement?.matches('.pin-digit-box')) inputRefs.current[0]?.focus();
+      });
     }
   }, [autoFocus, length]);
 
