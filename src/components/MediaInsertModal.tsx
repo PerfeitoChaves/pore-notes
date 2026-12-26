@@ -536,8 +536,8 @@ export function MediaInsertModal({ kind, ownerNoteId, onInsert, onClose }: Media
               onDrop={handleDropFile}
             >
               <UploadIcon size={20} />
-              <span>{saving ? 'Salvando no cofre local…' : 'Clique ou arraste o arquivo aqui'}</span>
-              <small>Persistido localmente no cofre de mídia (IndexedDB / Drive)</small>
+              <span>{saving ? 'Salvando…' : 'Clique ou arraste o arquivo aqui'}</span>
+              <small>Fica guardado com as suas notas</small>
             </button>
             {errorMsg && <p className="picker-error">{errorMsg}</p>}
             <input

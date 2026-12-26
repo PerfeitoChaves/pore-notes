@@ -415,7 +415,7 @@ async function handleRequest(req, res) {
       sendJson(res, 200, { ok: true, savedAt, vaultDir: VAULT_DIR, snapshotCount });
     } catch (err) {
       const code = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
-      sendJson(res, code, { ok: false, error: err?.message || 'Erro ao gravar cofre' });
+      sendJson(res, code, { ok: false, error: err?.message || 'Erro ao gravar as notas no disco' });
     }
     return;
   }

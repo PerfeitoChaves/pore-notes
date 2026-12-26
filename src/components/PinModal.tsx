@@ -319,7 +319,7 @@ export function PinModal({
                 {secretMode === 'pin4' && (
                   <p className="pin-modal-entropy-hint">
                     PIN de 4 dígitos é prático na sessão; para resistência forte em arquivos de
-                    backup/cofre, prefira 6 dígitos ou Senha.
+                    backup, prefira 6 dígitos ou Senha.
                   </p>
                 )}
               </div>
