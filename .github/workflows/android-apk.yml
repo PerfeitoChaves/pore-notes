@@ -206,13 +206,18 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -accel-check
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          # Two cores, however many the runner has. With four, the voices' library (libonnxruntime.so)
+          # brings the app down as it loads: it reserves no room for the L2 cache of a processor that
+          # it does not know, and then writes there what Android tells of it. From ARMv7 on it knows
+          # one for every processor, so a phone never gets there. Only this translated ARM does.
           nohup "$ANDROID_HOME/emulator/emulator" -avd pore -no-window -no-audio -no-boot-anim -no-snapshot \
-            -no-metrics -gpu swiftshader_indirect -cores "$(nproc)" -memory 4096 > emulator.log 2>&1 &
+            -no-metrics -gpu swiftshader_indirect -cores 2 -memory 4096 > emulator.log 2>&1 &
           until [ "$(adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; do
             kill -0 $! && [ $SECONDS -lt 600 ] || { cat emulator.log; exit 1; }
             sleep 2
           done
           echo "Android $(adb shell getprop ro.build.version.release), $(adb shell getprop ro.product.cpu.abilist), pronto em ${SECONDS} s"
+          echo "Núcleos: $(adb shell nproc | tr -d '\r'), que dividem o cache L2 assim: $(adb shell 'cat /sys/devices/system/cpu/cpu*/cache/index2/shared_cpu_list 2> /dev/null' | tr -d '\r' | tr '\n' ' ')"
 
       - name: Use the app on it
         env:
