@@ -1036,6 +1036,13 @@
 
 /* ─────────────────────────── Supabase Sync Panel ─────────────────────────── */
 
+.sb-panel {
+  padding: 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: var(--bg-canvas);
+}
+
 .sb-mode-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

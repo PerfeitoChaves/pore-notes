@@ -120,7 +120,7 @@ export function SupabaseSyncPanel({
   const accountEmail = status.accountEmail || state.accountEmail;
 
   return (
-    <section className="drive-panel" aria-label="Supabase (Textos)">
+    <section className="sb-panel" aria-label="Supabase (Textos)">
       <div className="drive-panel-head">
         <span className={`drive-dot drive-dot--${status.phase}`} aria-hidden="true" />
         <h3>Supabase</h3>

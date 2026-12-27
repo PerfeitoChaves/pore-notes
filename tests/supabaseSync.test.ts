@@ -96,7 +96,10 @@ describe('Supabase schema and config guardrails', () => {
       fileURLToPath(new URL('../supabase/schema.sql', import.meta.url)),
       'utf8',
     );
-    assert.equal(SUPABASE_SCHEMA_SQL.trim(), diskSql.trim());
+    assert.equal(
+      SUPABASE_SCHEMA_SQL.replace(/\r\n/g, '\n').trim(),
+      diskSql.replace(/\r\n/g, '\n').trim(),
+    );
     assert.match(diskSql, /enable row level security/i);
     assert.match(diskSql, /to authenticated/i);
     assert.match(diskSql, /\(select auth\.uid\(\)\)\s*=\s*user_id/i);
