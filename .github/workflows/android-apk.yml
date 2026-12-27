@@ -420,7 +420,11 @@ jobs:
   try-android:
     name: Try APK on Android Emulator
     needs: build-apk
-    if: github.ref != 'refs/heads/main'
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.ref != 'refs/heads/main' &&
+      needs.build-apk.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -747,6 +751,8 @@ jobs:
     name: Publish EXE to Release
     needs: [build-apk, build-windows]
     if: >-
+      always() &&
+      !cancelled() &&
       (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
       needs.build-apk.result == 'success' &&
       needs.build-windows.result == 'success'
