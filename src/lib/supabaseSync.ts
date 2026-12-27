@@ -183,7 +183,7 @@ function envFallbackConfig(): SupabaseConfig | null {
   try {
     const env = (import.meta as { env?: Record<string, string | undefined> }).env;
     const url = normalizeSupabaseUrl(env?.VITE_SUPABASE_URL ?? '');
-    const anonKey = (env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
+    const anonKey = (env?.VITE_SUPABASE_PUBLISHABLE_KEY || env?.VITE_SUPABASE_ANON_KEY || '').trim();
     if (isValidSupabaseUrl(url) && validateSupabaseAnonKey(anonKey).ok) {
       return { url, anonKey };
     }

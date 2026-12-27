@@ -21,6 +21,7 @@ android/app/src/main/assets/public/
 # Environment & local overrides
 .env
 .env.*
+!.env.example
 *.local
 
 # Logs

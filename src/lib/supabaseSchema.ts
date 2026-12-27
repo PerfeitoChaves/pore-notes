@@ -22,9 +22,6 @@ create table if not exists public.pore_notes (
   primary key (user_id, id)
 );
 
-create index if not exists pore_notes_user_synced_idx
-  on public.pore_notes (user_id, synced_at desc);
-
 create table if not exists public.pore_state (
   user_id uuid not null references auth.users (id) on delete cascade,
   key text not null check (key in ('workspace', 'study', 'prefs')),
@@ -48,9 +45,9 @@ alter table public.pore_state
   add constraint pore_state_size_cap
   check (octet_length(payload::text) <= 1048576); -- 1 MB por estado
 
--- Permissões mínimas da Data API: somente usuários autenticados acessam as tabelas.
-revoke all on public.pore_notes from anon;
-revoke all on public.pore_state from anon;
+-- Permissões mínimas da Data API: somente usuários autenticados acessam as tabelas (apenas CRUD).
+revoke all on public.pore_notes from anon, authenticated, public;
+revoke all on public.pore_state from anon, authenticated, public;
 grant select, insert, update, delete on public.pore_notes to authenticated;
 grant select, insert, update, delete on public.pore_state to authenticated;
 
