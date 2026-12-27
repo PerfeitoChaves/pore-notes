@@ -1,11 +1,12 @@
 // Full E2E verification for the Financial Control Center v2:
 // Visão Geral default, income/expense/transfer, real credit card invoice + payment,
-// Extrato filters & daily groups, Assinaturas spiral calendar, Planejamento 50/30/20,
-// Metas with history, privacy toggle, Alt+F shortcut, and mobile 390px layout.
+// Extrato filters & daily groups, CSV/OFX import modal, single-month amount override,
+// Assinaturas spiral calendar, Planejamento 50/30/20, Metas with history,
+// privacy toggle, dark mode, Alt+F shortcut, and mobile 390px layout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { openApp, skip } from './app.mjs';
+import { guardPage, openApp, skip } from './app.mjs';
 
 const SHOT_DIR = process.env.FIN_SHOT_DIR || '';
 async function maybeShot(page, name) {
@@ -17,6 +18,7 @@ async function maybeShot(page, name) {
 test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewports', { skip, timeout: 180000 }, async (t) => {
   const { browser, url } = await openApp(t);
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const guard = guardPage(t, page);
   await page.goto(url, { waitUntil: 'networkidle' });
 
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
@@ -30,10 +32,17 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('.fin-welcome-card').waitFor({ state: 'visible' });
 
-  // 2. Add a checking account + credit card inside Contas & Cartões
+  // 2. Add a checking account, savings account + credit card inside Contas & Cartões
   await clickTab('Contas & Cartões');
   await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
   await page.locator('#fin-acc-bal').fill('4500,00');
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  await live('button', { hasText: 'Nova conta' }).click();
+  await page.locator('#fin-acc-name').fill('Reserva');
+  await page.locator('#fin-acc-type').selectOption('savings');
+  await page.locator('#fin-acc-bal').fill('1000,00');
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
@@ -48,7 +57,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
   await live('.fin-vcard').waitFor({ state: 'visible' });
 
-  // 3. Add salary, subscription, and card expense
+  // 3. Add salary, subscription, card expense, and account-to-account transfer
   await live('.fin-income-quick-btn').click();
   await page.locator('#fin-name-input').fill('Salário');
   await page.locator('#fin-amount-input').fill('9500,00');
@@ -75,7 +84,27 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
-  // 4. Create a Goal and deposit +500
+  // Transfer between Conta Principal -> Reserva
+  await live('.fin-transfer-quick-btn').click();
+  await page.locator('#fin-name-input').fill('Aporte Mensal');
+  await page.locator('#fin-amount-input').fill('500,00');
+  await page.locator('#fin-account-select').selectOption({ label: 'Conta Principal (Conta)' });
+  await page.locator('#fin-to-account-select').selectOption({ label: 'Reserva (Reserva)' });
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  // 4. Open CSV/OFX import modal from page options menu and verify preview modal works
+  await live('button[aria-label="Opções de Finanças"]').click();
+  await page.locator('[role="menuitem"]', { hasText: 'Importar extrato (CSV / OFX)' }).click();
+  const importDialog = page.locator('[aria-label="Importar extrato CSV ou OFX"]');
+  await importDialog.waitFor({ state: 'visible' });
+  await page.keyboard.press('Escape');
+  if (await importDialog.isVisible().catch(() => false)) {
+    await importDialog.locator('button[aria-label*="Fechar"], button:has-text("Cancelar")').first().click();
+  }
+  await importDialog.waitFor({ state: 'detached' });
+
+  // 5. Create a Goal and deposit +500
   await clickTab('Metas');
   await live('.fin-quick-preset-btn', { hasText: 'Reserva de emergência' }).click();
   await page.locator('.fin-modal button[type="submit"]').click();
@@ -84,7 +113,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   assert.match(await live('.fin-goal-progress-head').innerText(), /R\$ 500,00/);
   assert.match(await live('.fin-goal-history-wrap').innerText(), /Histórico \(1\)/);
 
-  // 5. Inspect Visão Geral executive dashboard
+  // 6. Inspect Visão Geral executive dashboard
   await clickTab('Visão Geral');
   await live('.fin-exec-kpis').waitFor({ state: 'visible' });
   await page.waitForTimeout(300);
@@ -96,51 +125,87 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   assert.match(await live('section[aria-label="Cartões de crédito e faturas"]').innerText(), /59,90/);
   await maybeShot(page, 'fin-v2-overview-desktop.png');
 
-  // 6. Extrato filters (tag + kind)
+  // 7. Extrato filters (income & transfer) + single-month amount override
   await clickTab('Extrato');
   await live('.fin-day-groups').waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
   await maybeShot(page, 'fin-v2-ledger-desktop.png');
   await live('select[aria-label="Filtrar por tipo"]').selectOption('income');
   assert.match(await live('.fin-list').innerText(), /Salário/);
+  await live('select[aria-label="Filtrar por tipo"]').selectOption('transfer');
+  assert.match(await live('.fin-list').innerText(), /Aporte Mensal/);
   await live('select[aria-label="Filtrar por tipo"]').selectOption('all');
 
-  // 7. Contas & Cartões with virtual card + invoice detail
+  // Click Aluguel to edit single-month override if override checkbox is present
+  await live('.fin-list').locator('text=Aluguel').first().click();
+  await page.locator('.fin-modal').waitFor({ state: 'visible' });
+  const overrideBox = page.locator('.fin-override-box input[type="checkbox"]');
+  if (await overrideBox.count()) {
+    await overrideBox.check();
+    await page.locator('#fin-amount-input').fill('2550,00');
+  }
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  // 8. Contas & Cartões with virtual card + invoice detail + Pagar fatura
   await clickTab('Contas & Cartões');
   await live('.fin-detail-panel').waitFor({ state: 'visible' });
   await page.waitForTimeout(300);
   assert.match(await live('.fin-detail-panel').innerText(), /59,90/);
+  const payBtn = live('.fin-detail-panel button', { hasText: 'Pagar fatura' });
+  if (await payBtn.isVisible().catch(() => false)) {
+    await payBtn.click();
+    await page.locator('.fin-modal').waitFor({ state: 'visible' });
+    await page.locator('.fin-modal button[type="submit"]').click();
+    await page.locator('.fin-modal').waitFor({ state: 'detached' });
+  }
   await maybeShot(page, 'fin-v2-accounts-desktop.png');
 
-  // 8. Assinaturas & Calendário spiral view
+  // 9. Assinaturas & Calendário spiral view
   await clickTab('Assinaturas');
   await live('.fin-cal-sheet').waitFor({ state: 'visible' });
 
-  // 9. Planejamento (50/30/20 + 12-month projection)
+  // 10. Planejamento (50/30/20 + 12-month projection)
   await clickTab('Planejamento');
   await live('section[aria-label="Regra 50/30/20"]').waitFor({ state: 'visible' });
   await live('section[aria-label="Projeção de 12 meses"]').waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
   await maybeShot(page, 'fin-v2-planning-desktop.png');
 
-  // 10. Privacy eye toggle hides amounts
+  // 11. Privacy eye toggle hides amounts
   await clickTab('Visão Geral');
   await live('button[aria-label="Ocultar valores"]').click();
   assert.match(await live('.fin-exec-kpis').innerText(), /••••/);
   await live('button[aria-label="Mostrar valores"]').click();
 
-  // 11. Keyboard shortcut Alt+H -> Alt+F
+  // 12. Dark mode check
+  await page.locator('.app-rail button[aria-label^="Configurações"]').click();
+  const settings = page.locator('[aria-label="Configurações do aplicativo pore."]');
+  await settings.waitFor({ state: 'visible' });
+  await settings.locator('[aria-label="Tema do aplicativo"] button', { hasText: 'Escuro' }).click();
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+  await maybeShot(page, 'fin-v2-overview-dark-desktop.png');
+
+  // 13. Keyboard shortcut Alt+H -> Alt+F
   await page.keyboard.press('Alt+h');
   await live('.myday-view').waitFor({ state: 'visible' });
   await page.keyboard.press('Alt+f');
   await live('.fin-page').waitFor({ state: 'visible' });
 
-  // 12. Mobile 390px overflow check
+  // 14. Mobile 390px overflow check (ensure drawer closed)
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(250);
+  const closeNav = page.locator('button[aria-label*="Fechar menu"], button[aria-label*="Fechar barra"]');
+  if (await closeNav.first().isVisible().catch(() => false)) {
+    await closeNav.first().click();
+    await page.waitForTimeout(150);
+  }
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   assert.ok(overflow <= 2, `mobile Finanças should not overflow horizontally (got ${overflow}px)`);
   await maybeShot(page, 'fin-v2-overview-mobile.png');
+
+  await guard.check();
 });

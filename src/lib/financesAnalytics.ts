@@ -12,6 +12,7 @@ import {
   getNextOccurrenceDate,
   getOccurrencesForMonth,
   getOccurrencesInRange,
+  isValidIsoDate,
   makeFinanceItemId,
   parseIsoDateParts,
   shiftIsoDateDays,
@@ -1026,16 +1027,20 @@ export function guessCategoryFromMerchant(rawName: string, isIncome: boolean): F
 
 function parseFlexibleDate(raw: string): string | null {
   const s = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return isValidIsoDate(s) ? s : null;
   // YYYYMMDD (OFX DTPOSTED)
   const ofxMatch = s.match(/^(\d{4})(\d{2})(\d{2})/);
-  if (ofxMatch) return `${ofxMatch[1]}-${ofxMatch[2]}-${ofxMatch[3]}`;
+  if (ofxMatch) {
+    const iso = `${ofxMatch[1]}-${ofxMatch[2]}-${ofxMatch[3]}`;
+    return isValidIsoDate(iso) ? iso : null;
+  }
   // DD/MM/YYYY or DD-MM-YYYY (Brazilian banks)
-  const brMatch = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/);
+  const brMatch = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
   if (brMatch) {
     const d = brMatch[1].padStart(2, '0');
     const m = brMatch[2].padStart(2, '0');
-    return `${brMatch[3]}-${m}-${d}`;
+    const iso = `${brMatch[3]}-${m}-${d}`;
+    return isValidIsoDate(iso) ? iso : null;
   }
   return null;
 }

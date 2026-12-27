@@ -153,3 +153,69 @@ export async function watchScreen(browser) {
   };
   return { drawn, rests };
 }
+
+/**
+ * Watches a Playwright page for unexpected runtime bugs: uncaught pageerror,
+ * console.error, CSP securitypolicyviolation, and failed local asset responses.
+ * Fails automatically in `t.after` (unless the test already failed) and saves a
+ * screenshot to `PORE_FAIL_DIR` when configured in CI.
+ */
+export function guardPage(t, page, { allowConsole = [], allowStatus = [], allowCsp = [] } = {}) {
+  const issues = [];
+  const consoleAllowed = (text) => allowConsole.some((re) => re.test(text));
+  const statusAllowed = (url, status) => allowStatus.some((fn) => fn(url, status));
+  const cspAllowed = (msg) => allowCsp.some((re) => re.test(msg));
+
+  page.on('pageerror', (err) => {
+    issues.push(`pageerror: ${err.message || String(err)}`);
+  });
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    const locUrl = msg.location()?.url || '';
+    // Chrome logs "Failed to load resource: ... 404" for expected desktop /__pore_* probes.
+    if (/Failed to load resource:/i.test(text) && /\/__pore_/.test(locUrl)) return;
+    // Also skip generic 404 resource messages when no real URL failed on our server (tracked below).
+    if (/Failed to load resource: the server responded with a status of (404|403)/i.test(text) && !locUrl) return;
+    if (!consoleAllowed(text)) issues.push(`console.error: ${text}`);
+  });
+  page.on('response', (res) => {
+    const status = res.status();
+    if (status < 400) return;
+    const url = res.url();
+    if (!/^https?:\/\/127\.0\.0\.1[:/]/.test(url)) return;
+    // Expected 404 probes for optional desktop routes (/__pore_*).
+    if (/\/__pore_/.test(url) && (status === 404 || status === 403)) return;
+    if (!statusAllowed(url, status)) issues.push(`HTTP ${status}: ${url}`);
+  });
+  page.addInitScript(() => {
+    window.__poreCspViolations = [];
+    document.addEventListener('securitypolicyviolation', (e) => {
+      window.__poreCspViolations.push(`${e.violatedDirective} blocked ${e.blockedURI}`);
+    });
+  }).catch(() => {});
+
+  const check = async () => {
+    const csp = await page.evaluate(() => window.__poreCspViolations || []).catch(() => []);
+    for (const v of csp) {
+      if (!cspAllowed(v)) issues.push(`CSP violation: ${v}`);
+    }
+    if (issues.length > 0) {
+      const failDir = process.env.PORE_FAIL_DIR;
+      if (failDir) {
+        try {
+          const { mkdirSync } = await import('node:fs');
+          mkdirSync(failDir, { recursive: true });
+          const safeName = (t.name || 'failure').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 60);
+          await page.screenshot({ path: join(failDir, `${safeName}.png`), fullPage: false });
+        } catch {
+          // Ignore screenshot error during teardown.
+        }
+      }
+      assert.fail(`Unexpected browser errors:\n- ${issues.join('\n- ')}`);
+    }
+  };
+
+  return { issues, check };
+}
+

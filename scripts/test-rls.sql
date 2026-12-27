@@ -1,0 +1,151 @@
+-- Real PostgreSQL integration test for supabase/schema.sql & RLS policies.
+-- Executed in CI against a clean ephemeral PostgreSQL 16 database (never production).
+
+\set ON_ERROR_STOP on
+
+-- 1. Create minimal Supabase auth/role scaffolding matching hosted Supabase.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    CREATE ROLE anon NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    CREATE ROLE authenticated NOLOGIN;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
+    CREATE PUBLICATION supabase_realtime;
+  END IF;
+END $$;
+
+CREATE SCHEMA IF NOT EXISTS auth;
+CREATE TABLE IF NOT EXISTS auth.users (
+  id uuid PRIMARY KEY,
+  email text
+);
+
+CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
+  SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid;
+$$;
+
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT USAGE ON SCHEMA auth TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated;
+
+INSERT INTO auth.users (id, email) VALUES
+  ('11111111-1111-1111-1111-111111111111', 'alice@example.test'),
+  ('22222222-2222-2222-2222-222222222222', 'bob@example.test')
+ON CONFLICT (id) DO NOTHING;
+
+-- 2. Apply production schema TWICE to prove idempotency.
+\i supabase/schema.sql
+\i supabase/schema.sql
+
+-- 3. Verify anon role is completely blocked from pore_notes & pore_state.
+BEGIN;
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM * FROM public.pore_notes;
+    RAISE EXCEPTION 'FAIL: anon should NOT be able to SELECT pore_notes';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+  BEGIN
+    PERFORM * FROM public.pore_state;
+    RAISE EXCEPTION 'FAIL: anon should NOT be able to SELECT pore_state';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+COMMIT;
+
+-- 4. Verify User A (Alice) can CRUD her own rows & constraints enforce 2MB/1MB limits.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+
+INSERT INTO public.pore_notes (user_id, id, title, content, page_type, content_hash, created_at, updated_at)
+VALUES ('11111111-1111-1111-1111-111111111111', 'note-1', 'Alice Secret', 'private text', 'note', 'hash1', 1000, 1000);
+
+INSERT INTO public.pore_state (user_id, key, payload, content_hash, updated_at)
+VALUES ('11111111-1111-1111-1111-111111111111', 'workspace', '{"ok":true}'::jsonb, 'hstate', 1000);
+
+-- Reject > 2 MB content
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.pore_notes (user_id, id, title, content, page_type, content_hash, created_at, updated_at)
+    VALUES ('11111111-1111-1111-1111-111111111111', 'note-big', 'Too Big', repeat('x', 2097153), 'note', 'hbig', 1000, 1000);
+    RAISE EXCEPTION 'FAIL: 2 MB constraint did not reject oversized content';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $$;
+
+-- Reject invalid pore_state.key
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.pore_state (user_id, key, payload, content_hash, updated_at)
+    VALUES ('11111111-1111-1111-1111-111111111111', 'invalid_key', '{}'::jsonb, 'hbad', 1000);
+    RAISE EXCEPTION 'FAIL: pore_state key CHECK did not reject invalid key';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $$;
+
+-- Reject > 1 MB pore_state payload
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.pore_state (user_id, key, payload, content_hash, updated_at)
+    VALUES ('11111111-1111-1111-1111-111111111111', 'prefs', jsonb_build_object('blob', repeat('a', 1048577)), 'hbigs', 1000);
+    RAISE EXCEPTION 'FAIL: 1 MB state constraint did not reject oversized payload';
+  EXCEPTION WHEN check_violation THEN
+    NULL;
+  END;
+END $$;
+COMMIT;
+
+-- 5. Verify User B (Bob) sees ZERO rows from Alice and cannot hijack or mutate them.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+
+DO $$
+DECLARE
+  notes_cnt int;
+  state_cnt int;
+  upd_cnt int;
+  del_cnt int;
+BEGIN
+  SELECT count(*) INTO notes_cnt FROM public.pore_notes;
+  SELECT count(*) INTO state_cnt FROM public.pore_state;
+  IF notes_cnt <> 0 OR state_cnt <> 0 THEN
+    RAISE EXCEPTION 'FAIL: Bob saw Alice rows (notes=%, state=%)', notes_cnt, state_cnt;
+  END IF;
+
+  UPDATE public.pore_notes SET title = 'Hacked' WHERE id = 'note-1';
+  GET DIAGNOSTICS upd_cnt = ROW_COUNT;
+  IF upd_cnt <> 0 THEN
+    RAISE EXCEPTION 'FAIL: Bob updated Alice note';
+  END IF;
+
+  DELETE FROM public.pore_notes WHERE id = 'note-1';
+  GET DIAGNOSTICS del_cnt = ROW_COUNT;
+  IF del_cnt <> 0 THEN
+    RAISE EXCEPTION 'FAIL: Bob deleted Alice note';
+  END IF;
+
+  BEGIN
+    INSERT INTO public.pore_notes (user_id, id, title, content, page_type, content_hash, created_at, updated_at)
+    VALUES ('11111111-1111-1111-1111-111111111111', 'spoof', 'Spoofed', 'bad', 'note', 'hspoof', 1000, 1000);
+    RAISE EXCEPTION 'FAIL: Bob spoofed Alice user_id on INSERT';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+COMMIT;
+
+SELECT 'RLS & schema constraints verified successfully.' AS result;

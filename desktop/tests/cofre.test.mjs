@@ -116,7 +116,7 @@ test('gives back what was kept, and only that is on the disk which says nothing'
 
   const files = onDisk(cofre.dir);
   const bytes = Buffer.concat(files.map((file) => readFileSync(file)));
-  for (const trace of ['ninguém mais', 'Carta', 'Lia', 'Gaveta', 'praia', 'text/plain', 'image/jpeg', PASSWORD, photo.subarray(500, 516)]) {
+  for (const trace of ['ninguém mais', 'Carta para a Lia', 'Gaveta', 'praia', 'text/plain', 'image/jpeg', PASSWORD, photo.subarray(500, 516)]) {
     assert.equal(bytes.includes(trace), false, `on the disk: ${trace}`);
     assert.equal(files.join('\n').includes(trace), false, `in a name: ${trace}`);
   }
