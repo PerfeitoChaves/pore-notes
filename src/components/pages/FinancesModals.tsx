@@ -1,0 +1,2084 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useFocusTrap } from '../../hooks/useFocusTrap';
+import {
+  EXPENSE_NATURE_META,
+  FINANCE_ACCOUNT_TYPES,
+  FINANCE_CATEGORIES,
+  FINANCE_CURRENCIES,
+  FINANCE_CYCLES,
+  FINANCE_SERVICE_PRESETS,
+  formatCentsForInput,
+  formatMoney,
+  formatSignedCentsForInput,
+  getAccountTypeMeta,
+  getCategoryMeta,
+  getDefaultNatureForCategory,
+  makeFinanceAccountId,
+  makeFinanceGoalId,
+  parseMoneyInputToCents,
+  parseSignedMoneyInputToCents,
+  type AccountType,
+  type BillingCycle,
+  type CurrencyCode,
+  type ExpenseNature,
+  type FinanceAccount,
+  type FinanceCategory,
+  type FinanceGoal,
+  type FinanceItem,
+  type FinanceKind,
+  type FinanceServicePreset,
+} from '../../lib/finances';
+import {
+  buildItemsFromImport,
+  parseStatementImport,
+  type CreditCardInvoice,
+  type ImportedStatementRow,
+} from '../../lib/financesAnalytics';
+import { FinanceBadge } from '../FinanceBadge';
+import {
+  ArrowLeftRightIcon,
+  CheckIcon,
+  CloseIcon,
+  TrashIcon,
+  UploadIcon,
+} from '../Icons';
+
+const COLOR_SWATCHES = [
+  '#18181B',
+  '#E50914',
+  '#16A34A',
+  '#2563EB',
+  '#6366F1',
+  '#9333EA',
+  '#DB2777',
+  '#EA580C',
+  '#0284C7',
+] as const;
+
+export const ACCOUNT_TEMPLATES: readonly {
+  name: string;
+  type: AccountType;
+  institution?: string;
+  color: string;
+  creditLimitCents?: number;
+}[] = [
+  { name: 'Conta Principal', type: 'checking', institution: 'Nubank', color: '#7C3AED' },
+  { name: 'Cartão de Crédito', type: 'credit', institution: 'Nubank', color: '#7C3AED', creditLimitCents: 5000_00 },
+  { name: 'Reserva / Poupança', type: 'savings', institution: 'Inter', color: '#16A34A' },
+  { name: 'Corretora / Invest.', type: 'investment', institution: 'XP', color: '#0284C7' },
+  { name: 'Carteira (Dinheiro)', type: 'cash', color: '#CA8A04' },
+];
+
+export const GOAL_TEMPLATES: readonly {
+  name: string;
+  icon: string;
+  color: string;
+  targetCents: number;
+}[] = [
+  { name: 'Reserva de emergência', icon: '🛡️', color: '#16A34A', targetCents: 15000_00 },
+  { name: 'Viagem', icon: '✈️', color: '#0284C7', targetCents: 5000_00 },
+  { name: 'Equipamento / Setup', icon: '💻', color: '#6366F1', targetCents: 6000_00 },
+  { name: 'Investimentos', icon: '📈', color: '#0D9488', targetCents: 10000_00 },
+];
+
+/* ─────────────────────────── Item Editor Draft & Modal ─────────────────────────── */
+
+export interface EditorDraft {
+  editingId: string | null;
+  /** When opened from a specific month occurrence, allows editing ONLY this month's amount. */
+  occurrenceDate?: string;
+  overrideOnly: boolean;
+  name: string;
+  amountText: string;
+  kind: FinanceKind;
+  cycle: BillingCycle;
+  category: FinanceCategory;
+  nature: ExpenseNature | '';
+  startDate: string;
+  isInstallment: boolean;
+  installments: number;
+  icon: string;
+  color: string;
+  accountId: string;
+  toAccountId: string;
+  billMonth: string;
+  tagsText: string;
+  paymentMethod: string;
+  notes: string;
+  active: boolean;
+  autoPay: boolean;
+}
+
+export function createDraftFromItem(
+  item: FinanceItem,
+  currency: CurrencyCode,
+  occurrenceDate?: string,
+  occurrenceAmountCents?: number,
+): EditorDraft {
+  const effectiveCents = occurrenceAmountCents ?? item.amountCents;
+  const hasOverrideForDate = Boolean(
+    occurrenceDate &&
+      item.amountOverrides &&
+      Object.prototype.hasOwnProperty.call(item.amountOverrides, occurrenceDate),
+  );
+  return {
+    editingId: item.id,
+    occurrenceDate,
+    overrideOnly: hasOverrideForDate,
+    name: item.name,
+    amountText: formatCentsForInput(effectiveCents, currency),
+    kind: item.kind,
+    cycle: item.cycle,
+    category: item.category,
+    nature: item.nature ?? '',
+    startDate: item.startDate,
+    isInstallment: Boolean(item.installments && item.installments >= 2),
+    installments: item.installments ?? 3,
+    icon: item.icon ?? '',
+    color: item.color ?? getCategoryMeta(item.category).color,
+    accountId: item.accountId ?? '',
+    toAccountId: item.toAccountId ?? '',
+    billMonth: item.billMonth ?? '',
+    tagsText: (item.tags ?? []).join(', '),
+    paymentMethod: item.paymentMethod ?? '',
+    notes: item.notes ?? '',
+    active: item.active,
+    autoPay: Boolean(item.autoPay),
+  };
+}
+
+export function createEmptyDraft(
+  defaultDate: string,
+  preset?: FinanceServicePreset,
+  currency: CurrencyCode = 'BRL',
+  defaultKind: FinanceKind = 'expense',
+  defaultAccountId = '',
+): EditorDraft {
+  if (preset) {
+    return {
+      editingId: null,
+      overrideOnly: false,
+      name: preset.name,
+      amountText: preset.suggestedCents ? formatCentsForInput(preset.suggestedCents, currency) : '',
+      kind: preset.kind,
+      cycle: preset.cycle,
+      category: preset.category,
+      nature: '',
+      startDate: defaultDate,
+      isInstallment: false,
+      installments: 3,
+      icon: preset.id,
+      color: preset.color,
+      accountId: defaultAccountId,
+      toAccountId: '',
+      billMonth: '',
+      tagsText: '',
+      paymentMethod: '',
+      notes: '',
+      active: true,
+      autoPay: preset.kind === 'subscription' || preset.kind === 'income',
+    };
+  }
+  if (defaultKind === 'income') {
+    return {
+      editingId: null,
+      overrideOnly: false,
+      name: '',
+      amountText: '',
+      kind: 'income',
+      cycle: 'monthly',
+      category: 'salario',
+      nature: '',
+      startDate: defaultDate,
+      isInstallment: false,
+      installments: 3,
+      icon: 'salario',
+      color: '#15803D',
+      accountId: defaultAccountId,
+      toAccountId: '',
+      billMonth: '',
+      tagsText: '',
+      paymentMethod: '',
+      notes: '',
+      active: true,
+      autoPay: false,
+    };
+  }
+  if (defaultKind === 'transfer') {
+    return {
+      editingId: null,
+      overrideOnly: false,
+      name: 'Transferência',
+      amountText: '',
+      kind: 'transfer',
+      cycle: 'once',
+      category: 'transferencia',
+      nature: '',
+      startDate: defaultDate,
+      isInstallment: false,
+      installments: 3,
+      icon: '',
+      color: '#4F46E5',
+      accountId: defaultAccountId,
+      toAccountId: '',
+      billMonth: '',
+      tagsText: '',
+      paymentMethod: '',
+      notes: '',
+      active: true,
+      autoPay: true,
+    };
+  }
+  return {
+    editingId: null,
+    overrideOnly: false,
+    name: '',
+    amountText: '',
+    kind: defaultKind,
+    cycle: defaultKind === 'subscription' ? 'monthly' : 'once',
+    category: defaultKind === 'subscription' ? 'streaming' : 'outros',
+    nature: '',
+    startDate: defaultDate,
+    isInstallment: false,
+    installments: 3,
+    icon: '',
+    color: defaultKind === 'subscription' ? '#18181B' : '#EA580C',
+    accountId: defaultAccountId,
+    toAccountId: '',
+    billMonth: '',
+    tagsText: '',
+    paymentMethod: '',
+    notes: '',
+    active: true,
+    autoPay: defaultKind === 'subscription',
+  };
+}
+
+export function FinanceItemModal({
+  draft: initialDraft,
+  currency,
+  accounts,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  draft: EditorDraft;
+  currency: CurrencyCode;
+  accounts: readonly FinanceAccount[];
+  onSave: (draft: EditorDraft) => void;
+  onDelete?: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<EditorDraft>(initialDraft);
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    nameInputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const applyPreset = (preset: FinanceServicePreset) => {
+    setDraft((prev) => ({
+      ...prev,
+      name: preset.name,
+      amountText:
+        prev.amountText.trim() || !preset.suggestedCents
+          ? prev.amountText
+          : formatCentsForInput(preset.suggestedCents, currency),
+      kind: preset.kind,
+      cycle: preset.cycle,
+      category: preset.category,
+      icon: preset.id,
+      color: preset.color,
+      autoPay: preset.kind === 'subscription',
+      isInstallment: false,
+    }));
+    setError(null);
+  };
+
+  const amountCentsPreview = parseMoneyInputToCents(draft.amountText);
+  const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+  const isIncome = draft.kind === 'income';
+  const isTransfer = draft.kind === 'transfer';
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  const availableCategories = FINANCE_CATEGORIES.filter((c) => {
+    if (isTransfer) return c.flow === 'transfer';
+    if (isIncome) return c.flow === 'income' || c.id === draft.category;
+    return c.flow === 'expense' || c.id === draft.category;
+  });
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!draft.name.trim()) {
+      setError(
+        isIncome
+          ? 'Informe o nome da receita (ex.: Salário, Freelance).'
+          : isTransfer
+            ? 'Informe uma descrição para a transferência.'
+            : 'Informe o nome da assinatura ou gasto.',
+      );
+      nameInputRef.current?.focus();
+      return;
+    }
+    if (parseMoneyInputToCents(draft.amountText) <= 0) {
+      setError('Informe um valor maior que zero.');
+      return;
+    }
+    if (isTransfer && activeAccounts.length >= 2) {
+      if (!draft.accountId || !draft.toAccountId) {
+        setError('Escolha a conta de origem e a conta de destino.');
+        return;
+      }
+      if (draft.accountId === draft.toAccountId) {
+        setError('Origem e destino precisam ser contas diferentes.');
+        return;
+      }
+    }
+    onSave(draft);
+  };
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={draft.editingId ? 'Editar lançamento' : 'Novo lançamento financeiro'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">
+            {draft.editingId
+              ? 'Editar lançamento'
+              : isIncome
+                ? 'Nova receita / entrada'
+                : isTransfer
+                  ? 'Nova transferência'
+                  : 'Novo gasto ou assinatura'}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="fin-modal-body">
+          {!isTransfer && !draft.editingId && (
+            <div className="fin-form-field">
+              <label>Atalhos populares</label>
+              <div className="fin-preset-strip">
+                {FINANCE_SERVICE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`fin-preset-pill${draft.icon === preset.id ? ' is-selected' : ''}`}
+                    onClick={() => applyPreset(preset)}
+                  >
+                    <FinanceBadge
+                      item={{
+                        name: preset.name,
+                        icon: preset.id,
+                        color: preset.color,
+                        category: preset.category,
+                      }}
+                      size="xs"
+                    />
+                    <span>{preset.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="fin-kind-toggle fin-kind-toggle--4" role="radiogroup" aria-label="Tipo de lançamento">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.kind === 'expense'}
+              className={`fin-kind-btn${draft.kind === 'expense' ? ' is-active' : ''}`}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  kind: 'expense',
+                  category:
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'expense'
+                      ? p.category
+                      : 'outros',
+                  autoPay: false,
+                }))
+              }
+            >
+              Gasto
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.kind === 'subscription'}
+              className={`fin-kind-btn${draft.kind === 'subscription' ? ' is-active' : ''}`}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  kind: 'subscription',
+                  cycle: p.cycle === 'once' ? 'monthly' : p.cycle,
+                  category:
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'expense'
+                      ? p.category
+                      : 'streaming',
+                  isInstallment: false,
+                  autoPay: true,
+                }))
+              }
+            >
+              Assinatura
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.kind === 'income'}
+              className={`fin-kind-btn fin-kind-btn--income${draft.kind === 'income' ? ' is-active' : ''}`}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  kind: 'income',
+                  category:
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'income'
+                      ? p.category
+                      : 'salario',
+                  color: '#15803D',
+                  isInstallment: false,
+                  autoPay: false,
+                }))
+              }
+            >
+              Receita (+)
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.kind === 'transfer'}
+              className={`fin-kind-btn fin-kind-btn--transfer${draft.kind === 'transfer' ? ' is-active' : ''}`}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  kind: 'transfer',
+                  name: p.editingId ? p.name : p.name || 'Transferência',
+                  category: 'transferencia',
+                  cycle: 'once',
+                  color: '#4F46E5',
+                  isInstallment: false,
+                  autoPay: false,
+                }))
+              }
+            >
+              Transf.
+            </button>
+          </div>
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-name-input">Nome</label>
+              <input
+                ref={nameInputRef}
+                id="fin-name-input"
+                type="text"
+                className="fin-input"
+                placeholder={
+                  isIncome
+                    ? 'Ex.: Salário, Freelance, Dividendos'
+                    : isTransfer
+                      ? 'Ex.: Reserva do mês, Pix Nubank'
+                      : 'Ex.: Netflix, Aluguel, Mercado'
+                }
+                maxLength={80}
+                value={draft.name}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, name: e.target.value }));
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label htmlFor="fin-amount-input">
+                {draft.isInstallment
+                  ? `Valor da parcela (${currencySymbol})`
+                  : `Valor (${currencySymbol})`}
+              </label>
+              <input
+                id="fin-amount-input"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                placeholder={currency === 'USD' ? '15.99' : '44,90'}
+                value={draft.amountText}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, amountText: e.target.value }));
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+          </div>
+
+          {draft.editingId && draft.occurrenceDate && draft.cycle !== 'once' && (
+            <label className="fin-check-row fin-override-box">
+              <input
+                type="checkbox"
+                checked={draft.overrideOnly}
+                onChange={(e) => setDraft((p) => ({ ...p, overrideOnly: e.target.checked }))}
+              />
+              <span>
+                Alterar valor <strong>somente em {draft.occurrenceDate.split('-').reverse().join('/')}</strong> (ideal para contas variáveis como luz, água ou mercado)
+              </span>
+            </label>
+          )}
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-date-input">
+                {isIncome
+                  ? 'Data de recebimento'
+                  : draft.isInstallment
+                    ? '1ª parcela'
+                    : draft.cycle === 'once'
+                      ? 'Data'
+                      : 'Data de cobrança'}
+              </label>
+              <input
+                id="fin-date-input"
+                type="date"
+                className="fin-input"
+                value={draft.startDate}
+                onChange={(e) => setDraft((p) => ({ ...p, startDate: e.target.value }))}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label htmlFor="fin-cycle-select">Frequência</label>
+              <select
+                id="fin-cycle-select"
+                className="fin-input"
+                disabled={draft.isInstallment}
+                value={draft.isInstallment ? 'monthly' : draft.cycle}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, cycle: e.target.value as BillingCycle }))
+                }
+              >
+                {FINANCE_CYCLES.map((cy) => (
+                  <option key={cy.id} value={cy.id}>
+                    {cy.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {draft.kind === 'expense' && (
+            <div className="fin-form-row">
+              <label className="fin-check-row">
+                <input
+                  type="checkbox"
+                  checked={draft.isInstallment}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      isInstallment: e.target.checked,
+                      cycle: e.target.checked ? 'monthly' : p.cycle,
+                    }))
+                  }
+                />
+                <span>Compra parcelada</span>
+              </label>
+
+              {draft.isInstallment && (
+                <div className="fin-form-field">
+                  <label htmlFor="fin-inst-input">
+                    Parcelas
+                    {amountCentsPreview > 0
+                      ? ` · Total ${formatMoney(amountCentsPreview * draft.installments, currency)}`
+                      : ''}
+                  </label>
+                  <input
+                    id="fin-inst-input"
+                    type="number"
+                    min={2}
+                    max={48}
+                    className="fin-input"
+                    value={draft.installments}
+                    onChange={(e) => {
+                      const val = Number.parseInt(e.target.value, 10);
+                      setDraft((p) => ({
+                        ...p,
+                        installments: Number.isFinite(val) ? Math.max(2, Math.min(48, val)) : 2,
+                      }));
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {isTransfer ? (
+            <div className="fin-form-row">
+              <div className="fin-form-field">
+                <label htmlFor="fin-account-select">Conta de origem</label>
+                <select
+                  id="fin-account-select"
+                  className="fin-input"
+                  value={draft.accountId}
+                  onChange={(e) => setDraft((p) => ({ ...p, accountId: e.target.value }))}
+                >
+                  <option value="">Selecione a origem</option>
+                  {activeAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({getAccountTypeMeta(acc.type).shortLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="fin-form-field">
+                <label htmlFor="fin-to-account-select">Conta / cartão destino</label>
+                <select
+                  id="fin-to-account-select"
+                  className="fin-input"
+                  value={draft.toAccountId}
+                  onChange={(e) => setDraft((p) => ({ ...p, toAccountId: e.target.value }))}
+                >
+                  <option value="">Selecione o destino</option>
+                  {activeAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ({getAccountTypeMeta(acc.type).shortLabel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div className="fin-form-row">
+              <div className="fin-form-field">
+                <label htmlFor="fin-category-select">Categoria</label>
+                <select
+                  id="fin-category-select"
+                  className="fin-input"
+                  value={draft.category}
+                  onChange={(e) => {
+                    const nextCat = e.target.value as FinanceCategory;
+                    setDraft((p) => {
+                      const prevCatColor = getCategoryMeta(p.category).color.toUpperCase();
+                      const isDefaultColor =
+                        p.color.toUpperCase() === '#18181B' ||
+                        p.color.toUpperCase() === prevCatColor;
+                      return {
+                        ...p,
+                        category: nextCat,
+                        ...(isDefaultColor && !p.icon
+                          ? { color: getCategoryMeta(nextCat).color }
+                          : {}),
+                      };
+                    });
+                  }}
+                >
+                  {availableCategories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {activeAccounts.length > 0 ? (
+                <div className="fin-form-field">
+                  <label htmlFor="fin-account-select">Conta / Cartão</label>
+                  <select
+                    id="fin-account-select"
+                    className="fin-input"
+                    value={draft.accountId}
+                    onChange={(e) => {
+                      const nextAccId = e.target.value;
+                      const acc = activeAccounts.find((a) => a.id === nextAccId);
+                      setDraft((p) => ({
+                        ...p,
+                        accountId: nextAccId,
+                        paymentMethod: acc ? acc.name : p.paymentMethod,
+                      }));
+                    }}
+                  >
+                    <option value="">Sem conta vinculada</option>
+                    {activeAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div className="fin-form-field">
+                  <label htmlFor="fin-payment-input">Pagamento / Conta (opcional)</label>
+                  <input
+                    id="fin-payment-input"
+                    type="text"
+                    className="fin-input"
+                    placeholder="Ex.: Nubank, Pix, Débito"
+                    maxLength={40}
+                    value={draft.paymentMethod}
+                    onChange={(e) => setDraft((p) => ({ ...p, paymentMethod: e.target.value }))}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {!isIncome && !isTransfer && (
+            <div className="fin-form-row">
+              <div className="fin-form-field">
+                <label htmlFor="fin-nature-select">Classificação (50/30/20)</label>
+                <select
+                  id="fin-nature-select"
+                  className="fin-input"
+                  value={draft.nature}
+                  onChange={(e) => setDraft((p) => ({ ...p, nature: e.target.value as ExpenseNature | '' }))}
+                >
+                  <option value="">
+                    Automático ({EXPENSE_NATURE_META.find((m) => m.id === getDefaultNatureForCategory(draft.category))?.label})
+                  </option>
+                  {EXPENSE_NATURE_META.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="fin-form-field">
+                <label htmlFor="fin-tags-input">Tags (separadas por vírgula)</label>
+                <input
+                  id="fin-tags-input"
+                  type="text"
+                  className="fin-input"
+                  placeholder="Ex.: trabalho, viagem, carro"
+                  maxLength={120}
+                  value={draft.tagsText}
+                  onChange={(e) => setDraft((p) => ({ ...p, tagsText: e.target.value }))}
+                />
+              </div>
+            </div>
+          )}
+
+          {(isIncome || isTransfer) && (
+            <div className="fin-form-field">
+              <label htmlFor="fin-tags-input">Tags (opcional)</label>
+              <input
+                id="fin-tags-input"
+                type="text"
+                className="fin-input"
+                placeholder="Ex.: cliente-x, fixo, reserva"
+                maxLength={120}
+                value={draft.tagsText}
+                onChange={(e) => setDraft((p) => ({ ...p, tagsText: e.target.value }))}
+              />
+            </div>
+          )}
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-icon-input">Ícone / Emoji (opcional)</label>
+              <input
+                id="fin-icon-input"
+                type="text"
+                className="fin-input"
+                placeholder="Ex.: 🎵, 🏠 ou deixe vazio"
+                maxLength={16}
+                value={draft.icon}
+                onChange={(e) => setDraft((p) => ({ ...p, icon: e.target.value }))}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label>Cor do selo</label>
+              <div className="fin-swatches">
+                {COLOR_SWATCHES.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`fin-swatch${draft.color.toUpperCase() === hex ? ' is-selected' : ''}`}
+                    style={{ background: hex }}
+                    aria-label={`Cor ${hex}`}
+                    onClick={() => setDraft((p) => ({ ...p, color: hex }))}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-notes-input">Observações (opcional)</label>
+            <input
+              id="fin-notes-input"
+              type="text"
+              className="fin-input"
+              placeholder="Plano família, comprovante, detalhe da compra…"
+              maxLength={300}
+              value={draft.notes}
+              onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
+            />
+          </div>
+
+          <label className="fin-check-row">
+            <input
+              type="checkbox"
+              checked={draft.autoPay}
+              onChange={(e) => setDraft((p) => ({ ...p, autoPay: e.target.checked }))}
+            />
+            <span>
+              {isIncome
+                ? 'Marcar recebimentos de dias anteriores como recebidos automaticamente'
+                : 'Marcar lançamentos de dias anteriores como efetivados automaticamente'}
+            </span>
+          </label>
+
+          {draft.editingId && (
+            <label className="fin-check-row">
+              <input
+                type="checkbox"
+                checked={!draft.active}
+                onChange={(e) => setDraft((p) => ({ ...p, active: !e.target.checked }))}
+              />
+              <span>Pausar lançamento (mantém histórico sem gerar novos lançamentos)</span>
+            </label>
+          )}
+
+          {error && (
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left">
+              {draft.editingId && onDelete && (
+                <button
+                  type="button"
+                  className="fin-btn-danger"
+                  onClick={() => onDelete(draft.editingId!)}
+                >
+                  <TrashIcon size={14} />
+                  <span>Excluir</span>
+                </button>
+              )}
+            </div>
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="spec-primary-btn">
+                {draft.editingId ? 'Salvar' : 'Adicionar'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── Account Editor Modal ─────────────────────────── */
+
+export interface AccountDraft {
+  editingId: string | null;
+  name: string;
+  institution: string;
+  type: AccountType;
+  color: string;
+  balanceText: string;
+  limitText: string;
+  closingDayText: string;
+  dueDayText: string;
+}
+
+export function createAccountDraft(
+  currency: CurrencyCode,
+  account?: FinanceAccount,
+  preset?: (typeof ACCOUNT_TEMPLATES)[number],
+): AccountDraft {
+  if (account) {
+    return {
+      editingId: account.id,
+      name: account.name,
+      institution: account.institution ?? '',
+      type: account.type,
+      color: account.color ?? getAccountTypeMeta(account.type).color,
+      balanceText: formatSignedCentsForInput(account.balanceCents, currency),
+      limitText: account.creditLimitCents
+        ? formatCentsForInput(account.creditLimitCents, currency)
+        : '',
+      closingDayText: account.closingDay ? String(account.closingDay) : '',
+      dueDayText: account.dueDay ? String(account.dueDay) : '',
+    };
+  }
+  if (preset) {
+    return {
+      editingId: null,
+      name: preset.name,
+      institution: preset.institution ?? '',
+      type: preset.type,
+      color: preset.color,
+      balanceText: '',
+      limitText: preset.creditLimitCents
+        ? formatCentsForInput(preset.creditLimitCents, currency)
+        : '',
+      closingDayText: preset.type === 'credit' ? '3' : '',
+      dueDayText: preset.type === 'credit' ? '10' : '',
+    };
+  }
+  return {
+    editingId: null,
+    name: '',
+    institution: '',
+    type: 'checking',
+    color: '#2563EB',
+    balanceText: '',
+    limitText: '',
+    closingDayText: '',
+    dueDayText: '',
+  };
+}
+
+export function FinanceAccountModal({
+  draft: initialDraft,
+  currency,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  draft: AccountDraft;
+  currency: CurrencyCode;
+  onSave: (account: FinanceAccount) => void;
+  onDelete?: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<AccountDraft>(initialDraft);
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    nameRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const name = draft.name.trim();
+    if (!name) {
+      setError('Informe o nome da conta ou cartão.');
+      nameRef.current?.focus();
+      return;
+    }
+    const balanceCents = draft.balanceText.trim()
+      ? parseSignedMoneyInputToCents(draft.balanceText)
+      : 0;
+    const creditLimitCents =
+      draft.type === 'credit' ? parseMoneyInputToCents(draft.limitText) : 0;
+    const parseDay = (raw: string): number | undefined => {
+      const n = Number.parseInt(raw, 10);
+      return Number.isFinite(n) && n >= 1 && n <= 31 ? n : undefined;
+    };
+    const closingDay = draft.type === 'credit' ? parseDay(draft.closingDayText) : undefined;
+    const dueDay = draft.type === 'credit' ? parseDay(draft.dueDayText) : undefined;
+    const institution = draft.institution.trim().slice(0, 40) || undefined;
+
+    onSave({
+      id: draft.editingId ?? makeFinanceAccountId(),
+      name: name.slice(0, 60),
+      type: draft.type,
+      ...(institution ? { institution } : {}),
+      color: draft.color,
+      balanceCents,
+      ...(creditLimitCents > 0 ? { creditLimitCents } : {}),
+      ...(closingDay ? { closingDay } : {}),
+      ...(dueDay ? { dueDay } : {}),
+    });
+  };
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={draft.editingId ? 'Editar conta ou cartão' : 'Nova conta ou cartão'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">
+            {draft.editingId ? 'Editar conta / cartão' : 'Nova conta ou cartão'}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="fin-modal-body">
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-acc-name">Nome</label>
+              <input
+                ref={nameRef}
+                id="fin-acc-name"
+                type="text"
+                className="fin-input"
+                placeholder="Ex.: Nubank Ultravioleta"
+                maxLength={60}
+                value={draft.name}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, name: e.target.value }));
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label htmlFor="fin-acc-type">Tipo</label>
+              <select
+                id="fin-acc-type"
+                className="fin-input"
+                value={draft.type}
+                onChange={(e) => {
+                  const nextType = e.target.value as AccountType;
+                  setDraft((p) => ({
+                    ...p,
+                    type: nextType,
+                    color: getAccountTypeMeta(nextType).color,
+                  }));
+                }}
+              >
+                {FINANCE_ACCOUNT_TYPES.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-acc-inst">Instituição / Banco (opcional)</label>
+            <input
+              id="fin-acc-inst"
+              type="text"
+              className="fin-input"
+              placeholder="Ex.: Nubank, Itaú, Inter, C6, BTG…"
+              maxLength={40}
+              value={draft.institution}
+              onChange={(e) => setDraft((p) => ({ ...p, institution: e.target.value }))}
+            />
+          </div>
+
+          {draft.type === 'credit' ? (
+            <>
+              <div className="fin-form-row">
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-limit">Limite do cartão ({currencySymbol})</label>
+                  <input
+                    id="fin-acc-limit"
+                    type="text"
+                    inputMode="decimal"
+                    className="fin-input"
+                    placeholder="5000,00"
+                    value={draft.limitText}
+                    onChange={(e) => setDraft((p) => ({ ...p, limitText: e.target.value }))}
+                  />
+                </div>
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-bal">Ajuste / fatura anterior ({currencySymbol})</label>
+                  <input
+                    id="fin-acc-bal"
+                    type="text"
+                    inputMode="decimal"
+                    className="fin-input"
+                    placeholder="0,00"
+                    value={draft.balanceText}
+                    onChange={(e) => setDraft((p) => ({ ...p, balanceText: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="fin-form-row">
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-close">Dia de fechamento (1–31)</label>
+                  <input
+                    id="fin-acc-close"
+                    type="number"
+                    min={1}
+                    max={31}
+                    className="fin-input"
+                    placeholder="Ex.: 3"
+                    value={draft.closingDayText}
+                    onChange={(e) => setDraft((p) => ({ ...p, closingDayText: e.target.value }))}
+                  />
+                </div>
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-due">Dia de vencimento (1–31)</label>
+                  <input
+                    id="fin-acc-due"
+                    type="number"
+                    min={1}
+                    max={31}
+                    className="fin-input"
+                    placeholder="Ex.: 10"
+                    value={draft.dueDayText}
+                    onChange={(e) => setDraft((p) => ({ ...p, dueDayText: e.target.value }))}
+                  />
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="fin-form-field">
+              <label htmlFor="fin-acc-bal">Saldo inicial / base ({currencySymbol})</label>
+              <input
+                id="fin-acc-bal"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                placeholder="Ex.: 2500,00"
+                value={draft.balanceText}
+                onChange={(e) => setDraft((p) => ({ ...p, balanceText: e.target.value }))}
+              />
+            </div>
+          )}
+
+          <div className="fin-form-field">
+            <label>Cor</label>
+            <div className="fin-swatches">
+              {COLOR_SWATCHES.slice(1).map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  className={`fin-swatch${draft.color.toUpperCase() === hex ? ' is-selected' : ''}`}
+                  style={{ background: hex }}
+                  aria-label={`Cor ${hex}`}
+                  onClick={() => setDraft((p) => ({ ...p, color: hex }))}
+                />
+              ))}
+            </div>
+          </div>
+
+          {error && (
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left">
+              {draft.editingId && onDelete && (
+                <button
+                  type="button"
+                  className="fin-btn-danger"
+                  onClick={() => onDelete(draft.editingId!)}
+                >
+                  <TrashIcon size={14} />
+                  <span>Excluir</span>
+                </button>
+              )}
+            </div>
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="spec-primary-btn">
+                {draft.editingId ? 'Salvar' : 'Adicionar'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── Pay Credit Card Invoice Modal ─────────────────────────── */
+
+export function PayInvoiceModal({
+  invoice,
+  sourceAccounts,
+  currency,
+  todayIso,
+  onConfirm,
+  onClose,
+}: {
+  invoice: CreditCardInvoice;
+  sourceAccounts: readonly FinanceAccount[];
+  currency: CurrencyCode;
+  todayIso: string;
+  onConfirm: (params: {
+    cardAccountId: string;
+    sourceAccountId: string;
+    amountCents: number;
+    date: string;
+    billMonth: string;
+    note?: string;
+  }) => void;
+  onClose: () => void;
+}) {
+  const [sourceId, setSourceId] = useState(sourceAccounts[0]?.id ?? '');
+  const [amountText, setAmountText] = useState(formatCentsForInput(invoice.remainingCents, currency));
+  const [date, setDate] = useState(todayIso);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const amtRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    amtRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const amountCents = parseMoneyInputToCents(amountText);
+    if (!sourceId) {
+      setError('Cadastre uma conta corrente para debitar o pagamento.');
+      return;
+    }
+    if (amountCents <= 0) {
+      setError('Informe um valor maior que zero.');
+      return;
+    }
+    onConfirm({
+      cardAccountId: invoice.account.id,
+      sourceAccountId: sourceId,
+      amountCents,
+      date,
+      billMonth: invoice.invoiceMonthKey,
+      note: note.trim() || undefined,
+    });
+  };
+
+  const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Pagar fatura ${invoice.account.name}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">Pagar fatura · {invoice.account.name}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="fin-modal-body">
+          <p className="fin-empty-desc" style={{ margin: 0 }}>
+            Fatura de <strong>{invoice.invoiceLabel}</strong> · Valor em aberto:{' '}
+            <strong>{formatMoney(invoice.remainingCents, currency)}</strong>. Será registrada uma
+            transferência real debitando a conta escolhida sem duplicar nos gastos do mês.
+          </p>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-pay-src">Debitar de qual conta?</label>
+            <select
+              id="fin-pay-src"
+              className="fin-input"
+              value={sourceId}
+              onChange={(e) => setSourceId(e.target.value)}
+            >
+              {sourceAccounts.length === 0 ? (
+                <option value="">Nenhuma conta corrente cadastrada</option>
+              ) : (
+                sourceAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({getAccountTypeMeta(acc.type).shortLabel})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-pay-amt">Valor do pagamento ({currencySymbol})</label>
+              <input
+                ref={amtRef}
+                id="fin-pay-amt"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                value={amountText}
+                onChange={(e) => {
+                  setAmountText(e.target.value);
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+            <div className="fin-form-field">
+              <label htmlFor="fin-pay-date">Data do pagamento</label>
+              <input
+                id="fin-pay-date"
+                type="date"
+                className="fin-input"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-pay-note">Observação (opcional)</label>
+            <input
+              id="fin-pay-note"
+              type="text"
+              className="fin-input"
+              placeholder="Ex.: Pagamento total via Pix / débito automático"
+              maxLength={200}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+
+          {error && (
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left" />
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="spec-primary-btn">
+                <CheckIcon size={14} />
+                <span>Confirmar pagamento</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── Goal Editor Modal ─────────────────────────── */
+
+export interface GoalDraft {
+  editingId: string | null;
+  name: string;
+  icon: string;
+  targetText: string;
+  currentText: string;
+  deadline: string;
+  color: string;
+  notes: string;
+}
+
+export function createGoalDraft(
+  currency: CurrencyCode,
+  goal?: FinanceGoal,
+  template?: (typeof GOAL_TEMPLATES)[number],
+): GoalDraft {
+  if (goal) {
+    return {
+      editingId: goal.id,
+      name: goal.name,
+      icon: goal.icon ?? '🎯',
+      targetText: formatCentsForInput(goal.targetCents, currency),
+      currentText: goal.currentCents > 0 ? formatCentsForInput(goal.currentCents, currency) : '',
+      deadline: goal.deadline ?? '',
+      color: goal.color ?? '#16A34A',
+      notes: goal.notes ?? '',
+    };
+  }
+  if (template) {
+    return {
+      editingId: null,
+      name: template.name,
+      icon: template.icon,
+      targetText: formatCentsForInput(template.targetCents, currency),
+      currentText: '',
+      deadline: '',
+      color: template.color,
+      notes: '',
+    };
+  }
+  return {
+    editingId: null,
+    name: '',
+    icon: '🎯',
+    targetText: '',
+    currentText: '',
+    deadline: '',
+    color: '#16A34A',
+    notes: '',
+  };
+}
+
+export function FinanceGoalModal({
+  draft: initialDraft,
+  currency,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  draft: GoalDraft;
+  currency: CurrencyCode;
+  onSave: (goal: FinanceGoal) => void;
+  onDelete?: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [draft, setDraft] = useState<GoalDraft>(initialDraft);
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    nameRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const name = draft.name.trim();
+    if (!name) {
+      setError('Informe o nome da meta ou reserva.');
+      nameRef.current?.focus();
+      return;
+    }
+    const targetCents = parseMoneyInputToCents(draft.targetText);
+    if (targetCents <= 0) {
+      setError('Informe um valor alvo maior que zero.');
+      return;
+    }
+    const currentCents = draft.currentText.trim()
+      ? parseMoneyInputToCents(draft.currentText)
+      : 0;
+
+    onSave({
+      id: draft.editingId ?? makeFinanceGoalId(),
+      name: name.slice(0, 60),
+      targetCents,
+      currentCents,
+      ...(draft.deadline ? { deadline: draft.deadline } : {}),
+      color: draft.color,
+      ...(draft.icon.trim() ? { icon: draft.icon.trim().slice(0, 16) } : {}),
+      ...(draft.notes.trim() ? { notes: draft.notes.trim().slice(0, 200) } : {}),
+    });
+  };
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={draft.editingId ? 'Editar meta' : 'Nova meta ou reserva'}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">
+            {draft.editingId ? 'Editar meta / caixinha' : 'Nova meta ou reserva'}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="fin-modal-body">
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-goal-name">Nome da meta</label>
+              <input
+                ref={nameRef}
+                id="fin-goal-name"
+                type="text"
+                className="fin-input"
+                placeholder="Ex.: Reserva de emergência, Viagem"
+                maxLength={60}
+                value={draft.name}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, name: e.target.value }));
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label htmlFor="fin-goal-icon">Ícone / Emoji</label>
+              <input
+                id="fin-goal-icon"
+                type="text"
+                className="fin-input"
+                placeholder="🎯"
+                maxLength={12}
+                value={draft.icon}
+                onChange={(e) => setDraft((p) => ({ ...p, icon: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-goal-target">Valor alvo ({currencySymbol})</label>
+              <input
+                id="fin-goal-target"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                placeholder="10000,00"
+                value={draft.targetText}
+                onChange={(e) => {
+                  setDraft((p) => ({ ...p, targetText: e.target.value }));
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label htmlFor="fin-goal-current">Já guardado ({currencySymbol})</label>
+              <input
+                id="fin-goal-current"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                placeholder="0,00"
+                value={draft.currentText}
+                onChange={(e) => setDraft((p) => ({ ...p, currentText: e.target.value }))}
+              />
+            </div>
+          </div>
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-goal-deadline">Prazo desejado (opcional)</label>
+              <input
+                id="fin-goal-deadline"
+                type="date"
+                className="fin-input"
+                value={draft.deadline}
+                onChange={(e) => setDraft((p) => ({ ...p, deadline: e.target.value }))}
+              />
+            </div>
+
+            <div className="fin-form-field">
+              <label>Cor</label>
+              <div className="fin-swatches">
+                {COLOR_SWATCHES.slice(1).map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    className={`fin-swatch${draft.color.toUpperCase() === hex ? ' is-selected' : ''}`}
+                    style={{ background: hex }}
+                    aria-label={`Cor ${hex}`}
+                    onClick={() => setDraft((p) => ({ ...p, color: hex }))}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-goal-notes">Observações (opcional)</label>
+            <input
+              id="fin-goal-notes"
+              type="text"
+              className="fin-input"
+              placeholder="Ex.: CDB liquidez diária, aporte todo dia 5…"
+              maxLength={200}
+              value={draft.notes}
+              onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
+            />
+          </div>
+
+          {error && (
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left">
+              {draft.editingId && onDelete && (
+                <button
+                  type="button"
+                  className="fin-btn-danger"
+                  onClick={() => onDelete(draft.editingId!)}
+                >
+                  <TrashIcon size={14} />
+                  <span>Excluir</span>
+                </button>
+              )}
+            </div>
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="spec-primary-btn">
+                {draft.editingId ? 'Salvar' : 'Criar meta'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── Goal Contribution Modal ─────────────────────────── */
+
+export function GoalContributionModal({
+  goal,
+  accounts,
+  currency,
+  todayIso,
+  onSubmit,
+  onClose,
+}: {
+  goal: FinanceGoal;
+  accounts: readonly FinanceAccount[];
+  currency: CurrencyCode;
+  todayIso: string;
+  onSubmit: (deltaCents: number, options: { date: string; note?: string; accountId?: string }) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
+  const [amountText, setAmountText] = useState('');
+  const [date, setDate] = useState(todayIso);
+  const [note, setNote] = useState('');
+  const [accountId, setAccountId] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const amtRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    amtRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+  const liquidAccounts = accounts.filter((a) => !a.archived && a.type !== 'credit');
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const abs = parseMoneyInputToCents(amountText);
+    if (abs <= 0) {
+      setError('Informe um valor maior que zero.');
+      return;
+    }
+    const delta = mode === 'deposit' ? abs : -abs;
+    onSubmit(delta, {
+      date,
+      note: note.trim() || undefined,
+      accountId: accountId || undefined,
+    });
+  };
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Movimentar ${goal.name}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">
+            {goal.icon || '🎯'} {goal.name}
+          </h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="fin-modal-body">
+          <div className="fin-kind-toggle" role="radiogroup" aria-label="Operação">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === 'deposit'}
+              className={`fin-kind-btn fin-kind-btn--income${mode === 'deposit' ? ' is-active' : ''}`}
+              onClick={() => setMode('deposit')}
+            >
+              Aportar (+)
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mode === 'withdraw'}
+              className={`fin-kind-btn${mode === 'withdraw' ? ' is-active' : ''}`}
+              onClick={() => setMode('withdraw')}
+            >
+              Resgatar (−)
+            </button>
+          </div>
+
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-gc-amt">Valor ({currencySymbol})</label>
+              <input
+                ref={amtRef}
+                id="fin-gc-amt"
+                type="text"
+                inputMode="decimal"
+                className="fin-input"
+                placeholder="250,00"
+                value={amountText}
+                onChange={(e) => {
+                  setAmountText(e.target.value);
+                  if (error) setError(null);
+                }}
+              />
+            </div>
+            <div className="fin-form-field">
+              <label htmlFor="fin-gc-date">Data</label>
+              <input
+                id="fin-gc-date"
+                type="date"
+                className="fin-input"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {liquidAccounts.length > 0 && (
+            <div className="fin-form-field">
+              <label htmlFor="fin-gc-acc">Conta de referência (opcional)</label>
+              <select
+                id="fin-gc-acc"
+                className="fin-input"
+                value={accountId}
+                onChange={(e) => setAccountId(e.target.value)}
+              >
+                <option value="">Apenas registrar na meta</option>
+                {liquidAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-gc-note">Observação (opcional)</label>
+            <input
+              id="fin-gc-note"
+              type="text"
+              className="fin-input"
+              placeholder="Ex.: Aporte do 13º, sobra do mês…"
+              maxLength={120}
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+
+          {error && (
+            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+              {error}
+            </p>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left" />
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="spec-primary-btn">
+                {mode === 'deposit' ? 'Registrar aporte' : 'Registrar resgate'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────── CSV / OFX Statement Import Modal ─────────────────────────── */
+
+export function StatementImportModal({
+  accounts,
+  existingItems,
+  currency,
+  onImport,
+  onClose,
+}: {
+  accounts: readonly FinanceAccount[];
+  existingItems: readonly FinanceItem[];
+  currency: CurrencyCode;
+  onImport: (items: FinanceItem[]) => void;
+  onClose: () => void;
+}) {
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  const [targetAccountId, setTargetAccountId] = useState(activeAccounts[0]?.id ?? '');
+  const [rawText, setRawText] = useState('');
+  const [rows, setRows] = useState<ImportedStatementRow[]>([]);
+  const [markPaid, setMarkPaid] = useState(true);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  useFocusTrap(dialogRef, true);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const parseText = (text: string) => {
+    setRawText(text);
+    setRows(parseStatementImport(text, existingItems));
+  };
+
+  const handleFile = (file: File | undefined) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        parseText(reader.result);
+      }
+    };
+    reader.readAsText(file, 'UTF-8');
+  };
+
+  const flipKinds = () => {
+    setRows((prev) =>
+      prev.map((r) => ({
+        ...r,
+        kind: r.kind === 'income' ? 'expense' : 'income',
+      })),
+    );
+  };
+
+  const selectedCount = useMemo(() => rows.filter((r) => r.selected).length, [rows]);
+
+  const handleConfirm = () => {
+    const items = buildItemsFromImport(rows, targetAccountId || undefined, markPaid);
+    if (items.length > 0) onImport(items);
+  };
+
+  return (
+    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+      <div
+        ref={dialogRef}
+        className="fin-modal fin-modal--wide"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Importar extrato CSV ou OFX"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="fin-modal-head">
+          <h2 className="fin-modal-title">Importar extrato (CSV ou OFX)</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">
+            <CloseIcon size={14} />
+          </button>
+        </div>
+
+        <div className="fin-modal-body">
+          <div className="fin-form-row">
+            <div className="fin-form-field">
+              <label htmlFor="fin-imp-acc">Vincular à conta / cartão</label>
+              <select
+                id="fin-imp-acc"
+                className="fin-input"
+                value={targetAccountId}
+                onChange={(e) => setTargetAccountId(e.target.value)}
+              >
+                <option value="">Sem conta vinculada</option>
+                {activeAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({getAccountTypeMeta(acc.type).shortLabel})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="fin-form-field">
+              <label>Arquivo do banco</label>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,.ofx,.txt"
+                style={{ display: 'none' }}
+                onChange={(e) => handleFile(e.target.files?.[0])}
+              />
+              <button
+                type="button"
+                className="spec-ghost-btn fin-imp-file-btn"
+                onClick={() => fileRef.current?.click()}
+              >
+                <UploadIcon size={14} />
+                <span>Escolher .csv ou .ofx</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="fin-form-field">
+            <label htmlFor="fin-imp-text">Ou cole o conteúdo CSV / OFX abaixo</label>
+            <textarea
+              id="fin-imp-text"
+              className="fin-input fin-textarea"
+              rows={4}
+              placeholder={'Data;Descrição;Valor\n15/12/2026;iFood;-48,90\n05/12/2026;Salário;6500,00'}
+              value={rawText}
+              onChange={(e) => parseText(e.target.value)}
+            />
+          </div>
+
+          {rows.length > 0 && (
+            <>
+              <div className="fin-imp-toolbar">
+                <span>
+                  <strong>{rows.length}</strong> encontrados · <strong>{selectedCount}</strong> selecionados
+                </span>
+                <div className="fin-sort-controls">
+                  <button type="button" className="spec-ghost-btn" onClick={flipKinds}>
+                    <ArrowLeftRightIcon size={12} />
+                    <span>Inverter +/−</span>
+                  </button>
+                  <label className="fin-check-row" style={{ fontSize: '0.76rem' }}>
+                    <input
+                      type="checkbox"
+                      checked={markPaid}
+                      onChange={(e) => setMarkPaid(e.target.checked)}
+                    />
+                    <span>Já efetivados</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="fin-imp-list" role="region" aria-label="Prévia da importação">
+                {rows.map((r) => {
+                  const cat = getCategoryMeta(r.category);
+                  return (
+                    <label
+                      key={r.id}
+                      className={`fin-imp-row${r.possibleDuplicate ? ' is-dup' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={r.selected}
+                        onChange={() =>
+                          setRows((prev) =>
+                            prev.map((x) => (x.id === r.id ? { ...x, selected: !x.selected } : x)),
+                          )
+                        }
+                      />
+                      <span className="fin-imp-date">{r.date.split('-').reverse().join('/')}</span>
+                      <span className="fin-imp-name">
+                        {r.name}
+                        {r.possibleDuplicate && (
+                          <span className="fin-row-tag fin-row-tag--overdue">Possível duplicada</span>
+                        )}
+                      </span>
+                      <span className="fin-imp-cat" style={{ color: cat.color }}>
+                        {cat.label}
+                      </span>
+                      <strong className={r.kind === 'income' ? 'fin-pos-text' : ''}>
+                        {r.kind === 'income' ? '+' : '−'}
+                        {formatMoney(r.amountCents, currency)}
+                      </strong>
+                    </label>
+                  );
+                })}
+              </div>
+            </>
+          )}
+
+          <div className="fin-modal-foot">
+            <div className="fin-modal-foot-left" />
+            <div className="fin-modal-foot-right">
+              <button type="button" className="spec-ghost-btn" onClick={onClose}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="spec-primary-btn"
+                disabled={selectedCount === 0}
+                onClick={handleConfirm}
+              >
+                Importar {selectedCount > 0 ? `(${selectedCount})` : ''}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
