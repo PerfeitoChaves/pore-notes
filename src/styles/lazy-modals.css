@@ -1033,3 +1033,89 @@
     border-bottom: 1px solid var(--border-hairline);
   }
 }
+
+/* ─────────────────────────── Supabase Sync Panel ─────────────────────────── */
+
+.sb-mode-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+}
+
+.sb-mode-btn {
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.sb-mode-btn:hover {
+  color: var(--ink-primary);
+}
+
+.sb-mode-btn.is-active {
+  background: var(--bg-canvas);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.sb-cred-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.sb-sql-box {
+  margin-top: 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  background: var(--bg-sidebar);
+  overflow: hidden;
+}
+
+.sb-sql-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.sb-sql-head .drive-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  text-decoration: none;
+}
+
+.sb-sql-code {
+  margin: 0;
+  padding: 10px;
+  max-height: 200px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  white-space: pre;
+}
+
+@media (max-width: 560px) {
+  .sb-cred-grid {
+    grid-template-columns: 1fr;
+  }
+}

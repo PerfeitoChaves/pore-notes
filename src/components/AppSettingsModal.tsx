@@ -47,6 +47,7 @@ import {
   CloseIcon,
   CommandIcon,
   CropIcon,
+  DatabaseIcon,
   DownloadIcon,
   ImageIcon,
   MonitorIcon,
@@ -114,6 +115,7 @@ interface AppSettingsModalProps {
   onImportProject?: () => void;
   onImportVault?: () => void;
   driveStatus: DriveStatus;
+  supabaseStatus?: import('../hooks/useSupabaseSync').SupabaseStatus;
   onOpenDesktopSync: () => void;
   onOpenAiStudio?: () => void;
   onInstallPwa: () => void;
@@ -367,6 +369,7 @@ export function AppSettingsModal({
   onImportProject,
   onImportVault,
   driveStatus,
+  supabaseStatus,
   onOpenDesktopSync,
   onOpenAiStudio,
   onInstallPwa,
@@ -1618,6 +1621,27 @@ export function AppSettingsModal({
                 >
                   <button
                     type="button"
+                    className="cascade-item"
+                    onClick={() => {
+                      onClose();
+                      onOpenDesktopSync();
+                    }}
+                  >
+                    <DatabaseIcon size={14} />
+                    <span>
+                      {supabaseStatus && supabaseStatus.phase !== 'off'
+                        ? 'Supabase (textos)'
+                        : 'Configurar Supabase (textos)'}
+                    </span>
+                    <span className="cascade-item-hint">
+                      {supabaseStatus && supabaseStatus.phase !== 'off'
+                        ? supabaseStatus.accountEmail || 'Conectado'
+                        : 'Textos em tempo real · imagens no Drive'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
                     className="cascade-item google-row"
                     onClick={() => {
                       onClose();
@@ -1625,9 +1649,19 @@ export function AppSettingsModal({
                     }}
                   >
                     <img src="/google-g.svg" alt="" />
-                    <span>{driveStatus.phase === 'off' ? 'Entrar com o Google' : 'Google Drive'}</span>
+                    <span>
+                      {driveStatus.phase === 'off'
+                        ? 'Entrar com o Google'
+                        : supabaseStatus && supabaseStatus.phase !== 'off'
+                          ? 'Google Drive (imagens)'
+                          : 'Google Drive'}
+                    </span>
                     <span className="cascade-item-hint">
-                      {driveStatus.phase === 'off' ? 'Notas iguais no PC e no celular' : driveStatus.accountEmail}
+                      {driveStatus.phase === 'off'
+                        ? supabaseStatus && supabaseStatus.phase !== 'off'
+                          ? 'Imagens, PDFs e áudios na nuvem'
+                          : 'Notas iguais no PC e no celular'
+                        : driveStatus.accountEmail}
                     </span>
                   </button>
                 </div>

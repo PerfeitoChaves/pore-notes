@@ -1,0 +1,1257 @@
+/**
+ * Text-only synchronization with Supabase (Postgres + Auth + Realtime).
+ *
+ * Scope:
+ *  - Syncs pages/notes (text, Markdown, structured JSON pages like Finances/Calendar/Routine/Kanban,
+ *    and encrypted lock envelopes), workspace folders/categories, and study/reading progress.
+ *  - NEVER uploads binary media (images, PDFs, EPUBs, audio, video) — those remain in local
+ *    IndexedDB and Google Drive (`mediaOnly` mode when Supabase is active).
+ *  - Zero external SDK dependencies: native Fetch (GoTrue + PostgREST) and Phoenix v1 WebSocket
+ *    for Supabase Realtime, with automatic token refresh and strict client-side key validation.
+ */
+import type { Note, WorkspaceStructure } from '../types/note.ts';
+import { createSeedNotes } from '../data/seedNotes.ts';
+import { hashText, pool } from './driveShared.ts';
+import type { SyncAdapter, SyncResult } from './driveSync.ts';
+import {
+  isStudySyncDataEmpty,
+  mergeStudySyncData,
+  normalizeStudySyncData,
+  readStudySyncData,
+  writeStudySyncData,
+  type StudySyncData,
+} from './studySystem.ts';
+
+/* ───────────────────────────── Types & Constants ───────────────────────────── */
+
+export class SupabaseAuthError extends Error {}
+export class SupabaseConfigError extends Error {}
+
+export interface SupabaseConfig {
+  url: string;
+  anonKey: string;
+}
+
+export interface SupabaseSession {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+  userId: string;
+  email: string;
+}
+
+export interface SupabaseSyncState {
+  enabled: boolean;
+  lastSyncAt?: number;
+  lastError?: string;
+  accountEmail?: string;
+  /** noteId -> last agreed hash and updatedAt timestamp. */
+  notes: Record<string, { h: string; u?: number }>;
+  structure?: { h: string; u?: number };
+  study?: { h: string };
+}
+
+export interface SupabaseNoteRow {
+  user_id: string;
+  id: string;
+  title: string;
+  content: string;
+  page_type: string;
+  meta: Record<string, unknown>;
+  content_hash: string;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export interface SupabaseStateRow {
+  user_id: string;
+  key: 'workspace' | 'study' | 'prefs';
+  payload: unknown;
+  content_hash: string;
+  updated_at: number;
+}
+
+export interface SupabaseSignUpResult {
+  signedIn: boolean;
+  email: string;
+  needsEmailConfirmation: boolean;
+}
+
+const CONFIG_KEY = 'pore.supabase.config.v1';
+const SESSION_KEY = 'pore.supabase.session.v1';
+const STATE_KEY = 'pore.supabase.state.v1';
+const FETCH_TIMEOUT_MS = 18_000;
+const TOKEN_REFRESH_MARGIN_MS = 90_000;
+/** Mirrors the 2 MB CHECK constraint in `supabase/schema.sql`. */
+export const MAX_TEXT_CONTENT_BYTES = 2 * 1024 * 1024;
+const enc = new TextEncoder();
+
+/* ───────────────────────────── Safe Storage Helpers ───────────────────────────── */
+
+function storageGet(key: string): string | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, value);
+  } catch {
+    // Ignore quota/private mode errors
+  }
+}
+
+function storageRemove(key: string): void {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
+  } catch {
+    // Ignore
+  }
+}
+
+/* ───────────────────────────── Validation ───────────────────────────── */
+
+export function normalizeSupabaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export function isValidSupabaseUrl(raw: string): boolean {
+  const normalized = normalizeSupabaseUrl(raw);
+  if (!normalized) return false;
+  try {
+    const u = new URL(normalized);
+    if (u.protocol === 'https:') {
+      return Boolean(u.hostname && u.hostname.includes('.'));
+    }
+    if (u.protocol === 'http:') {
+      return u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const json = atob(b64 + pad);
+    const parsed = JSON.parse(json);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Validates that the key is a client-safe Supabase key (`anon` JWT or `sb_publishable_*`),
+ * and explicitly refuses server-only secret / `service_role` keys.
+ */
+export function validateSupabaseAnonKey(raw: string): { ok: true } | { ok: false; error: string } {
+  const key = raw.trim();
+  if (!key || key.length < 20) {
+    return { ok: false, error: 'Informe a chave pública (anon / publishable) do Supabase.' };
+  }
+  if (/^sb_secret_/i.test(key)) {
+    return {
+      ok: false,
+      error: 'Chave secreta (sb_secret_) recusada. Use apenas a chave pública (anon / publishable).',
+    };
+  }
+  const payload = decodeJwtPayload(key);
+  if (payload && payload.role === 'service_role') {
+    return {
+      ok: false,
+      error: 'Chave service_role recusada por segurança. Use apenas a chave pública (anon).',
+    };
+  }
+  return { ok: true };
+}
+
+/* ───────────────────────────── Config, Session & State ───────────────────────────── */
+
+function envFallbackConfig(): SupabaseConfig | null {
+  try {
+    const env = (import.meta as { env?: Record<string, string | undefined> }).env;
+    const url = normalizeSupabaseUrl(env?.VITE_SUPABASE_URL ?? '');
+    const anonKey = (env?.VITE_SUPABASE_ANON_KEY ?? '').trim();
+    if (isValidSupabaseUrl(url) && validateSupabaseAnonKey(anonKey).ok) {
+      return { url, anonKey };
+    }
+  } catch {
+    // Running outside Vite
+  }
+  return null;
+}
+
+export function loadSupabaseConfig(): SupabaseConfig | null {
+  try {
+    const raw = JSON.parse(storageGet(CONFIG_KEY) ?? 'null') as Partial<SupabaseConfig> | null;
+    if (raw && typeof raw.url === 'string' && typeof raw.anonKey === 'string') {
+      const url = normalizeSupabaseUrl(raw.url);
+      const anonKey = raw.anonKey.trim();
+      if (isValidSupabaseUrl(url) && validateSupabaseAnonKey(anonKey).ok) {
+        return { url, anonKey };
+      }
+    }
+  } catch {
+    // Ignore corrupt JSON
+  }
+  return envFallbackConfig();
+}
+
+export function saveSupabaseConfig(config: SupabaseConfig | null): void {
+  if (!config) {
+    storageRemove(CONFIG_KEY);
+    return;
+  }
+  const url = normalizeSupabaseUrl(config.url);
+  const anonKey = config.anonKey.trim();
+  if (!isValidSupabaseUrl(url)) {
+    throw new SupabaseConfigError('URL do Supabase inválida. Use https://<projeto>.supabase.co');
+  }
+  const check = validateSupabaseAnonKey(anonKey);
+  if (!check.ok) {
+    throw new SupabaseConfigError(check.error);
+  }
+  storageSet(CONFIG_KEY, JSON.stringify({ url, anonKey }));
+}
+
+export function loadSupabaseSession(): SupabaseSession | null {
+  try {
+    const raw = JSON.parse(storageGet(SESSION_KEY) ?? 'null') as Partial<SupabaseSession> | null;
+    if (
+      raw &&
+      typeof raw.accessToken === 'string' &&
+      raw.accessToken &&
+      typeof raw.refreshToken === 'string' &&
+      raw.refreshToken &&
+      typeof raw.userId === 'string' &&
+      raw.userId
+    ) {
+      return {
+        accessToken: raw.accessToken,
+        refreshToken: raw.refreshToken,
+        expiresAt: typeof raw.expiresAt === 'number' ? raw.expiresAt : 0,
+        userId: raw.userId,
+        email: typeof raw.email === 'string' ? raw.email : '',
+      };
+    }
+  } catch {
+    // Ignore corrupt JSON
+  }
+  return null;
+}
+
+export function saveSupabaseSession(session: SupabaseSession | null): void {
+  if (!session) {
+    storageRemove(SESSION_KEY);
+    return;
+  }
+  storageSet(SESSION_KEY, JSON.stringify(session));
+}
+
+export function loadSupabaseState(): SupabaseSyncState {
+  try {
+    const raw = JSON.parse(storageGet(STATE_KEY) ?? 'null') as Partial<SupabaseSyncState> | null;
+    if (raw && typeof raw === 'object') {
+      return {
+        enabled: Boolean(raw.enabled),
+        lastSyncAt: typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : undefined,
+        lastError: typeof raw.lastError === 'string' ? raw.lastError : undefined,
+        accountEmail: typeof raw.accountEmail === 'string' && raw.accountEmail ? raw.accountEmail : undefined,
+        notes: raw.notes && typeof raw.notes === 'object' ? raw.notes : {},
+        structure:
+          raw.structure && typeof raw.structure.h === 'string' ? raw.structure : undefined,
+        study: raw.study && typeof raw.study.h === 'string' ? raw.study : undefined,
+      };
+    }
+  } catch {
+    // Fall through
+  }
+  return { enabled: false, notes: {} };
+}
+
+export function saveSupabaseState(state: SupabaseSyncState): void {
+  storageSet(STATE_KEY, JSON.stringify(state));
+}
+
+export function isSupabaseTextSyncActive(): boolean {
+  return loadSupabaseState().enabled && Boolean(loadSupabaseConfig());
+}
+
+/* ───────────────────────────── Canonical Hashing ───────────────────────────── */
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (value && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && v !== null && v !== false && v !== '')
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function computeNoteSyncHash(raw: Note, normalize: SyncAdapter['normalize']): string {
+  const n = normalize(raw) ?? raw;
+  return hashText(canonical(n.lock ? { ...n, lock: { hideTitle: n.lock.hideTitle } } : n));
+}
+
+export function computeStructureSyncHash(s: WorkspaceStructure): string {
+  const strip = (x: { collapsed?: boolean }) => ({ ...x, collapsed: undefined });
+  return hashText(canonical({ f: s.folders.map(strip), c: s.categories.map(strip) }));
+}
+
+function computeStudySyncHash(d: StudySyncData): string {
+  return hashText(canonical(d));
+}
+
+function isUntouchedSeed(n: Note): boolean {
+  const seed = createSeedNotes().find((s) => s.id === n.id);
+  return Boolean(seed && n.updatedAt - n.createdAt === seed.updatedAt - seed.createdAt);
+}
+
+/* ───────────────────────────── Row Serialization (Text Only) ───────────────────────────── */
+
+export function noteToSupabaseRow(
+  note: Note,
+  userId: string,
+  contentHash: string,
+): SupabaseNoteRow {
+  const contentBytes = enc.encode(note.content ?? '').byteLength;
+  if (contentBytes > MAX_TEXT_CONTENT_BYTES) {
+    throw new Error(
+      `A página "${note.title || 'Sem título'}" excede 2 MB de texto e não pôde subir para o Supabase.`,
+    );
+  }
+
+  const {
+    id,
+    title,
+    content,
+    pageType,
+    createdAt,
+    updatedAt,
+    ...rest
+  } = note;
+
+  return {
+    user_id: userId,
+    id,
+    title: title ?? '',
+    content: content ?? '',
+    page_type: pageType ?? 'note',
+    meta: rest as Record<string, unknown>,
+    content_hash: contentHash,
+    created_at: createdAt,
+    updated_at: updatedAt,
+    deleted_at: null,
+  };
+}
+
+export function supabaseRowToNote(
+  row: SupabaseNoteRow,
+  normalize: SyncAdapter['normalize'],
+): Note | null {
+  if (!row || typeof row.id !== 'string' || !row.id) return null;
+  const meta =
+    row.meta && typeof row.meta === 'object' && !Array.isArray(row.meta) ? row.meta : {};
+  const reconstructed: Record<string, unknown> = {
+    ...meta,
+    id: row.id,
+    title: typeof row.title === 'string' ? row.title : '',
+    content: typeof row.content === 'string' ? row.content : '',
+    pageType: typeof row.page_type === 'string' ? row.page_type : 'note',
+    createdAt: Number(row.created_at) || Date.now(),
+    updatedAt: Number(row.updated_at) || Date.now(),
+  };
+  const note = normalize(reconstructed);
+  if (!note || note.id !== row.id) return null;
+  if (reconstructed.lock && !note.lock) return null;
+  return note;
+}
+
+/* ───────────────────────────── HTTP & Error Translation ───────────────────────────── */
+
+function translateSupabaseError(status: number, body: Record<string, unknown> | null): string {
+  const msg = String(
+    body?.error_description ?? body?.msg ?? body?.message ?? body?.error ?? '',
+  ).trim();
+  const code = String(body?.code ?? '').trim();
+
+  if (code === '42P01' || /relation .* does not exist/i.test(msg)) {
+    return 'Tabelas ainda não criadas no Supabase. Copie e execute o SQL no SQL Editor do projeto.';
+  }
+  if (/invalid login credentials/i.test(msg)) {
+    return 'E-mail ou senha incorretos.';
+  }
+  if (/email not confirmed/i.test(msg)) {
+    return 'Confirme seu e-mail pelo link enviado pelo Supabase antes de entrar.';
+  }
+  if (/user already registered/i.test(msg)) {
+    return 'Este e-mail já está cadastrado. Clique em "Entrar".';
+  }
+  if (/password should be at least/i.test(msg)) {
+    return 'A senha precisa ter pelo menos 6 caracteres.';
+  }
+  if (/row-level security/i.test(msg) || status === 403) {
+    return 'Permissão negada (verifique as políticas RLS do SQL no Supabase).';
+  }
+  if (status === 401) {
+    return 'Sessão do Supabase expirada. Entre novamente para continuar.';
+  }
+  if (status === 429) {
+    return 'Muitas requisições ao Supabase. Aguarde alguns segundos.';
+  }
+  return msg || `Erro HTTP ${status} ao comunicar com o Supabase.`;
+}
+
+async function parseJsonSafe(res: Response): Promise<unknown> {
+  const text = await res.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+async function sbFetch(
+  config: SupabaseConfig,
+  path: string,
+  init: RequestInit & { accessToken?: string } = {},
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; status: number; data: unknown }> {
+  const { accessToken, headers, ...rest } = init;
+  const reqHeaders: Record<string, string> = {
+    apikey: config.anonKey,
+    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    ...(rest.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(headers ? (headers as Record<string, string>) : {}),
+  };
+
+  let res: Response;
+  try {
+    res = await fetchImpl(`${config.url}${path}`, {
+      ...rest,
+      headers: reqHeaders,
+      signal: rest.signal ?? AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'TimeoutError') {
+      throw new Error('Tempo esgotado ao conectar ao Supabase.');
+    }
+    throw new Error('Não foi possível alcançar o Supabase. Verifique a URL e a conexão.');
+  }
+
+  const data = await parseJsonSafe(res);
+  return { ok: res.ok, status: res.status, data };
+}
+
+function parseSessionPayload(
+  payload: unknown,
+  fallbackEmail: string,
+): SupabaseSession | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const obj = payload as Record<string, unknown>;
+  const accessToken = typeof obj.access_token === 'string' ? obj.access_token : '';
+  const refreshToken = typeof obj.refresh_token === 'string' ? obj.refresh_token : '';
+  const expiresIn = typeof obj.expires_in === 'number' ? obj.expires_in : 3600;
+  const user = obj.user && typeof obj.user === 'object' ? (obj.user as Record<string, unknown>) : null;
+  const userId = typeof user?.id === 'string' ? user.id : '';
+  const email = typeof user?.email === 'string' && user.email ? user.email : fallbackEmail;
+
+  if (!accessToken || !refreshToken || !userId) return null;
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt: Date.now() + expiresIn * 1000,
+    userId,
+    email,
+  };
+}
+
+/* ───────────────────────────── Auth Operations ───────────────────────────── */
+
+export async function signInWithSupabase(
+  configInput: SupabaseConfig,
+  email: string,
+  password: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SupabaseSession> {
+  saveSupabaseConfig(configInput);
+  const config = loadSupabaseConfig()!;
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !password) {
+    throw new Error('Informe e-mail e senha.');
+  }
+
+  const res = await sbFetch(
+    config,
+    '/auth/v1/token?grant_type=password',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email: cleanEmail, password }),
+    },
+    fetchImpl,
+  );
+  if (!res.ok) {
+    throw new SupabaseAuthError(
+      translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null),
+    );
+  }
+  const session = parseSessionPayload(res.data, cleanEmail);
+  if (!session) {
+    throw new SupabaseAuthError('Resposta de login inválida do Supabase.');
+  }
+  saveSupabaseSession(session);
+  const prevState = loadSupabaseState();
+  const sameUser = !prevState.accountEmail || prevState.accountEmail === session.email;
+  saveSupabaseState({
+    ...(sameUser ? prevState : { enabled: true, notes: {} }),
+    enabled: true,
+    accountEmail: session.email,
+    lastError: undefined,
+  });
+  return session;
+}
+
+export async function signUpWithSupabase(
+  configInput: SupabaseConfig,
+  email: string,
+  password: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SupabaseSignUpResult> {
+  saveSupabaseConfig(configInput);
+  const config = loadSupabaseConfig()!;
+  const cleanEmail = email.trim();
+  if (!cleanEmail || !password) {
+    throw new Error('Informe e-mail e senha.');
+  }
+
+  const res = await sbFetch(
+    config,
+    '/auth/v1/signup',
+    {
+      method: 'POST',
+      body: JSON.stringify({ email: cleanEmail, password }),
+    },
+    fetchImpl,
+  );
+  if (!res.ok) {
+    throw new SupabaseAuthError(
+      translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null),
+    );
+  }
+
+  const session = parseSessionPayload(res.data, cleanEmail);
+  if (session) {
+    saveSupabaseSession(session);
+    saveSupabaseState({
+      enabled: true,
+      accountEmail: session.email,
+      notes: {},
+    });
+    return { signedIn: true, email: session.email, needsEmailConfirmation: false };
+  }
+  return { signedIn: false, email: cleanEmail, needsEmailConfirmation: true };
+}
+
+let activeRefreshPromise: Promise<SupabaseSession> | null = null;
+
+export async function ensureSupabaseSession(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ config: SupabaseConfig; session: SupabaseSession }> {
+  const config = loadSupabaseConfig();
+  if (!config) {
+    throw new SupabaseConfigError('Supabase não configurado.');
+  }
+  const session = loadSupabaseSession();
+  if (!session) {
+    throw new SupabaseAuthError('Entre na sua conta Supabase para sincronizar.');
+  }
+
+  if (session.expiresAt - Date.now() > TOKEN_REFRESH_MARGIN_MS) {
+    return { config, session };
+  }
+
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = (async () => {
+      const res = await sbFetch(
+        config,
+        '/auth/v1/token?grant_type=refresh_token',
+        {
+          method: 'POST',
+          body: JSON.stringify({ refresh_token: session.refreshToken }),
+        },
+        fetchImpl,
+      );
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401) {
+          saveSupabaseSession(null);
+          throw new SupabaseAuthError('Sessão do Supabase expirada. Entre novamente.');
+        }
+        throw new Error(
+          translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null),
+        );
+      }
+      const next = parseSessionPayload(res.data, session.email);
+      if (!next) {
+        saveSupabaseSession(null);
+        throw new SupabaseAuthError('Sessão do Supabase inválida. Entre novamente.');
+      }
+      saveSupabaseSession(next);
+      return next;
+    })().finally(() => {
+      activeRefreshPromise = null;
+    });
+  }
+
+  const fresh = await activeRefreshPromise;
+  return { config, session: fresh };
+}
+
+export async function disableSupabaseSync(fetchImpl: typeof fetch = fetch): Promise<void> {
+  const config = loadSupabaseConfig();
+  const session = loadSupabaseSession();
+  if (config && session) {
+    await sbFetch(
+      config,
+      '/auth/v1/logout',
+      { method: 'POST', accessToken: session.accessToken },
+      fetchImpl,
+    ).catch(() => {});
+  }
+  saveSupabaseSession(null);
+  saveSupabaseState({ enabled: false, notes: {} });
+}
+
+/* ───────────────────────────── Text-Only 3-Way Sync Engine ───────────────────────────── */
+
+interface QueuedSupabaseSync {
+  adapter: SyncAdapter;
+  fetchImpl: typeof fetch;
+  promise: Promise<SyncResult>;
+  resolve: (r: SyncResult) => void;
+  reject: (err: unknown) => void;
+}
+
+let activeSyncPromise: Promise<SyncResult> | null = null;
+let queuedSync: QueuedSupabaseSync | null = null;
+
+function launchSupabaseSyncChain(
+  adapter: SyncAdapter,
+  fetchImpl: typeof fetch,
+): Promise<SyncResult> {
+  const promise = (async (): Promise<SyncResult> => {
+    let outcome = await runSupabaseSyncPass(adapter, fetchImpl);
+    let followUps = 0;
+    while (outcome.needsFollowUp && followUps < 2) {
+      followUps += 1;
+      const next = await runSupabaseSyncPass(adapter, fetchImpl);
+      outcome = {
+        result: {
+          uploaded: outcome.result.uploaded + next.result.uploaded,
+          downloaded: outcome.result.downloaded + next.result.downloaded,
+          deletedLocal: outcome.result.deletedLocal + next.result.deletedLocal,
+          deletedRemote: outcome.result.deletedRemote + next.result.deletedRemote,
+          conflicts: outcome.result.conflicts + next.result.conflicts,
+        },
+        needsFollowUp: next.needsFollowUp,
+      };
+    }
+    return outcome.result;
+  })().finally(() => {
+    activeSyncPromise = null;
+    if (queuedSync) {
+      const next = queuedSync;
+      queuedSync = null;
+      launchSupabaseSyncChain(next.adapter, next.fetchImpl).then(next.resolve, next.reject);
+    }
+  });
+
+  activeSyncPromise = promise;
+  return promise;
+}
+
+/**
+ * Runs a single two-way text-only sync pass against Supabase. Concurrent calls coalesce
+ * into one guaranteed follow-up pass so mid-sync keystrokes are never dropped.
+ */
+export function syncWithSupabase(
+  adapter: SyncAdapter,
+  opts?: { fetchImpl?: typeof fetch },
+): Promise<SyncResult> {
+  const fetchImpl = opts?.fetchImpl ?? fetch;
+  if (!activeSyncPromise) {
+    return launchSupabaseSyncChain(adapter, fetchImpl);
+  }
+  if (!queuedSync) {
+    let resolve!: (r: SyncResult) => void;
+    let reject!: (err: unknown) => void;
+    const promise = new Promise<SyncResult>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    queuedSync = { adapter, fetchImpl, promise, resolve, reject };
+  } else {
+    queuedSync.adapter = adapter;
+    queuedSync.fetchImpl = fetchImpl;
+  }
+  return queuedSync.promise;
+}
+
+async function runSupabaseSyncPass(
+  adapter: SyncAdapter,
+  fetchImpl: typeof fetch,
+): Promise<{ result: SyncResult; needsFollowUp: boolean }> {
+  const state = loadSupabaseState();
+  if (!state.enabled) {
+    throw new Error('Sincronização Supabase desligada.');
+  }
+
+  const { config, session } = await ensureSupabaseSession(fetchImpl);
+  const result: SyncResult = {
+    uploaded: 0,
+    downloaded: 0,
+    deletedLocal: 0,
+    deletedRemote: 0,
+    conflicts: 0,
+  };
+  let needsFollowUp = false;
+
+  try {
+    // 1. Pull remote notes & workspace/study state in parallel
+    const [notesRes, stateRes] = await Promise.all([
+      sbFetch(
+        config,
+        '/rest/v1/pore_notes?select=user_id,id,title,content,page_type,meta,content_hash,created_at,updated_at,deleted_at',
+        { method: 'GET', accessToken: session.accessToken },
+        fetchImpl,
+      ),
+      sbFetch(
+        config,
+        '/rest/v1/pore_state?select=user_id,key,payload,content_hash,updated_at',
+        { method: 'GET', accessToken: session.accessToken },
+        fetchImpl,
+      ),
+    ]);
+
+    if (!notesRes.ok) {
+      if (notesRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
+      throw new Error(
+        translateSupabaseError(notesRes.status, (notesRes.data as Record<string, unknown>) ?? null),
+      );
+    }
+    if (!stateRes.ok) {
+      if (stateRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
+      throw new Error(
+        translateSupabaseError(stateRes.status, (stateRes.data as Record<string, unknown>) ?? null),
+      );
+    }
+
+    const remoteRows = Array.isArray(notesRes.data) ? (notesRes.data as SupabaseNoteRow[]) : [];
+    const remoteStateRows = Array.isArray(stateRes.data)
+      ? (stateRes.data as SupabaseStateRow[])
+      : [];
+
+    const remoteMap = new Map<string, SupabaseNoteRow>();
+    for (const row of remoteRows) {
+      if (row && typeof row.id === 'string' && row.id) {
+        remoteMap.set(row.id, row);
+      }
+    }
+
+    const snap0 = await adapter.getSnapshot();
+    const { notes, structure } = snap0;
+    const localMap = new Map(notes.map((n) => [n.id, n]));
+    const allIds = new Set<string>([
+      ...localMap.keys(),
+      ...remoteMap.keys(),
+      ...Object.keys(state.notes),
+    ]);
+
+    const ownNoteState = (id: string) =>
+      Object.prototype.hasOwnProperty.call(state.notes, id) ? state.notes[id] : undefined;
+
+    const toPushRows: SupabaseNoteRow[] = [];
+    const toTombstoneIds: string[] = [];
+    const pendingUpserts: Array<{ note: Note; rh: string }> = [];
+    const pendingDeletes: string[] = [];
+
+    for (const id of allIds) {
+      const L = localMap.get(id);
+      const R = remoteMap.get(id);
+      const remoteActive = Boolean(R && R.deleted_at == null);
+      const S = ownNoteState(id);
+      const lh = L ? computeNoteSyncHash(L, adapter.normalize) : '';
+      const rh = remoteActive && R ? R.content_hash : '';
+      const localChanged = !S || lh !== S.h;
+      const remoteChanged = !S || rh !== S.h;
+
+      if (L && remoteActive && R) {
+        if (lh === rh) {
+          state.notes[id] = { h: lh, u: L.updatedAt };
+        } else if (localChanged && !remoteChanged) {
+          toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+        } else if (!localChanged && remoteChanged) {
+          const parsed = supabaseRowToNote(R, adapter.normalize);
+          if (parsed) pendingUpserts.push({ note: parsed, rh });
+        } else {
+          // Both changed since last sync: newest wins, losing copy preserved in version history.
+          const remoteNote = supabaseRowToNote(R, adapter.normalize);
+          const seed = !S && isUntouchedSeed(L);
+          if (!seed) result.conflicts += 1;
+          if (remoteNote && (seed || remoteNote.updatedAt > L.updatedAt)) {
+            await adapter.keepConflictCopy(L, { side: 'local', isSeed: seed });
+            pendingUpserts.push({ note: remoteNote, rh });
+          } else {
+            if (remoteNote) await adapter.keepConflictCopy(remoteNote, { side: 'remote', isSeed: seed });
+            toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+          }
+        }
+      } else if (L && !remoteActive) {
+        if (S && !localChanged) {
+          // Deleted remotely while untouched locally -> remove local copy.
+          pendingDeletes.push(id);
+        } else if (R && R.deleted_at != null && Number(R.deleted_at) > L.updatedAt && !S) {
+          // Remote tombstone is newer than untouched local install -> honor deletion.
+          pendingDeletes.push(id);
+        } else {
+          toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+        }
+      } else if (!L && remoteActive && R) {
+        if (S && !remoteChanged) {
+          // Deleted locally -> write tombstone remotely so other devices delete too.
+          toTombstoneIds.push(id);
+        } else {
+          const parsed = supabaseRowToNote(R, adapter.normalize);
+          if (parsed) pendingUpserts.push({ note: parsed, rh });
+        }
+      } else {
+        delete state.notes[id];
+      }
+    }
+
+    // 2. Push note upserts in small batches (50 per request)
+    if (toPushRows.length > 0) {
+      const chunks: SupabaseNoteRow[][] = [];
+      for (let i = 0; i < toPushRows.length; i += 50) {
+        chunks.push(toPushRows.slice(i, i + 50));
+      }
+      for (const batch of chunks) {
+        const upRes = await sbFetch(
+          config,
+          '/rest/v1/pore_notes?on_conflict=user_id,id',
+          {
+            method: 'POST',
+            accessToken: session.accessToken,
+            headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+            body: JSON.stringify(batch),
+          },
+          fetchImpl,
+        );
+        if (!upRes.ok) {
+          throw new Error(
+            translateSupabaseError(upRes.status, (upRes.data as Record<string, unknown>) ?? null),
+          );
+        }
+        for (const row of batch) {
+          state.notes[row.id] = { h: row.content_hash, u: row.updated_at };
+          result.uploaded += 1;
+        }
+      }
+    }
+
+    // 3. Push soft-delete tombstones for locally deleted notes
+    if (toTombstoneIds.length > 0) {
+      const now = Date.now();
+      await pool(toTombstoneIds, 4, async (id) => {
+        const patchRes = await sbFetch(
+          config,
+          `/rest/v1/pore_notes?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}`,
+          {
+            method: 'PATCH',
+            accessToken: session.accessToken,
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify({ deleted_at: now, content: '', title: '', meta: {}, content_hash: '' }),
+          },
+          fetchImpl,
+        );
+        if (!patchRes.ok) {
+          throw new Error(
+            translateSupabaseError(patchRes.status, (patchRes.data as Record<string, unknown>) ?? null),
+          );
+        }
+        delete state.notes[id];
+        result.deletedRemote += 1;
+      });
+    }
+
+    // 4. Reconcile workspace structure (folders & categories)
+    const remoteWsRow = remoteStateRows.find((r) => r.key === 'workspace');
+    const lsh = computeStructureSyncHash(adapter.normalizeStructure(structure) ?? structure);
+    const rsh = remoteWsRow?.content_hash ?? '';
+    const agreedStructure = state.structure;
+    let pendingStructure: { value: WorkspaceStructure; h: string; u: number } | undefined;
+
+    const pushStateRow = async (
+      key: 'workspace' | 'study',
+      payload: unknown,
+      contentHash: string,
+      updatedAt: number,
+    ) => {
+      const res = await sbFetch(
+        config,
+        '/rest/v1/pore_state?on_conflict=user_id,key',
+        {
+          method: 'POST',
+          accessToken: session.accessToken,
+          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+          body: JSON.stringify({
+            user_id: session.userId,
+            key,
+            payload,
+            content_hash: contentHash,
+            updated_at: updatedAt,
+          }),
+        },
+        fetchImpl,
+      );
+      if (!res.ok) {
+        throw new Error(
+          translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null),
+        );
+      }
+    };
+
+    if (!remoteWsRow) {
+      const u = Date.now();
+      await pushStateRow('workspace', structure, lsh, u);
+      state.structure = { h: lsh, u };
+    } else if (lsh !== rsh) {
+      const localChanged = !state.structure || lsh !== state.structure.h;
+      const remoteChanged = !state.structure || rsh !== state.structure.h;
+      if (localChanged && !remoteChanged) {
+        const u = Date.now();
+        await pushStateRow('workspace', structure, lsh, u);
+        state.structure = { h: lsh, u };
+      } else {
+        const remoteStructure = adapter.normalizeStructure(remoteWsRow.payload);
+        if (remoteStructure) {
+          if (localChanged) {
+            const merge = <T extends { id: string }>(a: T[], b: T[]) => {
+              const seen = new Set(a.map((x) => x.id));
+              return [...a, ...b.filter((x) => !seen.has(x.id))];
+            };
+            const merged: WorkspaceStructure = state.structure
+              ? {
+                  folders: merge(structure.folders, remoteStructure.folders),
+                  categories: merge(structure.categories, remoteStructure.categories),
+                }
+              : {
+                  folders: merge(remoteStructure.folders, structure.folders),
+                  categories: merge(remoteStructure.categories, structure.categories),
+                };
+            const mh = computeStructureSyncHash(adapter.normalizeStructure(merged) ?? merged);
+            const u = Date.now();
+            await pushStateRow('workspace', merged, mh, u);
+            pendingStructure = { value: merged, h: mh, u };
+          } else {
+            pendingStructure = {
+              value: remoteStructure,
+              h: rsh,
+              u: Number(remoteWsRow.updated_at) || Date.now(),
+            };
+          }
+        }
+      }
+    } else {
+      state.structure = { h: lsh, u: Number(remoteWsRow.updated_at) || Date.now() };
+    }
+
+    // 5. Reconcile study progress (SRS cards & reading pages) via commutative merge
+    const remoteStudyRow = remoteStateRows.find((r) => r.key === 'study');
+    const localStudy = readStudySyncData();
+    const lsth = computeStudySyncHash(localStudy);
+    const rsth = remoteStudyRow?.content_hash ?? '';
+    if (!remoteStudyRow) {
+      state.study = undefined;
+      if (!isStudySyncDataEmpty(localStudy)) {
+        await pushStateRow('study', localStudy, lsth, Date.now());
+        state.study = { h: lsth };
+      }
+    } else if (lsth !== rsth) {
+      const localChanged = !state.study || lsth !== state.study.h;
+      const remoteChanged = !state.study || rsth !== state.study.h;
+      if (localChanged && !remoteChanged) {
+        await pushStateRow('study', localStudy, lsth, Date.now());
+        state.study = { h: lsth };
+      } else {
+        const remoteStudy = normalizeStudySyncData(remoteStudyRow.payload);
+        if (remoteStudy) {
+          const current = readStudySyncData();
+          const merged = mergeStudySyncData(current, remoteStudy);
+          const mh = computeStudySyncHash(merged);
+          if (mh !== computeStudySyncHash(current)) {
+            writeStudySyncData(merged, 'sync');
+          }
+          if (mh !== rsth) {
+            await pushStateRow('study', merged, mh, Date.now());
+          }
+          state.study = { h: mh };
+        }
+      }
+    } else {
+      state.study = { h: lsth };
+    }
+
+    // 6. Mid-flight local edit guard before applying remote updates locally
+    const finalUpserts: Note[] = [];
+    const finalDeletes: string[] = [];
+    let finalStructure: WorkspaceStructure | undefined;
+
+    if (pendingUpserts.length || pendingDeletes.length || pendingStructure) {
+      const snapNow = await adapter.getSnapshot();
+      const latestLocal = new Map(snapNow.notes.map((n) => [n.id, n]));
+
+      for (const item of pendingUpserts) {
+        const initialL = localMap.get(item.note.id);
+        const currentL = latestLocal.get(item.note.id);
+        const editedMidFlight =
+          Boolean(initialL) !== Boolean(currentL) ||
+          (currentL &&
+            initialL &&
+            computeNoteSyncHash(currentL, adapter.normalize) !==
+              computeNoteSyncHash(initialL, adapter.normalize));
+        if (editedMidFlight) {
+          needsFollowUp = true;
+          continue;
+        }
+        finalUpserts.push(item.note);
+        state.notes[item.note.id] = { h: item.rh, u: item.note.updatedAt };
+        result.downloaded += 1;
+      }
+
+      for (const id of pendingDeletes) {
+        const initialL = localMap.get(id);
+        const currentL = latestLocal.get(id);
+        if (
+          currentL &&
+          initialL &&
+          computeNoteSyncHash(currentL, adapter.normalize) !==
+            computeNoteSyncHash(initialL, adapter.normalize)
+        ) {
+          needsFollowUp = true;
+          continue;
+        }
+        finalDeletes.push(id);
+        delete state.notes[id];
+        result.deletedLocal += 1;
+      }
+
+      if (pendingStructure) {
+        const latestSh = computeStructureSyncHash(
+          adapter.normalizeStructure(snapNow.structure) ?? snapNow.structure,
+        );
+        if (latestSh !== lsh) {
+          state.structure = agreedStructure;
+          needsFollowUp = true;
+        } else {
+          finalStructure = pendingStructure.value;
+          state.structure = { h: pendingStructure.h, u: pendingStructure.u };
+        }
+      }
+    }
+
+    if (finalUpserts.length || finalDeletes.length || finalStructure) {
+      const expected = new Map<string, string>();
+      for (const id of [...finalUpserts.map((n) => n.id), ...finalDeletes]) {
+        const n = localMap.get(id);
+        expected.set(id, n ? computeNoteSyncHash(n, adapter.normalize) : '');
+      }
+      await adapter.apply({
+        upserts: finalUpserts,
+        deletes: finalDeletes,
+        structure: finalStructure,
+        expected,
+        expectedStructure: lsh,
+      });
+    }
+
+    state.lastSyncAt = Date.now();
+    state.lastError = undefined;
+    state.accountEmail = session.email;
+    const latest = loadSupabaseState();
+    saveSupabaseState({
+      ...latest,
+      ...state,
+      enabled: latest.enabled,
+    });
+
+    return { result, needsFollowUp };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao sincronizar com o Supabase.';
+    const latest = loadSupabaseState();
+    saveSupabaseState({ ...latest, lastError: message });
+    throw err;
+  }
+}
+
+/* ───────────────────────────── Realtime WebSocket (Phoenix v1) ───────────────────────────── */
+
+export interface RealtimeSubscription {
+  close: () => void;
+  updateToken: (accessToken: string) => void;
+}
+
+/**
+ * Lightweight zero-dep Supabase Realtime subscriber for `pore_notes` and `pore_state`.
+ * Automatically reconnects with exponential backoff and sends 25s heartbeats.
+ */
+export function subscribeSupabaseRealtime(
+  config: SupabaseConfig,
+  session: SupabaseSession,
+  onRemoteChange: () => void,
+  onStateChange?: (connected: boolean) => void,
+): RealtimeSubscription {
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let refCounter = 1;
+  let heartbeatTimer: number | null = null;
+  let reconnectTimer: number | null = null;
+  let backoffMs = 2_000;
+  let currentToken = session.accessToken;
+
+  const wsUrl = config.url
+    .replace(/^https:\/\//i, 'wss://')
+    .replace(/^http:\/\//i, 'ws://')
+    .concat(`/realtime/v1/websocket?apikey=${encodeURIComponent(config.anonKey)}&vsn=1.0.0`);
+
+  const clearTimers = () => {
+    if (heartbeatTimer !== null) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  };
+
+  const sendJson = (payload: Record<string, unknown>) => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  };
+
+  const connect = () => {
+    if (closed || typeof WebSocket === 'undefined') return;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch {
+      onStateChange?.(false);
+      return;
+    }
+
+    ws.onopen = () => {
+      if (closed) {
+        ws?.close();
+        return;
+      }
+      backoffMs = 2_000;
+      const filter = `user_id=eq.${session.userId}`;
+      sendJson({
+        topic: 'realtime:pore-sync',
+        event: 'phx_join',
+        payload: {
+          config: {
+            broadcast: { self: false },
+            presence: { key: '' },
+            postgres_changes: [
+              { event: '*', schema: 'public', table: 'pore_notes', filter },
+              { event: '*', schema: 'public', table: 'pore_state', filter },
+            ],
+          },
+          access_token: currentToken,
+        },
+        ref: String(refCounter++),
+      });
+
+      heartbeatTimer = window.setInterval(() => {
+        sendJson({
+          topic: 'phoenix',
+          event: 'heartbeat',
+          payload: {},
+          ref: String(refCounter++),
+        });
+      }, 25_000);
+    };
+
+    ws.onmessage = (evt) => {
+      if (closed || typeof evt.data !== 'string') return;
+      try {
+        const msg = JSON.parse(evt.data) as {
+          event?: string;
+          payload?: { status?: string };
+        };
+        if (msg.event === 'phx_reply' && msg.payload?.status === 'ok') {
+          onStateChange?.(true);
+        } else if (msg.event === 'postgres_changes') {
+          onRemoteChange();
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+
+    ws.onclose = () => {
+      clearTimers();
+      onStateChange?.(false);
+      if (closed) return;
+      reconnectTimer = window.setTimeout(() => {
+        backoffMs = Math.min(30_000, backoffMs * 2);
+        connect();
+      }, backoffMs);
+    };
+
+    ws.onerror = () => {
+      onStateChange?.(false);
+    };
+  };
+
+  connect();
+
+  return {
+    close: () => {
+      closed = true;
+      clearTimers();
+      try {
+        ws?.close();
+      } catch {
+        // Ignore
+      }
+      ws = null;
+      onStateChange?.(false);
+    },
+    updateToken: (nextToken: string) => {
+      currentToken = nextToken;
+      sendJson({
+        topic: 'realtime:pore-sync',
+        event: 'access_token',
+        payload: { access_token: nextToken },
+        ref: String(refCounter++),
+      });
+    },
+  };
+}
