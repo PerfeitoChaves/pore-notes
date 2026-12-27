@@ -19,7 +19,9 @@ import {
 import { formatRelativeTime } from '../lib/storage';
 import { CheckIcon, CloseIcon, CloudIcon, FolderIcon } from './Icons';
 import { DriveSyncPanel } from './DriveSyncPanel';
+import { SupabaseSyncPanel } from './SupabaseSyncPanel';
 import type { DriveStatus } from '../hooks/useDriveSync';
+import type { SupabaseStatus } from '../hooks/useSupabaseSync';
 
 interface DesktopSyncModalProps {
   open: boolean;
@@ -32,6 +34,9 @@ interface DesktopSyncModalProps {
   pendingConflictsCount?: number;
   onDriveSyncNow: (opts: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
   onDriveChanged: () => void;
+  supabaseStatus: SupabaseStatus;
+  onSupabaseSyncNow: () => Promise<boolean>;
+  onSupabaseChanged: () => void;
   onOpenConflictResolver?: () => void;
 }
 
@@ -46,6 +51,9 @@ export function DesktopSyncModal({
   pendingConflictsCount = 0,
   onDriveSyncNow,
   onDriveChanged,
+  supabaseStatus,
+  onSupabaseSyncNow,
+  onSupabaseChanged,
   onOpenConflictResolver,
 }: DesktopSyncModalProps) {
   const { mounted, stage } = usePresence(open, 210);
@@ -142,6 +150,8 @@ export function DesktopSyncModal({
     setBusy(false);
   };
 
+  const supabaseActive = supabaseStatus.phase !== 'off';
+
   return (
     <div
       className="palette-overlay"
@@ -169,9 +179,25 @@ export function DesktopSyncModal({
         </div>
 
         <div className="backup-modal-body">
+          <SupabaseSyncPanel
+            status={supabaseStatus}
+            pendingConflictsCount={pendingConflictsCount}
+            onSyncNow={onSupabaseSyncNow}
+            onChanged={onSupabaseChanged}
+            onOpenConflictResolver={
+              onOpenConflictResolver
+                ? () => {
+                    onClose();
+                    onOpenConflictResolver();
+                  }
+                : undefined
+            }
+          />
+
           <DriveSyncPanel
             status={driveStatus}
-            pendingConflictsCount={pendingConflictsCount}
+            mediaOnly={supabaseActive}
+            pendingConflictsCount={supabaseActive ? 0 : pendingConflictsCount}
             onSyncNow={onDriveSyncNow}
             onChanged={onDriveChanged}
             onOpenConflictResolver={

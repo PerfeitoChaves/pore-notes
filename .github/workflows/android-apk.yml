@@ -74,6 +74,8 @@ jobs:
           # Shown in Configurações → Diagnóstico, matching the APK's versionName.
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run android:sync
 
       - name: Test the Android code
@@ -267,6 +269,8 @@ jobs:
         env:
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run desktop:build
 
       - name: Bundle Node.js with the app

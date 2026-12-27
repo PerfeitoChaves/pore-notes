@@ -74,12 +74,14 @@ function StuckFiles({ files }: { files: StuckFile[] }) {
 
 export function DriveSyncPanel({
   status,
+  mediaOnly = false,
   pendingConflictsCount = 0,
   onSyncNow,
   onChanged,
   onOpenConflictResolver,
 }: {
   status: DriveStatus;
+  mediaOnly?: boolean;
   pendingConflictsCount?: number;
   onSyncNow: (opts: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
   onChanged: () => void;
@@ -180,12 +182,20 @@ export function DriveSyncPanel({
       <div className="drive-panel-head">
         <span className={`drive-dot drive-dot--${status.phase}`} aria-hidden="true" />
         <h3>Google Drive</h3>
-        {enabled && <span className="drive-badge">Tempo real</span>}
+        {mediaOnly ? (
+          <span className="drive-badge">Imagens & arquivos</span>
+        ) : (
+          enabled && <span className="drive-badge">Tempo real</span>
+        )}
       </div>
 
       {!enabled && !locked && (
         <div className="drive-form">
-          <p className="drive-text">Entre com a sua conta e as notas ficam iguais no PC e no celular.</p>
+          <p className="drive-text">
+            {mediaOnly
+              ? 'Entre com o Google para sincronizar imagens, PDFs, EPUBs e áudios (os textos seguem pelo Supabase).'
+              : 'Entre com a sua conta e as notas ficam iguais no PC e no celular.'}
+          </p>
           <GoogleSignIn
             busy={busy}
             authUrl={authUrl}
@@ -330,8 +340,9 @@ export function DriveSyncPanel({
               )}
 
               <p className="drive-hint">
-                Cada mudança sobe em segundos. Se a mesma nota mudar em dois aparelhos, fica a edição mais recente, e
-                a outra vai para o comparador de conflitos e histórico de versões.
+                {mediaOnly
+                  ? 'Modo híbrido ativo: imagens, PDFs, EPUBs e áudios sincronizam no Google Drive enquanto os textos sincronizam pelo Supabase.'
+                  : 'Cada mudança sobe em segundos. Se a mesma nota mudar em dois aparelhos, fica a edição mais recente, e a outra vai para o comparador de conflitos e histórico de versões.'}
               </p>
               {error && (
                 <p className="drive-error" role="alert">
@@ -345,7 +356,7 @@ export function DriveSyncPanel({
             {confirmOff ? (
               <>
                 <span className="drive-hint drive-hint--inline">
-                  Desligar? As notas continuam aqui e no Drive.
+                  Desligar? Os arquivos continuam aqui e no Drive.
                 </span>
                 <button type="button" className="drive-btn" onClick={() => setConfirmOff(false)}>
                   Cancelar
@@ -382,7 +393,10 @@ export function DriveSyncPanel({
           </div>
           {status.phase === 'idle' && status.lastSyncAt && (
             <span className="drive-ok">
-              <CheckIcon size={12} /> Notas, pastas{status.stuck.length ? ' e calendário' : ', calendário e arquivos'}
+              <CheckIcon size={12} />{' '}
+              {mediaOnly
+                ? 'Imagens, PDFs e arquivos · textos via Supabase'
+                : `Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
             </span>
           )}
         </div>

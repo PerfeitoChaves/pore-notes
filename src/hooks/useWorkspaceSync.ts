@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useDriveSync, type DriveStatus } from './useDriveSync';
+import { useDriveSync, type DrivePhase, type DriveStatus } from './useDriveSync';
+import { useSupabaseSync, type SupabaseStatus } from './useSupabaseSync';
 import type { SyncAdapter } from '../lib/driveSync';
 import { getSafeActivityNoteLabel, recordActivity } from '../lib/activityLog';
 import {
@@ -76,6 +77,11 @@ export interface UseWorkspaceSyncResult {
   driveStatus: DriveStatus;
   driveSyncNow: (opts?: { interactive?: boolean; forceFull?: boolean }) => Promise<boolean>;
   refreshDrive: () => void;
+  supabaseStatus: SupabaseStatus;
+  supabaseSyncNow: () => Promise<boolean>;
+  refreshSupabase: () => void;
+  cloudPhase: DrivePhase;
+  cloudPending: boolean;
   driveCloudTitle: string;
   pendingDriveConflicts: DecodedVersionSnapshot[];
   conflictModalOpen: boolean;
@@ -294,10 +300,18 @@ export function useWorkspaceSync({
   );
 
   const {
+    status: supabaseStatus,
+    syncNow: supabaseSyncNow,
+    refresh: refreshSupabase,
+  } = useSupabaseSync(driveAdapter, notes, folders, categories, readOnly);
+
+  const supabaseActive = supabaseStatus.phase !== 'off';
+
+  const {
     status: driveStatus,
     syncNow: driveSyncNow,
     refresh: refreshDrive,
-  } = useDriveSync(driveAdapter, notes, folders, categories, readOnly);
+  } = useDriveSync(driveAdapter, notes, folders, categories, readOnly, supabaseActive);
 
   const refreshPendingConflicts = useCallback(async () => {
     const list = await listPendingDriveConflicts();
@@ -307,7 +321,7 @@ export function useWorkspaceSync({
 
   useEffect(() => {
     void refreshPendingConflicts();
-  }, [refreshPendingConflicts, unlockedIds, driveStatus.lastResult]);
+  }, [refreshPendingConflicts, unlockedIds, driveStatus.lastResult, supabaseStatus.lastResult]);
 
   useEffect(() => {
     const onChanged = () => {
@@ -330,10 +344,11 @@ export function useWorkspaceSync({
     setConflictToast(null);
   }, []);
 
-  // Notify with an actionable "Comparar" toast when Drive sync detects conflicting edits.
+  // Notify with an actionable "Comparar" toast when Drive or Supabase sync detects conflicting edits.
   const lastDriveResult = driveStatus.lastResult;
+  const lastSupabaseResult = supabaseStatus.lastResult;
   useEffect(() => {
-    const n = lastDriveResult?.conflicts ?? 0;
+    const n = (lastDriveResult?.conflicts ?? 0) + (lastSupabaseResult?.conflicts ?? 0);
     if (n <= 0) return;
     let cancelled = false;
     void refreshPendingConflicts().then((latest) => {
@@ -355,7 +370,7 @@ export function useWorkspaceSync({
     return () => {
       cancelled = true;
     };
-  }, [lastDriveResult, refreshPendingConflicts]);
+  }, [lastDriveResult, lastSupabaseResult, refreshPendingConflicts]);
 
   const openConflictResolver = useCallback(
     (noteId?: string) => {
@@ -402,10 +417,10 @@ export function useWorkspaceSync({
         category: 'note',
         action:
           resolution.choice === 'merge'
-            ? 'Conflito do Drive resolvido (mesclado)'
+            ? 'Conflito da nuvem resolvido (mesclado)'
             : resolution.choice === 'local'
-              ? 'Conflito do Drive resolvido (versão local mantida)'
-              : 'Conflito do Drive resolvido (versão da nuvem mantida)',
+              ? 'Conflito da nuvem resolvido (versão local mantida)'
+              : 'Conflito da nuvem resolvido (versão da nuvem mantida)',
         noteId: target.id,
         noteTitle: getSafeActivityNoteLabel(target, unlockedIds),
       });
@@ -436,27 +451,68 @@ export function useWorkspaceSync({
     ],
   );
 
+  const cloudPhase = useMemo<DrivePhase>(() => {
+    const phases = [supabaseStatus.phase, driveStatus.phase];
+    if (phases.includes('syncing')) return 'syncing';
+    if (phases.includes('needs-auth')) return 'needs-auth';
+    if (phases.includes('error')) return 'error';
+    if (phases.includes('idle')) return 'idle';
+    return 'off';
+  }, [supabaseStatus.phase, driveStatus.phase]);
+
+  const cloudPending = Boolean(
+    supabaseStatus.pending ||
+      driveStatus.pending ||
+      pendingDriveConflicts.length > 0 ||
+      driveStatus.stuck.length > 0,
+  );
+
   const driveCloudTitle = useMemo(() => {
-    const base =
-      driveStatus.phase === 'syncing'
-        ? 'Sincronizando com o Google Drive…'
-        : driveStatus.phase === 'needs-auth'
-          ? 'Google Drive: entre de novo para continuar'
-          : driveStatus.phase === 'error'
-            ? `Google Drive: ${driveStatus.lastError ?? 'erro'}`
-            : driveStatus.pending
-              ? 'Google Drive: alterações aguardando envio'
-              : driveStatus.lastSyncAt
-                ? `Google Drive: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
-                : 'Google Drive';
+    const segments: string[] = [];
+
+    if (supabaseStatus.phase !== 'off') {
+      const sbText =
+        supabaseStatus.phase === 'syncing'
+          ? 'Supabase (textos): sincronizando…'
+          : supabaseStatus.phase === 'needs-auth'
+            ? 'Supabase (textos): entre de novo para continuar'
+            : supabaseStatus.phase === 'error'
+              ? `Supabase (textos): ${supabaseStatus.lastError ?? 'erro'}`
+              : supabaseStatus.pending
+                ? 'Supabase (textos): alterações aguardando envio'
+                : supabaseStatus.lastSyncAt
+                  ? `Supabase (textos): sincronizado ${formatRelativeTime(supabaseStatus.lastSyncAt)}`
+                  : 'Supabase (textos)';
+      segments.push(sbText);
+    }
+
+    if (driveStatus.phase !== 'off' || supabaseStatus.phase === 'off') {
+      const label = supabaseActive ? 'Google Drive (mídias)' : 'Google Drive';
+      const driveText =
+        driveStatus.phase === 'syncing'
+          ? `Sincronizando com o ${label}…`
+          : driveStatus.phase === 'needs-auth'
+            ? `${label}: entre de novo para continuar`
+            : driveStatus.phase === 'error'
+              ? `${label}: ${driveStatus.lastError ?? 'erro'}`
+              : driveStatus.pending
+                ? `${label}: alterações aguardando envio`
+                : driveStatus.lastSyncAt
+                  ? `${label}: sincronizado ${formatRelativeTime(driveStatus.lastSyncAt)}`
+                  : label;
+      segments.push(driveText);
+    }
+
     const conflicts = pendingDriveConflicts.length;
     const files = driveStatus.stuck.length;
-    return [
-      base,
-      ...(conflicts ? [`${conflicts} ${conflicts === 1 ? 'conflito pendente' : 'conflitos pendentes'}`] : []),
-      ...(files ? [`${files} ${files === 1 ? 'arquivo esperando' : 'arquivos esperando'}`] : []),
-    ].join(' · ');
-  }, [driveStatus, pendingDriveConflicts.length]);
+    if (conflicts) {
+      segments.push(`${conflicts} ${conflicts === 1 ? 'conflito pendente' : 'conflitos pendentes'}`);
+    }
+    if (files) {
+      segments.push(`${files} ${files === 1 ? 'arquivo esperando' : 'arquivos esperando'}`);
+    }
+    return segments.join(' · ');
+  }, [driveStatus, supabaseStatus, supabaseActive, pendingDriveConflicts.length]);
 
   return {
     vaultFailed,
@@ -468,6 +524,11 @@ export function useWorkspaceSync({
     driveStatus,
     driveSyncNow,
     refreshDrive,
+    supabaseStatus,
+    supabaseSyncNow,
+    refreshSupabase,
+    cloudPhase,
+    cloudPending,
     driveCloudTitle,
     pendingDriveConflicts,
     conflictModalOpen,

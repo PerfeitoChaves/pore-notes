@@ -1316,6 +1316,8 @@ export interface SyncResult {
 
 export interface SyncOptions {
   forceFull?: boolean;
+  /** When true (e.g. Supabase handles text sync), Drive only synchronizes binary media files. */
+  mediaOnly?: boolean;
 }
 
 /** A file as it goes to Drive: the length of its header, the header and the content. */
@@ -1405,6 +1407,7 @@ interface InternalSyncOutcome {
 interface QueuedSyncEntry {
   adapter: SyncAdapter;
   forceFull: boolean;
+  mediaOnly: boolean;
   promise: Promise<SyncResult>;
   resolve: (r: SyncResult) => void;
   reject: (err: unknown) => void;
@@ -1413,13 +1416,17 @@ interface QueuedSyncEntry {
 let activeSyncPromise: Promise<SyncResult> | null = null;
 let queuedSync: QueuedSyncEntry | null = null;
 
-function launchSyncChain(adapter: SyncAdapter, forceFull: boolean): Promise<SyncResult> {
+function launchSyncChain(
+  adapter: SyncAdapter,
+  forceFull: boolean,
+  mediaOnly: boolean,
+): Promise<SyncResult> {
   const promise = (async (): Promise<SyncResult> => {
-    let outcome = await runSync(adapter, { forceFull });
+    let outcome = await runSync(adapter, { forceFull, mediaOnly });
     let followUps = 0;
     while (outcome.needsFollowUp && followUps < 2) {
       followUps += 1;
-      const next = await runSync(adapter, { forceFull: false });
+      const next = await runSync(adapter, { forceFull: false, mediaOnly });
       outcome = {
         result: {
           uploaded: outcome.result.uploaded + next.result.uploaded,
@@ -1437,7 +1444,7 @@ function launchSyncChain(adapter: SyncAdapter, forceFull: boolean): Promise<Sync
     if (queuedSync) {
       const next = queuedSync;
       queuedSync = null;
-      launchSyncChain(next.adapter, next.forceFull).then(next.resolve, next.reject);
+      launchSyncChain(next.adapter, next.forceFull, next.mediaOnly).then(next.resolve, next.reject);
     }
   });
 
@@ -1451,8 +1458,9 @@ function launchSyncChain(adapter: SyncAdapter, forceFull: boolean): Promise<Sync
  */
 export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise<SyncResult> {
   const forceFull = Boolean(opts?.forceFull);
+  const mediaOnly = Boolean(opts?.mediaOnly);
   if (!activeSyncPromise) {
-    return launchSyncChain(adapter, forceFull);
+    return launchSyncChain(adapter, forceFull, mediaOnly);
   }
   if (!queuedSync) {
     let resolve!: (r: SyncResult) => void;
@@ -1461,10 +1469,11 @@ export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise
       resolve = res;
       reject = rej;
     });
-    queuedSync = { adapter, forceFull, promise, resolve, reject };
+    queuedSync = { adapter, forceFull, mediaOnly, promise, resolve, reject };
   } else {
     queuedSync.adapter = adapter;
     queuedSync.forceFull = queuedSync.forceFull || forceFull;
+    queuedSync.mediaOnly = mediaOnly;
   }
   return queuedSync.promise;
 }
@@ -1631,6 +1640,9 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       }
     }
 
+    const finalUpserts: Note[] = [];
+
+    if (!opts?.mediaOnly) {
     const snap0 = await adapter.getSnapshot();
     const { notes, structure } = snap0;
     const local = new Map(notes.map((n) => [n.id, n]));
@@ -1864,8 +1876,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     }
 
     // Mid-flight local edit guard: never clobber a note the user edited while Drive calls were in flight.
-    let finalUpserts: Note[] = [];
-    let finalDeletes: string[] = [];
+    const finalDeletes: string[] = [];
     let finalStructure: WorkspaceStructure | undefined;
 
     if (pendingUpserts.length || pendingDeletes.length || pendingStructure) {
@@ -1924,6 +1935,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       await adapter.apply({
         upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure, expected, expectedStructure: lsh,
       });
+    }
     }
 
     // The files of the pages, now that these are through. What was agreed on of one that changed on

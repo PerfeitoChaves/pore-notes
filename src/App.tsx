@@ -796,6 +796,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     driveStatus,
     driveSyncNow,
     refreshDrive,
+    supabaseStatus,
+    supabaseSyncNow,
+    refreshSupabase,
+    cloudPhase,
+    cloudPending,
     driveCloudTitle,
     pendingDriveConflicts,
     conflictModalOpen,
@@ -3288,7 +3293,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           cofreActive={cofreShown && !graphOpen}
           galaxyOpen={graphOpen}
           unlockedProtectedCount={unlockedProtectedCount}
-          cloudPhase={driveStatus.phase}
+          cloudPhase={cloudPhase}
           cloudTitle={driveCloudTitle}
           onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
@@ -3364,7 +3369,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenBooks={() => handleOpenLibrary('books')}
         calendarActive={calendarActive}
         booksActive={myDayOpen && libraryScreen === 'books'}
-        cloudPhase={driveStatus.phase}
+        cloudPhase={cloudPhase}
         cloudTitle={driveCloudTitle}
         onOpenSync={() => {
           if (isMobileScreen) setSidebarOpen(false);
@@ -3546,8 +3551,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onOpenAppSettings={() => setAppSettingsOpen(true)}
             studyRecallMode={studyRecallMode}
             onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
-            cloudPhase={driveStatus.phase}
-            cloudPending={driveStatus.pending || pendingDriveConflicts.length > 0 || driveStatus.stuck.length > 0}
+            cloudPhase={cloudPhase}
+            cloudPending={cloudPending}
             cloudTitle={driveCloudTitle}
             onOpenSync={() => setDesktopSyncOpen(true)}
           />
@@ -4713,6 +4718,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             pendingConflictsCount={pendingDriveConflicts.length}
             onDriveSyncNow={driveSyncNow}
             onDriveChanged={refreshDrive}
+            supabaseStatus={supabaseStatus}
+            onSupabaseSyncNow={supabaseSyncNow}
+            onSupabaseChanged={refreshSupabase}
             onOpenConflictResolver={() => openConflictResolver()}
           />
         </Suspense>
@@ -4945,6 +4953,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onImportProject={readOnly ? undefined : () => handleTriggerImportProject()}
             onImportVault={handleTriggerImport}
             driveStatus={driveStatus}
+            supabaseStatus={supabaseStatus}
             onOpenDesktopSync={() => setDesktopSyncOpen(true)}
             onOpenAiStudio={() => {
               setAppSettingsOpen(false);
