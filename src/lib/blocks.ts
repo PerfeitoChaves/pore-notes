@@ -465,7 +465,7 @@ export function parseContentToBlocks(
 }
 
 function escapeTableCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
+  return value.replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, ' ').trim();
 }
 
 function serializeAlignment(alignment: TableAlignment): string {

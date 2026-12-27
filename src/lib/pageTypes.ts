@@ -2074,7 +2074,7 @@ export function exportPageToMarkdown(note: Note): string {
   if (pageType === 'database') {
     const data = parseDatabaseData(note.content);
     if (data.columns.length === 0) return '_Base vazia._';
-    const escMd = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+    const escMd = (s: string) => s.replace(/[\\|]/g, '\\$&').replace(/\r?\n/g, ' ');
     const head = `| ${data.columns.map((c) => escMd(c.name)).join(' | ')} |`;
     const sep = `| ${data.columns.map((c) => (c.type === 'number' ? '---:' : '---')).join(' | ')} |`;
     const body = data.rows.map(

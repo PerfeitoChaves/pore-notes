@@ -125,7 +125,8 @@ describe('AI settings & privacy model', () => {
     for (const said of ['fetch failed', 'The operation was aborted due to timeout', 'Failed to fetch']) {
       assert.match(aiConnectionProblem(ollama, said)!, /^O Ollama não respondeu em http:\/\/127\.0\.0\.1:11434\. Abra/);
       assert.match(aiConnectionProblem({ ...def, provider: 'lmstudio' }, said)!, /^O LM Studio não respondeu em .*:1234.*servidor/);
-      assert.match(aiConnectionProblem({ ...def, provider: 'openai' }, said)!, /api\.openai\.com.*internet/);
+      const openaiMsg = aiConnectionProblem({ ...def, provider: 'openai' }, said)!;
+      assert.ok(openaiMsg.includes('api.openai.com') && openaiMsg.includes('internet'), openaiMsg);
       assert.match(aiConnectionProblem(def, said)!, /Google.*internet/);
     }
     for (const said of ['terminated', 'network error']) {

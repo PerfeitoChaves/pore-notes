@@ -33,3 +33,28 @@ export function isSafeLinkUrl(raw: string): boolean {
     return false;
   }
 }
+
+const SAFE_DATA_MEDIA_RE =
+  /^data:(?:image\/(?:png|jpe?g|gif|webp|avif|bmp)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+|application\/pdf);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_RELATIVE_MEDIA_RE = /^\/(?!\/)[^\s<>"'`\\]*$/;
+
+export function sanitizeDisplayMediaUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (SAFE_RELATIVE_MEDIA_RE.test(trimmed)) return trimmed;
+  if (SAFE_DATA_MEDIA_RE.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'blob:' ||
+      parsed.protocol === 'capacitor:'
+    ) {
+      return parsed.href;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}

@@ -63,13 +63,23 @@ for (const family of FAMILIES) {
     const style = /font-style: (\w+)/.exec(block)[1];
     const weight = /font-weight: ([\d ]+);/.exec(block)[1].trim().replace(/ /g, '-');
     const url = /src: url\(([^)]+)\)/.exec(block)[1];
+    const parsedFontUrl = new URL(url);
+    if (parsedFontUrl.protocol !== 'https:' || parsedFontUrl.hostname !== 'fonts.gstatic.com') {
+      throw new Error(`unexpected font origin: ${parsedFontUrl.origin}`);
+    }
+    if (![family.slug, style, weight, subset].every((part) => /^[a-z0-9-]+$/i.test(part))) {
+      throw new Error(`unexpected font filename part for ${family.slug}`);
+    }
     const file = `${family.slug}-${style}-${weight}-${subset}.woff2`;
-    const font = await get(url);
+    const font = await get(parsedFontUrl.href);
     bytes += font.length;
     await writeFile(join(out, file), font);
     faces.push(block.replace(url, `./${file}`));
   }
   if (faces.length === 0) throw new Error(`no faces for ${family.slug}`);
+  if (!/^[a-z0-9-]+$/i.test(family.slug) || !/^[a-z0-9]+$/i.test(family.license)) {
+    throw new Error(`unexpected family identifier: ${family.slug}`);
+  }
   const text = `/* ${family.query.split(':')[0].replace(/\+/g, ' ')}, SIL Open Font License 1.1 (licenses/${family.slug}-OFL.txt) */\n${faces.join('\n')}\n`;
   await writeFile(join(out, `${family.slug}.css`), text);
   if (family.ui) uiCss.push(text);

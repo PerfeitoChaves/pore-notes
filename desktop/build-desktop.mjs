@@ -170,9 +170,14 @@ async function ensureWebView2Libraries(libDir) {
     throw new Error('WebView2 NuGet package missing required net462/net45 or win-x64 DLLs.');
   }
 
-  fs.writeFileSync(coreDll, coreBytes);
-  fs.writeFileSync(winformsDll, winformsBytes);
-  fs.writeFileSync(loaderDll, loaderBytes);
+  const writeFileAtomic = (dest, data) => {
+    const tmp = `${dest}.tmp-${process.pid}-${Date.now()}`;
+    fs.writeFileSync(tmp, data);
+    fs.renameSync(tmp, dest);
+  };
+  writeFileAtomic(coreDll, coreBytes);
+  writeFileAtomic(winformsDll, winformsBytes);
+  writeFileAtomic(loaderDll, loaderBytes);
   console.log(`Extracted WebView2 libraries to ${libDir}`);
   return { coreDll, winformsDll, loaderDll };
 }

@@ -31,11 +31,21 @@ const TYPES = {
 /** The name of the build these very sources make. Reading them all takes some 20 ms. */
 function fingerprint() {
   const hash = createHash('sha256');
-  const add = (path) => {
-    if (statSync(path).isDirectory()) for (const name of readdirSync(path).sort()) add(join(path, name));
-    else hash.update(`${relative(ROOT, path)}\0`).update(readFileSync(path)).update('\0');
+  const add = (dir) => {
+    const entries = readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const entry of entries) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) add(full);
+      else if (entry.isFile()) hash.update(`${relative(ROOT, full)}\0`).update(readFileSync(full)).update('\0');
+    }
   };
-  for (const name of readdirSync(ROOT).sort()) if (SOURCES.test(name)) add(join(ROOT, name));
+  for (const entry of readdirSync(ROOT, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    if (!SOURCES.test(entry.name)) continue;
+    const full = join(ROOT, entry.name);
+    if (entry.isDirectory()) add(full);
+    else if (entry.isFile()) hash.update(`${relative(ROOT, full)}\0`).update(readFileSync(full)).update('\0');
+  }
   for (const [name, value] of Object.entries(process.env).sort()) {
     if (/^(VITE_|PORE_TARGET$)/.test(name)) hash.update(`${name}=${value}\0`);
   }

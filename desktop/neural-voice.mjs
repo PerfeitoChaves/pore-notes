@@ -95,42 +95,51 @@ export function createNeuralVoice({ assets, home = voicesHome(), workerFile = WO
     for (let tries = 0; ; tries++) {
       const hash = createHash('sha256');
       let got = 0;
-      if (fs.existsSync(target)) {
-        for await (const chunk of fs.createReadStream(target)) {
-          hash.update(chunk);
-          got += chunk.length;
-        }
-      }
       const before = job.done;
-      job.done = before + got;
+      const out = await fs.promises.open(target, 'a+');
+      let closed = false;
+      const closeOut = async () => {
+        if (!closed) {
+          closed = true;
+          await out.close();
+        }
+      };
       try {
+        const readBuf = Buffer.allocUnsafe(64 * 1024);
+        for (;;) {
+          const { bytesRead } = await out.read(readBuf, 0, readBuf.length, got);
+          if (bytesRead === 0) break;
+          hash.update(readBuf.subarray(0, bytesRead));
+          got += bytesRead;
+        }
+        job.done = before + got;
         if (got < file.bytes) {
           const res = await fetch(file.url, { signal: job.abort.signal, headers: got > 0 ? { Range: `bytes=${got}-` } : {} });
           if (!res.ok || !res.body || (got > 0 && res.status !== 206)) {
+            await closeOut();
             fs.rmSync(target, { force: true });
             throw new Error(`HTTP ${res.status}`);
           }
-          const out = await fs.promises.open(target, 'a');
-          try {
-            for await (const chunk of res.body) {
-              got += chunk.length;
-              if (got > file.bytes) break;
-              hash.update(chunk);
-              await out.write(chunk);
-              job.done += chunk.length;
-            }
-          } finally {
-            await out.close();
+          for await (const chunk of res.body) {
+            got += chunk.length;
+            if (got > file.bytes) break;
+            hash.update(chunk);
+            await out.write(chunk, 0, chunk.byteLength);
+            job.done += chunk.length;
           }
         }
         if (got < file.bytes) throw new Error('cut short');
         if (got === file.bytes && hash.digest('hex') === file.sha256) return;
+        await closeOut();
         fs.rmSync(target, { force: true });
         throw Object.assign(new Error('damaged'), { reason: 'damaged' });
       } catch (e) {
+        await closeOut();
         if (job.abort.signal.aborted || e.code === 'ENOSPC' || tries >= 3) throw e;
         job.done = before;
         await new Promise((resolve) => setTimeout(resolve, 1000 * (tries + 1)));
+      } finally {
+        await closeOut();
       }
     }
   }

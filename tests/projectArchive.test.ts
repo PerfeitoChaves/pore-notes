@@ -244,7 +244,7 @@ describe('project ZIP archive integrity and media remapping', () => {
     const parsed = await inspectProjectBytes(zipBytes, {
       sanitizeSvg: async (blob) => {
         svgSanitized = true;
-        const text = (await blob.text()).replace(/<script>[\s\S]*?<\/script>/g, '');
+        const text = (await blob.text()).split('<script>alert(1)</script>').join('');
         return new Blob([text], { type: 'image/svg+xml' });
       },
     });

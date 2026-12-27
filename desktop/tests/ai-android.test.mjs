@@ -98,9 +98,9 @@ test('the AI on Android', { skip, timeout: 90000 }, async (t) => {
 
   await t.test('says in plain words that nobody answered', async (t) => {
     for (const [config, address, said] of [
-      [{ provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo' }, 'https://ai.example.com/**', /ai\.example\.com.*internet/],
-      [{ provider: 'gemini', geminiApiKey: 'test' }, 'https://generativelanguage.googleapis.com/**', /Google.*internet/],
-      [{ provider: 'ollama', ollamaBaseUrl: 'https://pc.example.com' }, 'https://pc.example.com/**', /O Ollama não respondeu em https:\/\/pc\.example\.com/],
+      [{ provider: 'openai', openaiApiKey: 'sk-test', openaiBaseUrl: 'https://ai.example.com/v1', openaiModel: 'um-modelo' }, 'https://ai.example.com/**', 'Não foi possível falar com ai.example.com'],
+      [{ provider: 'gemini', geminiApiKey: 'test' }, 'https://generativelanguage.googleapis.com/**', 'Não foi possível falar com o Google'],
+      [{ provider: 'ollama', ollamaBaseUrl: 'https://pc.example.com' }, 'https://pc.example.com/**', 'O Ollama não respondeu em https://pc.example.com'],
     ]) {
       const { context, menu, summarize } = await phone(t, config);
       await context.route(address, (route) => route.abort('connectionrefused'));

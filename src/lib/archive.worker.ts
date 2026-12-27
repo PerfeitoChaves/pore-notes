@@ -3,7 +3,9 @@ import { unzipSync, zipSync } from 'fflate';
 type Job = { kind: 'zip'; files: Record<string, Uint8Array> } |
   { kind: 'unzip'; data: Uint8Array; maxEntries: number; maxSize: number };
 
-self.onmessage = ({ data: job }: MessageEvent<Job>) => {
+self.onmessage = (event: MessageEvent<Job>) => {
+  if (event.origin && event.origin !== self.location.origin) return;
+  const job = event.data;
   try {
     if (job.kind === 'zip') {
       const value = zipSync(job.files, { level: 6 });

@@ -35,7 +35,14 @@ export function wordLines(text: string): WordLine[] {
     .replace(/^---\n[\s\S]*?\n---\n/, '')
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .filter((line) => line && !/^([-*_=]{3,}|```.*|:::.*|<!--.*)$/.test(line))
+    .filter(
+      (line) =>
+        Boolean(line) &&
+        !line.startsWith('```') &&
+        !line.startsWith(':::') &&
+        !line.startsWith('<!--') &&
+        !/^[-*_=]{3,}$/.test(line),
+    )
     .slice(0, 22)
     .map((line) => {
       const as = /^#{1,6}\s/.test(line) ? 'title' : /^([-*+]|\d+[.)])\s/.test(line) ? 'item' : 'text';

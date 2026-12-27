@@ -1,6 +1,6 @@
 // What the browser writes to the disk by itself: the cache, the pages it keeps, the pictures it holds.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -124,10 +124,10 @@ test('nothing of what was seen in the Cofre is left on the disk', { skip, timeou
 
   const looked = [];
   const look = (folder) => {
-    for (const name of readdirSync(folder)) {
-      const path = join(folder, name);
-      if (statSync(path).isDirectory()) look(path);
-      else looked.push([path, readFileSync(path)]);
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) look(path);
+      else if (entry.isFile()) looked.push([path, readFileSync(path)]);
     }
   };
   look(home);
