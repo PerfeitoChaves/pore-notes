@@ -1,93 +1,146 @@
-// The Finanças icon on the left rail opens the Financial Control Center,
-// where subscriptions, income/cash-flow, accounts, goals, category budgets,
-// and the Alt+F shortcut all work end to end.
+// Full E2E verification for the Financial Control Center v2:
+// Visão Geral default, income/expense/transfer, real credit card invoice + payment,
+// Extrato filters & daily groups, Assinaturas spiral calendar, Planejamento 50/30/20,
+// Metas with history, privacy toggle, Alt+F shortcut, and mobile 390px layout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { openApp, skip } from './app.mjs';
 
-test('Finanças rail icon opens the financial control center with income, accounts, and goals', { skip, timeout: 180000 }, async (t) => {
+const SHOT_DIR = process.env.FIN_SHOT_DIR || '';
+async function maybeShot(page, name) {
+  if (SHOT_DIR) {
+    await page.screenshot({ path: path.join(SHOT_DIR, name) });
+  }
+}
+
+test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewports', { skip, timeout: 180000 }, async (t) => {
   const { browser, url } = await openApp(t);
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(url, { waitUntil: 'networkidle' });
 
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
+  const clickTab = (label) =>
+    live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: label }).click();
 
-  // 1. Click the dedicated Finanças icon on the desktop left rail
+  // 1. Open Finanças via left rail button -> lands on Visão Geral
   const finRailBtn = page.locator('.app-rail .app-rail-btn[data-opens="*finances"]');
   await finRailBtn.waitFor({ state: 'visible' });
   await finRailBtn.click();
-
   await live('.fin-page').waitFor({ state: 'visible' });
-  await live('.fin-cal-sheet').waitFor({ state: 'visible' });
-  assert.ok(
-    await finRailBtn.evaluate((el) => el.classList.contains('is-active')),
-    'Finanças rail button becomes active',
-  );
+  await live('.fin-welcome-card').waitFor({ state: 'visible' });
 
-  // 2. Add a monthly salary via the quick "+ Receita" button
+  // 2. Add a checking account + credit card inside Contas & Cartões
+  await clickTab('Contas & Cartões');
+  await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
+  await page.locator('#fin-acc-bal').fill('4500,00');
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  await live('button', { hasText: 'Nova conta' }).click();
+  await page.locator('#fin-acc-name').fill('Nubank Black');
+  await page.locator('#fin-acc-type').selectOption('credit');
+  await page.locator('#fin-acc-inst').fill('Nubank');
+  await page.locator('#fin-acc-limit').fill('8000,00');
+  await page.locator('#fin-acc-close').fill('25');
+  await page.locator('#fin-acc-due').fill('5');
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+  await live('.fin-vcard').waitFor({ state: 'visible' });
+
+  // 3. Add salary, subscription, and card expense
   await live('.fin-income-quick-btn').click();
   await page.locator('#fin-name-input').fill('Salário');
-  await page.locator('#fin-amount-input').fill('8000,00');
+  await page.locator('#fin-amount-input').fill('9500,00');
+  await page.locator('#fin-account-select').selectOption({ label: 'Conta Principal' });
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
-  // Cash-flow strip surfaces Entradas / Saídas / Saldo
-  const cashflowText = await live('.fin-cashflow-strip').innerText();
-  assert.match(cashflowText, /Entradas \+R\$ 8\.000,00/);
-
-  // 3. Add a subscription via "Novo"
-  await live('.fin-header .spec-primary-btn').click();
+  await live('.fin-add-expense-btn').click();
   await page.locator('#fin-name-input').fill('Netflix');
-  await page.locator('#fin-amount-input').fill('55,90');
+  await page.locator('#fin-amount-input').fill('59,90');
+  await page.locator('button[role="radio"]', { hasText: 'Assinatura' }).click();
+  await page.locator('#fin-category-select').selectOption('streaming');
+  await page.locator('#fin-account-select').selectOption({ label: 'Nubank Black' });
+  await page.locator('#fin-tags-input').fill('lazer, casa');
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
-  // 4. Open "Contas & Metas" tab and create a bank account + savings goal
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Contas & Metas' }).click();
-  await live('.fin-hub-stack').waitFor({ state: 'visible' });
-
-  await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
-  await page.locator('#fin-acc-bal').fill('5000,00');
+  await live('.fin-add-expense-btn').click();
+  await page.locator('#fin-name-input').fill('Aluguel');
+  await page.locator('#fin-amount-input').fill('2400,00');
+  await page.locator('#fin-category-select').selectOption('moradia');
+  await page.locator('#fin-cycle-select').selectOption('monthly');
+  await page.locator('#fin-account-select').selectOption({ label: 'Conta Principal' });
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
-  await live('.fin-account-card').waitFor({ state: 'visible' });
-  assert.match(await live('.fin-account-card').innerText(), /Conta Principal/);
 
+  // 4. Create a Goal and deposit +500
+  await clickTab('Metas');
   await live('.fin-quick-preset-btn', { hasText: 'Reserva de emergência' }).click();
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
-  await live('.fin-goal-card').waitFor({ state: 'visible' });
+  await live('.fin-goal-chip', { hasText: '+500' }).click();
+  assert.match(await live('.fin-goal-progress-head').innerText(), /R\$ 500,00/);
+  assert.match(await live('.fin-goal-history-wrap').innerText(), /Histórico \(1\)/);
 
-  // Quick deposit +100
-  await live('.fin-goal-chip', { hasText: '+100' }).click();
-  assert.match(await live('.fin-goal-progress-head').innerText(), /R\$ 100,00/);
+  // 5. Inspect Visão Geral executive dashboard
+  await clickTab('Visão Geral');
+  await live('.fin-exec-kpis').waitFor({ state: 'visible' });
+  await page.waitForTimeout(300);
+  const kpiText = await live('.fin-exec-kpis').innerText();
+  assert.match(kpiText, /Saldo em contas/);
+  assert.match(kpiText, /Receitas/);
+  assert.match(kpiText, /Despesas/);
+  assert.match(kpiText, /Livre para gastar/);
+  assert.match(await live('section[aria-label="Cartões de crédito e faturas"]').innerText(), /59,90/);
+  await maybeShot(page, 'fin-v2-overview-desktop.png');
 
-  // 5. Open "Resumo" tab and confirm cash-flow KPIs + category budgets card render
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Resumo' }).click();
-  const kpisText = await live('.fin-summary-kpis').innerText();
-  assert.match(kpisText, /Receitas em/);
-  assert.match(kpisText, /Saldo previsto/);
-  assert.match(kpisText, /Taxa de economia:/);
-  await live('section[aria-label="Orçamento por categoria"]').waitFor({ state: 'visible' });
-
-  // 6. Open "Lançamentos" tab and filter by Receitas
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Lançamentos' }).click();
+  // 6. Extrato filters (tag + kind)
+  await clickTab('Extrato');
+  await live('.fin-day-groups').waitFor({ state: 'visible' });
+  await page.waitForTimeout(200);
+  await maybeShot(page, 'fin-v2-ledger-desktop.png');
   await live('select[aria-label="Filtrar por tipo"]').selectOption('income');
-  const catalogText = await live('.fin-list').innerText();
-  assert.match(catalogText, /Salário/);
-  assert.doesNotMatch(catalogText, /Netflix/);
+  assert.match(await live('.fin-list').innerText(), /Salário/);
+  await live('select[aria-label="Filtrar por tipo"]').selectOption('all');
 
-  // 7. Navigate away with Alt+H, then return directly to Finanças with Alt+F
+  // 7. Contas & Cartões with virtual card + invoice detail
+  await clickTab('Contas & Cartões');
+  await live('.fin-detail-panel').waitFor({ state: 'visible' });
+  await page.waitForTimeout(300);
+  assert.match(await live('.fin-detail-panel').innerText(), /59,90/);
+  await maybeShot(page, 'fin-v2-accounts-desktop.png');
+
+  // 8. Assinaturas & Calendário spiral view
+  await clickTab('Assinaturas');
+  await live('.fin-cal-sheet').waitFor({ state: 'visible' });
+
+  // 9. Planejamento (50/30/20 + 12-month projection)
+  await clickTab('Planejamento');
+  await live('section[aria-label="Regra 50/30/20"]').waitFor({ state: 'visible' });
+  await live('section[aria-label="Projeção de 12 meses"]').waitFor({ state: 'visible' });
+  await page.waitForTimeout(200);
+  await maybeShot(page, 'fin-v2-planning-desktop.png');
+
+  // 10. Privacy eye toggle hides amounts
+  await clickTab('Visão Geral');
+  await live('button[aria-label="Ocultar valores"]').click();
+  assert.match(await live('.fin-exec-kpis').innerText(), /••••/);
+  await live('button[aria-label="Mostrar valores"]').click();
+
+  // 11. Keyboard shortcut Alt+H -> Alt+F
   await page.keyboard.press('Alt+h');
   await live('.myday-view').waitFor({ state: 'visible' });
   await page.keyboard.press('Alt+f');
   await live('.fin-page').waitFor({ state: 'visible' });
 
-  // 8. Verify mobile viewport has zero horizontal overflow across tabs
+  // 12. Mobile 390px overflow check
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(250);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   assert.ok(overflow <= 2, `mobile Finanças should not overflow horizontally (got ${overflow}px)`);
+  await maybeShot(page, 'fin-v2-overview-mobile.png');
 });

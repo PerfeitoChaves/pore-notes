@@ -3,7 +3,8 @@ import type { Note } from '../types/note.ts';
 /* ───────────────────────────── Types ───────────────────────────── */
 
 export type CurrencyCode = 'BRL' | 'USD' | 'EUR';
-export type FinanceKind = 'subscription' | 'expense' | 'income';
+export type FinanceKind = 'subscription' | 'expense' | 'income' | 'transfer';
+export type ExpenseNature = 'essential' | 'lifestyle' | 'savings';
 export type BillingCycle =
   | 'monthly'
   | 'yearly'
@@ -24,7 +25,8 @@ export type FinanceCategory =
   | 'salario'
   | 'freelance'
   | 'investimentos'
-  | 'reembolso';
+  | 'reembolso'
+  | 'transferencia';
 
 export type AccountType = 'checking' | 'credit' | 'savings' | 'cash' | 'investment';
 
@@ -32,6 +34,8 @@ export interface FinanceAccount {
   id: string;
   name: string;
   type: AccountType;
+  /** Optional bank/broker institution name (e.g. Nubank, Itaú, Inter). */
+  institution?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
   /** Base/opening balance in integer cents (can be negative). */
@@ -43,6 +47,16 @@ export interface FinanceAccount {
   /** Credit card due day (1..31). */
   dueDay?: number;
   archived?: boolean;
+}
+
+export interface GoalEntry {
+  id: string;
+  date: string;
+  /** Positive for deposit (aporte), negative for withdrawal (resgate). */
+  deltaCents: number;
+  note?: string;
+  /** Optional source/destination account linked when recording the entry. */
+  accountId?: string;
 }
 
 export interface FinanceGoal {
@@ -57,6 +71,14 @@ export interface FinanceGoal {
   /** Short emoji or monogram. */
   icon?: string;
   notes?: string;
+  /** Optional log of deposits and withdrawals (newest first). */
+  history?: GoalEntry[];
+}
+
+export interface BudgetRule {
+  essentialPct: number;
+  lifestylePct: number;
+  savingsPct: number;
 }
 
 export interface FinanceItem {
@@ -75,8 +97,18 @@ export interface FinanceItem {
   icon?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
-  /** Optional linked account/card ID from `FinancesData.accounts`. */
+  /** Optional linked account/card ID (or source account for transfers). */
   accountId?: string;
+  /** Optional destination account/card ID when `kind === 'transfer'`. */
+  toAccountId?: string;
+  /** Optional credit card invoice due month (`YYYY-MM`) for bill payments or shifted purchases. */
+  billMonth?: string;
+  /** Optional 50/30/20 budget bucket override. */
+  nature?: ExpenseNature;
+  /** Optional short lowercase tags for grouping (e.g. 'viagem', 'trabalho'). */
+  tags?: string[];
+  /** Single-occurrence amount overrides keyed by ISO date (`YYYY-MM-DD`) in integer cents. */
+  amountOverrides?: Record<string, number>;
   /** Optional payment method label (e.g. 'Nubank', 'Pix', 'Cartão'). */
   paymentMethod?: string;
   notes?: string;
@@ -102,6 +134,10 @@ export interface FinancesData {
   monthlyBudgetCents?: number;
   /** Optional per-category monthly spending limits in integer cents. */
   categoryBudgets?: Partial<Record<FinanceCategory, number>>;
+  /** Optional 50/30/20 rule target percentages (must sum to 100). */
+  budgetRule?: BudgetRule;
+  /** Privacy toggle to mask monetary amounts in the UI. */
+  hideValues?: boolean;
   /** Optional bank accounts, wallets, and credit cards. */
   accounts?: FinanceAccount[];
   /** Optional savings goals / caixinhas. */
@@ -122,6 +158,8 @@ export interface FinanceOccurrence {
   status: OccurrenceStatus;
   installmentIndex?: number;
   installmentTotal?: number;
+  /** True when this occurrence uses a single-date amount override. */
+  overridden?: boolean;
 }
 
 export interface CategoryBreakdown {
@@ -151,6 +189,7 @@ export interface MonthFinanceSummary {
   incomePendingCents: number;
   incomeCount: number;
   recurringMonthlyIncomeCents: number;
+  transferTotalCents: number;
   netBalanceCents: number;
   realizedBalanceCents: number;
   savingsRatePercent: number | null;
@@ -163,6 +202,8 @@ export interface AccountMonthSummary {
   paidInflowCents: number;
   paidOutflowCents: number;
   unpaidOutflowCents: number;
+  transferInCents: number;
+  transferOutCents: number;
   itemCount: number;
   currentBalanceCents: number;
   projectedBalanceCents: number;
@@ -220,10 +261,47 @@ export interface FinanceServicePreset {
 
 /* ─────────────────────────── Constants ─────────────────────────── */
 
-export const MAX_FINANCE_ITEMS = 500;
+export const MAX_FINANCE_ITEMS = 2000;
 export const MAX_FINANCE_ACCOUNTS = 30;
 export const MAX_FINANCE_GOALS = 30;
+export const MAX_GOAL_HISTORY = 100;
 export const MAX_AMOUNT_CENTS = 999_999_999_99;
+
+export const DEFAULT_BUDGET_RULE: BudgetRule = {
+  essentialPct: 50,
+  lifestylePct: 30,
+  savingsPct: 20,
+};
+
+export const EXPENSE_NATURE_META: readonly {
+  id: ExpenseNature;
+  label: string;
+  shortLabel: string;
+  color: string;
+  description: string;
+}[] = [
+  {
+    id: 'essential',
+    label: 'Essenciais',
+    shortLabel: 'Essencial',
+    color: '#2563EB',
+    description: 'Moradia, contas, mercado, transporte, saúde e educação',
+  },
+  {
+    id: 'lifestyle',
+    label: 'Estilo de vida',
+    shortLabel: 'Desejos',
+    color: '#9333EA',
+    description: 'Streaming, lazer, apps, restaurantes e compras livres',
+  },
+  {
+    id: 'savings',
+    label: 'Invest. & Metas',
+    shortLabel: 'Futuro',
+    color: '#16A34A',
+    description: 'Aportes em reservas, caixinhas e investimentos',
+  },
+] as const;
 
 export const FINANCE_ACCOUNT_TYPES: readonly {
   id: AccountType;
@@ -289,7 +367,7 @@ export const FINANCE_CATEGORIES: readonly {
   id: FinanceCategory;
   label: string;
   color: string;
-  flow: 'expense' | 'income';
+  flow: 'expense' | 'income' | 'transfer';
 }[] = [
   { id: 'streaming', label: 'Streaming', color: '#E50914', flow: 'expense' },
   { id: 'software', label: 'Apps & IA', color: '#2563EB', flow: 'expense' },
@@ -304,7 +382,27 @@ export const FINANCE_CATEGORIES: readonly {
   { id: 'freelance', label: 'Freelance / Extra', color: '#0D9488', flow: 'income' },
   { id: 'investimentos', label: 'Rendimentos', color: '#0284C7', flow: 'income' },
   { id: 'reembolso', label: 'Reembolso / Pix', color: '#65A30D', flow: 'income' },
+  { id: 'transferencia', label: 'Transferência', color: '#4F46E5', flow: 'transfer' },
 ] as const;
+
+export function getDefaultNatureForCategory(category: FinanceCategory): ExpenseNature {
+  switch (category) {
+    case 'moradia':
+    case 'alimentacao':
+    case 'transporte':
+    case 'saude':
+    case 'educacao':
+      return 'essential';
+    case 'investimentos':
+      return 'savings';
+    default:
+      return 'lifestyle';
+  }
+}
+
+export function getItemNature(item: Pick<FinanceItem, 'nature' | 'category'>): ExpenseNature {
+  return item.nature ?? getDefaultNatureForCategory(item.category);
+}
 
 export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = [
   {
@@ -568,7 +666,8 @@ export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = [
 ] as const;
 
 const VALID_CURRENCIES = new Set<CurrencyCode>(['BRL', 'USD', 'EUR']);
-const VALID_KINDS = new Set<FinanceKind>(['subscription', 'expense', 'income']);
+const VALID_KINDS = new Set<FinanceKind>(['subscription', 'expense', 'income', 'transfer']);
+const VALID_NATURES = new Set<ExpenseNature>(['essential', 'lifestyle', 'savings']);
 const VALID_ACCOUNT_TYPES = new Set<AccountType>([
   'checking',
   'credit',
@@ -626,6 +725,7 @@ const MONTHS_SHORT_PT = [
 ] as const;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const YEAR_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /* ─────────────────────────── Date Helpers ─────────────────────────── */
@@ -851,6 +951,17 @@ export function makeFinanceGoalId(): string {
   return `goal_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+export function makeGoalEntryId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ge_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `ge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function isValidYearMonth(val: unknown): val is string {
+  return typeof val === 'string' && YEAR_MONTH_RE.test(val);
+}
+
 function sanitizeDateList(val: unknown): string[] {
   if (!Array.isArray(val)) return [];
   const unique = new Set<string>();
@@ -861,6 +972,45 @@ function sanitizeDateList(val: unknown): string[] {
     }
   }
   return Array.from(unique).sort();
+}
+
+function sanitizeTags(val: unknown): string[] {
+  if (!Array.isArray(val)) return [];
+  const unique = new Set<string>();
+  for (const entry of val) {
+    if (typeof entry !== 'string') continue;
+    const cleaned = entry.trim().toLowerCase().replace(/^#+/, '').slice(0, 24);
+    if (cleaned) {
+      unique.add(cleaned);
+      if (unique.size >= 8) break;
+    }
+  }
+  return Array.from(unique);
+}
+
+function sanitizeAmountOverrides(val: unknown): Record<string, number> | undefined {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+  const out: Record<string, number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (count >= 240) break;
+    if (isValidIsoDate(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k] = Math.min(MAX_AMOUNT_CENTS, Math.round(v));
+      count += 1;
+    }
+  }
+  return count > 0 ? out : undefined;
+}
+
+function sanitizeBudgetRule(val: unknown): BudgetRule | undefined {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) return undefined;
+  const rec = val as Record<string, unknown>;
+  const e = typeof rec.essentialPct === 'number' && Number.isFinite(rec.essentialPct) ? Math.round(rec.essentialPct) : NaN;
+  const l = typeof rec.lifestylePct === 'number' && Number.isFinite(rec.lifestylePct) ? Math.round(rec.lifestylePct) : NaN;
+  const s = typeof rec.savingsPct === 'number' && Number.isFinite(rec.savingsPct) ? Math.round(rec.savingsPct) : NaN;
+  if (Number.isNaN(e) || Number.isNaN(l) || Number.isNaN(s)) return undefined;
+  if (e < 0 || l < 0 || s < 0 || e + l + s !== 100) return undefined;
+  return { essentialPct: e, lifestylePct: l, savingsPct: s };
 }
 
 function normalizeColor(val: unknown): string | undefined {
@@ -907,6 +1057,9 @@ export function parseFinancesData(raw: string): FinancesData {
       ? Math.min(MAX_AMOUNT_CENTS, Math.round(obj.monthlyBudgetCents))
       : undefined;
 
+  const budgetRule = sanitizeBudgetRule(obj.budgetRule);
+  const hideValues = typeof obj.hideValues === 'boolean' && obj.hideValues ? true : undefined;
+
   // Per-category monthly budgets
   let categoryBudgets: Partial<Record<FinanceCategory, number>> | undefined;
   if (obj.categoryBudgets && typeof obj.categoryBudgets === 'object' && !Array.isArray(obj.categoryBudgets)) {
@@ -939,6 +1092,7 @@ export function parseFinancesData(raw: string): FinancesData {
       seenAccountIds.add(id);
 
       const name = sanitizeShortText(rec.name, 60) ?? 'Conta';
+      const institution = sanitizeShortText(rec.institution, 40);
       const type: AccountType =
         typeof rec.type === 'string' && VALID_ACCOUNT_TYPES.has(rec.type as AccountType)
           ? (rec.type as AccountType)
@@ -963,6 +1117,7 @@ export function parseFinancesData(raw: string): FinancesData {
         id,
         name,
         type,
+        ...(institution ? { institution } : {}),
         ...(color ? { color } : {}),
         balanceCents,
         ...(creditLimitCents ? { creditLimitCents } : {}),
@@ -999,6 +1154,28 @@ export function parseFinancesData(raw: string): FinancesData {
       const icon = sanitizeShortText(rec.icon, 16);
       const notes = sanitizeShortText(rec.notes, 200);
 
+      const history: GoalEntry[] = [];
+      if (Array.isArray(rec.history)) {
+        for (const hEntry of rec.history) {
+          if (history.length >= MAX_GOAL_HISTORY) break;
+          if (!hEntry || typeof hEntry !== 'object' || Array.isArray(hEntry)) continue;
+          const hRec = hEntry as Record<string, unknown>;
+          if (!isValidIsoDate(hRec.date)) continue;
+          if (typeof hRec.deltaCents !== 'number' || !Number.isFinite(hRec.deltaCents) || hRec.deltaCents === 0) continue;
+          const hId = sanitizeShortText(hRec.id, 64) ?? makeGoalEntryId();
+          const hNote = sanitizeShortText(hRec.note, 120);
+          const rawHAcc = sanitizeShortText(hRec.accountId, 64);
+          const hAcc = rawHAcc && seenAccountIds.has(rawHAcc) ? rawHAcc : undefined;
+          history.push({
+            id: hId,
+            date: hRec.date,
+            deltaCents: Math.max(-MAX_AMOUNT_CENTS, Math.min(MAX_AMOUNT_CENTS, Math.round(hRec.deltaCents))),
+            ...(hNote ? { note: hNote } : {}),
+            ...(hAcc ? { accountId: hAcc } : {}),
+          });
+        }
+      }
+
       goals.push({
         id,
         name,
@@ -1008,6 +1185,7 @@ export function parseFinancesData(raw: string): FinancesData {
         ...(color ? { color } : {}),
         ...(icon ? { icon } : {}),
         ...(notes ? { notes } : {}),
+        ...(history.length > 0 ? { history } : {}),
       });
     }
   }
@@ -1049,7 +1227,9 @@ export function parseFinancesData(raw: string): FinancesData {
           ? (rec.category as FinanceCategory)
           : kind === 'income'
             ? 'salario'
-            : 'outros';
+            : kind === 'transfer'
+              ? 'transferencia'
+              : 'outros';
 
       const startDate = isValidIsoDate(rec.startDate) ? rec.startDate : fallbackStart;
       const endDate =
@@ -1060,7 +1240,7 @@ export function parseFinancesData(raw: string): FinancesData {
           ? Math.trunc(rec.installments)
           : undefined;
       const installments =
-        kind !== 'income' && rawInstallments !== undefined && rawInstallments >= 2
+        kind !== 'income' && kind !== 'transfer' && rawInstallments !== undefined && rawInstallments >= 2
           ? Math.min(120, rawInstallments)
           : undefined;
 
@@ -1068,6 +1248,18 @@ export function parseFinancesData(raw: string): FinancesData {
       const color = normalizeColor(rec.color);
       const rawAccountId = sanitizeShortText(rec.accountId, 64);
       const accountId = rawAccountId && seenAccountIds.has(rawAccountId) ? rawAccountId : undefined;
+      const rawToAccountId = sanitizeShortText(rec.toAccountId, 64);
+      const toAccountId =
+        kind === 'transfer' && rawToAccountId && seenAccountIds.has(rawToAccountId) && rawToAccountId !== accountId
+          ? rawToAccountId
+          : undefined;
+      const billMonth = isValidYearMonth(rec.billMonth) ? rec.billMonth : undefined;
+      const nature: ExpenseNature | undefined =
+        typeof rec.nature === 'string' && VALID_NATURES.has(rec.nature as ExpenseNature)
+          ? (rec.nature as ExpenseNature)
+          : undefined;
+      const tags = sanitizeTags(rec.tags);
+      const amountOverrides = sanitizeAmountOverrides(rec.amountOverrides);
       const paymentMethod = sanitizeShortText(rec.paymentMethod, 40);
       const notes = sanitizeShortText(rec.notes, 300);
       const active = typeof rec.active === 'boolean' ? rec.active : true;
@@ -1090,6 +1282,11 @@ export function parseFinancesData(raw: string): FinancesData {
         ...(icon ? { icon } : {}),
         ...(color ? { color } : {}),
         ...(accountId ? { accountId } : {}),
+        ...(toAccountId ? { toAccountId } : {}),
+        ...(billMonth ? { billMonth } : {}),
+        ...(nature ? { nature } : {}),
+        ...(tags.length > 0 ? { tags } : {}),
+        ...(amountOverrides ? { amountOverrides } : {}),
         ...(paymentMethod ? { paymentMethod } : {}),
         ...(notes ? { notes } : {}),
         active,
@@ -1106,6 +1303,8 @@ export function parseFinancesData(raw: string): FinancesData {
     currency,
     ...(rawBudget ? { monthlyBudgetCents: rawBudget } : {}),
     ...(categoryBudgets ? { categoryBudgets } : {}),
+    ...(budgetRule ? { budgetRule } : {}),
+    ...(hideValues ? { hideValues } : {}),
     ...(accounts.length > 0 ? { accounts } : {}),
     ...(goals.length > 0 ? { goals } : {}),
     items,
@@ -1137,15 +1336,20 @@ function buildOccurrence(
   else status = 'upcoming';
 
   const { day } = parseIsoDateParts(date);
+  const hasOverride =
+    item.amountOverrides !== undefined &&
+    Object.prototype.hasOwnProperty.call(item.amountOverrides, date);
+  const amountCents = hasOverride ? item.amountOverrides![date] : item.amountCents;
 
   return {
     key: `${item.id}@${date}`,
     item,
     date,
     day,
-    amountCents: item.amountCents,
+    amountCents,
     paid,
     status,
+    ...(hasOverride ? { overridden: true } : {}),
     ...(installmentIndex !== undefined && installmentTotal !== undefined
       ? { installmentIndex, installmentTotal }
       : {}),
@@ -1320,10 +1524,16 @@ export function summarizeMonth(
   let incomeTotalCents = 0;
   let incomeReceivedCents = 0;
   let incomeCount = 0;
+  let transferTotalCents = 0;
 
   const catTotals = new Map<FinanceCategory, { amountCents: number; count: number }>();
 
   for (const occ of occurrences) {
+    if (occ.item.kind === 'transfer') {
+      transferTotalCents += occ.amountCents;
+      continue;
+    }
+
     if (occ.item.kind === 'income') {
       incomeTotalCents += occ.amountCents;
       incomeCount += 1;
@@ -1362,7 +1572,7 @@ export function summarizeMonth(
   let recurringMonthlyEstimateCents = 0;
   let recurringMonthlyIncomeCents = 0;
   for (const item of data.items) {
-    if (!item.active) continue;
+    if (!item.active || item.kind === 'transfer') continue;
     if (item.cycle === 'once' && !item.installments) continue;
     if (item.kind === 'income') {
       recurringMonthlyIncomeCents += getMonthlyEquivalentCents(item);
@@ -1415,6 +1625,7 @@ export function summarizeMonth(
     incomePendingCents,
     incomeCount,
     recurringMonthlyIncomeCents,
+    transferTotalCents,
     netBalanceCents,
     realizedBalanceCents,
     savingsRatePercent,
@@ -1437,6 +1648,10 @@ export function summarizeAccounts(
       paidInflowCents: number;
       paidOutflowCents: number;
       unpaidOutflowCents: number;
+      transferInCents: number;
+      transferOutCents: number;
+      paidTransferInCents: number;
+      paidTransferOutCents: number;
       itemCount: number;
     }
   >();
@@ -1448,11 +1663,31 @@ export function summarizeAccounts(
       paidInflowCents: 0,
       paidOutflowCents: 0,
       unpaidOutflowCents: 0,
+      transferInCents: 0,
+      transferOutCents: 0,
+      paidTransferInCents: 0,
+      paidTransferOutCents: 0,
       itemCount: 0,
     });
   }
 
   for (const occ of monthOccurrences) {
+    if (occ.item.kind === 'transfer') {
+      const fromStats = occ.item.accountId ? byAcc.get(occ.item.accountId) : undefined;
+      if (fromStats) {
+        fromStats.itemCount += 1;
+        fromStats.transferOutCents += occ.amountCents;
+        if (occ.paid) fromStats.paidTransferOutCents += occ.amountCents;
+      }
+      const toStats = occ.item.toAccountId ? byAcc.get(occ.item.toAccountId) : undefined;
+      if (toStats) {
+        toStats.itemCount += 1;
+        toStats.transferInCents += occ.amountCents;
+        if (occ.paid) toStats.paidTransferInCents += occ.amountCents;
+      }
+      continue;
+    }
+
     const accId = occ.item.accountId;
     if (!accId) continue;
     const stats = byAcc.get(accId);
@@ -1475,14 +1710,22 @@ export function summarizeAccounts(
     const st = byAcc.get(account.id)!;
     const isCredit = account.type === 'credit';
     const statementCents = isCredit
-      ? Math.max(0, st.monthOutflowCents + account.balanceCents)
+      ? Math.max(0, st.monthOutflowCents + account.balanceCents - st.paidTransferInCents)
       : 0;
     const currentBalanceCents = isCredit
       ? -statementCents
-      : account.balanceCents + st.paidInflowCents - st.paidOutflowCents;
+      : account.balanceCents +
+        st.paidInflowCents +
+        st.paidTransferInCents -
+        st.paidOutflowCents -
+        st.paidTransferOutCents;
     const projectedBalanceCents = isCredit
       ? -statementCents
-      : account.balanceCents + st.monthInflowCents - st.monthOutflowCents;
+      : account.balanceCents +
+        st.monthInflowCents +
+        st.transferInCents -
+        st.monthOutflowCents -
+        st.transferOutCents;
     const availableLimitCents =
       isCredit && account.creditLimitCents && account.creditLimitCents > 0
         ? Math.max(0, account.creditLimitCents - statementCents)
@@ -1500,7 +1743,14 @@ export function summarizeAccounts(
 
     return {
       account,
-      ...st,
+      monthInflowCents: st.monthInflowCents,
+      monthOutflowCents: st.monthOutflowCents,
+      paidInflowCents: st.paidInflowCents,
+      paidOutflowCents: st.paidOutflowCents,
+      unpaidOutflowCents: st.unpaidOutflowCents,
+      transferInCents: st.transferInCents,
+      transferOutCents: st.transferOutCents,
+      itemCount: st.itemCount,
       currentBalanceCents,
       projectedBalanceCents,
       statementCents,
@@ -1636,16 +1886,128 @@ export function contributeToGoal(
   data: FinancesData,
   goalId: string,
   deltaCents: number,
+  options?: { date?: string; note?: string; accountId?: string },
 ): FinancesData {
   if (!Number.isFinite(deltaCents) || deltaCents === 0) return data;
+  const roundedDelta = Math.round(deltaCents);
+  const entryDate = options?.date && isValidIsoDate(options.date) ? options.date : getTodayIsoLocal();
+  const entryNote = options?.note?.trim().slice(0, 120) || undefined;
+  const entryAccountId = options?.accountId?.trim() || undefined;
+
   return {
     ...data,
     goals: (data.goals ?? []).map((g) => {
       if (g.id !== goalId) return g;
-      const next = Math.max(0, Math.min(MAX_AMOUNT_CENTS, Math.round(g.currentCents + deltaCents)));
-      return { ...g, currentCents: next };
+      const next = Math.max(0, Math.min(MAX_AMOUNT_CENTS, Math.round(g.currentCents + roundedDelta)));
+      const appliedDelta = next - g.currentCents;
+      if (appliedDelta === 0) return g;
+      const entry: GoalEntry = {
+        id: makeGoalEntryId(),
+        date: entryDate,
+        deltaCents: appliedDelta,
+        ...(entryNote ? { note: entryNote } : {}),
+        ...(entryAccountId ? { accountId: entryAccountId } : {}),
+      };
+      const prevHistory = g.history ?? [];
+      return {
+        ...g,
+        currentCents: next,
+        history: [entry, ...prevHistory].slice(0, MAX_GOAL_HISTORY),
+      };
     }),
   };
+}
+
+export function deleteGoalEntry(
+  data: FinancesData,
+  goalId: string,
+  entryId: string,
+  revertBalance = true,
+): FinancesData {
+  return {
+    ...data,
+    goals: (data.goals ?? []).map((g) => {
+      if (g.id !== goalId || !g.history) return g;
+      const target = g.history.find((h) => h.id === entryId);
+      if (!target) return g;
+      const nextHistory = g.history.filter((h) => h.id !== entryId);
+      const nextCurrent = revertBalance
+        ? Math.max(0, Math.min(MAX_AMOUNT_CENTS, g.currentCents - target.deltaCents))
+        : g.currentCents;
+      return {
+        ...g,
+        currentCents: nextCurrent,
+        ...(nextHistory.length > 0 ? { history: nextHistory } : { history: undefined }),
+      };
+    }),
+  };
+}
+
+/**
+ * Overrides the amount of a single occurrence date without altering other months.
+ * Pass `null` (or the item's base amount) to clear the override.
+ */
+export function setOccurrenceAmountOverride(
+  data: FinancesData,
+  itemId: string,
+  dateIso: string,
+  amountCents: number | null,
+): FinancesData {
+  if (!isValidIsoDate(dateIso)) return data;
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      if (item.id !== itemId) return item;
+      const nextOverrides: Record<string, number> = { ...(item.amountOverrides ?? {}) };
+      if (amountCents === null || !Number.isFinite(amountCents) || amountCents < 0) {
+        delete nextOverrides[dateIso];
+      } else {
+        const clean = Math.min(MAX_AMOUNT_CENTS, Math.round(amountCents));
+        if (clean === item.amountCents) delete nextOverrides[dateIso];
+        else nextOverrides[dateIso] = clean;
+      }
+      const hasAny = Object.keys(nextOverrides).length > 0;
+      return {
+        ...item,
+        ...(hasAny ? { amountOverrides: nextOverrides } : { amountOverrides: undefined }),
+      };
+    }),
+  };
+}
+
+/**
+ * Marks all unpaid overdue expenses/subscriptions in `(year, monthIndex0)` as paid.
+ */
+export function markOverduePaidInMonth(
+  data: FinancesData,
+  year: number,
+  monthIndex0: number,
+  todayIso: string,
+): { data: FinancesData; count: number } {
+  const occs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
+  const targets = occs.filter(
+    (o) =>
+      o.item.kind !== 'income' &&
+      o.item.kind !== 'transfer' &&
+      !o.paid &&
+      o.date <= todayIso,
+  );
+  if (targets.length === 0) return { data, count: 0 };
+  let next = data;
+  for (const t of targets) {
+    next = toggleOccurrencePaid(next, t.item.id, t.date, todayIso);
+  }
+  return { data: next, count: targets.length };
+}
+
+export function getTagsFromData(data: FinancesData): string[] {
+  const set = new Set<string>();
+  for (const item of data.items) {
+    for (const tag of item.tags ?? []) {
+      set.add(tag);
+    }
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }
 
 export function setCategoryBudget(
@@ -1704,7 +2066,7 @@ export function collectUpcomingFinances(
     // Collect overdue (up to 7 days back, unpaid) + upcoming (today..today+horizonDays) outflows.
     const windowOccs = getOccurrencesInRange(data, overdueFrom, horizonEnd, todayIso);
     for (const occ of windowOccs) {
-      if (occ.item.kind === 'income') continue;
+      if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
       if (occ.date < todayIso && occ.paid) continue;
       if (occ.status === 'overdue') overdueCount += 1;
       if (occ.date === todayIso && !occ.paid) todayCount += 1;
@@ -1754,7 +2116,7 @@ export function countTodayUnpaidFinances(
     const data = parseFinancesData(n.content);
     const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
     for (const occ of monthOccs) {
-      if (occ.item.kind === 'income') continue;
+      if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
       if (!occ.paid && occ.date <= todayIso) {
         count += 1;
       }
@@ -1799,10 +2161,12 @@ export function getFinancesSearchText(rawContent: string): string {
     const cat = getCategoryMeta(item.category).label;
     const cycle = getCycleLabel(item.cycle);
     const accName = item.accountId ? accMap.get(item.accountId) ?? '' : '';
-    parts.push(`${item.name} ${cat} ${cycle} ${accName} ${item.paymentMethod ?? ''} ${item.notes ?? ''}`.trim());
+    const toAccName = item.toAccountId ? accMap.get(item.toAccountId) ?? '' : '';
+    const tags = (item.tags ?? []).join(' ');
+    parts.push(`${item.name} ${cat} ${cycle} ${accName} ${toAccName} ${tags} ${item.paymentMethod ?? ''} ${item.notes ?? ''}`.trim());
   }
   for (const acc of data.accounts ?? []) {
-    parts.push(`${acc.name} ${getAccountTypeMeta(acc.type).label}`);
+    parts.push(`${acc.name} ${acc.institution ?? ''} ${getAccountTypeMeta(acc.type).label}`.trim());
   }
   for (const goal of data.goals ?? []) {
     parts.push(`${goal.name} ${goal.notes ?? ''}`.trim());
@@ -1825,7 +2189,7 @@ export function exportFinancesToMarkdown(
   const portfolio = summarizeAccounts(data, occs);
   const monthLabel = `${getMonthNamePt(monthIndex0)} ${year}`;
   const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
-  const outflowCount = occs.filter((o) => o.item.kind !== 'income').length;
+  const outflowCount = occs.filter((o) => o.item.kind !== 'income' && o.item.kind !== 'transfer').length;
 
   const lines: string[] = [`## Resumo — ${monthLabel}`, ''];
 
@@ -1886,15 +2250,17 @@ export function exportFinancesToMarkdown(
     lines.push('', '## Lançamentos', '');
     for (const item of data.items) {
       const statusTag = item.active ? '' : ' _(pausada)_';
-      const kindPrefix = item.kind === 'income' ? '+' : '';
+      const kindPrefix = item.kind === 'income' ? '+' : item.kind === 'transfer' ? '⇄ ' : '';
       const cycleLabel = item.installments
         ? `${item.installments}x parcelado`
         : getCycleLabel(item.cycle);
       const catLabel = getCategoryMeta(item.category).label;
-      const payName = (item.accountId && accMap.get(item.accountId)) || item.paymentMethod;
-      const pay = payName ? ` · ${payName}` : '';
+      const fromName = (item.accountId && accMap.get(item.accountId)) || item.paymentMethod;
+      const toName = item.toAccountId ? accMap.get(item.toAccountId) : undefined;
+      const pay = fromName ? (toName ? ` · ${fromName} → ${toName}` : ` · ${fromName}`) : '';
+      const tagsStr = item.tags?.length ? ` · ${item.tags.map((t) => `#${t}`).join(' ')}` : '';
       lines.push(
-        `- **${item.name}** — ${kindPrefix}${formatMoney(item.amountCents, data.currency)} (${cycleLabel} · ${catLabel} · início ${item.startDate}${pay})${statusTag}${item.notes ? `\n  ${item.notes}` : ''}`,
+        `- **${item.name}** — ${kindPrefix}${formatMoney(item.amountCents, data.currency)} (${cycleLabel} · ${catLabel} · início ${item.startDate}${pay}${tagsStr})${statusTag}${item.notes ? `\n  ${item.notes}` : ''}`,
       );
     }
   }
@@ -1989,6 +2355,8 @@ export function getInstallmentProgress(
   const singleData: FinancesData = { version: 1, currency: 'BRL', items: [item] };
 
   let paidCount = 0;
+  let totalCents = 0;
+  let paidCents = 0;
   let payoffDate = item.startDate;
   let payoffMonth0 = start.monthIndex0;
   let payoffYear = start.year;
@@ -2005,8 +2373,11 @@ export function getInstallmentProgress(
       payoffYear = y;
     }
     const occs = getOccurrencesForMonth(singleData, y, m0, todayIso);
+    const amt = occs[0]?.amountCents ?? item.amountCents;
+    totalCents += amt;
     if (occs[0]?.paid) {
       paidCount += 1;
+      paidCents += amt;
     }
   }
 
@@ -2019,9 +2390,9 @@ export function getInstallmentProgress(
     totalInstallments,
     paidCount,
     remainingCount,
-    totalCents: item.amountCents * totalInstallments,
-    paidCents: item.amountCents * paidCount,
-    remainingCents: item.amountCents * remainingCount,
+    totalCents,
+    paidCents,
+    remainingCents: Math.max(0, totalCents - paidCents),
     payoffDate,
     payoffLabel: `${payoffMonthCap} ${payoffYear}`,
   };
@@ -2053,7 +2424,7 @@ export function getBreakdownByKind(
   };
 
   for (const occ of occurrences) {
-    if (occ.item.kind === 'income') continue;
+    if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
     if (occ.item.kind === 'subscription') {
       out.subscriptionsCents += occ.amountCents;
       out.subscriptionsCount += 1;
@@ -2089,6 +2460,7 @@ export function duplicateFinanceItem(data: FinancesData, itemId: string): Financ
     name: `${src.name} (cópia)`.slice(0, 80),
     paidDates: [],
     unpaidDates: undefined,
+    amountOverrides: undefined,
   };
   const next = [...data.items];
   next.splice(idx + 1, 0, copy);
@@ -2116,9 +2488,18 @@ export function exportFinancesToCsv(
   const occs = getOccurrencesForMonth(data, viewYear, viewMonth0, todayIso);
   const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
   const kindLabel = (k: FinanceKind) =>
-    k === 'income' ? 'Receita' : k === 'subscription' ? 'Assinatura' : 'Gasto';
-  const payLabel = (item: FinanceItem) =>
-    (item.accountId && accMap.get(item.accountId)) || item.paymentMethod || '';
+    k === 'income'
+      ? 'Receita'
+      : k === 'transfer'
+        ? 'Transferência'
+        : k === 'subscription'
+          ? 'Assinatura'
+          : 'Gasto';
+  const payLabel = (item: FinanceItem) => {
+    const from = (item.accountId && accMap.get(item.accountId)) || item.paymentMethod || '';
+    const to = item.toAccountId ? accMap.get(item.toAccountId) || '' : '';
+    return to ? `${from} -> ${to}` : from;
+  };
 
   const header = [
     'Data',
@@ -2131,6 +2512,7 @@ export function exportFinancesToCsv(
     'Moeda',
     'Status',
     'Pagamento',
+    'Tags',
     'Observações',
   ];
 
@@ -2155,6 +2537,7 @@ export function exportFinancesToCsv(
                 ? 'Vencida'
                 : 'Pendente',
           payLabel(occ.item),
+          (occ.item.tags ?? []).join(' '),
           occ.item.notes ?? '',
         ])
       : data.items.map((item) => [
@@ -2168,6 +2551,7 @@ export function exportFinancesToCsv(
           data.currency,
           item.active ? 'Ativo' : 'Pausado',
           payLabel(item),
+          (item.tags ?? []).join(' '),
           item.notes ?? '',
         ]);
 

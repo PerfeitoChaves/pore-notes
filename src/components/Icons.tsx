@@ -1513,3 +1513,36 @@ export function WalletIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+/** Opposing arrows for account transfers and credit card bill payments. */
+export function ArrowLeftRightIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="m7 4-4 4 4 4" />
+      <path d="M3 8h14" />
+      <path d="m17 20 4-4-4-4" />
+      <path d="M21 16H7" />
+    </SvgBase>
+  );
+}
+
+/** Upward trend line for cash-flow projections and financial planning. */
+export function TrendingUpIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <polyline points="21 7 13.5 14.5 9 10 3 16" />
+      <polyline points="16 7 21 7 21 12" />
+    </SvgBase>
+  );
+}
+
+/** Pie chart icon for financial overview and budget distribution. */
+export function PieChartIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M21.2 15.9A10 10 0 1 1 8.1 2.8" />
+      <path d="M22 12A10 10 0 0 0 12 2v10z" />
+    </SvgBase>
+  );
+}
+
