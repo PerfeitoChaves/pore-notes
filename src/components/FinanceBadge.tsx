@@ -1,5 +1,4 @@
-import { useId, type CSSProperties } from 'react';
-import { useMediaUrl } from '../hooks/useMediaUrl';
+import { useEffect, useId, useState, type CSSProperties } from 'react';
 import {
   getCategoryMeta,
   getFinanceBrand,
@@ -8,6 +7,8 @@ import {
   type FinanceAccount,
   type FinanceItem,
 } from '../lib/finances';
+import { onMediaUpdated } from '../lib/mediaArrival';
+import { getMediaBlobUrl } from '../lib/mediaStore';
 import {
   renderFinanceAccountTypeSvg,
   renderFinanceBrandSvg,
@@ -23,7 +24,36 @@ interface FinanceBadgeProps {
   tiltDeg?: number;
 }
 
-const CUSTOM_MEDIA_ICON_RE = /^media:[a-zA-Z0-9_-]+$/;
+const CUSTOM_MEDIA_ICON_RE = /^media:([a-zA-Z0-9_-]+)$/;
+
+function useLocalMediaBlobUrl(rawIcon: string): string | null {
+  const match = CUSTOM_MEDIA_ICON_RE.exec(rawIcon);
+  const mediaId = match ? match[1] : null;
+  const [state, setState] = useState<{ mediaId: string | null; url: string | null }>({
+    mediaId: null,
+    url: null,
+  });
+
+  useEffect(() => {
+    if (!mediaId) return;
+    let cancelled = false;
+    const load = () => {
+      getMediaBlobUrl(mediaId).then((resolved) => {
+        if (cancelled) return;
+        const blobUrl = resolved && resolved.startsWith('blob:') ? resolved : null;
+        setState({ mediaId, url: blobUrl });
+      });
+    };
+    const off = onMediaUpdated(`media:${mediaId}`, load);
+    load();
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [mediaId]);
+
+  return mediaId && state.mediaId === mediaId ? state.url : null;
+}
 
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '').trim();
@@ -46,7 +76,7 @@ export function FinanceBadge({
 
   const rawIcon = item.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
-  const { url: customImgUrl } = useMediaUrl(isCustomMedia ? rawIcon : '');
+  const customImgUrl = useLocalMediaBlobUrl(rawIcon);
 
   const brand = !isCustomMedia ? resolveFinanceBrand(rawIcon || undefined, item.name) : undefined;
   const brandSvg = brand ? renderFinanceBrandSvg(brand.id, uid) : null;
@@ -104,7 +134,7 @@ export function FinanceBankBadge({
 
   const rawIcon = account.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
-  const { url: customImgUrl } = useMediaUrl(isCustomMedia ? rawIcon : '');
+  const customImgUrl = useLocalMediaBlobUrl(rawIcon);
 
   const explicitBrand = !isCustomMedia && rawIcon ? getFinanceBrand(rawIcon) : undefined;
   const brand =

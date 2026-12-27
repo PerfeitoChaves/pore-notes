@@ -290,26 +290,14 @@ async function writeRawMediaRecord(db: IDBDatabase, record: StoredMediaRecord): 
   });
 }
 
-/**
- * Persists a binary File or Blob into IndexedDB and returns a stable media reference ID.
- * SVGs are sanitized; files belonging to unlocked protected notes are encrypted with the note's session key.
- */
-export async function saveMediaFile(
-  file: File | Blob,
-  customName?: string,
+async function persistMediaBlob(
+  safeBlob: Blob,
+  mime: string,
+  name: string,
   ownerNoteId?: string,
 ): Promise<StoredMediaMeta> {
   const db = await openMediaDb();
   const id = `media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  const name = customName ?? (file instanceof File && file.name ? file.name : 'arquivo');
-  let mime = file.type || inferMimeFromFilename(name);
-  let safeBlob: Blob = file;
-
-  if (isSvgMedia(mime, name)) {
-    mime = 'image/svg+xml';
-    safeBlob = await sanitizeSvgBlob(file);
-  }
-
   const createdAt = Date.now();
   const sessionKey = ownerNoteId ? getActiveSessionKey(ownerNoteId) : undefined;
   let record: StoredMediaRecord;
@@ -363,6 +351,54 @@ export async function saveMediaFile(
     createdAt: record.createdAt,
     ...(ownerNoteId ? { ownerNoteId } : {}),
   };
+}
+
+/**
+ * Persists a binary File or Blob into IndexedDB and returns a stable media reference ID.
+ * SVGs are sanitized; files belonging to unlocked protected notes are encrypted with the note's session key.
+ */
+export async function saveMediaFile(
+  file: File | Blob,
+  customName?: string,
+  ownerNoteId?: string,
+): Promise<StoredMediaMeta> {
+  const name = customName ?? (file instanceof File && file.name ? file.name : 'arquivo');
+  let mime = file.type || inferMimeFromFilename(name);
+  let safeBlob: Blob = file;
+
+  if (isSvgMedia(mime, name)) {
+    mime = 'image/svg+xml';
+    safeBlob = await sanitizeSvgBlob(file);
+  }
+
+  return persistMediaBlob(safeBlob, mime, name, ownerNoteId);
+}
+
+export type SafeRasterImageMime = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+
+const SAFE_RASTER_IMAGE_MIMES = new Set<SafeRasterImageMime>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+/**
+ * Persists a verified raster image (PNG, JPEG, WebP, GIF) directly into IndexedDB
+ * without ever touching SVG/DOM parsing paths.
+ */
+export async function saveRasterImageFile(
+  blob: Blob,
+  mime: SafeRasterImageMime,
+  customName: string,
+  ownerNoteId?: string,
+): Promise<StoredMediaMeta> {
+  if (!SAFE_RASTER_IMAGE_MIMES.has(mime)) {
+    throw new Error('Formato de imagem não suportado.');
+  }
+  const bytes = await blob.arrayBuffer();
+  const typedBlob = new Blob([bytes], { type: mime });
+  return persistMediaBlob(typedBlob, mime, customName, ownerNoteId);
 }
 
 /**

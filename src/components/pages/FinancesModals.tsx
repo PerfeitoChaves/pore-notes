@@ -40,7 +40,7 @@ import {
   type CreditCardInvoice,
   type ImportedStatementRow,
 } from '../../lib/financesAnalytics';
-import { saveMediaFile } from '../../lib/mediaStore';
+import { saveRasterImageFile, type SafeRasterImageMime } from '../../lib/mediaStore';
 import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
@@ -52,12 +52,15 @@ import {
   UploadIcon,
 } from '../Icons';
 
-const ALLOWED_ICON_IMAGE_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-]);
+const ALLOWED_ICON_IMAGE_SPECS: Record<
+  string,
+  { mime: SafeRasterImageMime; ext: string }
+> = {
+  'image/png': { mime: 'image/png', ext: 'png' },
+  'image/jpeg': { mime: 'image/jpeg', ext: 'jpg' },
+  'image/webp': { mime: 'image/webp', ext: 'webp' },
+  'image/gif': { mime: 'image/gif', ext: 'gif' },
+};
 const MAX_CUSTOM_ICON_BYTES = 2 * 1024 * 1024;
 const FEATURED_MODAL_PRESET_IDS = [
   'appletv',
@@ -366,7 +369,8 @@ export function FinanceItemModal({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!ALLOWED_ICON_IMAGE_TYPES.has(file.type)) {
+    const spec = ALLOWED_ICON_IMAGE_SPECS[file.type];
+    if (!spec) {
       setIconError('Use uma imagem PNG, JPG, WebP ou GIF.');
       return;
     }
@@ -375,7 +379,7 @@ export function FinanceItemModal({
       return;
     }
     try {
-      const stored = await saveMediaFile(file, file.name);
+      const stored = await saveRasterImageFile(file, spec.mime, `finance-logo.${spec.ext}`);
       setDraft((prev) => ({ ...prev, icon: `media:${stored.id}` }));
       setIconError(null);
     } catch {
