@@ -113,6 +113,21 @@ describe('pore-server', () => {
     assert.equal(exited, false);
   });
 
+  it('allows Supabase HTTPS and Realtime WebSocket connections in desktop CSP', async () => {
+    const src = fs.readFileSync(SERVER, 'utf8');
+    const match = /const CSP_HEADER =\s*"([^"]+)"/.exec(src);
+    assert.ok(match, 'CSP_HEADER definition found in pore-server.mjs');
+    const cspFromSource = match[1];
+    const connectSrc = cspFromSource.split(';').map((s) => s.trim()).find((s) => s.startsWith('connect-src ')) || '';
+    assert.match(connectSrc, /https:\/\/\*\.supabase\.co\b/);
+    assert.match(connectSrc, /wss:\/\/\*\.supabase\.co\b/);
+
+    const res = await fetch(`http://127.0.0.1:${port}/`);
+    if (res.status === 200) {
+      assert.equal(res.headers.get('content-security-policy'), cspFromSource);
+    }
+  });
+
   it('refuses paths that leave dist/', async () => {
     // Encoded slashes survive URL parsing and decode to "../": these must be refused,
     // including a sibling folder whose name starts with "dist" (old startsWith check).
