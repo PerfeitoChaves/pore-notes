@@ -48,7 +48,13 @@ alter table public.pore_state
   add constraint pore_state_size_cap
   check (octet_length(payload::text) <= 1048576); -- 1 MB por estado
 
--- Row Level Security (RLS): cada usuário lê e altera somente os próprios registros.
+-- Permissões mínimas da Data API: somente usuários autenticados acessam as tabelas.
+revoke all on public.pore_notes from anon;
+revoke all on public.pore_state from anon;
+grant select, insert, update, delete on public.pore_notes to authenticated;
+grant select, insert, update, delete on public.pore_state to authenticated;
+
+-- Row Level Security (RLS): cada usuário autenticado lê e altera somente os próprios registros.
 alter table public.pore_notes enable row level security;
 alter table public.pore_state enable row level security;
 
@@ -56,15 +62,17 @@ drop policy if exists "pore_notes_owner_all" on public.pore_notes;
 create policy "pore_notes_owner_all"
   on public.pore_notes
   for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 drop policy if exists "pore_state_owner_all" on public.pore_state;
 create policy "pore_state_owner_all"
   on public.pore_state
   for all
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
 
 -- Habilita Realtime nas tabelas de texto para sincronização instantânea entre PC e celular.
 do $$

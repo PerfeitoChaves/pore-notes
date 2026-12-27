@@ -98,7 +98,10 @@ describe('Supabase schema and config guardrails', () => {
     );
     assert.equal(SUPABASE_SCHEMA_SQL.trim(), diskSql.trim());
     assert.match(diskSql, /enable row level security/i);
-    assert.match(diskSql, /auth\.uid\(\)\s*=\s*user_id/i);
+    assert.match(diskSql, /to authenticated/i);
+    assert.match(diskSql, /\(select auth\.uid\(\)\)\s*=\s*user_id/i);
+    assert.match(diskSql, /revoke all on public\.pore_notes from anon/i);
+    assert.match(diskSql, /grant select, insert, update, delete on public\.pore_notes to authenticated/i);
     assert.match(diskSql, /pore_notes_text_size_cap/i);
   });
 
