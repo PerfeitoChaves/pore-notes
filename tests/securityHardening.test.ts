@@ -28,7 +28,7 @@ registerHooks({
 const { openSqliteDatabase, buildSqliteDatabase } = await import('../src/lib/sqliteMini.ts');
 const { zipTree } = await import('../src/lib/zipFile.ts');
 const { buildAnkiApkgBytes, parseAnkiApkgBytes, ankiHtmlToMarkdown } = await import('../src/lib/ankiCodec.ts');
-const { sanitizeDisplayMediaUrl } = await import('../src/lib/mediaSafety.ts');
+const { sanitizeDisplayMediaUrl, sanitizeHttpMediaUrl } = await import('../src/lib/mediaSafety.ts');
 const { serializeBlocksToContent } = await import('../src/lib/blocks.ts');
 const { verifyArchive, sha256 } = await import('../src/lib/archiveIntegrity.ts');
 const { parseWorkspaceBackup, createNote } = await import('../src/lib/storage.ts');
@@ -229,12 +229,21 @@ describe('CodeQL regressions: HTML stripping, media URL sanitization, and table 
     assert.equal(sanitizeDisplayMediaUrl('http://127.0.0.1:45771/a.png'), 'http://127.0.0.1:45771/a.png');
     assert.equal(sanitizeDisplayMediaUrl('blob:https://example.com/1234'), 'blob:https://example.com/1234');
     assert.equal(sanitizeDisplayMediaUrl('data:image/png;base64,AA=='), 'data:image/png;base64,AA==');
+    assert.equal(sanitizeDisplayMediaUrl('data:audio/mpeg;base64,AA=='), 'data:audio/mpeg;base64,AA==');
+    assert.equal(sanitizeDisplayMediaUrl('capacitor://localhost/a.png'), 'capacitor://localhost/a.png');
     assert.equal(sanitizeDisplayMediaUrl('/icon-192.png'), '/icon-192.png');
 
     assert.equal(sanitizeDisplayMediaUrl('javascript:alert(1)'), null);
     assert.equal(sanitizeDisplayMediaUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), null);
     assert.equal(sanitizeDisplayMediaUrl('data:text/html;base64,PHNjcmlwdD4='), null);
     assert.equal(sanitizeDisplayMediaUrl('//evil.example/x.png'), null);
+
+    assert.equal(sanitizeHttpMediaUrl('https://example.com/a.gif'), 'https://example.com/a.gif');
+    assert.equal(sanitizeHttpMediaUrl('http://example.com/a.gif'), 'http://example.com/a.gif');
+    assert.equal(sanitizeHttpMediaUrl('javascript:alert(1)'), null);
+    assert.equal(sanitizeHttpMediaUrl('data:image/png;base64,AA=='), null);
+    assert.equal(sanitizeHttpMediaUrl('blob:https://example.com/1234'), null);
+    assert.equal(sanitizeHttpMediaUrl('/rel'), null);
   });
 
   it('escapes backslashes before pipes in Markdown table cells', () => {

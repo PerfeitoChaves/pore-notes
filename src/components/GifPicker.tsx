@@ -4,7 +4,7 @@ import { bundledCopyOf } from '../lib/localMedia';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { usePresence } from '../hooks/usePresence';
 import { isSafeMediaUrl } from '../lib/markdown';
-import { sanitizeDisplayMediaUrl } from '../lib/mediaSafety';
+import { sanitizeHttpMediaUrl } from '../lib/mediaSafety';
 import { saveMediaFile } from '../lib/mediaStore';
 import { CloseIcon, SearchIcon, UploadIcon } from './Icons';
 
@@ -233,8 +233,7 @@ export function GifPicker({ open, ownerNoteId, onSelect, onClose }: GifPickerPro
               />
             </label>
             {(() => {
-              const trimmed = urlInput.trim();
-              const safePreviewUrl = isSafeMediaUrl(trimmed) ? sanitizeDisplayMediaUrl(trimmed) : null;
+              const safePreviewUrl = sanitizeHttpMediaUrl(urlInput);
               return safePreviewUrl ? (
                 <div className="gif-url-preview">
                   <img src={safePreviewUrl} alt={altInput || 'Pré-visualização'} />
