@@ -1,10 +1,12 @@
-name: Build Android APK & Windows installer
+name: CI Completo & Build (APK + EXE)
 
 on:
+  pull_request:
   workflow_dispatch:
   push:
     branches:
       - main
+      - CI-TESTES
       - 'feat/**'
       # Fix branches touch the Java too; the release step below still runs only for main.
       - 'fix/**'
@@ -18,8 +20,282 @@ concurrency:
   group: ${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  # ───────────────────── Stage 1: Tests, Quality & Security ─────────────────────
+
+  quality:
+    name: Typecheck, Lint, Build & Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: ESLint (bugs reais & hooks)
+        run: npm run lint
+
+      - name: Production Vite build
+        run: npx vite build
+
+      - name: Bundle size & leak audit
+        run: node scripts/check-bundle.mjs
+
+  unit-and-coverage:
+    name: Unitários & Cobertura
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests with coverage
+        run: node scripts/check-unit-coverage.mjs
+
+      - name: Upload LCOV coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-lcov
+          path: coverage.lcov
+          if-no-files-found: ignore
+          retention-days: 7
+
+  supabase-rls:
+    name: Postgres Real — Schema & RLS
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci_local_password_only
+          POSTGRES_DB: pore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Verify schema idempotency, anon block, RLS isolation & size caps
+        env:
+          PGPASSWORD: ci_local_password_only
+        run: |
+          psql -h 127.0.0.1 -U postgres -d pore_test -v ON_ERROR_STOP=1 -f scripts/test-rls.sql
+
+  android-unit:
+    name: Testes Unitários Android (Robolectric)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore Robolectric & Gradle caches
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/repository/org/robolectric
+            ~/.gradle/wrapper
+            ~/.gradle/caches/modules-2
+          key: gradle-unit-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-unit-
+
+      - name: Sync Capacitor Android assets
+        run: npm run android:sync
+
+      - name: Run Robolectric unit tests
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest
+
+  e2e-shards:
+    name: E2E Shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Cache test voices
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/voices
+          key: voices-${{ hashFiles('public/voice/packs.json') }}
+
+      - name: Get voices for tests
+        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber kokoro
+
+      - name: Build app bundle once for shard
+        run: node desktop/tests/build-app.mjs
+
+      - name: Run E2E shard ${{ matrix.shard }}/4
+        env:
+          PORE_FAIL_DIR: fail-shots-${{ matrix.shard }}
+          CI: 'true'
+        run: node scripts/run-e2e-shard.mjs ${{ matrix.shard }} 4
+
+      - name: Upload failure screenshots (if any)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-failure-shots-shard-${{ matrix.shard }}
+          path: fail-shots-${{ matrix.shard }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Scan repository for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  npm-audit:
+    name: npm audit (prod high/critical)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+  dependency-review:
+    name: Dependency Review (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check new dependencies for high CVEs
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  codeql:
+    name: CodeQL SAST (JS/TS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          queries: security-extended
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+
+  # ───────────────────── Stage 2: Build APK & EXE (only after ALL tests pass) ─────────────────────
+
   build-apk:
+    name: Build Android APK
+    needs:
+      - quality
+      - unit-and-coverage
+      - supabase-rls
+      - android-unit
+      - e2e-shards
+      - secret-scan
+      - npm-audit
+      - dependency-review
+      - codeql
+    # Explicit gate so skipped PR-only dependency-review does not skip builds on push.
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.quality.result == 'success' &&
+      needs.unit-and-coverage.result == 'success' &&
+      needs.supabase-rls.result == 'success' &&
+      needs.android-unit.result == 'success' &&
+      needs.e2e-shards.result == 'success' &&
+      needs.secret-scan.result == 'success' &&
+      needs.npm-audit.result == 'success' &&
+      needs.codeql.result == 'success' &&
+      (needs.dependency-review.result == 'success' || needs.dependency-review.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
@@ -43,14 +319,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Keep the test voices and the pretend Androids from one build to the next
-        uses: actions/cache@v6
-        with:
-          path: |
-            ${{ runner.temp }}/voices
-            ~/.m2/repository/org/robolectric
-          key: voices-and-androids-${{ hashFiles('public/voice/packs.json', 'android/app/build.gradle') }}
-
       # Fetched again on every build, they end up refused: to the servers that have them, all the
       # builds of GitHub are one visitor who asks too much.
       - name: Keep Gradle and the Android libraries from one build to the next
@@ -62,13 +330,6 @@ jobs:
           key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-
 
-      # The lightest and the best, which are made in different ways.
-      - name: Get the voices for the tests
-        run: node desktop/tests/get-voice.mjs ${{ runner.temp }}/voices faber kokoro
-
-      - name: Run tests
-        run: npm test
-
       - name: Build web bundle & sync Capacitor Android
         env:
           # Shown in Configurações → Diagnóstico, matching the APK's versionName.
@@ -77,12 +338,6 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run android:sync
-
-      - name: Test the Android code
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew testReleaseUnitTest
 
       - name: Restore personal Android keystore (if configured)
         shell: bash
@@ -163,6 +418,7 @@ jobs:
   # The same signed APK, on a real Android: installed, used, and left reading with the screen
   # off. Not on main, which only gets what went through here.
   try-android:
+    name: Try APK on Android Emulator
     needs: build-apk
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -241,6 +497,30 @@ jobs:
           retention-days: 3
 
   build-windows:
+    name: Build Windows Installer (EXE)
+    needs:
+      - quality
+      - unit-and-coverage
+      - supabase-rls
+      - android-unit
+      - e2e-shards
+      - secret-scan
+      - npm-audit
+      - dependency-review
+      - codeql
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.quality.result == 'success' &&
+      needs.unit-and-coverage.result == 'success' &&
+      needs.supabase-rls.result == 'success' &&
+      needs.android-unit.result == 'success' &&
+      needs.e2e-shards.result == 'success' &&
+      needs.secret-scan.result == 'success' &&
+      needs.npm-audit.result == 'success' &&
+      needs.codeql.result == 'success' &&
+      (needs.dependency-review.result == 'success' || needs.dependency-review.result == 'skipped') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -338,7 +618,7 @@ jobs:
           $voice = 'http://127.0.0.1:45771/__pore_voice'
           Invoke-RestMethod "$voice/install" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"faber"}' | Out-Null
           $pack = $null
-          for ($i = 0; $i -lt 90; $i++) {
+          for ($i = 0; $i -lt 90 -and -not $pack; $i++) {
             Start-Sleep -Seconds 1
             $pack = (Invoke-RestMethod "$voice/packs" -Headers $h).packs | Where-Object { $_.id -eq 'faber' }
             if (-not $pack) { throw 'O app instalado nao tem a biblioteca de vozes' }
@@ -464,8 +744,12 @@ jobs:
           retention-days: ${{ github.ref == 'refs/heads/main' && 1 || 3 }}
 
   publish-windows:
+    name: Publish EXE to Release
     needs: [build-apk, build-windows]
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: >-
+      (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      needs.build-apk.result == 'success' &&
+      needs.build-windows.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
