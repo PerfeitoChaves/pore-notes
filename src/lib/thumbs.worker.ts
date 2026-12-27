@@ -8,7 +8,9 @@ const scope = self as unknown as {
   postMessage(message: { id: string; thumb: Blob | null }): void;
 };
 
-scope.onmessage = async ({ data: { id, blob, width, height } }) => {
+scope.onmessage = async (event) => {
+  if (event.origin && event.origin !== self.location.origin) return;
+  const { id, blob, width, height } = event.data;
   let thumb: Blob | null = null;
   try {
     const bitmap = await createImageBitmap(blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'medium' });

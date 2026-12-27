@@ -94,6 +94,78 @@ function htmlAttribute(tag: string, name: string): string {
   return decodeHtmlEntities(found?.[1] ?? found?.[2] ?? found?.[3] ?? '').trim();
 }
 
+function stripHtmlBlock(input: string, tagName: 'style' | 'script'): string {
+  const openToken = `<${tagName}`;
+  const closeToken = `</${tagName}`;
+  let current = input;
+  for (;;) {
+    const lower = current.toLowerCase();
+    let out = '';
+    let pos = 0;
+    let removed = false;
+    while (pos < current.length) {
+      const start = lower.indexOf(openToken, pos);
+      if (start === -1) {
+        out += current.slice(pos);
+        break;
+      }
+      const nextChar = lower[start + openToken.length];
+      const isTagBoundary = !nextChar || /[\s/>]/.test(nextChar);
+      if (!isTagBoundary) {
+        out += current.slice(pos, start + openToken.length);
+        pos = start + openToken.length;
+        continue;
+      }
+      out += current.slice(pos, start);
+      removed = true;
+      let searchFrom = start + openToken.length;
+      let endIdx = -1;
+      while (searchFrom < current.length) {
+        const closeStart = lower.indexOf(closeToken, searchFrom);
+        if (closeStart === -1) break;
+        const afterClose = lower[closeStart + closeToken.length];
+        if (!afterClose || /[\s>]/.test(afterClose)) {
+          const gt = current.indexOf('>', closeStart + closeToken.length);
+          endIdx = gt === -1 ? current.length : gt + 1;
+          break;
+        }
+        searchFrom = closeStart + closeToken.length;
+      }
+      pos = endIdx === -1 ? current.length : endIdx;
+    }
+    current = out;
+    if (!removed) break;
+  }
+  return current;
+}
+
+function stripHtmlTags(input: string): string {
+  let current = input;
+  for (;;) {
+    let out = '';
+    let pos = 0;
+    let removed = false;
+    while (pos < current.length) {
+      const lt = current.indexOf('<', pos);
+      if (lt === -1) {
+        out += current.slice(pos);
+        break;
+      }
+      const gt = current.indexOf('>', lt + 1);
+      if (gt === -1) {
+        out += current.slice(pos);
+        break;
+      }
+      out += current.slice(pos, lt);
+      pos = gt + 1;
+      removed = true;
+    }
+    current = out;
+    if (!removed) break;
+  }
+  return current;
+}
+
 export function ankiHtmlToMarkdown(
   raw: string,
   options?: { resolveImage?: (filename: string) => string | null },
@@ -101,9 +173,9 @@ export function ankiHtmlToMarkdown(
   if (!raw) return '';
   let text = raw.replace(/\r\n/g, '\n');
 
-  // Remove <style> and <script> blocks cleanly.
-  text = text.replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '');
-  text = text.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  // Remove <style> and <script> blocks cleanly without HTML regexes.
+  text = stripHtmlBlock(text, 'style');
+  text = stripHtmlBlock(text, 'script');
 
   // MathJax / LaTeX markers -> Pore `$` / `$$`.
   text = text.replace(/\\\[([\s\S]*?)\\\]/g, (_m, inner: string) => `$$${inner.trim()}$$`);
@@ -138,12 +210,12 @@ export function ankiHtmlToMarkdown(
   text = text.replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, around('*'));
   text = text.replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, '`$1`');
   text = text.replace(/<pre\b[^>]*>([\s\S]*?)<\/pre>/gi, (_m, inner: string) => {
-    return `\n\`\`\`\n${inner.replace(/<[^>]+>/g, '')}\n\`\`\`\n`;
+    return `\n\`\`\`\n${stripHtmlTags(inner)}\n\`\`\`\n`;
   });
   text = text.replace(/<li\b[^>]*>([\s\S]*?)<\/li>/gi, '\n- $1');
   text = text.replace(/<br\s*\/?>/gi, '\n');
   text = text.replace(/<\/(?:div|p|h[1-6]|tr|ul|ol|blockquote)>/gi, '\n');
-  text = text.replace(/<[^>]+>/g, '');
+  text = stripHtmlTags(text);
 
   text = decodeHtmlEntities(text);
   // Collapse excessive blank lines & trailing spaces per line.

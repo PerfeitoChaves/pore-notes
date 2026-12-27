@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { useFocusTrap } from '../hooks/useFocusTrap';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { sanitizeDisplayMediaUrl } from '../lib/mediaSafety';
 import type { ReadableFile } from '../lib/fileKinds';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
@@ -127,13 +128,14 @@ function ImageSlide({
   const [preview, setPreview] = useState(() => item.preview ?? thumbOf(item.id));
   if (error || broken) return <p className="viewer-note">Não foi possível abrir esta imagem.</p>;
   if (!url) return null;
+  const safePreview = preview ? sanitizeDisplayMediaUrl(preview) : null;
   return (
     <img
       src={url}
       alt={item.name}
       draggable={false}
       decoding="async"
-      style={preview ? { backgroundImage: `url("${preview}")` } : undefined}
+      style={safePreview ? { backgroundImage: `url("${safePreview.replace(/"/g, '%22')}")` } : undefined}
       onLoad={(e) => {
         if (current) onReady();
         e.currentTarget.decode().then(

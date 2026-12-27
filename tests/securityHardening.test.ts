@@ -27,7 +27,9 @@ registerHooks({
 
 const { openSqliteDatabase, buildSqliteDatabase } = await import('../src/lib/sqliteMini.ts');
 const { zipTree } = await import('../src/lib/zipFile.ts');
-const { buildAnkiApkgBytes, parseAnkiApkgBytes } = await import('../src/lib/ankiCodec.ts');
+const { buildAnkiApkgBytes, parseAnkiApkgBytes, ankiHtmlToMarkdown } = await import('../src/lib/ankiCodec.ts');
+const { sanitizeDisplayMediaUrl, sanitizeHttpMediaUrl } = await import('../src/lib/mediaSafety.ts');
+const { serializeBlocksToContent } = await import('../src/lib/blocks.ts');
 const { verifyArchive, sha256 } = await import('../src/lib/archiveIntegrity.ts');
 const { parseWorkspaceBackup, createNote } = await import('../src/lib/storage.ts');
 const { mergeStudySyncData } = await import('../src/lib/studySystem.ts');
@@ -204,5 +206,56 @@ describe('Shareable HTML link escaping and :::prompt header rendering (M13)', ()
     assert.ok(html.includes('href="https://example.com/search?a=1&amp;b=2"'), 'href should escape & once');
     assert.equal(html.includes('&amp;amp;'), false, 'href must not double-escape &');
     assert.ok(html.includes('Prompt: Resumo Executivo'), ':::prompt[meta] title should be displayed');
+  });
+});
+
+describe('CodeQL regressions: HTML stripping, media URL sanitization, and table escaping', () => {
+  it('strips nested, malformed, and unclosed script/style blocks and tags in ankiHtmlToMarkdown', () => {
+    assert.equal(
+      ankiHtmlToMarkdown('<scr<script></script>ipt>alert(1)</scr<script></script>ipt>ok'),
+      'ok',
+    );
+    assert.equal(ankiHtmlToMarkdown('<scr<script>ipt>alert(1)</scr</script>ipt>ok'), '');
+    assert.equal(ankiHtmlToMarkdown('a<script>x</script >b'), 'ab');
+    assert.equal(ankiHtmlToMarkdown('safe<script>evil'), 'safe');
+    assert.equal(ankiHtmlToMarkdown('<style>.x{color:red}</style>text'), 'text');
+    assert.equal(ankiHtmlToMarkdown('<<script>>hi'), '<');
+    assert.equal(ankiHtmlToMarkdown('<<tag>>hi'), '>hi');
+    assert.equal(ankiHtmlToMarkdown('<b>bold</b>'), '**bold**');
+  });
+
+  it('allows safe media display URLs and blocks SVG/HTML data URIs and script schemes', () => {
+    assert.equal(sanitizeDisplayMediaUrl('https://example.com/pic.png'), 'https://example.com/pic.png');
+    assert.equal(sanitizeDisplayMediaUrl('http://127.0.0.1:45771/a.png'), 'http://127.0.0.1:45771/a.png');
+    assert.equal(sanitizeDisplayMediaUrl('blob:https://example.com/1234'), 'blob:https://example.com/1234');
+    assert.equal(sanitizeDisplayMediaUrl('data:image/png;base64,AA=='), 'data:image/png;base64,AA==');
+    assert.equal(sanitizeDisplayMediaUrl('data:audio/mpeg;base64,AA=='), 'data:audio/mpeg;base64,AA==');
+    assert.equal(sanitizeDisplayMediaUrl('capacitor://localhost/a.png'), 'capacitor://localhost/a.png');
+    assert.equal(sanitizeDisplayMediaUrl('/icon-192.png'), '/icon-192.png');
+
+    assert.equal(sanitizeDisplayMediaUrl('javascript:alert(1)'), null);
+    assert.equal(sanitizeDisplayMediaUrl('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='), null);
+    assert.equal(sanitizeDisplayMediaUrl('data:text/html;base64,PHNjcmlwdD4='), null);
+    assert.equal(sanitizeDisplayMediaUrl('//evil.example/x.png'), null);
+
+    assert.equal(sanitizeHttpMediaUrl('https://example.com/a.gif'), 'https://example.com/a.gif');
+    assert.equal(sanitizeHttpMediaUrl('http://example.com/a.gif'), 'http://example.com/a.gif');
+    assert.equal(sanitizeHttpMediaUrl('javascript:alert(1)'), null);
+    assert.equal(sanitizeHttpMediaUrl('data:image/png;base64,AA=='), null);
+    assert.equal(sanitizeHttpMediaUrl('blob:https://example.com/1234'), null);
+    assert.equal(sanitizeHttpMediaUrl('/rel'), null);
+  });
+
+  it('escapes backslashes before pipes in Markdown table cells', () => {
+    const md = serializeBlocksToContent([
+      {
+        id: 't1',
+        type: 'table',
+        headers: ['A', 'B'],
+        alignments: ['left', 'left'],
+        rows: [['a\\|b', 'ok']],
+      },
+    ]);
+    assert.ok(md.includes('a\\\\\\|b'), `expected escaped backslash and pipe, got: ${md}`);
   });
 });

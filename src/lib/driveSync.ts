@@ -769,8 +769,20 @@ async function shouldRetry(res: Response, method = 'GET'): Promise<boolean> {
   return res.status >= 500 && method !== 'POST';
 }
 
+function randomUnit(): number {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return buf[0] / 0x1_0000_0000;
+}
+
+function randomHex(byteLength = 12): string {
+  const buf = new Uint8Array(byteLength);
+  crypto.getRandomValues(buf);
+  return Array.from(buf, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const waitToRetry = (attempt: number) =>
-  new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + Math.random() * 250));
+  new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + randomUnit() * 250));
 
 /** Why Google refused it, for the person to read. */
 async function refusalOf(res: Response): Promise<Error> {
@@ -1021,7 +1033,7 @@ async function uploadFile(
     }, (meta) => meta), data, resume);
     if (id !== null) return id;
   }
-  const boundary = `pore${Math.random().toString(36).slice(2)}`;
+  const boundary = `pore${randomHex(12)}`;
   const res = await ask('multipart', { 'Content-Type': `multipart/related; boundary=${boundary}` }, (meta) => new Blob([
     `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`,
     `--${boundary}\r\nContent-Type: application/octet-stream\r\n\r\n`,

@@ -205,7 +205,7 @@ function tableToMarkdown(rows: string[][]): string {
   if (rows.length === 0) return '';
   const colCount = Math.max(...rows.map((r) => r.length));
   const normalizeRow = (r: string[]) =>
-    Array.from({ length: colCount }, (_, idx) => (r[idx] ?? '').replace(/\|/g, '\\|').trim());
+    Array.from({ length: colCount }, (_, idx) => (r[idx] ?? '').replace(/[\\|]/g, '\\$&').trim());
   const head = normalizeRow(rows[0]);
   const sep = head.map(() => ':---');
   const body = rows.slice(1).map(normalizeRow);

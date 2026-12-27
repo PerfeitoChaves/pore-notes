@@ -159,4 +159,29 @@ describe('signing in with Google on the PC', () => {
     assert.ok(!`${good.stdout}${good.stderr}`.includes(APP.secret));
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))).sort(), ['clientId', 'clientSecret']);
   });
+
+  it('never reflects attacker-controlled error_description on OAuth error callback', async () => {
+    pc.ship(APP);
+    const { authUrl, flowId } = await pc.call('connect', {});
+    const parsedAuth = new URL(authUrl);
+    const redirectUri = parsedAuth.searchParams.get('redirect_uri');
+    const state = parsedAuth.searchParams.get('state');
+    const cbUrl = new URL(redirectUri);
+    cbUrl.searchParams.set('state', state);
+    cbUrl.searchParams.set('error', 'custom_error');
+    cbUrl.searchParams.set('error_description', '<script>alert(1)</script>');
+
+    const res = await fetch(cbUrl.href);
+    const html = await res.text();
+    assert.equal(res.status, 400);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(res.headers.get('content-security-policy')?.includes("default-src 'none'"));
+    assert.ok(!html.includes('<script>alert(1)</script>'));
+    assert.ok(!html.includes('custom_error'));
+    assert.ok(!html.includes('alert(1)'));
+
+    const end = await pc.call(`wait?flowId=${flowId}`);
+    assert.equal(end.status, 'error');
+    assert.ok(!String(end.error || '').includes('alert(1)'));
+  });
 });

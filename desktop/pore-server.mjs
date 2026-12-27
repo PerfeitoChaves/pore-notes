@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -175,7 +176,7 @@ function readJsonBody(req) {
 
 function writeJsonAtomic(filePath, payload) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   fs.writeFileSync(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
   try {
     fs.chmodSync(tmpPath, 0o600);
@@ -414,8 +415,11 @@ async function handleRequest(req, res) {
         key === 'notes' ? maybeWriteDailySnapshot(envelope) : listSnapshotFiles().length;
       sendJson(res, 200, { ok: true, savedAt, vaultDir: VAULT_DIR, snapshotCount });
     } catch (err) {
-      const code = err?.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
-      sendJson(res, code, { ok: false, error: err?.message || 'Erro ao gravar as notas no disco' });
+      const tooBig = err?.message === 'PAYLOAD_TOO_LARGE';
+      sendJson(res, tooBig ? 413 : 400, {
+        ok: false,
+        error: tooBig ? 'PAYLOAD_TOO_LARGE' : 'Erro ao gravar as notas no disco',
+      });
     }
     return;
   }

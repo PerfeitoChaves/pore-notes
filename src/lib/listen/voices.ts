@@ -71,12 +71,13 @@ export function voiceLabel(name: string): string {
   if (code) return GOOGLE_ANDROID[code] ?? `Voz ${code.split('-x-')[1].toUpperCase()}`;
   const bare = name
     .replace(/^(?:Microsoft|Google|Apple)\s+/i, '')
-    .replace(/\s*(?:Online)?\s*\(Natural\)/i, '')
-    .replace(/Multilingual/i, '')
+    .replace(/\s*(?:Online)?\s*\(Natural\)/gi, ' ')
+    .replace(/\bMultilingual\b/gi, ' ')
     .replace(/\s+-\s+.*$/, '')
     .replace(/[-_](?:local|network|language)$/i, '')
     // 'pt-supertonic-F3' is Supertonic F3.
     .replace(/^[a-z]{2,3}(?:[-_][A-Z]{2})?[-_](?![A-Z]{2}$)(\p{L})(.*)$/u, (_, first: string, rest: string) => first.toUpperCase() + rest.replace(/[-_]+/g, ' '))
+    .replace(/\s{2,}/g, ' ')
     .trim();
   return /^portugu[eê]s do brasil$/i.test(bare) ? 'Google' : bare || name;
 }

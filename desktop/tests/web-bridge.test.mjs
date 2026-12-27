@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'node:test';
 import zlib from 'node:zlib';
 import {
   assertSafePublicUrl,
+  extractLinkPreview,
   handleIcsFetch,
   handleLinkPreview,
   isPrivateOrReservedIp,
@@ -232,5 +233,14 @@ describe('route handlers', () => {
     await handleIcsFetch({}, 'webcal://192.168.0.1/cal.ics', send);
     assert.equal(out.payload.ok, false);
     assert.match(out.payload.error, /privado|reservado/);
+  });
+
+  it('extractLinkPreview decodes basic HTML entities in a single pass', () => {
+    const preview = extractLinkPreview(
+      '<html><head><title>&amp;lt;script&amp;gt;ok&amp;lt;/script&amp;gt;</title></head></html>',
+      'https://example.com/',
+      'text/html',
+    );
+    assert.equal(preview.title, '&lt;script&gt;ok&lt;/script&gt;');
   });
 });

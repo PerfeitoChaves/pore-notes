@@ -29,6 +29,43 @@ class SignInError extends Error {
   }
 }
 
+class GoogleConfigError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'GoogleConfigError';
+  }
+}
+
+const OAUTH_CALLBACK_ERRORS = {
+  access_denied: 'O acesso não foi permitido na página do Google.',
+  invalid_request: 'O pedido de login enviado ao Google foi inválido.',
+  unauthorized_client: 'O Google não autorizou este cliente OAuth.',
+  server_error: 'O Google encontrou um erro temporário ao autenticar.',
+  temporarily_unavailable: 'O serviço de login do Google está temporariamente indisponível.',
+};
+
+const OAUTH_DEFAULT_ERROR =
+  'O Google não concluiu a autorização. Feche esta aba e tente novamente pelo pore.';
+
+function stateMatches(returnedState, expectedState) {
+  const a = Buffer.from(String(returnedState || ''), 'utf8');
+  const b = Buffer.from(String(expectedState || ''), 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function sendCallbackHtml(res, statusCode, opts) {
+  const csp = opts.ok
+    ? "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    : "default-src 'none'; style-src 'unsafe-inline'";
+  res.writeHead(statusCode, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': csp,
+  });
+  res.end(renderCallbackPage(opts));
+}
+
 export function resolveVaultDir(rootDir) {
   const configured = process.env.PORE_VAULT_DIR;
   const primary =
@@ -76,7 +113,7 @@ function readAuthRecord(vaultDir) {
 function writeAuthRecord(vaultDir, record) {
   const filePath = authFilePath(vaultDir);
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   const payload = JSON.stringify({ ...record, v: 1, updatedAt: Date.now() }, null, 2);
   fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
   try {
@@ -94,7 +131,7 @@ function writeAuthRecord(vaultDir, record) {
 
 export function parseGoogleCredentialsInput(input) {
   if (!input || typeof input !== 'object') {
-    throw new Error('Dados de credenciais inválidos.');
+    throw new GoogleConfigError('Dados de credenciais inválidos.');
   }
 
   let clientId = '';
@@ -106,14 +143,14 @@ export function parseGoogleCredentialsInput(input) {
       try {
         parsed = JSON.parse(parsed);
       } catch {
-        throw new Error('Arquivo JSON do Google Cloud inválido.');
+        throw new GoogleConfigError('Arquivo JSON do Google Cloud inválido.');
       }
     }
     if (!parsed || typeof parsed !== 'object') {
-      throw new Error('Estrutura do arquivo JSON do Google Cloud inválida.');
+      throw new GoogleConfigError('Estrutura do arquivo JSON do Google Cloud inválida.');
     }
     if (parsed.web) {
-      throw new Error('Esse arquivo é de um app da Web. Na página do Google, crie um do tipo App para computador.');
+      throw new GoogleConfigError('Esse arquivo é de um app da Web. Na página do Google, crie um do tipo App para computador.');
     }
     const section = parsed.installed && typeof parsed.installed === 'object' ? parsed.installed : parsed;
     clientId = String(section.client_id ?? section.clientId ?? '').trim();
@@ -124,10 +161,10 @@ export function parseGoogleCredentialsInput(input) {
   }
 
   if (!CLIENT_ID_RE.test(clientId)) {
-    throw new Error('O ID do cliente deve terminar em .apps.googleusercontent.com.');
+    throw new GoogleConfigError('O ID do cliente deve terminar em .apps.googleusercontent.com.');
   }
   if (!clientSecret || clientSecret.length < 8) {
-    throw new Error('Informe a chave secreta do cliente (Client Secret) do Google Cloud.');
+    throw new GoogleConfigError('Informe a chave secreta do cliente (Client Secret) do Google Cloud.');
   }
   return { clientId, clientSecret };
 }
@@ -201,12 +238,16 @@ function openSystemBrowser(url) {
   }
 }
 
+const HTML_ESCAPE_MAP = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+};
+
 function escapeHtml(text) {
-  return String(text ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
+  return String(text ?? '').replace(/[&<>"']/g, (ch) => HTML_ESCAPE_MAP[ch]);
 }
 
 function renderCallbackPage({ ok, title, subtitle }) {
@@ -331,7 +372,7 @@ function forgetAuthRecord(vaultDir) {
 
 function configureCredentials(vaultDir, input) {
   if (input?.builtIn) {
-    if (!builtInClient()) throw new Error('Este app não veio registrado no Google.');
+    if (!builtInClient()) throw new GoogleConfigError('Este app não veio registrado no Google.');
     forgetAuthRecord(vaultDir);
     return buildPublicStatus(vaultDir);
   }
@@ -409,49 +450,39 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
     }
 
     if (flow.status !== 'pending') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        renderCallbackPage({
-          ok: flow.status === 'done',
-          title: flow.status === 'done' ? 'Já conectado' : 'Sessão encerrada',
-          subtitle: 'Você pode fechar esta aba e voltar para o pore.',
-        }),
-      );
+      sendCallbackHtml(res, 200, {
+        ok: flow.status === 'done',
+        title: flow.status === 'done' ? 'Já conectado' : 'Sessão encerrada',
+        subtitle: 'Você pode fechar esta aba e voltar para o pore.',
+      });
       return;
     }
 
     const returnedState = reqUrl.searchParams.get('state') || '';
     const oauthError = reqUrl.searchParams.get('error');
-    const oauthErrorDesc = reqUrl.searchParams.get('error_description');
     const code = reqUrl.searchParams.get('code');
 
-    if (returnedState !== flow.state) {
-      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        renderCallbackPage({
-          ok: false,
-          title: 'Verificação inválida',
-          subtitle: 'O código de segurança (state) não confere. Feche esta aba e tente conectar de novo pelo pore.',
-        }),
-      );
+    if (!stateMatches(returnedState, flow.state)) {
+      sendCallbackHtml(res, 400, {
+        ok: false,
+        title: 'Verificação inválida',
+        subtitle: 'O código de segurança (state) não confere. Feche esta aba e tente conectar de novo pelo pore.',
+      });
       return;
     }
 
     if (oauthError || !code) {
       const msg =
-        oauthError === 'access_denied'
-          ? 'O acesso não foi permitido na página do Google.'
-          : oauthErrorDesc || oauthError || 'O Google não retornou o código de autorização.';
+        (oauthError && Object.prototype.hasOwnProperty.call(OAUTH_CALLBACK_ERRORS, oauthError)
+          ? OAUTH_CALLBACK_ERRORS[oauthError]
+          : null) || OAUTH_DEFAULT_ERROR;
       flow.status = 'error';
       flow.error = msg;
-      res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        renderCallbackPage({
-          ok: false,
-          title: 'Login não concluído',
-          subtitle: msg,
-        }),
-      );
+      sendCallbackHtml(res, 400, {
+        ok: false,
+        title: 'Login não concluído',
+        subtitle: msg,
+      });
       closeFlowServer(flow);
       wakeFlowWaiters(flow);
       return;
@@ -471,8 +502,9 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
       const same = !chooseAccount && stored?.clientId === client.clientId;
       const refreshToken = tokenData.refresh_token || (same && stored.refreshToken);
       if (!refreshToken) {
-        throw new Error(
+        throw new SignInError(
           'O Google não enviou um token permanente (refresh_token). Remova o acesso do pore. na sua Conta Google e conecte novamente.',
+          'no_refresh_token',
         );
       }
 
@@ -489,29 +521,23 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
 
       flow.status = 'done';
       flow.error = null;
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        renderCallbackPage({
-          ok: true,
-          title: 'Conectado ao Google',
-          subtitle: email
-            ? `Conta ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
-            : 'Sessão contínua ativada. Você já pode fechar esta aba e voltar para o pore.',
-        }),
-      );
+      sendCallbackHtml(res, 200, {
+        ok: true,
+        title: 'Conectado ao Google',
+        subtitle: email
+          ? `Conta ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
+          : 'Sessão contínua ativada. Você já pode fechar esta aba e voltar para o pore.',
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Falha ao trocar código de login com o Google.';
+      const msg = err instanceof SignInError ? err.message : 'Falha ao trocar código de login com o Google.';
       flow.status = 'error';
       flow.error = msg;
       flow.code = err?.code ?? null;
-      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(
-        renderCallbackPage({
-          ok: false,
-          title: 'Erro ao conectar',
-          subtitle: msg,
-        }),
-      );
+      sendCallbackHtml(res, 500, {
+        ok: false,
+        title: 'Erro ao conectar',
+        subtitle: msg,
+      });
     } finally {
       closeFlowServer(flow);
       wakeFlowWaiters(flow);
@@ -704,7 +730,10 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
       const status = configureCredentials(vaultDir, body);
       sendJson(res, 200, status);
     } catch (err) {
-      sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : 'Credenciais inválidas.' });
+      const msg = err instanceof GoogleConfigError || err instanceof SignInError
+        ? err.message
+        : 'Credenciais inválidas.';
+      sendJson(res, 400, { ok: false, error: msg });
     }
     return true;
   }
@@ -715,10 +744,13 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
       const result = await startConnectFlow(vaultDir, body);
       sendJson(res, 200, result);
     } catch (err) {
+      const msg = err instanceof SignInError || err instanceof GoogleConfigError
+        ? err.message
+        : 'Erro ao iniciar login.';
       sendJson(res, 400, {
         ok: false,
-        error: err instanceof Error ? err.message : 'Erro ao iniciar login.',
-        code: err?.code ?? null,
+        error: msg,
+        code: err instanceof SignInError ? (err.code ?? null) : null,
       });
     }
     return true;

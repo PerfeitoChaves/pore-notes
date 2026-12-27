@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { onMediaUpdated } from '../lib/mediaArrival';
+import { sanitizeDisplayMediaUrl } from '../lib/mediaSafety';
 import { extractMediaId, getMediaBlobUrl } from '../lib/mediaStore';
 
 export function useMediaUrl(
@@ -12,6 +13,7 @@ export function useMediaUrl(
 } {
   const expectedMime = options?.expectedMime;
   const mediaId = extractMediaId(src);
+  const directSafe = !mediaId && src ? sanitizeDisplayMediaUrl(src) : null;
   const [resolvedState, setResolvedState] = useState<{
     src: string;
     url: string | null;
@@ -19,9 +21,9 @@ export function useMediaUrl(
     error: boolean;
   }>(() => ({
     src,
-    url: mediaId ? null : src || null,
+    url: mediaId ? null : directSafe,
     loading: Boolean(mediaId),
-    error: !src,
+    error: mediaId ? false : !directSafe,
   }));
 
   useEffect(() => {
@@ -31,7 +33,8 @@ export function useMediaUrl(
     }
 
     if (!mediaId) {
-      setResolvedState({ src, url: src, loading: false, error: false });
+      const safe = sanitizeDisplayMediaUrl(src);
+      setResolvedState({ src, url: safe, loading: false, error: !safe });
       return;
     }
 
@@ -40,8 +43,9 @@ export function useMediaUrl(
       setResolvedState({ src, url: null, loading: true, error: false });
       getMediaBlobUrl(mediaId, expectedMime ? { expectedMime } : undefined).then((resolved) => {
         if (cancelled) return;
-        if (resolved) {
-          setResolvedState({ src, url: resolved, loading: false, error: false });
+        const safe = resolved ? sanitizeDisplayMediaUrl(resolved) : null;
+        if (safe) {
+          setResolvedState({ src, url: safe, loading: false, error: false });
         } else {
           setResolvedState({ src, url: null, loading: false, error: true });
         }

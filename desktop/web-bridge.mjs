@@ -141,6 +141,14 @@ class BadUrlError extends Error {
   }
 }
 
+class PublicFetchError extends Error {
+  constructor(message = 'Não foi possível conectar ao site.', code = 'EPORE_PUBLIC') {
+    super(message);
+    this.name = 'PublicFetchError';
+    this.code = code;
+  }
+}
+
 /**
  * DNS lookup used for every outbound connection to a user-supplied URL. Checking here
  * (at connect time) instead of in a separate pre-check closes the DNS-rebinding gap:
@@ -213,14 +221,20 @@ export async function assertSafePublicUrl(rawUrl) {
   return parsed.href;
 }
 
+const BASIC_HTML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&nbsp;': ' ',
+};
+
 function decodeBasicEntities(str) {
-  return String(str || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+  return String(str || '').replace(
+    /&(?:amp|lt|gt|quot|#39|nbsp);/g,
+    (entity) => BASIC_HTML_ENTITIES[entity] ?? entity,
+  );
 }
 
 function detectCharset(contentType, buf) {
@@ -322,7 +336,10 @@ export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 
               chunks.push(chunk.subarray(0, maxBytes - total));
               done();
             } else {
-              finish(reject, new Error(tooLargeMessage || 'A resposta excedeu o limite de tamanho permitido.'));
+              finish(
+                reject,
+                new PublicFetchError(tooLargeMessage || 'A resposta excedeu o limite de tamanho permitido.', 'EPORE_TOO_LARGE'),
+              );
             }
             stop();
             return;
@@ -351,23 +368,20 @@ export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 
 
 /** Turns low-level request errors into the messages the app shows. */
 function describeFetchError(err, signal, currentUrl, timeoutMessage) {
-  if (signal.aborted || err?.name === 'AbortError') return new Error(timeoutMessage);
-  if (err?.code === 'EPORE_BAD_URL') return err;
-  if (err?.code === 'EPORE_BLOCKED') {
-    const blocked = new Error('Destino resolveu para endereço privado ou reservado.');
-    blocked.code = 'EPORE_BLOCKED';
-    return blocked;
-  }
+  if (signal.aborted || err?.name === 'AbortError') return new PublicFetchError(timeoutMessage, 'EPORE_TIMEOUT');
+  if (err instanceof BadUrlError || err?.code === 'EPORE_BAD_URL') return new BadUrlError(err.message);
+  if (err instanceof BlockedDestinationError || err?.code === 'EPORE_BLOCKED') return new BlockedDestinationError();
+  if (err instanceof PublicFetchError) return err;
   if (err?.code === 'ENOTFOUND' || err?.code === 'EAI_AGAIN') {
     let host = '';
     try {
-      host = new URL(currentUrl).hostname;
+      host = new URL(currentUrl).hostname.replace(/[^\w.-]/g, '');
     } catch {
       host = '';
     }
-    return new Error(`Não foi possível resolver o domínio "${host}".`);
+    return new PublicFetchError(`Não foi possível resolver o domínio "${host}".`, 'EPORE_DNS');
   }
-  return err instanceof Error ? err : new Error(String(err));
+  return new PublicFetchError('Não foi possível conectar ao site.');
 }
 
 /** GET a public http(s) URL's <head>, re-checking every redirect hop against private/reserved addresses. */
@@ -388,7 +402,7 @@ async function fetchPublicHead(initialUrl) {
         },
       });
       if (result.status >= 300 && result.status < 400) {
-        if (!result.location) throw new Error('Redirecionamento sem destino.');
+        if (!result.location) throw new PublicFetchError('Redirecionamento sem destino.');
         currentUrl = await assertSafePublicUrl(new URL(result.location, currentUrl).href);
         continue;
       }
@@ -397,7 +411,7 @@ async function fetchPublicHead(initialUrl) {
       const text = isHtml ? decodeBufferWithCharset(buffer, detectCharset(contentType, buffer)) : '';
       return { finalUrl: currentUrl, status: result.status, contentType, text };
     }
-    throw new Error('Muitos redirecionamentos consecutivos.');
+    throw new PublicFetchError('Muitos redirecionamentos consecutivos.');
   } catch (err) {
     throw describeFetchError(err, controller.signal, currentUrl, 'Tempo limite esgotado ao carregar o site.');
   } finally {
@@ -532,11 +546,12 @@ export async function handleLinkPreview(res, targetUrl, sendJson) {
     }
     sendJson(res, 200, { ok: true, preview });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Não foi possível ler o site.';
-    const isClientErr =
-      err?.code === 'EPORE_BAD_URL' ||
-      err?.code === 'EPORE_BLOCKED' ||
-      /inválida|não são permitid|privado|reservado|bloqueado/i.test(msg);
+    const isSafe =
+      err instanceof BadUrlError ||
+      err instanceof BlockedDestinationError ||
+      err instanceof PublicFetchError;
+    const msg = isSafe ? err.message : 'Não foi possível ler o site.';
+    const isClientErr = err instanceof BadUrlError || err instanceof BlockedDestinationError;
     sendJson(res, isClientErr ? 400 : 502, { ok: false, error: msg });
   }
 }
@@ -692,23 +707,25 @@ export async function handleIcsFetch(res, rawUrl, sendJson) {
         headers: { 'User-Agent': 'PoreNotes/1.0 (calendar subscription)', Accept: 'text/calendar, text/plain;q=0.8, */*;q=0.5' },
       });
       if (upstream.status >= 300 && upstream.status < 400) {
-        if (!upstream.location) throw new Error('Redirecionamento sem destino.');
+        if (!upstream.location) throw new PublicFetchError('Redirecionamento sem destino.');
         current = await assertSafePublicUrl(new URL(upstream.location, current).href);
         continue;
       }
       if (upstream.status < 200 || upstream.status >= 300) {
-        throw new Error(
+        throw new PublicFetchError(
           upstream.status === 404 || upstream.status === 401 || upstream.status === 403
             ? 'O link não abriu (talvez tenha sido redefinido ou não seja público).'
             : `O servidor respondeu ${upstream.status}.`,
         );
       }
       const text = upstream.buffer.toString('utf8');
-      if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('O link não aponta para uma agenda no formato iCal (.ics).');
+      if (!/BEGIN:VCALENDAR/i.test(text)) {
+        throw new PublicFetchError('O link não aponta para uma agenda no formato iCal (.ics).');
+      }
       sendJson(res, 200, { ok: true, text });
       return;
     }
-    throw new Error('Muitos redirecionamentos consecutivos.');
+    throw new PublicFetchError('Muitos redirecionamentos consecutivos.');
   } catch (err) {
     const described = describeFetchError(err, controller.signal, current, 'Tempo esgotado ao baixar a agenda.');
     sendJson(res, 200, { ok: false, error: described.message || 'Falha ao baixar a agenda.' });

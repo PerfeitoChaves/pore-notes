@@ -7,8 +7,11 @@
  * Gemini is not here: Google answers the app's page itself, on every platform.
  */
 
-import { lookup as dnsLookup } from 'node:dns/promises';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { Readable } from 'node:stream';
 import { isPrivateOrReservedIp } from './web-bridge.mjs';
 
 const DEFAULT_OLLAMA_BASE = 'http://127.0.0.1:11434';
@@ -112,27 +115,149 @@ export function validateAiBaseUrl(rawUrl, allowLocalHttp) {
   };
 }
 
-async function assertResolvedAiTarget(urlStr, allowLocalHttp) {
-  const parsed = new URL(urlStr);
-  const host = normalizeHost(parsed.hostname);
-  if (net.isIP(host) !== 0) {
-    if (isAlwaysBlockedIp(host) || (!allowLocalHttp && isPrivateOrReservedIp(host))) {
-      throw new Error('Endereço de destino bloqueado por segurança.');
+function makeBlockedAiError() {
+  const err = new Error('Endereço de destino bloqueado por segurança.');
+  err.code = 'EPORE_BLOCKED';
+  return err;
+}
+
+function makeAiSafeLookup(allowLocalHttp) {
+  return (hostname, options, callback) => {
+    if (typeof options === 'function') {
+      callback = options;
+      options = {};
     }
-    return;
-  }
-  if (allowLocalHttp && (host === 'localhost' || host.endsWith('.local'))) return;
-  let records;
-  try {
-    records = await dnsLookup(host, { all: true, verbatim: true });
-  } catch {
-    return; // Let fetch report the standard DNS/network error cleanly.
-  }
-  for (const rec of records) {
-    if (isAlwaysBlockedIp(rec.address) || (!allowLocalHttp && isPrivateOrReservedIp(rec.address))) {
-      throw new Error('Endereço de destino bloqueado por segurança.');
+    const opts = typeof options === 'number' ? { family: options } : options || {};
+    const host = normalizeHost(hostname);
+    if (!host || BLOCKED_HOSTS.has(host) || host.endsWith('.metadata.google.internal') || isAlwaysBlockedIp(host)) {
+      callback(makeBlockedAiError());
+      return;
     }
+    dns.lookup(hostname, { ...opts, all: true }, (err, records) => {
+      if (err) {
+        callback(err);
+        return;
+      }
+      const list = Array.isArray(records) ? records : [];
+      if (list.length === 0) {
+        const notFound = new Error('Endereço de IA não encontrado.');
+        notFound.code = 'ENOTFOUND';
+        callback(notFound);
+        return;
+      }
+      for (const rec of list) {
+        if (isAlwaysBlockedIp(rec.address) || (!allowLocalHttp && isPrivateOrReservedIp(rec.address))) {
+          callback(makeBlockedAiError());
+          return;
+        }
+      }
+      if (opts.all) callback(null, list);
+      else callback(null, list[0].address, list[0].family);
+    });
+  };
+}
+
+/**
+ * Single outbound HTTP/HTTPS helper for AI providers with connect-time DNS validation
+ * (closes DNS-rebinding TOCTOU) and strict redirect refusal.
+ */
+function safeAiRequest(endpoint, { method = 'GET', headers = {}, body, signal, allowLocalHttp }) {
+  return new Promise((resolve, reject) => {
+    let parsed;
+    try {
+      parsed = new URL(endpoint);
+    } catch {
+      reject(makeBlockedAiError());
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      reject(makeBlockedAiError());
+      return;
+    }
+    const host = normalizeHost(parsed.hostname);
+    if (
+      !host ||
+      BLOCKED_HOSTS.has(host) ||
+      host.endsWith('.metadata.google.internal') ||
+      isAlwaysBlockedIp(host) ||
+      isPoreSelfPort(parsed, host)
+    ) {
+      reject(makeBlockedAiError());
+      return;
+    }
+    if (net.isIP(host) !== 0 && !allowLocalHttp && isPrivateOrReservedIp(host)) {
+      reject(makeBlockedAiError());
+      return;
+    }
+
+    const reqHeaders = { ...headers };
+    if (typeof body === 'string') {
+      reqHeaders['Content-Length'] = String(Buffer.byteLength(body));
+    }
+
+    const client = parsed.protocol === 'https:' ? https : http;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      fn(value);
+    };
+
+    const req = client.request(
+      parsed,
+      {
+        method,
+        agent: false,
+        lookup: makeAiSafeLookup(allowLocalHttp),
+        headers: reqHeaders,
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode || 0;
+        if (status >= 300 && status < 400) {
+          res.destroy();
+          const redirErr = new Error('Redirecionamento bloqueado por segurança.');
+          redirErr.code = 'EPORE_REDIRECT';
+          finish(reject, redirErr);
+          return;
+        }
+        finish(resolve, {
+          ok: status >= 200 && status < 300,
+          status,
+          body: Readable.toWeb(res),
+        });
+      },
+    );
+    req.on('error', (err) => finish(reject, err));
+    if (typeof body === 'string') req.end(body);
+    else req.end();
+  });
+}
+
+function safeAiErrorMessage(err) {
+  if (err?.code === 'EPORE_BLOCKED') return 'Endereço de destino bloqueado por segurança.';
+  if (err?.code === 'EPORE_REDIRECT') return 'Redirecionamento bloqueado por segurança.';
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError' || err?.code === 'ABORT_ERR') {
+    return 'The operation was aborted due to timeout';
   }
+  if (
+    err?.code === 'ECONNRESET' ||
+    err?.code === 'ERR_STREAM_PREMATURE_CLOSE' ||
+    err?.message === 'aborted' ||
+    err?.message === 'terminated'
+  ) {
+    return 'terminated';
+  }
+  if (
+    err?.code === 'ECONNREFUSED' ||
+    err?.code === 'ENOTFOUND' ||
+    err?.code === 'EHOSTUNREACH' ||
+    err?.code === 'ETIMEDOUT' ||
+    err?.message === 'fetch failed'
+  ) {
+    return 'fetch failed';
+  }
+  return 'Falha ao conectar ao provedor de IA.';
 }
 
 async function readBoundedText(response, maxBytes) {
@@ -217,12 +342,6 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     writeNdjson(res, { t: 'error', v: baseCheck.error });
     return;
   }
-  try {
-    await assertResolvedAiTarget(baseCheck.url, allowLocalHttp);
-  } catch (err) {
-    writeNdjson(res, { t: 'error', v: err instanceof Error ? err.message : 'Endereço bloqueado.' });
-    return;
-  }
   const apiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
   const model = typeof body.model === 'string' ? body.model.trim() : '';
   const messages = normalizeMessages(body.messages);
@@ -236,7 +355,8 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
     : `${baseCheck.url}/chat/completions`;
   const headers = { 'Content-Type': 'application/json' };
   if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-  if (baseCheck.url.includes('openrouter.ai')) {
+  const parsedHost = normalizeHost(new URL(baseCheck.url).hostname);
+  if (parsedHost === 'openrouter.ai' || parsedHost.endsWith('.openrouter.ai')) {
     headers['HTTP-Referer'] = 'https://pore.notes';
     headers['X-Title'] = 'pore.';
   }
@@ -244,12 +364,12 @@ async function streamOpenAiCompat(res, body, signal, allowLocalHttp, defaultBase
   const ask = async (settings) => {
     const conn = withConnectTimeout(signal);
     try {
-      return await fetch(endpoint, {
+      return await safeAiRequest(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({ model, messages, stream: true, ...settings }),
-        redirect: 'error',
         signal: conn.signal,
+        allowLocalHttp,
       });
     } finally {
       conn.clear();
@@ -337,12 +457,6 @@ async function streamOllama(res, body, signal) {
     writeNdjson(res, { t: 'error', v: baseCheck.error });
     return;
   }
-  try {
-    await assertResolvedAiTarget(baseCheck.url, true);
-  } catch (err) {
-    writeNdjson(res, { t: 'error', v: err instanceof Error ? err.message : 'Endereço bloqueado.' });
-    return;
-  }
   const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : 'llama3.2';
   const messages = normalizeMessages(body.messages);
   if (messages.length === 0) {
@@ -354,7 +468,7 @@ async function streamOllama(res, body, signal) {
   const conn = withConnectTimeout(signal);
   let upstream;
   try {
-    upstream = await fetch(endpoint, {
+    upstream = await safeAiRequest(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -367,8 +481,8 @@ async function streamOllama(res, body, signal) {
             : {}),
         },
       }),
-      redirect: 'error',
       signal: conn.signal,
+      allowLocalHttp: true,
     });
   } finally {
     conn.clear();
@@ -443,8 +557,7 @@ async function handleModelsList(body, sendJson, res) {
     if (provider === 'ollama') {
       const baseCheck = validateAiBaseUrl(body.baseUrl || DEFAULT_OLLAMA_BASE, true);
       if (!baseCheck.ok) return sendJson(res, 400, { ok: false, error: baseCheck.error });
-      await assertResolvedAiTarget(baseCheck.url, true);
-      const r = await fetch(`${baseCheck.url}/api/tags`, { redirect: 'error', signal });
+      const r = await safeAiRequest(`${baseCheck.url}/api/tags`, { signal, allowLocalHttp: true });
       if (!r.ok) return sendJson(res, 502, { ok: false, error: `Ollama retornou HTTP ${r.status}.` });
       const data = JSON.parse(await readBoundedText(r, MAX_MODELS_BODY_BYTES));
       const models = Array.isArray(data?.models)
@@ -460,13 +573,12 @@ async function handleModelsList(body, sendJson, res) {
         allowLocal,
       );
       if (!baseCheck.ok) return sendJson(res, 400, { ok: false, error: baseCheck.error });
-      await assertResolvedAiTarget(baseCheck.url, allowLocal);
       const headers = {};
       if (typeof body.apiKey === 'string' && body.apiKey.trim()) {
         headers.Authorization = `Bearer ${body.apiKey.trim()}`;
       }
       const endpoint = baseCheck.url.endsWith('/models') ? baseCheck.url : `${baseCheck.url}/models`;
-      const r = await fetch(endpoint, { headers, redirect: 'error', signal });
+      const r = await safeAiRequest(endpoint, { headers, signal, allowLocalHttp: allowLocal });
       if (!r.ok) {
         return sendJson(res, 502, { ok: false, error: `Servidor retornou HTTP ${r.status}.` });
       }
@@ -481,8 +593,7 @@ async function handleModelsList(body, sendJson, res) {
 
     return sendJson(res, 400, { ok: false, error: 'Provedor de IA desconhecido.' });
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return sendJson(res, 502, { ok: false, error: message || 'Falha ao conectar ao provedor de IA.' });
+    return sendJson(res, 502, { ok: false, error: safeAiErrorMessage(err) });
   }
 }
 
@@ -529,8 +640,7 @@ export async function handleAiRoute(req, res, url, readJsonBody, sendJson) {
       }
     } catch (err) {
       if (!ac.signal.aborted) {
-        const msg = err instanceof Error ? err.message : String(err);
-        writeNdjson(res, { t: 'error', v: msg || 'Erro durante a resposta da IA.' });
+        writeNdjson(res, { t: 'error', v: safeAiErrorMessage(err) });
       }
     } finally {
       if (!res.writableEnded) res.end();
