@@ -113,7 +113,7 @@ const ENGINE_GROUPS: Array<{ title: string; engines: Engine[] }> = [
 const ENGINES = ENGINE_GROUPS.flatMap((group) => group.engines);
 
 /** What becomes of the notes, where the app has no terms that say it. */
-function useOfText(config: AiConfig): string {
+function textUsageLabel(config: AiConfig): string {
   if (isLocalAi(config)) return 'Não sai deste aparelho';
   switch (config.provider) {
     case 'gemini':
@@ -655,7 +655,7 @@ export function AiSettingsTab({ searchHit, onNotify, onOpenAiStudio }: AiSetting
                 {terms.privacy} {terms.usesText && <strong>Não mande nada pessoal. </strong>}
                 {source(terms.privacyUrl, 'Regras')}
               </>
-            ) : useOfText(config)}
+            ) : textUsageLabel(config)}
           />
           <EngineRows
             key={engine.name}

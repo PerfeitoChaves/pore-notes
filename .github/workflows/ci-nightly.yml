@@ -1,0 +1,60 @@
+name: CI Nightly (Visual, A11y, Offline & Stress)
+
+on:
+  schedule:
+    # Runs daily at 06:00 UTC (03:00 BRT)
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-integrity:
+    name: Visual, A11y, Offline & Stress
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app once
+        run: node desktop/tests/build-app.mjs
+
+      - name: Run full integrity, a11y, offline & visual captures
+        env:
+          CI: 'true'
+          PORE_VISUAL_DIR: visual-shots
+          PORE_FAIL_DIR: visual-shots
+        run: |
+          node --test --test-concurrency=1 --test-reporter=spec \
+            desktop/tests/reload-integrity.test.mjs \
+            desktop/tests/supabase-sync-e2e.test.mjs \
+            desktop/tests/backup-restore.test.mjs \
+            desktop/tests/a11y-visual.test.mjs \
+            desktop/tests/offline-mode.test.mjs \
+            desktop/tests/stress-finances.test.mjs \
+            desktop/tests/finances-hub.test.mjs \
+            desktop/tests/routine.test.mjs
+
+      - name: Advisory full npm audit (incl. devDeps)
+        continue-on-error: true
+        run: npm audit --audit-level=moderate
+
+      - name: Upload visual audit screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Pore-Visual-Audit
+          path: visual-shots
+          if-no-files-found: ignore
+          retention-days: 14

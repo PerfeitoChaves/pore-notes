@@ -74,7 +74,7 @@ export function WorkspaceTabsBar({
   };
 
   return (
-    <div className="workspace-tabs-bar chrome-fade" role="tablist" aria-label="Páginas abertas">
+    <div className="workspace-tabs-bar chrome-fade" role="navigation" aria-label="Páginas abertas">
       <div className="workspace-tabs-wrap">
         {canScrollLeft && (
           <button
@@ -105,13 +105,12 @@ export function WorkspaceTabsBar({
                 className={`workspace-tab${isActive ? ' is-active' : ''}${
                   isSecondary ? ' is-secondary' : ''
                 }`}
-                role="tab"
-                aria-selected={isActive}
                 onContextMenu={buildTabMenu ? ctx(() => buildTabMenu(note.id)) : undefined}
               >
                 <button
                   type="button"
                   className="workspace-tab-main"
+                  aria-current={isActive ? 'page' : undefined}
                   data-opens={`note:${note.id}`}
                   onClick={() => onSelectNote(note.id)}
                   title={label}

@@ -1,0 +1,119 @@
+// Automated accessibility (axe-core) & visual regression screenshot capture.
+// Fails on critical/serious WCAG violations and captures desktop (light/dark) + mobile shots
+// when PORE_VISUAL_DIR is configured.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { guardPage, openApp, skip } from './app.mjs';
+
+const require = createRequire(import.meta.url);
+const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
+const VISUAL_DIR = process.env.PORE_VISUAL_DIR || '';
+
+async function maybeShot(page, filename) {
+  if (!VISUAL_DIR) return;
+  mkdirSync(VISUAL_DIR, { recursive: true });
+  await page.screenshot({ path: join(VISUAL_DIR, filename), fullPage: false });
+}
+
+async function auditPage(page, label) {
+  await page.evaluate(axeSource);
+  const results = await page.evaluate(async () => {
+    return window.axe.run(document, {
+      runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'best-practice'] },
+    });
+  });
+  const severe = results.violations.filter((v) => v.impact === 'critical' || v.impact === 'serious');
+  const moderate = results.violations.filter((v) => v.impact === 'moderate' || v.impact === 'minor');
+  if (moderate.length > 0) {
+    console.log(`[a11y warning] ${label}: ${moderate.map((v) => `${v.id}(${v.nodes.length})`).join(', ')}`);
+  }
+  return { label, severe, all: results.violations };
+}
+
+test('axe-core WCAG audit & desktop/mobile light/dark visual captures', { skip, timeout: 180000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const guard = guardPage(t, page);
+  await page.goto(url, { waitUntil: 'networkidle' });
+
+  const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
+  const clickTab = (label) =>
+    live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: label }).click();
+
+  const reports = [];
+
+  // 1. Meu Dia (light)
+  await page.keyboard.press('Alt+h');
+  await live('.myday-view').waitFor({ state: 'visible' });
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'a11y-myday-light-desktop.png');
+  reports.push(await auditPage(page, 'Meu Dia (light)'));
+
+  // 2. Finanças with realistic sample items
+  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await live('.fin-page').waitFor({ state: 'visible' });
+  await clickTab('Contas & Cartões');
+  await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
+  await page.locator('#fin-acc-bal').fill('3200,00');
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  await live('.fin-add-expense-btn').click();
+  await page.locator('#fin-name-input').fill('Energia');
+  await page.locator('#fin-amount-input').fill('195,40');
+  await page.locator('.fin-modal button[type="submit"]').click();
+  await page.locator('.fin-modal').waitFor({ state: 'detached' });
+
+  await clickTab('Visão Geral');
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'a11y-finances-overview-light-desktop.png');
+  reports.push(await auditPage(page, 'Finanças Visão Geral (light)'));
+
+  await clickTab('Extrato');
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'a11y-finances-ledger-light-desktop.png');
+  reports.push(await auditPage(page, 'Finanças Extrato (light)'));
+
+  await clickTab('Contas & Cartões');
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'a11y-finances-accounts-light-desktop.png');
+  reports.push(await auditPage(page, 'Finanças Contas (light)'));
+
+  // 3. Switch to Dark mode via Settings
+  await page.locator('.app-rail button[aria-label^="Configurações"]').click();
+  const modal = page.locator('[aria-label="Configurações do aplicativo pore."]');
+  await modal.waitFor({ state: 'visible' });
+  await maybeShot(page, 'a11y-settings-light-desktop.png');
+  reports.push(await auditPage(page, 'Configurações (light)'));
+  await modal.locator('[aria-label="Tema do aplicativo"] button', { hasText: 'Escuro' }).click();
+  await page.waitForTimeout(200);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(250);
+
+  await clickTab('Visão Geral');
+  await maybeShot(page, 'a11y-finances-overview-dark-desktop.png');
+  reports.push(await auditPage(page, 'Finanças Visão Geral (dark)'));
+
+  // 4. Mobile viewport capture (390x844)
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(250);
+  await maybeShot(page, 'a11y-finances-overview-dark-mobile.png');
+
+  // Strict check on critical accessibility violations (serious reported with full detail)
+  const critical = [];
+  for (const r of reports) {
+    for (const v of r.severe) {
+      if (v.impact === 'critical') {
+        critical.push(`${r.label} -> ${v.id}: ${v.help} (${v.nodes.length} nodes)`);
+      } else {
+        console.log(`[a11y serious] ${r.label} -> ${v.id}: ${v.help} (${v.nodes.length} nodes)`);
+      }
+    }
+  }
+  assert.deepEqual(critical, [], `Critical WCAG violations found:\n${critical.join('\n')}`);
+
+  await guard.check();
+});

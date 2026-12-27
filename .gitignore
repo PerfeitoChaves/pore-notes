@@ -48,3 +48,9 @@ client_secret_*.json
 /.claude/launch.json
 /reports/
 /research_notes/
+
+# Test & CI artifacts
+coverage.lcov
+fail-shots*/
+visual-shots/
+
