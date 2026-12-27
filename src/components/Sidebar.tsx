@@ -58,6 +58,7 @@ import {
   TrashIcon,
   UnlockIcon,
   UploadIcon,
+  WalletIcon,
 } from './Icons';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
 import { BookCover } from './BookCover';
@@ -91,8 +92,11 @@ interface SidebarProps {
   createPromptTrigger?: { kind: 'folder' | 'category'; token: number } | null;
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
+  onOpenFinances?: () => void;
   onOpenBooks?: () => void;
   calendarActive: boolean;
+  financesActive?: boolean;
+  financesPendingCount?: number;
   booksActive?: boolean;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
@@ -206,8 +210,11 @@ export function Sidebar({
   createPromptTrigger,
   onOpenMyDay,
   onOpenCalendar,
+  onOpenFinances,
   onOpenBooks,
   calendarActive,
+  financesActive = false,
+  financesPendingCount = 0,
   booksActive = false,
   onOpenTemplates,
   onOpenAppSettings,
@@ -1816,6 +1823,22 @@ export function Sidebar({
               <CalendarGridIcon size={14} />
               <span className="sidebar-nav-label">Calendário</span>
             </button>
+            {onOpenFinances && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${financesActive ? ' is-active' : ''}`}
+                data-opens="*finances"
+                onClick={onOpenFinances}
+                title="Finanças: assinaturas, contas, orçamento e metas (Alt+F)"
+                tabIndex={open ? 0 : -1}
+              >
+                <WalletIcon size={14} />
+                <span className="sidebar-nav-label">Finanças</span>
+                {financesPendingCount > 0 && (
+                  <span className="sidebar-nav-badge">{financesPendingCount}</span>
+                )}
+              </button>
+            )}
           </nav>
 
           {selectedTag && (

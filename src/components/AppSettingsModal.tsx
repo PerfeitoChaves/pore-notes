@@ -156,6 +156,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
   { id: 'cofre', label: 'Cofre' },
   { id: 'myday', label: 'Meu Dia' },
   { id: 'calendar', label: 'Calendário' },
+  { id: 'finances', label: 'Finanças' },
   { id: 'graph', label: 'Galáxia' },
   { id: 'theme', label: 'Tema claro/escuro' },
 ];
@@ -303,6 +304,8 @@ const SHORTCUTS_LIST: { keys: string; desc: string }[] = [
   { keys: 'Ctrl + Shift + P', desc: 'Configurações da página atual' },
   { keys: 'Alt + N', desc: 'Criar nova página livre' },
   { keys: 'Alt + H', desc: 'Abrir painel Meu Dia' },
+  { keys: 'Alt + C', desc: 'Abrir Calendário' },
+  { keys: 'Alt + F', desc: 'Abrir Central de Finanças' },
   { keys: 'Alt + ← / →', desc: 'Voltar e avançar no histórico de páginas' },
   { keys: 'Alt + W', desc: 'Fechar aba aberta atual' },
   { keys: 'Ctrl + \\', desc: 'Recolher / abrir painel lateral' },

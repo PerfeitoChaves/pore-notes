@@ -148,6 +148,7 @@ interface CommandPaletteProps {
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
+  onOpenFinances?: () => void;
   /** Opens the full Books, Gallery, Files or Cofre screen. */
   onOpenLibrary?: (screen: LibraryScreen) => void;
   onOpenStudyDeck?: () => void;
@@ -305,6 +306,7 @@ export function CommandPalette({
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
+  onOpenFinances,
   onOpenLibrary,
   onOpenStudyDeck,
   onToggleStudyRecall,
@@ -429,6 +431,19 @@ export function CommandPalette({
         icon: 'myday',
         run: onOpenMyDay,
       },
+      ...(onOpenFinances
+        ? [
+            {
+              id: 'action-finances',
+              section: 'Ações' as const,
+              label: 'Abrir Finanças (assinaturas, contas e metas)',
+              shortcut: 'Alt+F',
+              keywords: 'financas dinheiro gastos assinaturas receitas contas cartoes metas orcamento',
+              icon: 'finances' as const,
+              run: onOpenFinances,
+            },
+          ]
+        : []),
       ...(onOpenLibrary
         ? [
             {
@@ -1464,6 +1479,7 @@ export function CommandPalette({
       return aLabel - bLabel;
     });
   }, [
+    onOpenFinances,
     onOpenCalendarItem,
     onCreateSampleNotebook,
     notes,

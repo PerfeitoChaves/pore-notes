@@ -3,7 +3,7 @@ import type { Note } from '../types/note.ts';
 /* ───────────────────────────── Types ───────────────────────────── */
 
 export type CurrencyCode = 'BRL' | 'USD' | 'EUR';
-export type FinanceKind = 'subscription' | 'expense';
+export type FinanceKind = 'subscription' | 'expense' | 'income';
 export type BillingCycle =
   | 'monthly'
   | 'yearly'
@@ -20,7 +20,44 @@ export type FinanceCategory =
   | 'saude'
   | 'educacao'
   | 'lazer'
-  | 'outros';
+  | 'outros'
+  | 'salario'
+  | 'freelance'
+  | 'investimentos'
+  | 'reembolso';
+
+export type AccountType = 'checking' | 'credit' | 'savings' | 'cash' | 'investment';
+
+export interface FinanceAccount {
+  id: string;
+  name: string;
+  type: AccountType;
+  /** Valid 6-digit hex accent color (#rrggbb). */
+  color?: string;
+  /** Base/opening balance in integer cents (can be negative). */
+  balanceCents: number;
+  /** Credit limit in integer cents (used when type === 'credit'). */
+  creditLimitCents?: number;
+  /** Credit card closing day (1..31). */
+  closingDay?: number;
+  /** Credit card due day (1..31). */
+  dueDay?: number;
+  archived?: boolean;
+}
+
+export interface FinanceGoal {
+  id: string;
+  name: string;
+  targetCents: number;
+  currentCents: number;
+  /** Optional target ISO date YYYY-MM-DD. */
+  deadline?: string;
+  /** Valid 6-digit hex accent color (#rrggbb). */
+  color?: string;
+  /** Short emoji or monogram. */
+  icon?: string;
+  notes?: string;
+}
 
 export interface FinanceItem {
   id: string;
@@ -30,7 +67,7 @@ export interface FinanceItem {
   kind: FinanceKind;
   cycle: BillingCycle;
   category: FinanceCategory;
-  /** First charge / due date in local ISO format (YYYY-MM-DD). */
+  /** First charge / due / receipt date in local ISO format (YYYY-MM-DD). */
   startDate: string;
   /** Optional installment count (>= 2) for parcelado expenses (billed monthly). */
   installments?: number;
@@ -38,19 +75,21 @@ export interface FinanceItem {
   icon?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
+  /** Optional linked account/card ID from `FinancesData.accounts`. */
+  accountId?: string;
   /** Optional payment method label (e.g. 'Nubank', 'Pix', 'Cartão'). */
   paymentMethod?: string;
   notes?: string;
-  /** Paused subscriptions stay listed under "Todas" without future occurrences. */
+  /** Paused subscriptions stay listed under "Lançamentos" without future occurrences. */
   active: boolean;
   /** Optional ISO date YYYY-MM-DD after which recurrences stop. */
   endDate?: string;
   /**
    * When true (default for recurring subscriptions), occurrences strictly before
-   * today are considered automatically paid unless listed in `unpaidDates`.
+   * today are considered automatically paid/received unless listed in `unpaidDates`.
    */
   autoPay?: boolean;
-  /** Occurrence ISO dates explicitly marked paid. */
+  /** Occurrence ISO dates explicitly marked paid/received. */
   paidDates: string[];
   /** Occurrence ISO dates explicitly marked unpaid (overrides autoPay). */
   unpaidDates?: string[];
@@ -61,6 +100,12 @@ export interface FinancesData {
   currency: CurrencyCode;
   /** Optional monthly spending ceiling in integer cents. */
   monthlyBudgetCents?: number;
+  /** Optional per-category monthly spending limits in integer cents. */
+  categoryBudgets?: Partial<Record<FinanceCategory, number>>;
+  /** Optional bank accounts, wallets, and credit cards. */
+  accounts?: FinanceAccount[];
+  /** Optional savings goals / caixinhas. */
+  goals?: FinanceGoal[];
   items: FinanceItem[];
 }
 
@@ -84,6 +129,8 @@ export interface CategoryBreakdown {
   amountCents: number;
   count: number;
   share: number;
+  budgetCents?: number;
+  budgetPercent?: number | null;
 }
 
 export interface MonthFinanceSummary {
@@ -99,6 +146,45 @@ export interface MonthFinanceSummary {
   budgetCents: number;
   budgetPercent: number | null;
   byCategory: CategoryBreakdown[];
+  incomeTotalCents: number;
+  incomeReceivedCents: number;
+  incomePendingCents: number;
+  incomeCount: number;
+  recurringMonthlyIncomeCents: number;
+  netBalanceCents: number;
+  realizedBalanceCents: number;
+  savingsRatePercent: number | null;
+}
+
+export interface AccountMonthSummary {
+  account: FinanceAccount;
+  monthInflowCents: number;
+  monthOutflowCents: number;
+  paidInflowCents: number;
+  paidOutflowCents: number;
+  unpaidOutflowCents: number;
+  itemCount: number;
+  currentBalanceCents: number;
+  projectedBalanceCents: number;
+  statementCents: number;
+  availableLimitCents: number | null;
+  limitPercent: number | null;
+}
+
+export interface AccountsPortfolioSummary {
+  accounts: AccountMonthSummary[];
+  totalAssetsCents: number;
+  totalCreditStatementCents: number;
+  netWorthCents: number;
+}
+
+export interface GoalProgress {
+  goal: FinanceGoal;
+  percent: number;
+  remainingCents: number;
+  completed: boolean;
+  monthsLeft: number | null;
+  suggestedMonthlyCents: number | null;
 }
 
 export interface UpcomingFinanceEntry {
@@ -135,7 +221,22 @@ export interface FinanceServicePreset {
 /* ─────────────────────────── Constants ─────────────────────────── */
 
 export const MAX_FINANCE_ITEMS = 500;
+export const MAX_FINANCE_ACCOUNTS = 30;
+export const MAX_FINANCE_GOALS = 30;
 export const MAX_AMOUNT_CENTS = 999_999_999_99;
+
+export const FINANCE_ACCOUNT_TYPES: readonly {
+  id: AccountType;
+  label: string;
+  shortLabel: string;
+  color: string;
+}[] = [
+  { id: 'checking', label: 'Conta corrente', shortLabel: 'Conta', color: '#2563EB' },
+  { id: 'credit', label: 'Cartão de crédito', shortLabel: 'Cartão', color: '#7C3AED' },
+  { id: 'savings', label: 'Poupança / Reserva', shortLabel: 'Reserva', color: '#16A34A' },
+  { id: 'investment', label: 'Investimentos', shortLabel: 'Invest.', color: '#0284C7' },
+  { id: 'cash', label: 'Dinheiro / Carteira', shortLabel: 'Dinheiro', color: '#CA8A04' },
+] as const;
 
 export const FINANCE_CURRENCIES: readonly {
   code: CurrencyCode;
@@ -188,16 +289,21 @@ export const FINANCE_CATEGORIES: readonly {
   id: FinanceCategory;
   label: string;
   color: string;
+  flow: 'expense' | 'income';
 }[] = [
-  { id: 'streaming', label: 'Streaming', color: '#E50914' },
-  { id: 'software', label: 'Apps & IA', color: '#2563EB' },
-  { id: 'moradia', label: 'Casa & Contas', color: '#6366F1' },
-  { id: 'alimentacao', label: 'Alimentação', color: '#EA580C' },
-  { id: 'transporte', label: 'Transporte', color: '#0284C7' },
-  { id: 'saude', label: 'Saúde & Treino', color: '#16A34A' },
-  { id: 'educacao', label: 'Educação', color: '#9333EA' },
-  { id: 'lazer', label: 'Lazer', color: '#DB2777' },
-  { id: 'outros', label: 'Outros', color: '#64748B' },
+  { id: 'streaming', label: 'Streaming', color: '#E50914', flow: 'expense' },
+  { id: 'software', label: 'Apps & IA', color: '#2563EB', flow: 'expense' },
+  { id: 'moradia', label: 'Casa & Contas', color: '#6366F1', flow: 'expense' },
+  { id: 'alimentacao', label: 'Alimentação', color: '#EA580C', flow: 'expense' },
+  { id: 'transporte', label: 'Transporte', color: '#0284C7', flow: 'expense' },
+  { id: 'saude', label: 'Saúde & Treino', color: '#16A34A', flow: 'expense' },
+  { id: 'educacao', label: 'Educação', color: '#9333EA', flow: 'expense' },
+  { id: 'lazer', label: 'Lazer', color: '#DB2777', flow: 'expense' },
+  { id: 'outros', label: 'Outros', color: '#64748B', flow: 'expense' },
+  { id: 'salario', label: 'Salário', color: '#15803D', flow: 'income' },
+  { id: 'freelance', label: 'Freelance / Extra', color: '#0D9488', flow: 'income' },
+  { id: 'investimentos', label: 'Rendimentos', color: '#0284C7', flow: 'income' },
+  { id: 'reembolso', label: 'Reembolso / Pix', color: '#65A30D', flow: 'income' },
 ] as const;
 
 export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = [
@@ -426,10 +532,50 @@ export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = [
     cycle: 'monthly',
     kind: 'expense',
   },
+  {
+    id: 'salario',
+    name: 'Salário',
+    monogram: 'R$',
+    color: '#15803D',
+    tileBg: '#DCFCE7',
+    tileInk: '#15803D',
+    category: 'salario',
+    cycle: 'monthly',
+    kind: 'income',
+  },
+  {
+    id: 'freelance',
+    name: 'Freelance',
+    monogram: 'FL',
+    color: '#0D9488',
+    tileBg: '#CCFBF1',
+    tileInk: '#0F766E',
+    category: 'freelance',
+    cycle: 'once',
+    kind: 'income',
+  },
+  {
+    id: 'dividendos',
+    name: 'Dividendos',
+    monogram: 'DV',
+    color: '#0284C7',
+    tileBg: '#E0F2FE',
+    tileInk: '#0369A1',
+    category: 'investimentos',
+    cycle: 'monthly',
+    kind: 'income',
+  },
 ] as const;
 
 const VALID_CURRENCIES = new Set<CurrencyCode>(['BRL', 'USD', 'EUR']);
-const VALID_KINDS = new Set<FinanceKind>(['subscription', 'expense']);
+const VALID_KINDS = new Set<FinanceKind>(['subscription', 'expense', 'income']);
+const VALID_ACCOUNT_TYPES = new Set<AccountType>([
+  'checking',
+  'credit',
+  'savings',
+  'cash',
+  'investment',
+]);
 const VALID_CYCLES = new Set<BillingCycle>([
   'monthly',
   'yearly',
@@ -447,6 +593,7 @@ const PRESET_MAP = new Map<string, FinanceServicePreset>(
 const CURRENCY_MAP = new Map(FINANCE_CURRENCIES.map((c) => [c.code, c]));
 const CYCLE_MAP = new Map(FINANCE_CYCLES.map((c) => [c.id, c]));
 const CATEGORY_MAP = new Map(FINANCE_CATEGORIES.map((c) => [c.id, c]));
+const ACCOUNT_TYPE_MAP = new Map(FINANCE_ACCOUNT_TYPES.map((t) => [t.id, t]));
 
 const MONTHS_PT = [
   'Janeiro',
@@ -643,11 +790,34 @@ export function parseMoneyInputToCents(raw: string): number {
   return Math.min(MAX_AMOUNT_CENTS, Math.round(parsed * 100));
 }
 
+export function parseSignedMoneyInputToCents(raw: string): number {
+  const isNegative = raw.trim().startsWith('-');
+  const abs = parseMoneyInputToCents(raw);
+  return isNegative ? -abs : abs;
+}
+
 export function formatCentsForInput(cents: number, currency: CurrencyCode = 'BRL'): string {
   if (!Number.isFinite(cents) || cents <= 0) return '';
   const meta = CURRENCY_MAP.get(currency) ?? FINANCE_CURRENCIES[0];
   const fixed = (Math.round(cents) / 100).toFixed(2);
   return meta.decimalSep === ',' ? fixed.replace('.', ',') : fixed;
+}
+
+export function formatSignedCentsForInput(cents: number, currency: CurrencyCode = 'BRL'): string {
+  if (!Number.isFinite(cents) || cents === 0) return '0,00';
+  const meta = CURRENCY_MAP.get(currency) ?? FINANCE_CURRENCIES[0];
+  const fixed = (Math.round(Math.abs(cents)) / 100).toFixed(2);
+  const formatted = meta.decimalSep === ',' ? fixed.replace('.', ',') : fixed;
+  return cents < 0 ? `-${formatted}` : formatted;
+}
+
+export function getAccountTypeMeta(type: AccountType): {
+  id: AccountType;
+  label: string;
+  shortLabel: string;
+  color: string;
+} {
+  return ACCOUNT_TYPE_MAP.get(type) ?? FINANCE_ACCOUNT_TYPES[0];
 }
 
 /* ─────────────────────────── Parsing & Serialization ─────────────────────────── */
@@ -665,6 +835,20 @@ export function makeFinanceItemId(): string {
     return `fin_${crypto.randomUUID().slice(0, 8)}`;
   }
   return `fin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function makeFinanceAccountId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `acc_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export function makeFinanceGoalId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `goal_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `goal_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
 function sanitizeDateList(val: unknown): string[] {
@@ -692,6 +876,12 @@ function sanitizeShortText(val: unknown, maxLen: number): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function sanitizeDayOfMonth(val: unknown): number | undefined {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return undefined;
+  const d = Math.trunc(val);
+  return d >= 1 && d <= 31 ? d : undefined;
+}
+
 export function parseFinancesData(raw: string): FinancesData {
   if (!raw || typeof raw !== 'string') return createDefaultFinancesData();
   let parsed: unknown;
@@ -716,6 +906,111 @@ export function parseFinancesData(raw: string): FinancesData {
     obj.monthlyBudgetCents > 0
       ? Math.min(MAX_AMOUNT_CENTS, Math.round(obj.monthlyBudgetCents))
       : undefined;
+
+  // Per-category monthly budgets
+  let categoryBudgets: Partial<Record<FinanceCategory, number>> | undefined;
+  if (obj.categoryBudgets && typeof obj.categoryBudgets === 'object' && !Array.isArray(obj.categoryBudgets)) {
+    const cleanBudgets: Partial<Record<FinanceCategory, number>> = {};
+    for (const [k, v] of Object.entries(obj.categoryBudgets as Record<string, unknown>)) {
+      if (
+        VALID_CATEGORIES.has(k as FinanceCategory) &&
+        typeof v === 'number' &&
+        Number.isFinite(v) &&
+        v > 0
+      ) {
+        cleanBudgets[k as FinanceCategory] = Math.min(MAX_AMOUNT_CENTS, Math.round(v));
+      }
+    }
+    if (Object.keys(cleanBudgets).length > 0) {
+      categoryBudgets = cleanBudgets;
+    }
+  }
+
+  // Bank accounts & credit cards
+  const seenAccountIds = new Set<string>();
+  const accounts: FinanceAccount[] = [];
+  if (Array.isArray(obj.accounts)) {
+    for (const entry of obj.accounts) {
+      if (accounts.length >= MAX_FINANCE_ACCOUNTS) break;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const rec = entry as Record<string, unknown>;
+      const rawId = sanitizeShortText(rec.id, 64) ?? makeFinanceAccountId();
+      const id = seenAccountIds.has(rawId) ? makeFinanceAccountId() : rawId;
+      seenAccountIds.add(id);
+
+      const name = sanitizeShortText(rec.name, 60) ?? 'Conta';
+      const type: AccountType =
+        typeof rec.type === 'string' && VALID_ACCOUNT_TYPES.has(rec.type as AccountType)
+          ? (rec.type as AccountType)
+          : 'checking';
+      const balanceCents =
+        typeof rec.balanceCents === 'number' && Number.isFinite(rec.balanceCents)
+          ? Math.max(-MAX_AMOUNT_CENTS, Math.min(MAX_AMOUNT_CENTS, Math.round(rec.balanceCents)))
+          : 0;
+      const creditLimitCents =
+        type === 'credit' &&
+        typeof rec.creditLimitCents === 'number' &&
+        Number.isFinite(rec.creditLimitCents) &&
+        rec.creditLimitCents > 0
+          ? Math.min(MAX_AMOUNT_CENTS, Math.round(rec.creditLimitCents))
+          : undefined;
+      const closingDay = type === 'credit' ? sanitizeDayOfMonth(rec.closingDay) : undefined;
+      const dueDay = type === 'credit' ? sanitizeDayOfMonth(rec.dueDay) : undefined;
+      const color = normalizeColor(rec.color);
+      const archived = typeof rec.archived === 'boolean' && rec.archived ? true : undefined;
+
+      accounts.push({
+        id,
+        name,
+        type,
+        ...(color ? { color } : {}),
+        balanceCents,
+        ...(creditLimitCents ? { creditLimitCents } : {}),
+        ...(closingDay ? { closingDay } : {}),
+        ...(dueDay ? { dueDay } : {}),
+        ...(archived ? { archived } : {}),
+      });
+    }
+  }
+
+  // Savings goals / caixinhas
+  const seenGoalIds = new Set<string>();
+  const goals: FinanceGoal[] = [];
+  if (Array.isArray(obj.goals)) {
+    for (const entry of obj.goals) {
+      if (goals.length >= MAX_FINANCE_GOALS) break;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const rec = entry as Record<string, unknown>;
+      const rawId = sanitizeShortText(rec.id, 64) ?? makeFinanceGoalId();
+      const id = seenGoalIds.has(rawId) ? makeFinanceGoalId() : rawId;
+      seenGoalIds.add(id);
+
+      const name = sanitizeShortText(rec.name, 60) ?? 'Meta';
+      const targetCents =
+        typeof rec.targetCents === 'number' && Number.isFinite(rec.targetCents) && rec.targetCents > 0
+          ? Math.min(MAX_AMOUNT_CENTS, Math.round(rec.targetCents))
+          : 100_00;
+      const currentCents =
+        typeof rec.currentCents === 'number' && Number.isFinite(rec.currentCents) && rec.currentCents >= 0
+          ? Math.min(MAX_AMOUNT_CENTS, Math.round(rec.currentCents))
+          : 0;
+      const deadline = isValidIsoDate(rec.deadline) ? rec.deadline : undefined;
+      const color = normalizeColor(rec.color);
+      const icon = sanitizeShortText(rec.icon, 16);
+      const notes = sanitizeShortText(rec.notes, 200);
+
+      goals.push({
+        id,
+        name,
+        targetCents,
+        currentCents,
+        ...(deadline ? { deadline } : {}),
+        ...(color ? { color } : {}),
+        ...(icon ? { icon } : {}),
+        ...(notes ? { notes } : {}),
+      });
+    }
+  }
 
   const fallbackStart = getTodayIsoLocal();
   const seenIds = new Set<string>();
@@ -752,7 +1047,9 @@ export function parseFinancesData(raw: string): FinancesData {
       const category: FinanceCategory =
         typeof rec.category === 'string' && VALID_CATEGORIES.has(rec.category as FinanceCategory)
           ? (rec.category as FinanceCategory)
-          : 'outros';
+          : kind === 'income'
+            ? 'salario'
+            : 'outros';
 
       const startDate = isValidIsoDate(rec.startDate) ? rec.startDate : fallbackStart;
       const endDate =
@@ -763,12 +1060,14 @@ export function parseFinancesData(raw: string): FinancesData {
           ? Math.trunc(rec.installments)
           : undefined;
       const installments =
-        rawInstallments !== undefined && rawInstallments >= 2
+        kind !== 'income' && rawInstallments !== undefined && rawInstallments >= 2
           ? Math.min(120, rawInstallments)
           : undefined;
 
       const icon = sanitizeShortText(rec.icon, 24);
       const color = normalizeColor(rec.color);
+      const rawAccountId = sanitizeShortText(rec.accountId, 64);
+      const accountId = rawAccountId && seenAccountIds.has(rawAccountId) ? rawAccountId : undefined;
       const paymentMethod = sanitizeShortText(rec.paymentMethod, 40);
       const notes = sanitizeShortText(rec.notes, 300);
       const active = typeof rec.active === 'boolean' ? rec.active : true;
@@ -790,6 +1089,7 @@ export function parseFinancesData(raw: string): FinancesData {
         ...(installments ? { installments } : {}),
         ...(icon ? { icon } : {}),
         ...(color ? { color } : {}),
+        ...(accountId ? { accountId } : {}),
         ...(paymentMethod ? { paymentMethod } : {}),
         ...(notes ? { notes } : {}),
         active,
@@ -805,6 +1105,9 @@ export function parseFinancesData(raw: string): FinancesData {
     version: 1,
     currency,
     ...(rawBudget ? { monthlyBudgetCents: rawBudget } : {}),
+    ...(categoryBudgets ? { categoryBudgets } : {}),
+    ...(accounts.length > 0 ? { accounts } : {}),
+    ...(goals.length > 0 ? { goals } : {}),
     items,
   };
 }
@@ -1014,9 +1317,22 @@ export function summarizeMonth(
   let upcomingCount = 0;
   let overdueCount = 0;
 
+  let incomeTotalCents = 0;
+  let incomeReceivedCents = 0;
+  let incomeCount = 0;
+
   const catTotals = new Map<FinanceCategory, { amountCents: number; count: number }>();
 
   for (const occ of occurrences) {
+    if (occ.item.kind === 'income') {
+      incomeTotalCents += occ.amountCents;
+      incomeCount += 1;
+      if (occ.paid) {
+        incomeReceivedCents += occ.amountCents;
+      }
+      continue;
+    }
+
     totalCents += occ.amountCents;
     if (occ.paid) {
       paidCents += occ.amountCents;
@@ -1035,22 +1351,45 @@ export function summarizeMonth(
   }
 
   const remainingCents = Math.max(0, totalCents - paidCents);
+  const incomePendingCents = Math.max(0, incomeTotalCents - incomeReceivedCents);
+  const netBalanceCents = incomeTotalCents - totalCents;
+  const realizedBalanceCents = incomeReceivedCents - paidCents;
+  const savingsRatePercent =
+    incomeTotalCents > 0
+      ? Math.round(((incomeTotalCents - totalCents) / incomeTotalCents) * 100)
+      : null;
 
   let recurringMonthlyEstimateCents = 0;
+  let recurringMonthlyIncomeCents = 0;
   for (const item of data.items) {
     if (!item.active) continue;
     if (item.cycle === 'once' && !item.installments) continue;
-    recurringMonthlyEstimateCents += getMonthlyEquivalentCents(item);
+    if (item.kind === 'income') {
+      recurringMonthlyIncomeCents += getMonthlyEquivalentCents(item);
+    } else {
+      recurringMonthlyEstimateCents += getMonthlyEquivalentCents(item);
+    }
   }
   const annualizedRecurringCents = recurringMonthlyEstimateCents * 12;
 
+  const catBudgets = data.categoryBudgets ?? {};
   const byCategory: CategoryBreakdown[] = Array.from(catTotals.entries())
-    .map(([category, info]) => ({
-      category,
-      amountCents: info.amountCents,
-      count: info.count,
-      share: totalCents > 0 ? info.amountCents / totalCents : 0,
-    }))
+    .map(([category, info]) => {
+      const catBudget = catBudgets[category];
+      const budgetCents = catBudget && catBudget > 0 ? catBudget : undefined;
+      return {
+        category,
+        amountCents: info.amountCents,
+        count: info.count,
+        share: totalCents > 0 ? info.amountCents / totalCents : 0,
+        ...(budgetCents
+          ? {
+              budgetCents,
+              budgetPercent: Math.round((info.amountCents / budgetCents) * 100),
+            }
+          : {}),
+      };
+    })
     .sort((a, b) => b.amountCents - a.amountCents);
 
   const budgetCents = data.monthlyBudgetCents && data.monthlyBudgetCents > 0
@@ -1071,6 +1410,142 @@ export function summarizeMonth(
     budgetCents,
     budgetPercent,
     byCategory,
+    incomeTotalCents,
+    incomeReceivedCents,
+    incomePendingCents,
+    incomeCount,
+    recurringMonthlyIncomeCents,
+    netBalanceCents,
+    realizedBalanceCents,
+    savingsRatePercent,
+  };
+}
+
+/**
+ * Computes balances, credit card statements, and net worth across all active accounts.
+ */
+export function summarizeAccounts(
+  data: FinancesData,
+  monthOccurrences: readonly FinanceOccurrence[],
+): AccountsPortfolioSummary {
+  const accounts = (data.accounts ?? []).filter((a) => !a.archived);
+  const byAcc = new Map<
+    string,
+    {
+      monthInflowCents: number;
+      monthOutflowCents: number;
+      paidInflowCents: number;
+      paidOutflowCents: number;
+      unpaidOutflowCents: number;
+      itemCount: number;
+    }
+  >();
+
+  for (const acc of accounts) {
+    byAcc.set(acc.id, {
+      monthInflowCents: 0,
+      monthOutflowCents: 0,
+      paidInflowCents: 0,
+      paidOutflowCents: 0,
+      unpaidOutflowCents: 0,
+      itemCount: 0,
+    });
+  }
+
+  for (const occ of monthOccurrences) {
+    const accId = occ.item.accountId;
+    if (!accId) continue;
+    const stats = byAcc.get(accId);
+    if (!stats) continue;
+    stats.itemCount += 1;
+    if (occ.item.kind === 'income') {
+      stats.monthInflowCents += occ.amountCents;
+      if (occ.paid) stats.paidInflowCents += occ.amountCents;
+    } else {
+      stats.monthOutflowCents += occ.amountCents;
+      if (occ.paid) stats.paidOutflowCents += occ.amountCents;
+      else stats.unpaidOutflowCents += occ.amountCents;
+    }
+  }
+
+  let totalAssetsCents = 0;
+  let totalCreditStatementCents = 0;
+
+  const summaries: AccountMonthSummary[] = accounts.map((account) => {
+    const st = byAcc.get(account.id)!;
+    const isCredit = account.type === 'credit';
+    const statementCents = isCredit
+      ? Math.max(0, st.monthOutflowCents + account.balanceCents)
+      : 0;
+    const currentBalanceCents = isCredit
+      ? -statementCents
+      : account.balanceCents + st.paidInflowCents - st.paidOutflowCents;
+    const projectedBalanceCents = isCredit
+      ? -statementCents
+      : account.balanceCents + st.monthInflowCents - st.monthOutflowCents;
+    const availableLimitCents =
+      isCredit && account.creditLimitCents && account.creditLimitCents > 0
+        ? Math.max(0, account.creditLimitCents - statementCents)
+        : null;
+    const limitPercent =
+      isCredit && account.creditLimitCents && account.creditLimitCents > 0
+        ? Math.round((statementCents / account.creditLimitCents) * 100)
+        : null;
+
+    if (isCredit) {
+      totalCreditStatementCents += statementCents;
+    } else {
+      totalAssetsCents += currentBalanceCents;
+    }
+
+    return {
+      account,
+      ...st,
+      currentBalanceCents,
+      projectedBalanceCents,
+      statementCents,
+      availableLimitCents,
+      limitPercent,
+    };
+  });
+
+  return {
+    accounts: summaries,
+    totalAssetsCents,
+    totalCreditStatementCents,
+    netWorthCents: totalAssetsCents - totalCreditStatementCents,
+  };
+}
+
+/**
+ * Evaluates progress and optional monthly contribution pace for a savings goal.
+ */
+export function getGoalProgress(goal: FinanceGoal, todayIso: string): GoalProgress {
+  const target = Math.max(1, goal.targetCents);
+  const remainingCents = Math.max(0, target - goal.currentCents);
+  const percent = Math.min(100, Math.round((goal.currentCents / target) * 100));
+  const completed = goal.currentCents >= target;
+
+  let monthsLeft: number | null = null;
+  let suggestedMonthlyCents: number | null = null;
+
+  if (goal.deadline && isValidIsoDate(goal.deadline)) {
+    const today = parseIsoDateParts(todayIso);
+    const end = parseIsoDateParts(goal.deadline);
+    const diffMonths = (end.year - today.year) * 12 + (end.monthIndex0 - today.monthIndex0);
+    monthsLeft = Math.max(0, diffMonths);
+    if (!completed && remainingCents > 0) {
+      suggestedMonthlyCents = Math.ceil(remainingCents / Math.max(1, monthsLeft));
+    }
+  }
+
+  return {
+    goal,
+    percent,
+    remainingCents,
+    completed,
+    monthsLeft,
+    suggestedMonthlyCents,
   };
 }
 
@@ -1157,6 +1632,39 @@ export function toggleFinanceOccurrencePaidInContent(
   return serializeFinancesData(toggleOccurrencePaid(data, itemId, dateIso, todayIso));
 }
 
+export function contributeToGoal(
+  data: FinancesData,
+  goalId: string,
+  deltaCents: number,
+): FinancesData {
+  if (!Number.isFinite(deltaCents) || deltaCents === 0) return data;
+  return {
+    ...data,
+    goals: (data.goals ?? []).map((g) => {
+      if (g.id !== goalId) return g;
+      const next = Math.max(0, Math.min(MAX_AMOUNT_CENTS, Math.round(g.currentCents + deltaCents)));
+      return { ...g, currentCents: next };
+    }),
+  };
+}
+
+export function setCategoryBudget(
+  data: FinancesData,
+  category: FinanceCategory,
+  cents: number,
+): FinancesData {
+  const next: Partial<Record<FinanceCategory, number>> = { ...(data.categoryBudgets ?? {}) };
+  if (Number.isFinite(cents) && cents > 0) {
+    next[category] = Math.min(MAX_AMOUNT_CENTS, Math.round(cents));
+  } else {
+    delete next[category];
+  }
+  return {
+    ...data,
+    categoryBudgets: Object.keys(next).length > 0 ? next : undefined,
+  };
+}
+
 /* ─────────────────────────── Workspace & Meu Dia ─────────────────────────── */
 
 export function collectUpcomingFinances(
@@ -1185,7 +1693,7 @@ export function collectUpcomingFinances(
     if (!primaryNoteId) primaryNoteId = n.id;
 
     const data = parseFinancesData(n.content);
-    const noteTitle = n.title.trim() || 'Gastos & Assinaturas';
+    const noteTitle = n.title.trim() || 'Finanças';
 
     // Current-month remaining total across this page.
     const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
@@ -1193,9 +1701,10 @@ export function collectUpcomingFinances(
     remainingByCurrency[data.currency] =
       (remainingByCurrency[data.currency] ?? 0) + monthSummary.remainingCents;
 
-    // Collect overdue (up to 7 days back, unpaid) + upcoming (today..today+horizonDays).
+    // Collect overdue (up to 7 days back, unpaid) + upcoming (today..today+horizonDays) outflows.
     const windowOccs = getOccurrencesInRange(data, overdueFrom, horizonEnd, todayIso);
     for (const occ of windowOccs) {
+      if (occ.item.kind === 'income') continue;
       if (occ.date < todayIso && occ.paid) continue;
       if (occ.status === 'overdue') overdueCount += 1;
       if (occ.date === todayIso && !occ.paid) todayCount += 1;
@@ -1245,6 +1754,7 @@ export function countTodayUnpaidFinances(
     const data = parseFinancesData(n.content);
     const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
     for (const occ of monthOccs) {
+      if (occ.item.kind === 'income') continue;
       if (!occ.paid && occ.date <= todayIso) {
         count += 1;
       }
@@ -1259,13 +1769,19 @@ export function countTodayUnpaidFinances(
 export function getFinancesExcerpt(rawContent: string, todayIso = getTodayIsoLocal()): string {
   const data = parseFinancesData(rawContent);
   const activeCount = data.items.filter((i) => i.active).length;
-  if (data.items.length === 0) return 'Nenhuma assinatura ou gasto cadastrado';
+  if (data.items.length === 0 && !(data.accounts?.length) && !(data.goals?.length)) {
+    return 'Nenhuma assinatura ou lançamento cadastrado';
+  }
 
   const { year, monthIndex0 } = parseIsoDateParts(todayIso);
   const occs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
   const summary = summarizeMonth(data, occs);
 
   const countLabel = `${activeCount} ${activeCount === 1 ? 'item ativo' : 'itens ativos'}`;
+  if (summary.incomeTotalCents > 0) {
+    const sign = summary.netBalanceCents >= 0 ? '+' : '';
+    return `Saldo ${sign}${formatMoney(summary.netBalanceCents, data.currency)} · ${countLabel}`;
+  }
   if (summary.remainingCents > 0) {
     return `${formatMoney(summary.remainingCents, data.currency)} restante · ${countLabel}`;
   }
@@ -1277,13 +1793,21 @@ export function getFinancesExcerpt(rawContent: string, todayIso = getTodayIsoLoc
 
 export function getFinancesSearchText(rawContent: string): string {
   const data = parseFinancesData(rawContent);
-  return data.items
-    .map((item) => {
-      const cat = getCategoryMeta(item.category).label;
-      const cycle = getCycleLabel(item.cycle);
-      return `${item.name} ${cat} ${cycle} ${item.paymentMethod ?? ''} ${item.notes ?? ''}`.trim();
-    })
-    .join('\n');
+  const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
+  const parts: string[] = [];
+  for (const item of data.items) {
+    const cat = getCategoryMeta(item.category).label;
+    const cycle = getCycleLabel(item.cycle);
+    const accName = item.accountId ? accMap.get(item.accountId) ?? '' : '';
+    parts.push(`${item.name} ${cat} ${cycle} ${accName} ${item.paymentMethod ?? ''} ${item.notes ?? ''}`.trim());
+  }
+  for (const acc of data.accounts ?? []) {
+    parts.push(`${acc.name} ${getAccountTypeMeta(acc.type).label}`);
+  }
+  for (const goal of data.goals ?? []) {
+    parts.push(`${goal.name} ${goal.notes ?? ''}`.trim());
+  }
+  return parts.join('\n');
 }
 
 export function exportFinancesToMarkdown(
@@ -1291,20 +1815,40 @@ export function exportFinancesToMarkdown(
   todayIso = getTodayIsoLocal(),
 ): string {
   const data = parseFinancesData(rawContent);
-  if (data.items.length === 0) return '_Nenhum gasto ou assinatura cadastrado._';
+  if (data.items.length === 0 && !(data.accounts?.length) && !(data.goals?.length)) {
+    return '_Nenhum lançamento cadastrado._';
+  }
 
   const { year, monthIndex0 } = parseIsoDateParts(todayIso);
   const occs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
   const summary = summarizeMonth(data, occs);
+  const portfolio = summarizeAccounts(data, occs);
   const monthLabel = `${getMonthNamePt(monthIndex0)} ${year}`;
+  const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
+  const outflowCount = occs.filter((o) => o.item.kind !== 'income').length;
 
-  const lines: string[] = [
-    `## Resumo — ${monthLabel}`,
-    '',
-    `- **Restante no mês:** ${formatMoney(summary.remainingCents, data.currency)}`,
-    `- **Total do mês:** ${formatMoney(summary.totalCents, data.currency)} (${summary.paidCount}/${occs.length} pagos)`,
+  const lines: string[] = [`## Resumo — ${monthLabel}`, ''];
+
+  if (summary.incomeTotalCents > 0) {
+    lines.push(
+      `- **Receitas do mês:** ${formatMoney(summary.incomeTotalCents, data.currency)} (${formatMoney(summary.incomeReceivedCents, data.currency)} recebido)`,
+    );
+  }
+
+  lines.push(
+    `- **Restante a pagar:** ${formatMoney(summary.remainingCents, data.currency)}`,
+    `- **Total de gastos:** ${formatMoney(summary.totalCents, data.currency)} (${summary.paidCount}/${outflowCount} pagos)`,
+  );
+
+  if (summary.incomeTotalCents > 0) {
+    lines.push(
+      `- **Saldo previsto:** ${formatMoney(summary.netBalanceCents, data.currency)}${summary.savingsRatePercent !== null ? ` (${summary.savingsRatePercent}% economia)` : ''}`,
+    );
+  }
+
+  lines.push(
     `- **Projeção anual (recorrentes):** ${formatMoney(summary.annualizedRecurringCents, data.currency)}`,
-  ];
+  );
 
   if (summary.budgetCents > 0) {
     lines.push(
@@ -1312,17 +1856,47 @@ export function exportFinancesToMarkdown(
     );
   }
 
-  lines.push('', '## Lançamentos', '');
-  for (const item of data.items) {
-    const statusTag = item.active ? '' : ' _(pausada)_';
-    const cycleLabel = item.installments
-      ? `${item.installments}x parcelado`
-      : getCycleLabel(item.cycle);
-    const catLabel = getCategoryMeta(item.category).label;
-    const pay = item.paymentMethod ? ` · ${item.paymentMethod}` : '';
-    lines.push(
-      `- **${item.name}** — ${formatMoney(item.amountCents, data.currency)} (${cycleLabel} · ${catLabel} · início ${item.startDate}${pay})${statusTag}${item.notes ? `\n  ${item.notes}` : ''}`,
-    );
+  if (portfolio.accounts.length > 0) {
+    lines.push('', '## Contas & Cartões', '');
+    for (const entry of portfolio.accounts) {
+      const typeLabel = getAccountTypeMeta(entry.account.type).label;
+      if (entry.account.type === 'credit') {
+        lines.push(
+          `- **${entry.account.name}** (${typeLabel}) — Fatura ${formatMoney(entry.statementCents, data.currency)}${entry.account.creditLimitCents ? ` / Limite ${formatMoney(entry.account.creditLimitCents, data.currency)}` : ''}`,
+        );
+      } else {
+        lines.push(
+          `- **${entry.account.name}** (${typeLabel}) — Saldo ${formatMoney(entry.currentBalanceCents, data.currency)}`,
+        );
+      }
+    }
+  }
+
+  if ((data.goals ?? []).length > 0) {
+    lines.push('', '## Metas & Reservas', '');
+    for (const g of data.goals ?? []) {
+      const p = getGoalProgress(g, todayIso);
+      lines.push(
+        `- **${g.name}** — ${formatMoney(g.currentCents, data.currency)} / ${formatMoney(g.targetCents, data.currency)} (${p.percent}%)${g.deadline ? ` · prazo ${g.deadline}` : ''}`,
+      );
+    }
+  }
+
+  if (data.items.length > 0) {
+    lines.push('', '## Lançamentos', '');
+    for (const item of data.items) {
+      const statusTag = item.active ? '' : ' _(pausada)_';
+      const kindPrefix = item.kind === 'income' ? '+' : '';
+      const cycleLabel = item.installments
+        ? `${item.installments}x parcelado`
+        : getCycleLabel(item.cycle);
+      const catLabel = getCategoryMeta(item.category).label;
+      const payName = (item.accountId && accMap.get(item.accountId)) || item.paymentMethod;
+      const pay = payName ? ` · ${payName}` : '';
+      lines.push(
+        `- **${item.name}** — ${kindPrefix}${formatMoney(item.amountCents, data.currency)} (${cycleLabel} · ${catLabel} · início ${item.startDate}${pay})${statusTag}${item.notes ? `\n  ${item.notes}` : ''}`,
+      );
+    }
   }
 
   return lines.join('\n');
@@ -1339,6 +1913,8 @@ export interface MonthlyTrendPoint {
   totalCents: number;
   paidCents: number;
   remainingCents: number;
+  incomeCents: number;
+  netCents: number;
   count: number;
   isCurrent: boolean;
   isSelected: boolean;
@@ -1377,6 +1953,8 @@ export function getMonthlyTrend(
       totalCents: sum.totalCents,
       paidCents: sum.paidCents,
       remainingCents: sum.remainingCents,
+      incomeCents: sum.incomeTotalCents,
+      netCents: sum.netBalanceCents,
       count: occs.length,
       isCurrent: y === today.year && m0 === today.monthIndex0,
       isSelected: y === anchorYear && m0 === anchorMonth0,
@@ -1475,6 +2053,7 @@ export function getBreakdownByKind(
   };
 
   for (const occ of occurrences) {
+    if (occ.item.kind === 'income') continue;
     if (occ.item.kind === 'subscription') {
       out.subscriptionsCents += occ.amountCents;
       out.subscriptionsCount += 1;
@@ -1535,6 +2114,12 @@ export function exportFinancesToCsv(
   todayIso: string,
 ): string {
   const occs = getOccurrencesForMonth(data, viewYear, viewMonth0, todayIso);
+  const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
+  const kindLabel = (k: FinanceKind) =>
+    k === 'income' ? 'Receita' : k === 'subscription' ? 'Assinatura' : 'Gasto';
+  const payLabel = (item: FinanceItem) =>
+    (item.accountId && accMap.get(item.accountId)) || item.paymentMethod || '';
+
   const header = [
     'Data',
     'Nome',
@@ -1554,27 +2139,35 @@ export function exportFinancesToCsv(
       ? occs.map((occ) => [
           occ.date,
           occ.item.name,
-          occ.item.kind === 'subscription' ? 'Assinatura' : 'Gasto',
+          kindLabel(occ.item.kind),
           getCategoryMeta(occ.item.category).label,
           getCycleLabel(occ.item.cycle),
           occ.installmentTotal ? `${occ.installmentIndex}/${occ.installmentTotal}` : '',
           (occ.amountCents / 100).toFixed(2),
           data.currency,
-          occ.paid ? 'Pago' : occ.status === 'overdue' ? 'Vencida' : 'Pendente',
-          occ.item.paymentMethod ?? '',
+          occ.item.kind === 'income'
+            ? occ.paid
+              ? 'Recebido'
+              : 'Previsto'
+            : occ.paid
+              ? 'Pago'
+              : occ.status === 'overdue'
+                ? 'Vencida'
+                : 'Pendente',
+          payLabel(occ.item),
           occ.item.notes ?? '',
         ])
       : data.items.map((item) => [
           item.startDate,
           item.name,
-          item.kind === 'subscription' ? 'Assinatura' : 'Gasto',
+          kindLabel(item.kind),
           getCategoryMeta(item.category).label,
           getCycleLabel(item.cycle),
           item.installments ? `${item.installments}x` : '',
           (item.amountCents / 100).toFixed(2),
           data.currency,
           item.active ? 'Ativo' : 'Pausado',
-          item.paymentMethod ?? '',
+          payLabel(item),
           item.notes ?? '',
         ]);
 

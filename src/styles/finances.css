@@ -1785,6 +1785,505 @@
   white-space: nowrap;
 }
 
+/* ─────────────────────────── Financial Control Center (Hub) ─────────────────────────── */
+
+.fin-books-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.fin-books-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.fin-book-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.fin-book-pill:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+.fin-book-pill.is-active {
+  background: var(--accent-solid);
+  color: var(--accent-contrast);
+  border-color: var(--accent-solid);
+}
+
+.fin-book-pill--add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-muted);
+}
+
+.fin-income-quick-btn {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 32%, var(--border-hairline));
+}
+
+.fin-income-quick-btn:hover {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 50%, var(--border-hairline));
+}
+
+.fin-cashflow-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.fin-cashflow-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-secondary);
+}
+
+.fin-cashflow-pill--in {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 26%, transparent);
+}
+
+.fin-cashflow-pill--out {
+  color: var(--ink-secondary);
+}
+
+.fin-cashflow-pill--net-pos {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 34%, transparent);
+  font-weight: 700;
+}
+
+.fin-cashflow-pill--net-neg {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  font-weight: 700;
+}
+
+.fin-day-pill--income {
+  background: var(--ok);
+  color: #ffffff;
+}
+
+.fin-pos-text {
+  color: var(--ok) !important;
+}
+
+.fin-kpi-value.is-neg,
+.fin-account-metric-val.is-neg,
+.fin-trend-val.is-neg {
+  color: var(--danger);
+}
+
+.fin-kpi-sub.is-warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.fin-row.is-income {
+  border-color: color-mix(in srgb, var(--ok) 24%, var(--border-hairline));
+}
+
+.fin-row-tag--income {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.fin-row-tag--done {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+  margin-left: 6px;
+}
+
+.fin-cat-cap-tag.is-warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn);
+}
+
+.fin-cat-cap-tag.is-over {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger);
+}
+
+.fin-kind-toggle--3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.fin-kind-btn--income.is-active {
+  color: var(--ok);
+}
+
+/* Paired income vs expense trend bars */
+
+.fin-trend-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.fin-trend-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fin-trend-dot--income {
+  background: var(--ok);
+}
+
+.fin-trend-dot--expense {
+  background: var(--accent-solid);
+}
+
+.fin-trend-pair {
+  width: 100%;
+  max-width: 44px;
+  flex: 1;
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+}
+
+.fin-trend-bar-track--slim {
+  max-width: none;
+  flex: 1;
+  border-radius: 6px;
+  padding: 1.5px;
+}
+
+.fin-trend-bar-income {
+  width: 100%;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ok) 78%, transparent);
+  min-height: 4px;
+  transition: height 320ms var(--ease-out-expo);
+}
+
+.fin-trend-col.is-selected .fin-trend-bar-income {
+  background: var(--ok);
+}
+
+/* Accounts, Credit Cards & Savings Goals */
+
+.fin-hub-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.fin-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.fin-account-card,
+.fin-goal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-hairline);
+  background: var(--fin-card-subtle);
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.fin-account-card {
+  border-top: 2.5px solid var(--fin-acc-accent, var(--accent-solid));
+}
+
+.fin-account-card:hover,
+.fin-goal-card:hover {
+  border-color: var(--border-strong);
+}
+
+.fin-goal-card.is-completed {
+  border-color: color-mix(in srgb, var(--ok) 36%, var(--border-hairline));
+  background: color-mix(in srgb, var(--ok) 4%, var(--fin-card-subtle));
+}
+
+.fin-account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fin-account-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fin-account-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+
+.fin-goal-emoji {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  flex-shrink: 0;
+}
+
+.fin-account-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.fin-account-type {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.fin-account-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.fin-account-metric-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fin-account-metric-label {
+  display: block;
+  font-size: 0.69rem;
+  font-weight: 550;
+  color: var(--ink-muted);
+}
+
+.fin-account-metric-val {
+  display: block;
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+}
+
+.fin-account-metric-sub {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-secondary);
+}
+
+.fin-account-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.fin-account-meta-line {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-goal-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-goal-progress-head > strong {
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+}
+
+.fin-goal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fin-goal-chip {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 0.73rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+.fin-goal-chip:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
+}
+
+.fin-goal-chip--accent {
+  color: var(--ink-primary);
+  border-color: color-mix(in srgb, var(--accent-solid) 32%, var(--border-hairline));
+  background: color-mix(in srgb, var(--accent-solid) 6%, var(--bg-canvas));
+}
+
+.fin-goal-custom-form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* Category Budgets Editor Card */
+
+.fin-cat-budget-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.fin-cat-budget-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--fin-card-subtle);
+}
+
+.fin-cat-budget-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.79rem;
+}
+
+.fin-cat-budget-vals {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.fin-cat-budget-nums {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+}
+
+.fin-cat-budget-nums.is-warn {
+  color: var(--warn);
+}
+
+.fin-cat-budget-nums.is-over {
+  color: var(--danger);
+}
+
+.fin-cat-budget-cap {
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.fin-cat-budget-edit-btn {
+  height: 23px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--ink-secondary);
+  font-size: 0.69rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.fin-cat-budget-edit-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.fin-cat-budget-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fin-input--compact {
+  height: 27px;
+  padding: 0 8px;
+  font-size: 0.77rem;
+  max-width: 132px;
+}
+
+.fin-btn-xs {
+  height: 27px;
+  padding: 0 8px;
+  font-size: 0.74rem;
+}
+
 /* ─────────────────────────── Responsive & Reduced Motion ─────────────────────────── */
 
 @media (max-width: 960px) {
@@ -1799,7 +2298,8 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .fin-analytics-grid {
+  .fin-analytics-grid,
+  .fin-cards-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -1831,6 +2331,10 @@
 
   .fin-form-row,
   .fin-split-legend {
+    grid-template-columns: 1fr;
+  }
+
+  .fin-kind-toggle--3 {
     grid-template-columns: 1fr;
   }
 }
