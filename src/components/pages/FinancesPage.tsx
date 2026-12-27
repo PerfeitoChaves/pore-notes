@@ -13,6 +13,7 @@ import {
   FINANCE_CURRENCIES,
   FINANCE_CYCLES,
   FINANCE_SERVICE_PRESETS,
+  contributeToGoal,
   daysInMonth,
   duplicateFinanceItem,
   exportFinancesToCsv,
@@ -34,12 +35,16 @@ import {
   parseFinancesData,
   parseIsoDateParts,
   parseMoneyInputToCents,
+  setCategoryBudget,
+  summarizeAccounts,
   summarizeMonth,
   toggleFinanceItemActive,
   toggleOccurrencePaid,
   type BillingCycle,
   type CurrencyCode,
+  type FinanceAccount,
   type FinanceCategory,
+  type FinanceGoal,
   type FinanceItem,
   type FinanceKind,
   type FinanceOccurrence,
@@ -63,29 +68,33 @@ import {
 } from '../Icons';
 import { PoreMeter } from '../PoreMeter';
 import { SegmentedControl } from '../SegmentedControl';
+import { AccountsAndGoalsView, CategoryBudgetsCard } from './FinancesHubPanels';
 import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
 
 interface FinancesPageProps {
   note: Note;
   childSubpages: Note[];
+  allFinanceNotes?: readonly Note[];
   readOnly?: boolean;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
   onCreateSubpage: () => void;
+  onCreateFinancePage?: () => void;
   onSelectNote: (id: string) => void;
   onNotify?: (msg: string) => void;
 }
 
-type MainView = 'calendar' | 'summary' | 'catalog';
+type MainView = 'calendar' | 'summary' | 'accounts' | 'catalog';
 type MonthListTab = 'upcoming' | 'month';
 type SortMode = 'date' | 'amount' | 'category';
 type CatalogSortMode = 'name' | 'amount' | 'monthly' | 'category';
-type KindFilter = 'all' | 'subscription' | 'expense';
+type KindFilter = 'all' | 'subscription' | 'expense' | 'income';
 
 const MAIN_VIEW_OPTIONS = [
   { value: 'calendar' as const, label: 'Calendário' },
   { value: 'summary' as const, label: 'Resumo' },
-  { value: 'catalog' as const, label: 'Catálogo' },
+  { value: 'accounts' as const, label: 'Contas & Metas' },
+  { value: 'catalog' as const, label: 'Lançamentos' },
 ];
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
@@ -102,7 +111,7 @@ const COLOR_SWATCHES = [
   '#0284C7',
 ] as const;
 
-const QUICK_START_IDS = ['netflix', 'spotify', 'chatgpt', 'notion', 'academia', 'aluguel'] as const;
+const QUICK_START_IDS = ['salario', 'netflix', 'spotify', 'chatgpt', 'notion', 'aluguel'] as const;
 
 const TILE_TILTS = [-4.5, 3.2, -2.8, 4.0, -3.6, 2.4] as const;
 
@@ -196,6 +205,7 @@ interface EditorDraft {
   installments: number;
   icon: string;
   color: string;
+  accountId: string;
   paymentMethod: string;
   notes: string;
   active: boolean;
@@ -215,6 +225,7 @@ function createDraftFromItem(item: FinanceItem, currency: CurrencyCode): EditorD
     installments: item.installments ?? 3,
     icon: item.icon ?? '',
     color: item.color ?? getCategoryMeta(item.category).color,
+    accountId: item.accountId ?? '',
     paymentMethod: item.paymentMethod ?? '',
     notes: item.notes ?? '',
     active: item.active,
@@ -226,6 +237,7 @@ function createEmptyDraft(
   defaultDate: string,
   preset?: FinanceServicePreset,
   currency: CurrencyCode = 'BRL',
+  defaultKind: FinanceKind = 'subscription',
 ): EditorDraft {
   if (preset) {
     return {
@@ -240,34 +252,57 @@ function createEmptyDraft(
       installments: 3,
       icon: preset.id,
       color: preset.color,
+      accountId: '',
       paymentMethod: '',
       notes: '',
       active: true,
-      autoPay: preset.kind === 'subscription',
+      autoPay: preset.kind === 'subscription' || preset.kind === 'income',
+    };
+  }
+  if (defaultKind === 'income') {
+    return {
+      editingId: null,
+      name: '',
+      amountText: '',
+      kind: 'income',
+      cycle: 'monthly',
+      category: 'salario',
+      startDate: defaultDate,
+      isInstallment: false,
+      installments: 3,
+      icon: 'salario',
+      color: '#15803D',
+      accountId: '',
+      paymentMethod: '',
+      notes: '',
+      active: true,
+      autoPay: false,
     };
   }
   return {
     editingId: null,
     name: '',
     amountText: '',
-    kind: 'subscription',
-    cycle: 'monthly',
-    category: 'streaming',
+    kind: defaultKind,
+    cycle: defaultKind === 'subscription' ? 'monthly' : 'once',
+    category: defaultKind === 'subscription' ? 'streaming' : 'outros',
     startDate: defaultDate,
     isInstallment: false,
     installments: 3,
     icon: '',
     color: '#18181B',
+    accountId: '',
     paymentMethod: '',
     notes: '',
     active: true,
-    autoPay: true,
+    autoPay: defaultKind === 'subscription',
   };
 }
 
 interface FinanceItemModalProps {
   draft: EditorDraft;
   currency: CurrencyCode;
+  accounts: readonly FinanceAccount[];
   onSave: (draft: EditorDraft) => void;
   onDelete?: (id: string) => void;
   onClose: () => void;
@@ -276,6 +311,7 @@ interface FinanceItemModalProps {
 function FinanceItemModal({
   draft: initialDraft,
   currency,
+  accounts,
   onSave,
   onDelete,
   onClose,
@@ -288,6 +324,9 @@ function FinanceItemModal({
 
   useEffect(() => {
     nameInputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -320,11 +359,20 @@ function FinanceItemModal({
   const amountCentsPreview = parseMoneyInputToCents(draft.amountText);
   const currencySymbol =
     FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+  const isIncome = draft.kind === 'income';
+  const activeAccounts = accounts.filter((a) => !a.archived);
+  const availableCategories = FINANCE_CATEGORIES.filter(
+    (c) => (isIncome ? c.flow === 'income' : c.flow === 'expense') || c.id === draft.category,
+  );
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!draft.name.trim()) {
-      setError('Informe o nome da assinatura ou gasto.');
+      setError(
+        isIncome
+          ? 'Informe o nome da receita (ex.: Salário, Freelance).'
+          : 'Informe o nome da assinatura ou gasto.',
+      );
       nameInputRef.current?.focus();
       return;
     }
@@ -342,12 +390,16 @@ function FinanceItemModal({
         className="fin-modal"
         role="dialog"
         aria-modal="true"
-        aria-label={draft.editingId ? 'Editar lançamento' : 'Novo gasto ou assinatura'}
+        aria-label={draft.editingId ? 'Editar lançamento' : 'Novo lançamento financeiro'}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="fin-modal-head">
           <h2 className="fin-modal-title">
-            {draft.editingId ? 'Editar lançamento' : 'Novo gasto ou assinatura'}
+            {draft.editingId
+              ? 'Editar lançamento'
+              : isIncome
+                ? 'Nova receita / entrada'
+                : 'Novo gasto ou assinatura'}
           </h2>
           <button
             type="button"
@@ -385,7 +437,7 @@ function FinanceItemModal({
             </div>
           </div>
 
-          <div className="fin-kind-toggle" role="radiogroup" aria-label="Tipo de lançamento">
+          <div className="fin-kind-toggle fin-kind-toggle--3" role="radiogroup" aria-label="Tipo de lançamento">
             <button
               type="button"
               role="radio"
@@ -396,12 +448,17 @@ function FinanceItemModal({
                   ...p,
                   kind: 'subscription',
                   cycle: p.cycle === 'once' ? 'monthly' : p.cycle,
+                  category:
+                    getCategoryMeta(p.category).id === p.category &&
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'income'
+                      ? 'streaming'
+                      : p.category,
                   isInstallment: false,
                   autoPay: true,
                 }))
               }
             >
-              Assinatura recorrente
+              Assinatura
             </button>
             <button
               type="button"
@@ -412,11 +469,36 @@ function FinanceItemModal({
                 setDraft((p) => ({
                   ...p,
                   kind: 'expense',
+                  category:
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'income'
+                      ? 'outros'
+                      : p.category,
                   autoPay: false,
                 }))
               }
             >
               Gasto / Conta
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={draft.kind === 'income'}
+              className={`fin-kind-btn fin-kind-btn--income${draft.kind === 'income' ? ' is-active' : ''}`}
+              onClick={() =>
+                setDraft((p) => ({
+                  ...p,
+                  kind: 'income',
+                  category:
+                    FINANCE_CATEGORIES.find((c) => c.id === p.category)?.flow === 'income'
+                      ? p.category
+                      : 'salario',
+                  color: '#15803D',
+                  isInstallment: false,
+                  autoPay: false,
+                }))
+              }
+            >
+              Receita (+)
             </button>
           </div>
 
@@ -428,7 +510,11 @@ function FinanceItemModal({
                 id="fin-name-input"
                 type="text"
                 className="fin-input"
-                placeholder="Ex.: Netflix, Aluguel, Mercado"
+                placeholder={
+                  isIncome
+                    ? 'Ex.: Salário, Freelance, Dividendos'
+                    : 'Ex.: Netflix, Aluguel, Mercado'
+                }
                 maxLength={80}
                 value={draft.name}
                 onChange={(e) => {
@@ -462,11 +548,13 @@ function FinanceItemModal({
           <div className="fin-form-row">
             <div className="fin-form-field">
               <label htmlFor="fin-date-input">
-                {draft.isInstallment
-                  ? '1ª parcela'
-                  : draft.cycle === 'once'
-                    ? 'Data'
-                    : 'Data de cobrança'}
+                {isIncome
+                  ? 'Data de recebimento'
+                  : draft.isInstallment
+                    ? '1ª parcela'
+                    : draft.cycle === 'once'
+                      ? 'Data'
+                      : 'Data de cobrança'}
               </label>
               <input
                 id="fin-date-input"
@@ -566,7 +654,7 @@ function FinanceItemModal({
                   });
                 }}
               >
-                {FINANCE_CATEGORIES.map((cat) => (
+                {availableCategories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
                     {cat.label}
                   </option>
@@ -574,18 +662,45 @@ function FinanceItemModal({
               </select>
             </div>
 
-            <div className="fin-form-field">
-              <label htmlFor="fin-payment-input">Pagamento (opcional)</label>
-              <input
-                id="fin-payment-input"
-                type="text"
-                className="fin-input"
-                placeholder="Ex.: Nubank, Pix, Débito"
-                maxLength={40}
-                value={draft.paymentMethod}
-                onChange={(e) => setDraft((p) => ({ ...p, paymentMethod: e.target.value }))}
-              />
-            </div>
+            {activeAccounts.length > 0 ? (
+              <div className="fin-form-field">
+                <label htmlFor="fin-account-select">Conta / Cartão</label>
+                <select
+                  id="fin-account-select"
+                  className="fin-input"
+                  value={draft.accountId}
+                  onChange={(e) => {
+                    const nextAccId = e.target.value;
+                    const acc = activeAccounts.find((a) => a.id === nextAccId);
+                    setDraft((p) => ({
+                      ...p,
+                      accountId: nextAccId,
+                      paymentMethod: acc ? acc.name : p.paymentMethod,
+                    }));
+                  }}
+                >
+                  <option value="">Sem conta vinculada</option>
+                  {activeAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : (
+              <div className="fin-form-field">
+                <label htmlFor="fin-payment-input">Pagamento / Conta (opcional)</label>
+                <input
+                  id="fin-payment-input"
+                  type="text"
+                  className="fin-input"
+                  placeholder="Ex.: Nubank, Pix, Débito"
+                  maxLength={40}
+                  value={draft.paymentMethod}
+                  onChange={(e) => setDraft((p) => ({ ...p, paymentMethod: e.target.value }))}
+                />
+              </div>
+            )}
           </div>
 
           <div className="fin-form-row">
@@ -625,7 +740,11 @@ function FinanceItemModal({
               id="fin-notes-input"
               type="text"
               className="fin-input"
-              placeholder="Plano família, conta compartilhada, lembrete de cancelar…"
+              placeholder={
+                isIncome
+                  ? 'Ex.: Salário líquido, projeto cliente X…'
+                  : 'Plano família, conta compartilhada, lembrete de cancelar…'
+              }
               maxLength={300}
               value={draft.notes}
               onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
@@ -638,7 +757,11 @@ function FinanceItemModal({
               checked={draft.autoPay}
               onChange={(e) => setDraft((p) => ({ ...p, autoPay: e.target.checked }))}
             />
-            <span>Marcar cobranças de dias anteriores como pagas automaticamente</span>
+            <span>
+              {isIncome
+                ? 'Marcar recebimentos de dias anteriores como recebidos automaticamente'
+                : 'Marcar cobranças de dias anteriores como pagas automaticamente'}
+            </span>
           </label>
 
           {draft.editingId && (
@@ -648,7 +771,7 @@ function FinanceItemModal({
                 checked={!draft.active}
                 onChange={(e) => setDraft((p) => ({ ...p, active: !e.target.checked }))}
               />
-              <span>Pausar lançamento (mantém histórico sem gerar novas cobranças)</span>
+              <span>Pausar lançamento (mantém histórico sem gerar novos lançamentos)</span>
             </label>
           )}
 
@@ -691,10 +814,12 @@ function FinanceItemModal({
 export function FinancesPage({
   note,
   childSubpages,
+  allFinanceNotes,
   readOnly = false,
   onUpdateTitle,
   onUpdateContent,
   onCreateSubpage,
+  onCreateFinancePage,
   onSelectNote,
   onNotify,
 }: FinancesPageProps) {
@@ -785,6 +910,16 @@ export function FinancesPage({
     [data, monthOccurrences],
   );
 
+  const portfolio = useMemo(
+    () => summarizeAccounts(data, monthOccurrences),
+    [data, monthOccurrences],
+  );
+
+  const accountNameMap = useMemo(
+    () => new Map((data.accounts ?? []).map((a) => [a.id, a.name])),
+    [data.accounts],
+  );
+
   const trend = useMemo(
     () => getMonthlyTrend(data, viewYear, viewMonth0, todayIso, 3, 2),
     [data, viewYear, viewMonth0, todayIso],
@@ -832,16 +967,21 @@ export function FinancesPage({
   const monthNameLower = getMonthNamePt(viewMonth0).toLowerCase();
   const heroCaption = isCurrentMonth
     ? heroShowsTotal
-      ? `Total em ${monthNameLower}`
+      ? `Total de gastos em ${monthNameLower}`
       : summary.remainingCents === 0 && summary.totalCents > 0
         ? 'Tudo pago neste mês ✓'
-        : 'Restante neste mês'
+        : 'Restante a pagar neste mês'
     : isFutureMonth
-      ? `Previsto em ${monthNameLower}`
-      : `Total em ${monthNameLower}`;
+      ? `Gastos previstos em ${monthNameLower}`
+      : `Total de gastos em ${monthNameLower}`;
 
   const upcomingCount = useMemo(
     () => monthOccurrences.filter((o) => !o.paid).length,
+    [monthOccurrences],
+  );
+
+  const outflowOccurrencesCount = useMemo(
+    () => monthOccurrences.filter((o) => o.item.kind !== 'income').length,
     [monthOccurrences],
   );
 
@@ -898,9 +1038,10 @@ export function FinancesPage({
     }
     if (q) {
       list = list.filter((it) => {
-        const hay = `${it.name} ${getCategoryMeta(it.category).label} ${it.paymentMethod ?? ''} ${
-          it.notes ?? ''
-        }`.toLowerCase();
+        const accName = it.accountId ? accountNameMap.get(it.accountId) ?? '' : '';
+        const hay = `${it.name} ${getCategoryMeta(it.category).label} ${accName} ${
+          it.paymentMethod ?? ''
+        } ${it.notes ?? ''}`.toLowerCase();
         return hay.includes(q);
       });
     }
@@ -923,25 +1064,29 @@ export function FinancesPage({
       });
     }
     return sorted;
-  }, [data.items, kindFilter, categoryFilter, catalogQuery, catalogSort]);
+  }, [data.items, kindFilter, categoryFilter, catalogQuery, catalogSort, accountNameMap]);
 
   const selectedDayTotal = useMemo(() => {
     if (!selectedDate) return 0;
     return (occurrencesByDate.get(selectedDate) ?? []).reduce(
-      (sum, o) => sum + o.amountCents,
+      (sum, o) => sum + (o.item.kind === 'income' ? 0 : o.amountCents),
       0,
     );
   }, [selectedDate, occurrencesByDate]);
 
   /* ── Handlers ── */
 
-  const handleOpenAdd = (dateOverride?: string, preset?: FinanceServicePreset) => {
+  const handleOpenAdd = (
+    dateOverride?: string,
+    preset?: FinanceServicePreset,
+    defaultKind: FinanceKind = 'subscription',
+  ) => {
     if (readOnly) return;
     const defaultDate =
       dateOverride ??
       selectedDate ??
       (isCurrentMonth ? todayIso : formatIsoDate(viewYear, viewMonth0, 1));
-    setEditorDraft(createEmptyDraft(defaultDate, preset, data.currency));
+    setEditorDraft(createEmptyDraft(defaultDate, preset, data.currency, defaultKind));
   };
 
   const handleOpenEdit = (item: FinanceItem) => {
@@ -953,7 +1098,11 @@ export function FinancesPage({
     const amountCents = parseMoneyInputToCents(draft.amountText);
     const cleanedName = draft.name.trim();
     const cleanedIcon = draft.icon.trim() || undefined;
-    const cleanedPayment = draft.paymentMethod.trim() || undefined;
+    const cleanedAccountId = draft.accountId.trim() || undefined;
+    const cleanedPayment =
+      (cleanedAccountId && accountNameMap.get(cleanedAccountId)) ||
+      draft.paymentMethod.trim() ||
+      undefined;
     const cleanedNotes = draft.notes.trim() || undefined;
     const installments =
       draft.kind === 'expense' && draft.isInstallment
@@ -977,6 +1126,7 @@ export function FinancesPage({
                   installments,
                   icon: cleanedIcon,
                   color: draft.color,
+                  accountId: cleanedAccountId,
                   paymentMethod: cleanedPayment,
                   notes: cleanedNotes,
                   active: draft.active,
@@ -998,6 +1148,7 @@ export function FinancesPage({
         ...(installments ? { installments } : {}),
         ...(cleanedIcon ? { icon: cleanedIcon } : {}),
         color: draft.color,
+        ...(cleanedAccountId ? { accountId: cleanedAccountId } : {}),
         ...(cleanedPayment ? { paymentMethod: cleanedPayment } : {}),
         ...(cleanedNotes ? { notes: cleanedNotes } : {}),
         active: draft.active,
@@ -1019,6 +1170,72 @@ export function FinancesPage({
     }));
     setEditorDraft(null);
     if (target) onNotify?.(`Removido: ${target.name}`);
+  };
+
+  const handleSaveAccount = (account: FinanceAccount) => {
+    if (readOnly) return;
+    const existed = (data.accounts ?? []).some((a) => a.id === account.id);
+    commit((prev) => {
+      const list = prev.accounts ?? [];
+      const next = existed
+        ? list.map((a) => (a.id === account.id ? account : a))
+        : [...list, account];
+      return { ...prev, accounts: next };
+    });
+    onNotify?.(existed ? `Conta atualizada: ${account.name}` : `Conta adicionada: ${account.name}`);
+  };
+
+  const handleDeleteAccount = (id: string) => {
+    if (readOnly) return;
+    const target = (data.accounts ?? []).find((a) => a.id === id);
+    commit((prev) => ({
+      ...prev,
+      accounts: (prev.accounts ?? []).filter((a) => a.id !== id),
+      items: prev.items.map((it) => (it.accountId === id ? { ...it, accountId: undefined } : it)),
+    }));
+    if (target) onNotify?.(`Conta removida: ${target.name}`);
+  };
+
+  const handleSaveGoal = (goal: FinanceGoal) => {
+    if (readOnly) return;
+    const existed = (data.goals ?? []).some((g) => g.id === goal.id);
+    commit((prev) => {
+      const list = prev.goals ?? [];
+      const next = existed ? list.map((g) => (g.id === goal.id ? goal : g)) : [...list, goal];
+      return { ...prev, goals: next };
+    });
+    onNotify?.(existed ? `Meta atualizada: ${goal.name}` : `Meta criada: ${goal.name}`);
+  };
+
+  const handleDeleteGoal = (id: string) => {
+    if (readOnly) return;
+    const target = (data.goals ?? []).find((g) => g.id === id);
+    commit((prev) => ({
+      ...prev,
+      goals: (prev.goals ?? []).filter((g) => g.id !== id),
+    }));
+    if (target) onNotify?.(`Meta removida: ${target.name}`);
+  };
+
+  const handleContributeGoal = (goalId: string, deltaCents: number) => {
+    if (readOnly) return;
+    const target = (data.goals ?? []).find((g) => g.id === goalId);
+    commit((prev) => contributeToGoal(prev, goalId, deltaCents));
+    if (target) {
+      const sign = deltaCents > 0 ? '+' : '';
+      onNotify?.(`${target.name}: ${sign}${formatMoney(deltaCents, data.currency)}`);
+    }
+  };
+
+  const handleSetCategoryBudget = (category: FinanceCategory, cents: number) => {
+    if (readOnly) return;
+    commit((prev) => setCategoryBudget(prev, category, cents));
+    const catLabel = getCategoryMeta(category).label;
+    onNotify?.(
+      cents > 0
+        ? `Teto de ${catLabel}: ${formatMoney(cents, data.currency)}`
+        : `Teto de ${catLabel} removido`,
+    );
   };
 
   const handleTogglePaid = (occ: FinanceOccurrence) => {
@@ -1103,12 +1320,43 @@ export function FinancesPage({
   const trendMaxCents = Math.max(
     100,
     summary.budgetCents,
-    ...trend.map((pt) => pt.totalCents),
+    ...trend.map((pt) => Math.max(pt.totalCents, pt.incomeCents)),
   );
+  const hasAnyIncome =
+    summary.incomeTotalCents > 0 || trend.some((pt) => pt.incomeCents > 0);
 
   return (
     <div className="spec-page-scroll">
       <div className="spec-page-container spec-page-container--wide fin-page">
+        {/* Optional switcher when user keeps multiple finance books (e.g. Pessoal / Empresa) */}
+        {allFinanceNotes && allFinanceNotes.length > 1 && (
+          <div className="fin-books-bar" role="tablist" aria-label="Cadernos financeiros">
+            {allFinanceNotes.map((fn) => (
+              <button
+                key={fn.id}
+                type="button"
+                role="tab"
+                aria-selected={fn.id === note.id}
+                className={`fin-book-pill${fn.id === note.id ? ' is-active' : ''}`}
+                onClick={() => onSelectNote(fn.id)}
+              >
+                {fn.title.trim() || 'Finanças'}
+              </button>
+            ))}
+            {!readOnly && onCreateFinancePage && (
+              <button
+                type="button"
+                className="fin-book-pill fin-book-pill--add"
+                onClick={onCreateFinancePage}
+                title="Criar novo caderno financeiro"
+              >
+                <PlusIcon size={12} />
+                <span>Novo caderno</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Pore-native page header */}
         <header className="spec-page-header fin-header">
           <div className="spec-page-title-row">
@@ -1117,7 +1365,7 @@ export function FinancesPage({
               className="spec-title-input"
               value={note.title}
               readOnly={readOnly}
-              placeholder="Gastos & Assinaturas"
+              placeholder="Finanças"
               aria-label="Título da página"
               onChange={(e) => onUpdateTitle(e.target.value)}
             />
@@ -1127,19 +1375,30 @@ export function FinancesPage({
                 options={MAIN_VIEW_OPTIONS}
                 value={mainView}
                 onChange={setMainView}
-                ariaLabel="Visualização de Gastos & Assinaturas"
+                ariaLabel="Visualização de Finanças"
               />
 
               {!readOnly && (
-                <button
-                  type="button"
-                  className="spec-primary-btn"
-                  onClick={() => handleOpenAdd()}
-                  title="Adicionar gasto ou assinatura"
-                >
-                  <PlusIcon size={14} />
-                  <span>Novo</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="spec-ghost-btn fin-income-quick-btn"
+                    onClick={() => handleOpenAdd(undefined, undefined, 'income')}
+                    title="Registrar salário, freelance ou outra entrada"
+                  >
+                    <PlusIcon size={14} />
+                    <span>Receita</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="spec-primary-btn"
+                    onClick={() => handleOpenAdd()}
+                    title="Adicionar assinatura ou gasto"
+                  >
+                    <PlusIcon size={14} />
+                    <span>Novo</span>
+                  </button>
+                </>
               )}
 
               <div className="cascade-wrap" ref={pageMenuRef}>
@@ -1147,7 +1406,7 @@ export function FinancesPage({
                   type="button"
                   className={`icon-btn${pageMenuOpen ? ' icon-btn--active' : ''}`}
                   onClick={() => setPageMenuOpen((o) => !o)}
-                  aria-label="Opções de Gastos & Assinaturas"
+                  aria-label="Opções de Finanças"
                   aria-expanded={pageMenuOpen}
                   title="Moeda, orçamento e exportação"
                 >
@@ -1191,7 +1450,7 @@ export function FinancesPage({
                               type="text"
                               inputMode="decimal"
                               className="fin-input"
-                              placeholder="Ex.: 800,00"
+                              placeholder="Ex.: 2500,00"
                               value={budgetDraft}
                               onChange={(e) => setBudgetDraft(e.target.value)}
                             />
@@ -1214,6 +1473,21 @@ export function FinancesPage({
                       <DownloadIcon size={14} />
                       <span>Exportar CSV ({getMonthNamePt(viewMonth0)})</span>
                     </button>
+
+                    {!readOnly && onCreateFinancePage && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setPageMenuOpen(false);
+                          onCreateFinancePage();
+                        }}
+                      >
+                        <PlusIcon size={14} />
+                        <span>Novo caderno financeiro</span>
+                      </button>
+                    )}
 
                     {!readOnly && (
                       <button
@@ -1248,7 +1522,7 @@ export function FinancesPage({
                   onClick={() => isCurrentMonth && setHeroShowsTotal((v) => !v)}
                   title={
                     isCurrentMonth
-                      ? 'Clique para alternar entre restante e total do mês'
+                      ? 'Clique para alternar entre restante e total de gastos do mês'
                       : undefined
                   }
                 >
@@ -1261,6 +1535,30 @@ export function FinancesPage({
                 </button>
 
                 <span className="fin-hero-caption">{heroCaption}</span>
+
+                {summary.incomeTotalCents > 0 && (
+                  <div className="fin-cashflow-strip" aria-label="Fluxo de caixa do mês">
+                    <span className="fin-cashflow-pill fin-cashflow-pill--in">
+                      Entradas +{formatMoney(summary.incomeTotalCents, data.currency)}
+                    </span>
+                    <span className="fin-cashflow-pill fin-cashflow-pill--out">
+                      Saídas {formatMoney(summary.totalCents, data.currency)}
+                    </span>
+                    <span
+                      className={`fin-cashflow-pill ${
+                        summary.netBalanceCents >= 0
+                          ? 'fin-cashflow-pill--net-pos'
+                          : 'fin-cashflow-pill--net-neg'
+                      }`}
+                    >
+                      Saldo {summary.netBalanceCents >= 0 ? '+' : ''}
+                      {formatMoney(summary.netBalanceCents, data.currency)}
+                      {summary.savingsRatePercent !== null
+                        ? ` (${summary.savingsRatePercent}%)`
+                        : ''}
+                    </span>
+                  </div>
+                )}
 
                 {summary.budgetCents > 0 && summary.budgetPercent !== null && (
                   <div className="fin-budget-bar-wrap">
@@ -1350,17 +1648,24 @@ export function FinancesPage({
                       const isSelected = selectedDate === cell.iso;
                       const primary = occs[0];
                       const allPaid = occs.length > 0 && occs.every((o) => o.paid);
-                      const hasOverdue = occs.some((o) => o.status === 'overdue');
+                      const allIncome = occs.length > 0 && occs.every((o) => o.item.kind === 'income');
+                      const hasOverdue = occs.some(
+                        (o) => o.item.kind !== 'income' && o.status === 'overdue',
+                      );
 
-                      let pillVariant: 'paid' | 'overdue' | 'active' | 'future' = 'active';
+                      let pillVariant: 'paid' | 'overdue' | 'income' | 'active' | 'future' = 'active';
                       if (allPaid) pillVariant = 'paid';
+                      else if (allIncome) pillVariant = 'income';
                       else if (hasOverdue) pillVariant = 'overdue';
                       else if (isFutureMonth) pillVariant = 'future';
 
                       const dayLabel =
                         occs.length > 0
                           ? `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}: ${occs
-                              .map((o) => `${o.item.name} ${formatMoney(o.amountCents, data.currency)}`)
+                              .map(
+                                (o) =>
+                                  `${o.item.name} ${o.item.kind === 'income' ? '+' : ''}${formatMoney(o.amountCents, data.currency)}`,
+                              )
                               .join(', ')}`
                           : `${cell.day} de ${getMonthNamePt(cell.monthIndex0)}`;
 
@@ -1402,6 +1707,9 @@ export function FinancesPage({
                                     <CheckIcon size={12} style={{ width: 9, height: 9 }} />
                                   </span>
                                 )}
+                                {pillVariant === 'income' && (
+                                  <span aria-hidden="true">+</span>
+                                )}
                                 <span>{cell.day}</span>
                               </span>
                             </span>
@@ -1420,38 +1728,83 @@ export function FinancesPage({
             <div className="fin-side-panel">
               {data.items.length > 0 && (
                 <div className="fin-kpi-strip" aria-label="Indicadores do mês">
-                  <div className="fin-kpi-card">
-                    <span className="fin-kpi-label">Pago no mês</span>
-                    <span className="fin-kpi-value">
-                      {formatMoney(summary.paidCents, data.currency)}
-                    </span>
-                    <span className="fin-kpi-sub">
-                      {summary.paidCount} de {monthOccurrences.length}{' '}
-                      {monthOccurrences.length === 1 ? 'pago' : 'pagos'}
-                    </span>
-                  </div>
+                  {summary.incomeTotalCents > 0 ? (
+                    <>
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Receitas</span>
+                        <span className="fin-kpi-value fin-pos-text">
+                          +{formatMoney(summary.incomeTotalCents, data.currency)}
+                        </span>
+                        <span className="fin-kpi-sub">
+                          {formatMoney(summary.incomeReceivedCents, data.currency)} recebido
+                        </span>
+                      </div>
 
-                  <div className="fin-kpi-card">
-                    <span className="fin-kpi-label">Total no mês</span>
-                    <span className="fin-kpi-value">
-                      {formatMoney(summary.totalCents, data.currency)}
-                    </span>
-                    <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
-                      {summary.overdueCount > 0
-                        ? `${summary.overdueCount} ${summary.overdueCount === 1 ? 'vencida' : 'vencidas'}`
-                        : `${upcomingCount} ${upcomingCount === 1 ? 'pendente' : 'pendentes'}`}
-                    </span>
-                  </div>
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Gastos no mês</span>
+                        <span className="fin-kpi-value">
+                          {formatMoney(summary.totalCents, data.currency)}
+                        </span>
+                        <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                          {summary.overdueCount > 0
+                            ? `${summary.overdueCount} ${summary.overdueCount === 1 ? 'vencida' : 'vencidas'}`
+                            : `${summary.paidCount}/${outflowOccurrencesCount} pagos`}
+                        </span>
+                      </div>
 
-                  <div className="fin-kpi-card">
-                    <span className="fin-kpi-label">Projeção anual</span>
-                    <span className="fin-kpi-value">
-                      {formatMoney(summary.annualizedRecurringCents, data.currency)}
-                    </span>
-                    <span className="fin-kpi-sub">
-                      {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}/mês
-                    </span>
-                  </div>
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Saldo previsto</span>
+                        <span
+                          className={`fin-kpi-value ${
+                            summary.netBalanceCents >= 0 ? 'fin-pos-text' : 'is-neg'
+                          }`}
+                        >
+                          {summary.netBalanceCents >= 0 ? '+' : ''}
+                          {formatMoney(summary.netBalanceCents, data.currency)}
+                        </span>
+                        <span className="fin-kpi-sub">
+                          {summary.savingsRatePercent !== null
+                            ? `${summary.savingsRatePercent}% de economia`
+                            : 'Entradas − saídas'}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Pago no mês</span>
+                        <span className="fin-kpi-value">
+                          {formatMoney(summary.paidCents, data.currency)}
+                        </span>
+                        <span className="fin-kpi-sub">
+                          {summary.paidCount} de {outflowOccurrencesCount}{' '}
+                          {outflowOccurrencesCount === 1 ? 'pago' : 'pagos'}
+                        </span>
+                      </div>
+
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Total no mês</span>
+                        <span className="fin-kpi-value">
+                          {formatMoney(summary.totalCents, data.currency)}
+                        </span>
+                        <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                          {summary.overdueCount > 0
+                            ? `${summary.overdueCount} ${summary.overdueCount === 1 ? 'vencida' : 'vencidas'}`
+                            : `${upcomingCount} ${upcomingCount === 1 ? 'pendente' : 'pendentes'}`}
+                        </span>
+                      </div>
+
+                      <div className="fin-kpi-card">
+                        <span className="fin-kpi-label">Projeção anual</span>
+                        <span className="fin-kpi-value">
+                          {formatMoney(summary.annualizedRecurringCents, data.currency)}
+                        </span>
+                        <span className="fin-kpi-sub">
+                          {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}/mês
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1490,9 +1843,9 @@ export function FinancesPage({
 
               {data.items.length === 0 ? (
                 <section className="fin-empty-box">
-                  <p className="fin-empty-title">Comece adicionando suas assinaturas ou contas</p>
+                  <p className="fin-empty-title">Comece montando seu controle financeiro</p>
                   <p className="fin-empty-desc">
-                    Cada cobrança ganha um selo no calendário ao lado, com controle automático do que já foi pago e quanto falta no mês.
+                    Registre receitas, assinaturas e contas fixas — tudo aparece no calendário em espiral, com saldo mensal, contas/cartões e metas.
                   </p>
                   {!readOnly && (
                     <div className="fin-quick-presets">
@@ -1545,6 +1898,7 @@ export function FinancesPage({
                         <option value="all">Tudo</option>
                         <option value="subscription">Assinaturas</option>
                         <option value="expense">Gastos</option>
+                        <option value="income">Receitas</option>
                       </select>
 
                       <select
@@ -1595,7 +1949,7 @@ export function FinancesPage({
                         {selectedDate
                           ? 'Nenhum lançamento neste dia'
                           : monthTab === 'upcoming'
-                            ? 'Nenhuma cobrança pendente neste mês'
+                            ? 'Nenhum lançamento pendente neste mês'
                             : 'Nenhum lançamento corresponde aos filtros'}
                       </p>
                       {!readOnly && selectedDate && (
@@ -1614,14 +1968,18 @@ export function FinancesPage({
                       {visibleOccurrences.map((occ) => {
                         const parts = formatMoneyParts(occ.amountCents, data.currency);
                         const dateLabel = formatShortDateLabelPt(occ.date, todayIso);
+                        const isInc = occ.item.kind === 'income';
                         const cycleLabel = occ.installmentTotal
                           ? `Parcela ${occ.installmentIndex}/${occ.installmentTotal}`
                           : getCycleLabel(occ.item.cycle);
+                        const accLabel =
+                          (occ.item.accountId && accountNameMap.get(occ.item.accountId)) ||
+                          occ.item.paymentMethod;
 
                         return (
                           <li
                             key={occ.key}
-                            className={`fin-row${occ.paid ? ' is-paid' : ''}`}
+                            className={`fin-row${occ.paid ? ' is-paid' : ''}${isInc ? ' is-income' : ''}`}
                           >
                             <FinanceBadge item={occ.item} size="md" />
                             <button
@@ -1631,12 +1989,15 @@ export function FinancesPage({
                             >
                               <span className="fin-row-title-line">
                                 <span className="fin-row-title">{occ.item.name}</span>
+                                {isInc && (
+                                  <span className="fin-row-tag fin-row-tag--income">Receita</span>
+                                )}
                                 {occ.installmentTotal && (
                                   <span className="fin-row-tag">
                                     {occ.installmentIndex}/{occ.installmentTotal}
                                   </span>
                                 )}
-                                {occ.status === 'overdue' && (
+                                {!isInc && occ.status === 'overdue' && (
                                   <span className="fin-row-tag fin-row-tag--overdue">Vencida</span>
                                 )}
                                 {occ.status === 'today' && (
@@ -1645,12 +2006,13 @@ export function FinancesPage({
                               </span>
                               <span className="fin-row-sub">
                                 {dateLabel} · {cycleLabel}
-                                {occ.item.paymentMethod ? ` · ${occ.item.paymentMethod}` : ''}
+                                {accLabel ? ` · ${accLabel}` : ''}
                               </span>
                             </button>
 
                             <div className="fin-row-right">
-                              <span className="fin-row-amount">
+                              <span className={`fin-row-amount${isInc ? ' fin-pos-text' : ''}`}>
+                                {isInc ? '+' : ''}
                                 {parts.symbol}
                                 {data.currency === 'USD' ? '' : ' '}
                                 {parts.whole}
@@ -1664,12 +2026,22 @@ export function FinancesPage({
                                   onClick={() => handleTogglePaid(occ)}
                                   aria-pressed={occ.paid}
                                   aria-label={
-                                    occ.paid
-                                      ? `Desmarcar ${occ.item.name} como paga`
-                                      : `Marcar ${occ.item.name} como paga`
+                                    isInc
+                                      ? occ.paid
+                                        ? `Desmarcar ${occ.item.name} como recebida`
+                                        : `Marcar ${occ.item.name} como recebida`
+                                      : occ.paid
+                                        ? `Desmarcar ${occ.item.name} como paga`
+                                        : `Marcar ${occ.item.name} como paga`
                                   }
                                   title={
-                                    occ.paid ? 'Pago (clique para desmarcar)' : 'Marcar como pago'
+                                    isInc
+                                      ? occ.paid
+                                        ? 'Recebido (clique para desmarcar)'
+                                        : 'Marcar como recebido'
+                                      : occ.paid
+                                        ? 'Pago (clique para desmarcar)'
+                                        : 'Marcar como pago'
                                   }
                                 >
                                   <CheckIcon size={14} />
@@ -1691,51 +2063,129 @@ export function FinancesPage({
         {mainView === 'summary' && (
           <>
             <div className="fin-summary-kpis">
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Total em {monthNameLower}</span>
-                <span className="fin-kpi-value">
-                  {formatMoney(summary.totalCents, data.currency)}
-                </span>
-                <span className="fin-kpi-sub">
-                  {monthOccurrences.length}{' '}
-                  {monthOccurrences.length === 1 ? 'lançamento' : 'lançamentos'}
-                </span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Restante a pagar</span>
-                <span className="fin-kpi-value">
-                  {formatMoney(summary.remainingCents, data.currency)}
-                </span>
-                <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
-                  {summary.overdueCount > 0
-                    ? `${summary.overdueCount} vencida(s)`
-                    : `${summary.paidCount}/${monthOccurrences.length} pagos`}
-                </span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Base recorrente / mês</span>
-                <span className="fin-kpi-value">
-                  {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}
-                </span>
-                <span className="fin-kpi-sub">
-                  {data.items.filter((i) => i.active).length} ativos
-                </span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Projeção anual</span>
-                <span className="fin-kpi-value">
-                  {formatMoney(summary.annualizedRecurringCents, data.currency)}
-                </span>
-                <span className="fin-kpi-sub">Recorrentes + parcelas</span>
-              </div>
+              {hasAnyIncome ? (
+                <>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Receitas em {monthNameLower}</span>
+                    <span className="fin-kpi-value fin-pos-text">
+                      +{formatMoney(summary.incomeTotalCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {summary.incomeCount}{' '}
+                      {summary.incomeCount === 1 ? 'entrada' : 'entradas'}
+                      {summary.incomePendingCents > 0
+                        ? ` · ${formatMoney(summary.incomePendingCents, data.currency)} a receber`
+                        : summary.incomeCount > 0
+                          ? ' · tudo recebido'
+                          : ''}
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Gastos em {monthNameLower}</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.totalCents, data.currency)}
+                    </span>
+                    <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                      {summary.overdueCount > 0
+                        ? `${summary.overdueCount} vencida(s) · faltam ${formatMoney(summary.remainingCents, data.currency)}`
+                        : `${summary.paidCount}/${outflowOccurrencesCount} pagos · faltam ${formatMoney(summary.remainingCents, data.currency)}`}
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Saldo previsto</span>
+                    <span
+                      className={`fin-kpi-value${
+                        summary.netBalanceCents > 0
+                          ? ' fin-pos-text'
+                          : summary.netBalanceCents < 0
+                            ? ' is-neg'
+                            : ''
+                      }`}
+                    >
+                      {summary.netBalanceCents > 0 ? '+' : ''}
+                      {formatMoney(summary.netBalanceCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {summary.savingsRatePercent !== null
+                        ? `Taxa de economia: ${summary.savingsRatePercent}%`
+                        : 'Entradas − saídas do mês'}
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Projeção anual (gastos)</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.annualizedRecurringCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      Base fixa: {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}/mês
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Total em {monthNameLower}</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.totalCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {outflowOccurrencesCount}{' '}
+                      {outflowOccurrencesCount === 1 ? 'lançamento' : 'lançamentos'}
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Restante a pagar</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.remainingCents, data.currency)}
+                    </span>
+                    <span className={`fin-kpi-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+                      {summary.overdueCount > 0
+                        ? `${summary.overdueCount} vencida(s)`
+                        : `${summary.paidCount}/${outflowOccurrencesCount} pagos`}
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Base recorrente / mês</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.recurringMonthlyEstimateCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">
+                      {data.items.filter((i) => i.active && i.kind !== 'income').length} ativos
+                    </span>
+                  </div>
+                  <div className="fin-kpi-card">
+                    <span className="fin-kpi-label">Projeção anual</span>
+                    <span className="fin-kpi-value">
+                      {formatMoney(summary.annualizedRecurringCents, data.currency)}
+                    </span>
+                    <span className="fin-kpi-sub">Recorrentes + parcelas</span>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="fin-analytics-grid">
               {/* 6-month evolution chart */}
               <section className="fin-panel-card" aria-label="Evolução mensal">
                 <div className="fin-card-head">
-                  <h3 className="fin-card-title">Evolução de 6 meses</h3>
-                  <span className="fin-card-subtitle">Clique em um mês para abrir no calendário</span>
+                  <div>
+                    <h3 className="fin-card-title">
+                      {hasAnyIncome ? 'Entradas vs. Saídas (6 meses)' : 'Evolução de 6 meses'}
+                    </h3>
+                    <span className="fin-card-subtitle">Clique em um mês para abrir no calendário</span>
+                  </div>
+                  {hasAnyIncome && (
+                    <div className="fin-trend-legend" aria-hidden="true">
+                      <span className="fin-trend-legend-item">
+                        <span className="fin-cat-dot fin-trend-dot--income" />
+                        <span>Entradas</span>
+                      </span>
+                      <span className="fin-trend-legend-item">
+                        <span className="fin-cat-dot fin-trend-dot--expense" />
+                        <span>Saídas</span>
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="fin-trend-chart">
@@ -1760,41 +2210,96 @@ export function FinancesPage({
                       pt.totalCents > 0
                         ? Math.max(8, Math.round((pt.totalCents / trendMaxCents) * 100))
                         : 0;
+                    const incomeHeightPct =
+                      pt.incomeCents > 0
+                        ? Math.max(8, Math.round((pt.incomeCents / trendMaxCents) * 100))
+                        : 0;
                     const paidRatio = pt.totalCents > 0 ? (pt.paidCents / pt.totalCents) * 100 : 0;
+                    const colTooltip = hasAnyIncome
+                      ? `${pt.fullLabel}: Entradas +${formatMoney(pt.incomeCents, data.currency)} · Saídas ${formatMoney(pt.totalCents, data.currency)} · Saldo ${pt.netCents >= 0 ? '+' : ''}${formatMoney(pt.netCents, data.currency)}`
+                      : `${pt.fullLabel}: ${formatMoney(pt.totalCents, data.currency)} (${pt.count} itens)`;
+                    const topLabel = hasAnyIncome
+                      ? pt.incomeCents > 0 || pt.totalCents > 0
+                        ? `${pt.netCents >= 0 ? '+' : '-'}${formatCompactMoney(Math.abs(pt.netCents), data.currency)}`
+                        : '—'
+                      : pt.totalCents > 0
+                        ? formatCompactMoney(pt.totalCents, data.currency)
+                        : '—';
+
                     return (
                       <button
                         key={pt.key}
                         type="button"
                         className={`fin-trend-col${pt.isSelected ? ' is-selected' : ''}`}
-                        title={`${pt.fullLabel}: ${formatMoney(pt.totalCents, data.currency)} (${pt.count} itens)`}
+                        title={colTooltip}
                         onClick={() => jumpToMonth(pt.year, pt.monthIndex0, true)}
                       >
-                        <span className="fin-trend-val">
-                          {pt.totalCents > 0
-                            ? formatCompactMoney(pt.totalCents, data.currency)
-                            : '—'}
+                        <span
+                          className={`fin-trend-val${
+                            hasAnyIncome && (pt.incomeCents > 0 || pt.totalCents > 0)
+                              ? pt.netCents >= 0
+                                ? ' fin-pos-text'
+                                : ' is-neg'
+                              : ''
+                          }`}
+                        >
+                          {topLabel}
                         </span>
-                        <span className="fin-trend-bar-track">
-                          {heightPct > 0 && (
-                            <span
-                              className="fin-trend-bar-stack"
-                              style={{ height: `${heightPct}%` }}
-                            >
-                              {paidRatio < 100 && (
+                        {hasAnyIncome ? (
+                          <span className="fin-trend-pair">
+                            <span className="fin-trend-bar-track fin-trend-bar-track--slim">
+                              {incomeHeightPct > 0 && (
                                 <span
-                                  className="fin-trend-bar-rem"
-                                  style={{ height: `${100 - paidRatio}%` }}
-                                />
-                              )}
-                              {paidRatio > 0 && (
-                                <span
-                                  className="fin-trend-bar-paid"
-                                  style={{ height: `${paidRatio}%` }}
+                                  className="fin-trend-bar-income"
+                                  style={{ height: `${incomeHeightPct}%` }}
                                 />
                               )}
                             </span>
-                          )}
-                        </span>
+                            <span className="fin-trend-bar-track fin-trend-bar-track--slim">
+                              {heightPct > 0 && (
+                                <span
+                                  className="fin-trend-bar-stack"
+                                  style={{ height: `${heightPct}%` }}
+                                >
+                                  {paidRatio < 100 && (
+                                    <span
+                                      className="fin-trend-bar-rem"
+                                      style={{ height: `${100 - paidRatio}%` }}
+                                    />
+                                  )}
+                                  {paidRatio > 0 && (
+                                    <span
+                                      className="fin-trend-bar-paid"
+                                      style={{ height: `${paidRatio}%` }}
+                                    />
+                                  )}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="fin-trend-bar-track">
+                            {heightPct > 0 && (
+                              <span
+                                className="fin-trend-bar-stack"
+                                style={{ height: `${heightPct}%` }}
+                              >
+                                {paidRatio < 100 && (
+                                  <span
+                                    className="fin-trend-bar-rem"
+                                    style={{ height: `${100 - paidRatio}%` }}
+                                  />
+                                )}
+                                {paidRatio > 0 && (
+                                  <span
+                                    className="fin-trend-bar-paid"
+                                    style={{ height: `${paidRatio}%` }}
+                                  />
+                                )}
+                              </span>
+                            )}
+                          </span>
+                        )}
                         <span className="fin-trend-month">{pt.shortLabel}</span>
                       </button>
                     );
@@ -1810,12 +2315,20 @@ export function FinancesPage({
                 </div>
 
                 {summary.byCategory.length === 0 ? (
-                  <p className="fin-empty-desc">Nenhum lançamento registrado neste mês.</p>
+                  <p className="fin-empty-desc">Nenhum gasto registrado neste mês.</p>
                 ) : (
                   <div className="fin-cat-bars">
                     {summary.byCategory.map((entry) => {
                       const cat = getCategoryMeta(entry.category);
                       const pct = Math.round(entry.share * 100);
+                      const capState =
+                        entry.budgetPercent !== null && entry.budgetPercent !== undefined
+                          ? entry.budgetPercent > 100
+                            ? ' is-over'
+                            : entry.budgetPercent >= 85
+                              ? ' is-warn'
+                              : ''
+                          : '';
                       return (
                         <button
                           key={entry.category}
@@ -1836,6 +2349,11 @@ export function FinancesPage({
                               />
                               <span>{cat.label}</span>
                               <span className="fin-cat-bar-count">({entry.count})</span>
+                              {entry.budgetPercent !== null && entry.budgetPercent !== undefined && (
+                                <span className={`fin-row-tag fin-cat-cap-tag${capState}`}>
+                                  {entry.budgetPercent}% do teto
+                                </span>
+                              )}
                             </span>
                             <span className="fin-cat-bar-val">
                               {formatMoney(entry.amountCents, data.currency)}
@@ -1854,6 +2372,14 @@ export function FinancesPage({
                   </div>
                 )}
               </section>
+
+              {/* Category monthly ceilings / budgets */}
+              <CategoryBudgetsCard
+                data={data}
+                byCategory={summary.byCategory}
+                readOnly={readOnly}
+                onSetCategoryBudget={handleSetCategoryBudget}
+              />
 
               {/* Kind distribution */}
               <section className="fin-panel-card" aria-label="Distribuição por tipo">
@@ -1957,28 +2483,28 @@ export function FinancesPage({
                 ) : (
                   <div className="fin-inst-list">
                     {activeInstallments.map((prog) => (
-                        <div key={prog.item.id} className="fin-inst-card">
-                          <div className="fin-inst-head">
-                            <div className="fin-inst-left">
-                              <FinanceBadge item={prog.item} size="sm" />
-                              <div>
-                                <div className="fin-inst-name">{prog.item.name}</div>
-                                <div className="fin-inst-meta">
-                                  {prog.paidCount}/{prog.totalInstallments} pagas · quita em{' '}
-                                  {prog.payoffLabel}
-                                </div>
+                      <div key={prog.item.id} className="fin-inst-card">
+                        <div className="fin-inst-head">
+                          <div className="fin-inst-left">
+                            <FinanceBadge item={prog.item} size="sm" />
+                            <div>
+                              <div className="fin-inst-name">{prog.item.name}</div>
+                              <div className="fin-inst-meta">
+                                {prog.paidCount}/{prog.totalInstallments} pagas · quita em{' '}
+                                {prog.payoffLabel}
                               </div>
                             </div>
-                            <span className="fin-inst-remaining">
-                              Faltam {formatMoney(prog.remainingCents, data.currency)}
-                            </span>
                           </div>
-                          <PoreMeter
-                            done={prog.paidCount}
-                            total={prog.totalInstallments}
-                            label={`${prog.paidCount} de ${prog.totalInstallments} parcelas pagas`}
-                          />
+                          <span className="fin-inst-remaining">
+                            Faltam {formatMoney(prog.remainingCents, data.currency)}
+                          </span>
                         </div>
+                        <PoreMeter
+                          done={prog.paidCount}
+                          total={prog.totalInstallments}
+                          label={`${prog.paidCount} de ${prog.totalInstallments} parcelas pagas`}
+                        />
+                      </div>
                     ))}
                   </div>
                 )}
@@ -1987,7 +2513,23 @@ export function FinancesPage({
           </>
         )}
 
-        {/* ═══════════════════════ VIEW 3: CATÁLOGO ═══════════════════════ */}
+        {/* ═══════════════════════ VIEW 3: CONTAS & METAS ═══════════════════════ */}
+        {mainView === 'accounts' && (
+          <AccountsAndGoalsView
+            data={data}
+            portfolio={portfolio}
+            todayIso={todayIso}
+            monthName={monthNameLower}
+            readOnly={readOnly}
+            onSaveAccount={handleSaveAccount}
+            onDeleteAccount={handleDeleteAccount}
+            onSaveGoal={handleSaveGoal}
+            onDeleteGoal={handleDeleteGoal}
+            onContributeGoal={handleContributeGoal}
+          />
+        )}
+
+        {/* ═══════════════════════ VIEW 4: LANÇAMENTOS (CATÁLOGO) ═══════════════════════ */}
         {mainView === 'catalog' && (
           <section className="fin-panel-card" aria-label="Catálogo completo">
             <div className="fin-catalog-bar">
@@ -1995,10 +2537,10 @@ export function FinancesPage({
                 <SearchIcon size={14} />
                 <input
                   type="text"
-                  placeholder="Buscar assinatura, categoria ou cartão…"
+                  placeholder="Buscar assinatura, receita, categoria ou conta…"
                   value={catalogQuery}
                   onChange={(e) => setCatalogQuery(e.target.value)}
-                  aria-label="Buscar no catálogo de gastos e assinaturas"
+                  aria-label="Buscar nos lançamentos financeiros"
                 />
               </div>
 
@@ -2012,6 +2554,7 @@ export function FinancesPage({
                   <option value="all">Tudo ({data.items.length})</option>
                   <option value="subscription">Assinaturas</option>
                   <option value="expense">Gastos</option>
+                  <option value="income">Receitas</option>
                 </select>
 
                 <select
@@ -2091,6 +2634,9 @@ export function FinancesPage({
                   const parts = formatMoneyParts(item.amountCents, data.currency);
                   const nextDate = getNextOccurrenceDate(item, todayIso);
                   const catLabel = getCategoryMeta(item.category).label;
+                  const isInc = item.kind === 'income';
+                  const accLabel =
+                    (item.accountId && accountNameMap.get(item.accountId)) || item.paymentMethod;
                   const cycleText = item.installments
                     ? `${item.installments}x parcelado`
                     : getCycleLabel(item.cycle);
@@ -2105,7 +2651,7 @@ export function FinancesPage({
                   return (
                     <li
                       key={item.id}
-                      className={`fin-row${!item.active ? ' is-paused' : ''}`}
+                      className={`fin-row${!item.active ? ' is-paused' : ''}${isInc ? ' is-income' : ''}`}
                     >
                       <FinanceBadge item={item} size="md" />
                       <button
@@ -2115,6 +2661,9 @@ export function FinancesPage({
                       >
                         <span className="fin-row-title-line">
                           <span className="fin-row-title">{item.name}</span>
+                          {isInc && (
+                            <span className="fin-row-tag fin-row-tag--income">Receita</span>
+                          )}
                           {item.installments && (
                             <span className="fin-row-tag">{item.installments}x</span>
                           )}
@@ -2125,13 +2674,14 @@ export function FinancesPage({
                           {nextDate
                             ? ` · Próxima: ${formatShortDateLabelPt(nextDate, todayIso)}`
                             : ''}
-                          {item.paymentMethod ? ` · ${item.paymentMethod}` : ''}
+                          {accLabel ? ` · ${accLabel}` : ''}
                         </span>
                       </button>
 
                       <div className="fin-row-right">
                         <div className="fin-row-amount-col">
-                          <span className="fin-row-amount">
+                          <span className={`fin-row-amount${isInc ? ' fin-pos-text' : ''}`}>
+                            {isInc ? '+' : ''}
                             {parts.symbol}
                             {data.currency === 'USD' ? '' : ' '}
                             {parts.whole}
@@ -2150,7 +2700,7 @@ export function FinancesPage({
                               type="button"
                               className={`fin-status-pill${item.active ? ' is-active' : ''}`}
                               onClick={() => handleToggleActive(item)}
-                              title={item.active ? 'Pausar cobranças futuras' : 'Reativar item'}
+                              title={item.active ? 'Pausar ocorrências futuras' : 'Reativar item'}
                             >
                               {item.active ? 'Ativa' : 'Pausada'}
                             </button>
@@ -2193,6 +2743,7 @@ export function FinancesPage({
           <FinanceItemModal
             draft={editorDraft}
             currency={data.currency}
+            accounts={data.accounts ?? []}
             onSave={handleSaveDraft}
             onDelete={handleDeleteItem}
             onClose={() => setEditorDraft(null)}

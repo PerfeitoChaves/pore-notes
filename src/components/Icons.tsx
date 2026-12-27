@@ -1502,3 +1502,14 @@ export function CreditCardIcon(props: IconProps) {
     </SvgBase>
   );
 }
+
+/** Wallet icon for the Finanças & Assinaturas rail destination. */
+export function WalletIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M19 7V5.5A1.5 1.5 0 0 0 17.5 4h-12A2.5 2.5 0 0 0 3 6.5v11A2.5 2.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15" />
+      <path d="M3 6.5A2.5 2.5 0 0 0 5.5 9H19a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-3.5a2.5 2.5 0 0 1 0-5H20" />
+      <circle cx="16" cy="13.5" r="0.75" fill="currentColor" stroke="none" />
+    </SvgBase>
+  );
+}

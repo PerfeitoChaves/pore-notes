@@ -77,10 +77,10 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
   },
   {
     type: 'finances',
-    label: 'Gastos & Assinaturas',
-    shortLabel: 'Gastos',
-    description: 'Calendário em espiral de assinaturas, contas recorrentes, parcelas e orçamento mensal',
-    defaultTitle: 'Gastos & Assinaturas',
+    label: 'Finanças',
+    shortLabel: 'Finanças',
+    description: 'Controle financeiro: assinaturas em espiral, receitas, contas, cartões, orçamento e metas',
+    defaultTitle: 'Finanças',
   },
   {
     type: 'agenda',

@@ -239,6 +239,45 @@ function renderBrandSvg(presetId: string) {
           <line x1="7.2" y1="14.6" x2="11" y2="14.6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
       );
+    case 'salario':
+      return (
+        <svg viewBox="0 0 24 24" className="fin-brand-svg" aria-hidden="true">
+          <path
+            d="M12 4.5v15M16 8.2c0-1.5-1.8-2.6-4-2.6s-4 1-4 2.6c0 1.7 1.7 2.4 4 2.9 2.3.5 4 1.2 4 3 0 1.6-1.8 2.8-4 2.8s-4-1.1-4-2.7"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'freelance':
+      return (
+        <svg viewBox="0 0 24 24" className="fin-brand-svg" aria-hidden="true">
+          <path
+            d="M7 17L17 7M9.5 7H17v7.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
+    case 'dividendos':
+      return (
+        <svg viewBox="0 0 24 24" className="fin-brand-svg" aria-hidden="true">
+          <path
+            d="M4.5 16.5l5-5 3.5 3.5 6.5-7M15 8h4.5v4.5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      );
     default:
       return null;
   }
@@ -274,7 +313,10 @@ export function FinanceBadge({
     tileBg.toUpperCase() === '#F0F9FF' ||
     tileBg.toUpperCase() === '#FEFCE8' ||
     tileBg.toUpperCase() === '#EEF2FF' ||
-    tileBg.toUpperCase() === '#F5F3FF';
+    tileBg.toUpperCase() === '#F5F3FF' ||
+    tileBg.toUpperCase() === '#DCFCE7' ||
+    tileBg.toUpperCase() === '#CCFBF1' ||
+    tileBg.toUpperCase() === '#E0F2FE';
 
   const customGlyph = !preset && item.icon ? item.icon.trim() : null;
   const style: CSSProperties = {

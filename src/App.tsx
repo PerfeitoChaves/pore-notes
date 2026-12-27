@@ -41,6 +41,7 @@ import {
   TrashIcon,
   UnlockIcon,
   UploadIcon,
+  WalletIcon,
 } from './components/Icons';
 import { copyText, useFallbackContextMenu, type MenuEntry } from './components/ContextMenu';
 import { NoteIcon } from './components/NoteIcon';
@@ -113,6 +114,7 @@ import {
   type WeekdayIndex,
 } from './lib/pageTypes';
 import { collectCalendarPageItems } from './lib/calendar';
+import { countTodayUnpaidFinances } from './lib/finances';
 import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
@@ -533,9 +535,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
   );
   /**
-   * Full-page destinations (Meu Dia, the Estante, Gallery, Files and the
-   * calendar page) take the whole stage on desktop: the side panel steps
-   * aside while one shows, without touching the saved open/closed preference.
+   * Full-page destinations (Meu Dia, the Estante, Gallery, Files, the calendar
+   * page and the finances hub) take the whole stage on desktop: the side panel
+   * steps aside while one shows, without touching the saved open/closed preference.
    * Asking for the panel there (a rail view, Ctrl+\) "peeks" it for that one
    * screen; going to another screen hides it again.
    */
@@ -543,7 +545,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ? `screen:${libraryScreen ?? 'myday'}`
     : activeNote && getNotePageType(activeNote) === 'calendar'
       ? `calendar:${activeNote.id}`
-      : null;
+      : activeNote && getNotePageType(activeNote) === 'finances'
+        ? `finances:${activeNote.id}`
+        : null;
   const [panelPeekKey, setPanelPeekKey] = useState<string | null>(null);
   const panelPeeking = fullScreenKey !== null && panelPeekKey === fullScreenKey;
   const panelAutoHidden = !isMobileScreen && fullScreenKey !== null && !panelPeeking;
@@ -1695,6 +1699,29 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (existing) handleSelectNote(existing.id);
     else handleCreatePageOfType('calendar');
   }, [notes, handleSelectNote, handleCreatePageOfType]);
+
+  const allFinanceNotes = useMemo(
+    () => notes.filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances'),
+    [notes],
+  );
+
+  const financesPendingCount = useMemo(
+    () => countTodayUnpaidFinances(notes, unlockedIds, todayIso),
+    [notes, unlockedIds, todayIso],
+  );
+
+  /** Opens the finances hub (preferring an existing finance book, or creating one). */
+  const handleOpenFinances = useCallback(() => {
+    const existing =
+      (activeNote &&
+      !activeNote.trashedAt &&
+      !activeNote.archived &&
+      getNotePageType(activeNote) === 'finances'
+        ? activeNote
+        : null) ?? allFinanceNotes[0];
+    if (existing) handleSelectNote(existing.id);
+    else if (!readOnly) handleCreatePageOfType('finances');
+  }, [activeNote, allFinanceNotes, readOnly, handleSelectNote, handleCreatePageOfType]);
 
   /** Opens an existing Flashcards deck (preferring active folder), or creates one. */
   const handleOpenOrCreateStudyDeck = useCallback(() => {
@@ -2933,6 +2960,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     showFeedback,
     handleCreateNote,
     handleOpenCalendar,
+    handleOpenFinances,
     handleCloseTab,
     handleSelectNote,
     reopenTab,
@@ -3233,6 +3261,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       },
       { label: 'Buscar e comandos', icon: <SearchIcon size={14} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
       { label: 'Meu Dia', icon: <TodayIcon size={14} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
+      { label: 'Finanças', icon: <WalletIcon size={14} />, shortcut: 'Alt+F', onSelect: handleOpenFinances },
       { label: 'Livros (Estante)', icon: <BookOpenIcon size={14} />, onSelect: () => handleOpenLibrary('books') },
       { label: 'Galeria', icon: <ImageIcon size={14} />, onSelect: () => handleOpenLibrary('gallery') },
       { label: 'Arquivos', icon: <FolderIcon size={14} />, onSelect: () => handleOpenLibrary('files') },
@@ -3253,6 +3282,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   });
 
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
+  const financesActive = !myDayOpen && getNotePageType(activeNote) === 'finances';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
@@ -3288,6 +3318,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           myDayOpen={myDayShown && !graphOpen}
           myDayPendingCount={myDayPendingCount}
           calendarActive={calendarActive && !graphOpen}
+          financesActive={financesActive && !graphOpen}
+          financesPendingCount={financesPendingCount}
           galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
           filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
           cofreActive={cofreShown && !graphOpen}
@@ -3297,6 +3329,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           cloudTitle={driveCloudTitle}
           onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
+          onOpenFinances={leaveGalaxy(handleOpenFinances)}
           onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
           onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
           onOpenCofre={leaveGalaxy(() => handleOpenLibrary('cofre'))}
@@ -3366,8 +3399,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         createPromptTrigger={sidebarCreatePrompt}
         onOpenMyDay={handleOpenMyDay}
         onOpenCalendar={handleOpenCalendar}
+        onOpenFinances={handleOpenFinances}
         onOpenBooks={() => handleOpenLibrary('books')}
         calendarActive={calendarActive}
+        financesActive={financesActive}
+        financesPendingCount={financesPendingCount}
         booksActive={myDayOpen && libraryScreen === 'books'}
         cloudPhase={cloudPhase}
         cloudTitle={driveCloudTitle}
@@ -3937,10 +3973,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               <FinancesPage
                 note={activeNote}
                 childSubpages={childSubpages}
+                allFinanceNotes={allFinanceNotes}
                 readOnly={isEditLocked}
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
                 onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
+                onCreateFinancePage={() => !isEditLocked && handleCreatePageOfType('finances')}
                 onSelectNote={handleSelectNote}
                 onNotify={showFeedback}
               />
@@ -4325,6 +4363,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
+        onOpenFinances={handleOpenFinances}
         onOpenLibrary={handleOpenLibrary}
         onOpenStudyDeck={handleOpenOrCreateStudyDeck}
         onToggleStudyRecall={

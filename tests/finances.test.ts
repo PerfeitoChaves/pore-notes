@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   collectUpcomingFinances,
+  contributeToGoal,
   countTodayUnpaidFinances,
   createDefaultFinancesData,
   duplicateFinanceItem,
@@ -12,13 +13,17 @@ import {
   getBreakdownByKind,
   getFinancesExcerpt,
   getFinancesSearchText,
+  getGoalProgress,
   getInstallmentProgress,
   getMonthlyTrend,
   getNextOccurrenceDate,
   getOccurrencesForMonth,
   parseFinancesData,
   parseMoneyInputToCents,
+  parseSignedMoneyInputToCents,
   serializeFinancesData,
+  setCategoryBudget,
+  summarizeAccounts,
   summarizeMonth,
   toggleFinanceItemActive,
   toggleFinanceOccurrencePaidInContent,
@@ -453,4 +458,215 @@ describe('analytics, installment progress, catalog mutations, and safe CSV expor
     assert.match(csv, /'\+cmd\|calc/);
   });
 });
+
+describe('financial control center: income, accounts, goals, and category budgets', () => {
+  it('computes cash-flow, net balance, and savings rate while excluding income from unpaid bills', () => {
+    const today = '2026-12-26';
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      items: [
+        makeItem({
+          id: 'sal',
+          name: 'Salário',
+          kind: 'income',
+          category: 'salario',
+          amountCents: 10000_00,
+          startDate: '2026-12-05',
+          autoPay: true,
+        }),
+        makeItem({
+          id: 'freela',
+          name: 'Freela App',
+          kind: 'income',
+          category: 'freelance',
+          amountCents: 2000_00,
+          startDate: '2026-12-26',
+          autoPay: false,
+        }),
+        makeItem({
+          id: 'aluguel',
+          name: 'Aluguel',
+          kind: 'expense',
+          category: 'moradia',
+          amountCents: 3000_00,
+          startDate: '2026-12-10',
+          autoPay: true,
+        }),
+        makeItem({
+          id: 'net',
+          name: 'Internet',
+          kind: 'subscription',
+          category: 'servicos',
+          amountCents: 600_00,
+          startDate: '2026-12-26',
+          autoPay: false,
+        }),
+      ],
+    };
+
+    const occs = getOccurrencesForMonth(data, 2026, 11, today);
+    const summary = summarizeMonth(data, occs);
+
+    assert.equal(summary.incomeTotalCents, 12000_00);
+    assert.equal(summary.incomeReceivedCents, 10000_00);
+    assert.equal(summary.incomePendingCents, 2000_00);
+    assert.equal(summary.incomeCount, 2);
+    assert.equal(summary.totalCents, 3600_00);
+    assert.equal(summary.netBalanceCents, 8400_00);
+    assert.equal(summary.savingsRatePercent, 70);
+
+    // Trend carries incomeCents & netCents
+    const trend = getMonthlyTrend(data, 2026, 11, today, 0, 1);
+    assert.equal(trend[0].incomeCents, 12000_00);
+    assert.equal(trend[0].netCents, 8400_00);
+
+    // Kind breakdown ignores income
+    const breakdown = getBreakdownByKind(occs);
+    assert.equal(breakdown.subscriptionsCents, 600_00);
+    assert.equal(breakdown.recurringExpensesCents, 3000_00);
+
+    // My Day unpaid counter & upcoming collector ignore unpaid income occurring today
+    const note = makeNote({ content: serializeFinancesData(data) });
+    assert.equal(countTodayUnpaidFinances([note], new Set(), today), 1);
+    const upcoming = collectUpcomingFinances([note], new Set(), today, 7);
+    assert.equal(upcoming.entries.length, 1);
+    assert.equal(upcoming.entries[0].occurrence.item.id, 'net');
+  });
+
+  it('summarizes bank accounts, credit card statements, limit usage, and net worth', () => {
+    const today = '2026-12-26';
+    const data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      accounts: [
+        { id: 'acc_bank', name: 'Conta Inter', type: 'checking', balanceCents: 5000_00 },
+        {
+          id: 'acc_card',
+          name: 'Nubank Ultravioleta',
+          type: 'credit',
+          balanceCents: 200_00,
+          creditLimitCents: 4000_00,
+          closingDay: 3,
+          dueDay: 10,
+        },
+        { id: 'acc_old', name: 'Conta Antiga', type: 'savings', balanceCents: 9999_00, archived: true },
+      ],
+      items: [
+        makeItem({
+          id: 'sal',
+          name: 'Salário',
+          kind: 'income',
+          category: 'salario',
+          amountCents: 3000_00,
+          startDate: '2026-12-05',
+          autoPay: true,
+          accountId: 'acc_bank',
+        }),
+        makeItem({
+          id: 'luz',
+          name: 'Energia',
+          kind: 'expense',
+          category: 'moradia',
+          amountCents: 500_00,
+          startDate: '2026-12-28',
+          autoPay: false,
+          accountId: 'acc_bank',
+        }),
+        makeItem({
+          id: 'nf',
+          name: 'Netflix',
+          kind: 'subscription',
+          category: 'streaming',
+          amountCents: 800_00,
+          startDate: '2026-12-15',
+          autoPay: true,
+          accountId: 'acc_card',
+        }),
+      ],
+    };
+
+    const occs = getOccurrencesForMonth(data, 2026, 11, today);
+    const portfolio = summarizeAccounts(data, occs);
+
+    assert.equal(portfolio.accounts.length, 2); // archived excluded
+    const bank = portfolio.accounts.find((a) => a.account.id === 'acc_bank')!;
+    // Base 5000 + paid income 3000 = 8000 current; projected minus unpaid 500 = 7500
+    assert.equal(bank.currentBalanceCents, 8000_00);
+    assert.equal(bank.projectedBalanceCents, 7500_00);
+
+    const card = portfolio.accounts.find((a) => a.account.id === 'acc_card')!;
+    // Base 200 + 800 month outflow = 1000 statement out of 4000 limit = 25%
+    assert.equal(card.statementCents, 1000_00);
+    assert.equal(card.availableLimitCents, 3000_00);
+    assert.equal(card.limitPercent, 25);
+
+    assert.equal(portfolio.totalAssetsCents, 8000_00);
+    assert.equal(portfolio.totalCreditStatementCents, 1000_00);
+    assert.equal(portfolio.netWorthCents, 7000_00);
+    assert.equal(parseSignedMoneyInputToCents('-250,50'), -25050);
+    assert.equal(parseSignedMoneyInputToCents('+100'), 10000);
+  });
+
+  it('tracks savings goals, monthly deposit suggestions, contributions, and category budgets', () => {
+    const today = '2026-12-26';
+    let data: FinancesData = {
+      version: 1,
+      currency: 'BRL',
+      goals: [
+        {
+          id: 'g1',
+          name: 'Reserva de emergência',
+          targetCents: 12000_00,
+          currentCents: 3000_00,
+          deadline: '2027-09-26',
+          icon: '🛡️',
+        },
+      ],
+      items: [
+        makeItem({
+          id: 'ifood',
+          name: 'iFood',
+          kind: 'expense',
+          category: 'alimentacao',
+          amountCents: 900_00,
+          startDate: '2026-12-10',
+        }),
+      ],
+    };
+
+    const prog = getGoalProgress(data.goals![0], today);
+    assert.equal(prog.percent, 25);
+    assert.equal(prog.remainingCents, 9000_00);
+    assert.equal(prog.monthsLeft, 9);
+    assert.equal(prog.suggestedMonthlyCents, 1000_00);
+    assert.equal(prog.completed, false);
+
+    // Deposit and withdrawal clamping
+    data = contributeToGoal(data, 'g1', 9000_00);
+    assert.equal(getGoalProgress(data.goals![0], today).completed, true);
+    data = contributeToGoal(data, 'g1', -999999_00);
+    assert.equal(data.goals![0].currentCents, 0);
+
+    // Per-category monthly budgets
+    data = setCategoryBudget(data, 'alimentacao', 1000_00);
+    const occs = getOccurrencesForMonth(data, 2026, 11, today);
+    const summary = summarizeMonth(data, occs);
+    assert.equal(summary.byCategory[0].budgetCents, 1000_00);
+    assert.equal(summary.byCategory[0].budgetPercent, 90);
+
+    // Round-trip serialization + search text + Markdown & CSV
+    const raw = serializeFinancesData(data);
+    const reparsed = parseFinancesData(raw);
+    assert.equal(reparsed.goals?.length, 1);
+    assert.equal(reparsed.categoryBudgets?.alimentacao, 1000_00);
+    assert.match(getFinancesSearchText(raw), /Reserva de emergência/);
+    assert.match(exportFinancesToMarkdown(raw, today), /## Metas & Reservas/);
+
+    // Clearing category budget
+    const cleared = setCategoryBudget(reparsed, 'alimentacao', 0);
+    assert.equal(cleared.categoryBudgets, undefined);
+  });
+});
+
 
