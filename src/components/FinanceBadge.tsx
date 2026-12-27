@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import {
   getCategoryMeta,
   getFinanceBrand,
@@ -8,7 +8,7 @@ import {
   type FinanceItem,
 } from '../lib/finances';
 import { onMediaUpdated } from '../lib/mediaArrival';
-import { getMediaBlobUrl } from '../lib/mediaStore';
+import { getMediaRecord } from '../lib/mediaStore';
 import {
   renderFinanceAccountTypeSvg,
   renderFinanceBrandSvg,
@@ -26,33 +26,83 @@ interface FinanceBadgeProps {
 
 const CUSTOM_MEDIA_ICON_RE = /^media:([a-zA-Z0-9_-]+)$/;
 
-function useLocalMediaBlobUrl(rawIcon: string): string | null {
+function useLocalLogoBitmap(rawIcon: string): ImageBitmap | null {
   const match = CUSTOM_MEDIA_ICON_RE.exec(rawIcon);
   const mediaId = match ? match[1] : null;
-  const [state, setState] = useState<{ mediaId: string | null; url: string | null }>({
+  const [state, setState] = useState<{ mediaId: string | null; bitmap: ImageBitmap | null }>({
     mediaId: null,
-    url: null,
+    bitmap: null,
   });
 
   useEffect(() => {
-    if (!mediaId) return;
+    if (!mediaId || typeof createImageBitmap !== 'function') return;
     let cancelled = false;
+    let ownedBitmap: ImageBitmap | null = null;
+
     const load = () => {
-      getMediaBlobUrl(mediaId).then((resolved) => {
-        if (cancelled) return;
-        const blobUrl = resolved && resolved.startsWith('blob:') ? resolved : null;
-        setState({ mediaId, url: blobUrl });
-      });
+      getMediaRecord(mediaId)
+        .then(async (record) => {
+          if (cancelled || !record?.blob) return null;
+          const mime = (record.mime || record.blob.type || '').toLowerCase();
+          if (mime.includes('svg') || mime.includes('html')) return null;
+          return createImageBitmap(record.blob);
+        })
+        .then((nextBitmap) => {
+          if (cancelled) {
+            nextBitmap?.close();
+            return;
+          }
+          const prev = ownedBitmap;
+          ownedBitmap = nextBitmap;
+          setState({ mediaId, bitmap: nextBitmap });
+          if (prev && prev !== nextBitmap) prev.close();
+        })
+        .catch(() => {
+          if (!cancelled) setState({ mediaId, bitmap: null });
+        });
     };
+
     const off = onMediaUpdated(`media:${mediaId}`, load);
     load();
+
     return () => {
       cancelled = true;
       off();
+      ownedBitmap?.close();
+      ownedBitmap = null;
     };
   }, [mediaId]);
 
-  return mediaId && state.mediaId === mediaId ? state.url : null;
+  return mediaId && state.mediaId === mediaId ? state.bitmap : null;
+}
+
+function CustomLogoCanvas({ bitmap }: { bitmap: ImageBitmap }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = bitmap.width;
+    const h = bitmap.height;
+    if (w <= 0 || h <= 0) return;
+    const side = Math.min(w, h);
+    const sx = (w - side) / 2;
+    const sy = (h - side) / 2;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, sx, sy, side, side, 0, 0, canvas.width, canvas.height);
+  }, [bitmap]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={96}
+      height={96}
+      className="fin-badge-img"
+      aria-hidden="true"
+    />
+  );
 }
 
 function isLightHex(hex: string): boolean {
@@ -76,7 +126,7 @@ export function FinanceBadge({
 
   const rawIcon = item.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
-  const customImgUrl = useLocalMediaBlobUrl(rawIcon);
+  const customBitmap = useLocalLogoBitmap(rawIcon);
 
   const brand = !isCustomMedia ? resolveFinanceBrand(rawIcon || undefined, item.name) : undefined;
   const brandSvg = brand ? renderFinanceBrandSvg(brand.id, uid) : null;
@@ -88,7 +138,7 @@ export function FinanceBadge({
   const isLightTile = Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
 
   const customGlyph = !isCustomMedia && !brand && rawIcon ? rawIcon : null;
-  const showCustomImg = isCustomMedia && Boolean(customImgUrl);
+  const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const style: CSSProperties = {
     '--fin-tile-bg': tileBg,
@@ -105,8 +155,8 @@ export function FinanceBadge({
       style={style}
       aria-hidden="true"
     >
-      {showCustomImg && customImgUrl ? (
-        <img src={customImgUrl} alt="" className="fin-badge-img" loading="lazy" decoding="async" />
+      {showCustomImg && customBitmap ? (
+        <CustomLogoCanvas bitmap={customBitmap} />
       ) : brandSvg ? (
         brandSvg
       ) : customGlyph ? (
@@ -134,7 +184,7 @@ export function FinanceBankBadge({
 
   const rawIcon = account.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
-  const customImgUrl = useLocalMediaBlobUrl(rawIcon);
+  const customBitmap = useLocalLogoBitmap(rawIcon);
 
   const explicitBrand = !isCustomMedia && rawIcon ? getFinanceBrand(rawIcon) : undefined;
   const brand =
@@ -147,7 +197,7 @@ export function FinanceBankBadge({
   const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
   const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
   const isLightTile = Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
-  const showCustomImg = isCustomMedia && Boolean(customImgUrl);
+  const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const style: CSSProperties = {
     '--fin-tile-bg': tileBg,
@@ -163,8 +213,8 @@ export function FinanceBankBadge({
       style={style}
       aria-hidden="true"
     >
-      {showCustomImg && customImgUrl ? (
-        <img src={customImgUrl} alt="" className="fin-badge-img" loading="lazy" decoding="async" />
+      {showCustomImg && customBitmap ? (
+        <CustomLogoCanvas bitmap={customBitmap} />
       ) : brandSvg ? (
         brandSvg
       ) : (
