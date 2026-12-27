@@ -1,4 +1,29 @@
+import {
+  FINANCE_BANK_BRANDS,
+  FINANCE_BRANDS,
+  FINANCE_BRAND_GROUPS,
+  getFinanceBrand,
+  matchFinanceBankBrand,
+  matchFinanceBrandByName,
+  resolveFinanceBrand,
+  searchFinanceBrands,
+  type FinanceBrandGroup,
+  type FinanceBrandPreset,
+} from '../data/financeBrands.ts';
 import type { Note } from '../types/note.ts';
+
+export {
+  FINANCE_BANK_BRANDS,
+  FINANCE_BRANDS,
+  FINANCE_BRAND_GROUPS,
+  getFinanceBrand,
+  matchFinanceBankBrand,
+  matchFinanceBrandByName,
+  resolveFinanceBrand,
+  searchFinanceBrands,
+  type FinanceBrandGroup,
+  type FinanceBrandPreset,
+};
 
 /* ───────────────────────────── Types ───────────────────────────── */
 
@@ -36,6 +61,8 @@ export interface FinanceAccount {
   type: AccountType;
   /** Optional bank/broker institution name (e.g. Nubank, Itaú, Inter). */
   institution?: string;
+  /** Optional bank brand preset ID (e.g. 'nubank', 'inter') or media:<id> image. */
+  icon?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
   /** Base/opening balance in integer cents (can be negative). */
@@ -404,266 +431,7 @@ export function getItemNature(item: Pick<FinanceItem, 'nature' | 'category'>): E
   return item.nature ?? getDefaultNatureForCategory(item.category);
 }
 
-export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = [
-  {
-    id: 'netflix',
-    name: 'Netflix',
-    monogram: 'N',
-    color: '#E50914',
-    tileBg: '#121214',
-    tileInk: '#E50914',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 4490,
-  },
-  {
-    id: 'spotify',
-    name: 'Spotify',
-    monogram: 'S',
-    color: '#1DB954',
-    tileBg: '#16A34A',
-    tileInk: '#0A1E11',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 2190,
-  },
-  {
-    id: 'youtube',
-    name: 'YouTube Premium',
-    monogram: 'YT',
-    color: '#FF0000',
-    tileBg: '#DC2626',
-    tileInk: '#FFFFFF',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 2490,
-  },
-  {
-    id: 'notion',
-    name: 'Notion',
-    monogram: 'N',
-    color: '#18181B',
-    tileBg: '#F4F4F5',
-    tileInk: '#18181B',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 4990,
-  },
-  {
-    id: 'figma',
-    name: 'Figma',
-    monogram: 'F',
-    color: '#0ACF83',
-    tileBg: '#27272A',
-    tileInk: '#FFFFFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 7500,
-  },
-  {
-    id: 'dropbox',
-    name: 'Dropbox',
-    monogram: 'D',
-    color: '#0061FF',
-    tileBg: '#0061FF',
-    tileInk: '#FFFFFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 5990,
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT Plus',
-    monogram: 'AI',
-    color: '#10A37F',
-    tileBg: '#10A37F',
-    tileInk: '#FFFFFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 9990,
-  },
-  {
-    id: 'claude',
-    name: 'Claude Pro',
-    monogram: 'C',
-    color: '#D97757',
-    tileBg: '#D97757',
-    tileInk: '#FFFFFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 9990,
-  },
-  {
-    id: 'icloud',
-    name: 'iCloud+',
-    monogram: 'iC',
-    color: '#007AFF',
-    tileBg: '#EBF5FF',
-    tileInk: '#007AFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 1490,
-  },
-  {
-    id: 'google',
-    name: 'Google One',
-    monogram: '1',
-    color: '#4285F4',
-    tileBg: '#F8FAFC',
-    tileInk: '#2563EB',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 999,
-  },
-  {
-    id: 'github',
-    name: 'GitHub',
-    monogram: 'GH',
-    color: '#24292F',
-    tileBg: '#1F2328',
-    tileInk: '#FFFFFF',
-    category: 'software',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 2490,
-  },
-  {
-    id: 'prime',
-    name: 'Amazon Prime',
-    monogram: 'a',
-    color: '#00A8E1',
-    tileBg: '#0F172A',
-    tileInk: '#38BDF8',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 1990,
-  },
-  {
-    id: 'disney',
-    name: 'Disney+',
-    monogram: 'D+',
-    color: '#113CCF',
-    tileBg: '#1E3A8A',
-    tileInk: '#FFFFFF',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 4390,
-  },
-  {
-    id: 'max',
-    name: 'Max',
-    monogram: 'M',
-    color: '#002BE7',
-    tileBg: '#1D4ED8',
-    tileInk: '#FFFFFF',
-    category: 'streaming',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 3990,
-  },
-  {
-    id: 'academia',
-    name: 'Academia',
-    monogram: 'AC',
-    color: '#F97316',
-    tileBg: '#FFF7ED',
-    tileInk: '#EA580C',
-    category: 'saude',
-    cycle: 'monthly',
-    kind: 'subscription',
-    suggestedCents: 12990,
-  },
-  {
-    id: 'internet',
-    name: 'Internet / Fibra',
-    monogram: 'Wi',
-    color: '#0EA5E9',
-    tileBg: '#F0F9FF',
-    tileInk: '#0284C7',
-    category: 'moradia',
-    cycle: 'monthly',
-    kind: 'expense',
-    suggestedCents: 11990,
-  },
-  {
-    id: 'energia',
-    name: 'Energia',
-    monogram: 'En',
-    color: '#CA8A04',
-    tileBg: '#FEFCE8',
-    tileInk: '#B45309',
-    category: 'moradia',
-    cycle: 'monthly',
-    kind: 'expense',
-  },
-  {
-    id: 'aluguel',
-    name: 'Aluguel',
-    monogram: 'Al',
-    color: '#6366F1',
-    tileBg: '#EEF2FF',
-    tileInk: '#4F46E5',
-    category: 'moradia',
-    cycle: 'monthly',
-    kind: 'expense',
-  },
-  {
-    id: 'cartao',
-    name: 'Fatura do Cartão',
-    monogram: 'CC',
-    color: '#8B5CF6',
-    tileBg: '#F5F3FF',
-    tileInk: '#7C3AED',
-    category: 'outros',
-    cycle: 'monthly',
-    kind: 'expense',
-  },
-  {
-    id: 'salario',
-    name: 'Salário',
-    monogram: 'R$',
-    color: '#15803D',
-    tileBg: '#DCFCE7',
-    tileInk: '#15803D',
-    category: 'salario',
-    cycle: 'monthly',
-    kind: 'income',
-  },
-  {
-    id: 'freelance',
-    name: 'Freelance',
-    monogram: 'FL',
-    color: '#0D9488',
-    tileBg: '#CCFBF1',
-    tileInk: '#0F766E',
-    category: 'freelance',
-    cycle: 'once',
-    kind: 'income',
-  },
-  {
-    id: 'dividendos',
-    name: 'Dividendos',
-    monogram: 'DV',
-    color: '#0284C7',
-    tileBg: '#E0F2FE',
-    tileInk: '#0369A1',
-    category: 'investimentos',
-    cycle: 'monthly',
-    kind: 'income',
-  },
-] as const;
+export const FINANCE_SERVICE_PRESETS: readonly FinanceServicePreset[] = FINANCE_BRANDS;
 
 const VALID_CURRENCIES = new Set<CurrencyCode>(['BRL', 'USD', 'EUR']);
 const VALID_KINDS = new Set<FinanceKind>(['subscription', 'expense', 'income', 'transfer']);
@@ -685,9 +453,6 @@ const VALID_CYCLES = new Set<BillingCycle>([
 ]);
 const VALID_CATEGORIES = new Set<FinanceCategory>(
   FINANCE_CATEGORIES.map((c) => c.id),
-);
-const PRESET_MAP = new Map<string, FinanceServicePreset>(
-  FINANCE_SERVICE_PRESETS.map((p) => [p.id, p]),
 );
 const CURRENCY_MAP = new Map(FINANCE_CURRENCIES.map((c) => [c.code, c]));
 const CYCLE_MAP = new Map(FINANCE_CYCLES.map((c) => [c.id, c]));
@@ -801,8 +566,7 @@ export function getTodayIsoLocal(): string {
 /* ─────────────────────────── Lookups ─────────────────────────── */
 
 export function getFinancePreset(key: string | undefined): FinanceServicePreset | undefined {
-  if (!key) return undefined;
-  return PRESET_MAP.get(key.toLowerCase());
+  return getFinanceBrand(key);
 }
 
 export function getCycleLabel(cycle: BillingCycle, short = false): string {
@@ -1093,6 +857,7 @@ export function parseFinancesData(raw: string): FinancesData {
 
       const name = sanitizeShortText(rec.name, 60) ?? 'Conta';
       const institution = sanitizeShortText(rec.institution, 40);
+      const icon = sanitizeShortText(rec.icon, 64);
       const type: AccountType =
         typeof rec.type === 'string' && VALID_ACCOUNT_TYPES.has(rec.type as AccountType)
           ? (rec.type as AccountType)
@@ -1118,6 +883,7 @@ export function parseFinancesData(raw: string): FinancesData {
         name,
         type,
         ...(institution ? { institution } : {}),
+        ...(icon ? { icon } : {}),
         ...(color ? { color } : {}),
         balanceCents,
         ...(creditLimitCents ? { creditLimitCents } : {}),
@@ -1244,7 +1010,7 @@ export function parseFinancesData(raw: string): FinancesData {
           ? Math.min(120, rawInstallments)
           : undefined;
 
-      const icon = sanitizeShortText(rec.icon, 24);
+      const icon = sanitizeShortText(rec.icon, 64);
       const color = normalizeColor(rec.color);
       const rawAccountId = sanitizeShortText(rec.accountId, 64);
       const accountId = rawAccountId && seenAccountIds.has(rawAccountId) ? rawAccountId : undefined;

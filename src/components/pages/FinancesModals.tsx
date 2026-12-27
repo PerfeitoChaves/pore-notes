@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import {
   EXPENSE_NATURE_META,
   FINANCE_ACCOUNT_TYPES,
+  FINANCE_BANK_BRANDS,
+  FINANCE_BRAND_GROUPS,
   FINANCE_CATEGORIES,
   FINANCE_CURRENCIES,
   FINANCE_CYCLES,
@@ -13,15 +15,19 @@ import {
   getAccountTypeMeta,
   getCategoryMeta,
   getDefaultNatureForCategory,
+  getFinanceBrand,
   makeFinanceAccountId,
   makeFinanceGoalId,
+  matchFinanceBrandByName,
   parseMoneyInputToCents,
   parseSignedMoneyInputToCents,
+  searchFinanceBrands,
   type AccountType,
   type BillingCycle,
   type CurrencyCode,
   type ExpenseNature,
   type FinanceAccount,
+  type FinanceBrandGroup,
   type FinanceCategory,
   type FinanceGoal,
   type FinanceItem,
@@ -34,14 +40,42 @@ import {
   type CreditCardInvoice,
   type ImportedStatementRow,
 } from '../../lib/financesAnalytics';
-import { FinanceBadge } from '../FinanceBadge';
+import { saveRasterImageFile, type SafeRasterImageMime } from '../../lib/mediaStore';
+import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
   CloseIcon,
+  ImageIcon,
+  SearchIcon,
   TrashIcon,
   UploadIcon,
 } from '../Icons';
+
+const ALLOWED_ICON_IMAGE_SPECS: Record<
+  string,
+  { mime: SafeRasterImageMime; ext: string }
+> = {
+  'image/png': { mime: 'image/png', ext: 'png' },
+  'image/jpeg': { mime: 'image/jpeg', ext: 'jpg' },
+  'image/webp': { mime: 'image/webp', ext: 'webp' },
+  'image/gif': { mime: 'image/gif', ext: 'gif' },
+};
+const MAX_CUSTOM_ICON_BYTES = 2 * 1024 * 1024;
+const FEATURED_MODAL_PRESET_IDS = [
+  'appletv',
+  'netflix',
+  'spotify',
+  'youtube',
+  'prime',
+  'disney',
+  'icloud',
+  'chatgpt',
+  'claude',
+  'ifood',
+  'uber',
+  'nubank',
+] as const;
 
 const COLOR_SWATCHES = [
   '#18181B',
@@ -59,13 +93,17 @@ export const ACCOUNT_TEMPLATES: readonly {
   name: string;
   type: AccountType;
   institution?: string;
+  icon?: string;
   color: string;
   creditLimitCents?: number;
 }[] = [
-  { name: 'Conta Principal', type: 'checking', institution: 'Nubank', color: '#7C3AED' },
-  { name: 'Cartão de Crédito', type: 'credit', institution: 'Nubank', color: '#7C3AED', creditLimitCents: 5000_00 },
-  { name: 'Reserva / Poupança', type: 'savings', institution: 'Inter', color: '#16A34A' },
-  { name: 'Corretora / Invest.', type: 'investment', institution: 'XP', color: '#0284C7' },
+  { name: 'Conta Principal', type: 'checking', color: '#2563EB' },
+  { name: 'Cartão Nubank', type: 'credit', institution: 'Nubank', icon: 'nubank', color: '#820AD1', creditLimitCents: 5000_00 },
+  { name: 'Conta Nubank', type: 'checking', institution: 'Nubank', icon: 'nubank', color: '#820AD1' },
+  { name: 'Conta Inter', type: 'savings', institution: 'Inter', icon: 'inter', color: '#FF7A00' },
+  { name: 'Conta Itaú', type: 'checking', institution: 'Itaú', icon: 'itau', color: '#EC7000' },
+  { name: 'BTG Pactual', type: 'investment', institution: 'BTG Pactual', icon: 'btg', color: '#001E62' },
+  { name: 'XP Investimentos', type: 'investment', institution: 'XP', icon: 'xp', color: '#18181B' },
   { name: 'Carteira (Dinheiro)', type: 'cash', color: '#CA8A04' },
 ];
 
@@ -258,6 +296,7 @@ export function FinanceItemModal({
   draft: initialDraft,
   currency,
   accounts,
+  initialPickerOpen = false,
   onSave,
   onDelete,
   onClose,
@@ -265,19 +304,25 @@ export function FinanceItemModal({
   draft: EditorDraft;
   currency: CurrencyCode;
   accounts: readonly FinanceAccount[];
+  initialPickerOpen?: boolean;
   onSave: (draft: EditorDraft) => void;
   onDelete?: (id: string) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<EditorDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
+  const [brandQuery, setBrandQuery] = useState('');
+  const [brandGroup, setBrandGroup] = useState<FinanceBrandGroup | 'all'>('all');
+  const [iconError, setIconError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const iconFileRef = useRef<HTMLInputElement>(null);
   useFocusTrap(dialogRef, true);
 
   useEffect(() => {
-    nameInputRef.current?.focus();
-  }, []);
+    if (!initialPickerOpen) nameInputRef.current?.focus();
+  }, [initialPickerOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -307,7 +352,62 @@ export function FinanceItemModal({
       isInstallment: false,
     }));
     setError(null);
+    setIconError(null);
   };
+
+  const applyBrandVisuals = (brand: FinanceServicePreset) => {
+    setDraft((prev) => ({
+      ...prev,
+      icon: brand.id,
+      color: brand.color,
+      ...(prev.kind !== 'transfer' ? { category: brand.category } : {}),
+    }));
+    setIconError(null);
+  };
+
+  const handleIconFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const spec = ALLOWED_ICON_IMAGE_SPECS[file.type];
+    if (!spec) {
+      setIconError('Use uma imagem PNG, JPG, WebP ou GIF.');
+      return;
+    }
+    if (file.size > MAX_CUSTOM_ICON_BYTES) {
+      setIconError('Imagem muito grande (máx. 2 MB).');
+      return;
+    }
+    try {
+      const stored = await saveRasterImageFile(file, spec.mime, `finance-logo.${spec.ext}`);
+      setDraft((prev) => ({ ...prev, icon: `media:${stored.id}` }));
+      setIconError(null);
+    } catch {
+      setIconError('Não foi possível salvar a imagem localmente.');
+    }
+  };
+
+  const detectedBrand = useMemo(() => {
+    if (draft.icon.trim() || !draft.name.trim()) return undefined;
+    return matchFinanceBrandByName(draft.name);
+  }, [draft.icon, draft.name]);
+
+  const featuredPresets = useMemo(
+    () =>
+      FEATURED_MODAL_PRESET_IDS.map((id) => FINANCE_SERVICE_PRESETS.find((p) => p.id === id)).filter(
+        (p): p is FinanceServicePreset => Boolean(p),
+      ),
+    [],
+  );
+
+  const filteredBrands = useMemo(
+    () => searchFinanceBrands(brandQuery, brandGroup),
+    [brandQuery, brandGroup],
+  );
+
+  const activeBrand = draft.icon.trim() ? getFinanceBrand(draft.icon) : undefined;
+  const isCustomMediaIcon = draft.icon.trim().startsWith('media:');
+  const emojiInputValue = activeBrand || isCustomMediaIcon ? '' : draft.icon;
 
   const amountCentsPreview = parseMoneyInputToCents(draft.amountText);
   const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
@@ -378,9 +478,18 @@ export function FinanceItemModal({
         <form onSubmit={handleSubmit} className="fin-modal-body">
           {!isTransfer && !draft.editingId && (
             <div className="fin-form-field">
-              <label>Atalhos populares</label>
+              <div className="fin-field-head-row">
+                <label>Atalhos populares</label>
+                <button
+                  type="button"
+                  className="fin-link-btn"
+                  onClick={() => setPickerOpen((v) => !v)}
+                >
+                  {pickerOpen ? 'Ocultar catálogo' : `Ver todas (${FINANCE_SERVICE_PRESETS.length})`}
+                </button>
+              </div>
               <div className="fin-preset-strip">
-                {FINANCE_SERVICE_PRESETS.map((preset) => (
+                {featuredPresets.map((preset) => (
                   <button
                     key={preset.id}
                     type="button"
@@ -490,25 +599,58 @@ export function FinanceItemModal({
           <div className="fin-form-row">
             <div className="fin-form-field">
               <label htmlFor="fin-name-input">Nome</label>
-              <input
-                ref={nameInputRef}
-                id="fin-name-input"
-                type="text"
-                className="fin-input"
-                placeholder={
-                  isIncome
-                    ? 'Ex.: Salário, Freelance, Dividendos'
-                    : isTransfer
-                      ? 'Ex.: Reserva do mês, Pix Nubank'
-                      : 'Ex.: Netflix, Aluguel, Mercado'
-                }
-                maxLength={80}
-                value={draft.name}
-                onChange={(e) => {
-                  setDraft((p) => ({ ...p, name: e.target.value }));
-                  if (error) setError(null);
-                }}
-              />
+              <div className="fin-name-with-badge">
+                <button
+                  type="button"
+                  className="fin-badge-trigger"
+                  onClick={() => setPickerOpen((v) => !v)}
+                  title="Escolher marca, ícone ou enviar logo"
+                  aria-label="Escolher marca ou ícone"
+                >
+                  <FinanceBadge
+                    item={{
+                      name: draft.name || 'Item',
+                      icon: draft.icon || undefined,
+                      color: draft.color,
+                      category: draft.category,
+                    }}
+                    size="lg"
+                  />
+                </button>
+                <input
+                  ref={nameInputRef}
+                  id="fin-name-input"
+                  type="text"
+                  className="fin-input"
+                  placeholder={
+                    isIncome
+                      ? 'Ex.: Salário, Freelance, Dividendos'
+                      : isTransfer
+                        ? 'Ex.: Reserva do mês, Pix Nubank'
+                        : 'Ex.: Apple TV+, Netflix, iFood, Aluguel'
+                  }
+                  maxLength={80}
+                  value={draft.name}
+                  onChange={(e) => {
+                    setDraft((p) => ({ ...p, name: e.target.value }));
+                    if (error) setError(null);
+                  }}
+                />
+              </div>
+              {detectedBrand && (
+                <div className="fin-detected-chip">
+                  <span>
+                    Marca detectada: <strong>{detectedBrand.name}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="fin-link-btn"
+                    onClick={() => applyBrandVisuals(detectedBrand)}
+                  >
+                    Aplicar cor e categoria
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="fin-form-field">
@@ -531,6 +673,119 @@ export function FinanceItemModal({
               />
             </div>
           </div>
+
+          {pickerOpen && (
+            <div className="fin-brand-picker" role="region" aria-label="Seletor de marca e ícone">
+              <div className="fin-brand-picker-top">
+                <div className="kanban-search-box fin-brand-picker-search">
+                  <SearchIcon size={14} />
+                  <input
+                    type="text"
+                    placeholder="Buscar Apple TV+, Netflix, Nubank, iFood…"
+                    value={brandQuery}
+                    onChange={(e) => setBrandQuery(e.target.value)}
+                    aria-label="Buscar marca ou app"
+                    autoFocus={initialPickerOpen}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={() => setPickerOpen(false)}
+                  aria-label="Fechar seletor de marcas"
+                >
+                  <CloseIcon size={14} />
+                </button>
+              </div>
+
+              <div className="fin-cat-strip" role="group" aria-label="Filtrar marcas por grupo">
+                <button
+                  type="button"
+                  className={`fin-cat-chip${brandGroup === 'all' ? ' is-active' : ''}`}
+                  onClick={() => setBrandGroup('all')}
+                >
+                  Todos ({FINANCE_SERVICE_PRESETS.length})
+                </button>
+                {FINANCE_BRAND_GROUPS.map((grp) => (
+                  <button
+                    key={grp.id}
+                    type="button"
+                    className={`fin-cat-chip${brandGroup === grp.id ? ' is-active' : ''}`}
+                    onClick={() => setBrandGroup(grp.id)}
+                  >
+                    {grp.label}
+                  </button>
+                ))}
+              </div>
+
+              {filteredBrands.length === 0 ? (
+                <div className="fin-inline-empty">
+                  Nenhuma marca encontrada para "{brandQuery}". Use um emoji ou envie uma imagem abaixo.
+                </div>
+              ) : (
+                <div className="fin-brand-grid">
+                  {filteredBrands.map((brand) => {
+                    const isSel = draft.icon === brand.id;
+                    return (
+                      <button
+                        key={brand.id}
+                        type="button"
+                        className={`fin-brand-grid-btn${isSel ? ' is-selected' : ''}`}
+                        onClick={() => {
+                          if (!draft.editingId && !draft.name.trim()) {
+                            applyPreset(brand);
+                          } else {
+                            applyBrandVisuals(brand);
+                          }
+                          setPickerOpen(false);
+                        }}
+                      >
+                        <FinanceBadge
+                          item={{
+                            name: brand.name,
+                            icon: brand.id,
+                            color: brand.color,
+                            category: brand.category,
+                          }}
+                          size="sm"
+                        />
+                        <span>{brand.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="fin-brand-picker-foot">
+                <input
+                  ref={iconFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  style={{ display: 'none' }}
+                  onChange={handleIconFileChange}
+                />
+                <button
+                  type="button"
+                  className="spec-ghost-btn"
+                  onClick={() => iconFileRef.current?.click()}
+                >
+                  <ImageIcon size={14} />
+                  <span>Enviar imagem</span>
+                </button>
+                <button
+                  type="button"
+                  className="spec-ghost-btn"
+                  onClick={() => {
+                    setDraft((p) => ({ ...p, icon: '' }));
+                    setIconError(null);
+                  }}
+                >
+                  Automático
+                </button>
+                {iconError && <span className="fin-picker-err">{iconError}</span>}
+              </div>
+            </div>
+          )}
 
           {draft.editingId && draft.occurrenceDate && draft.cycle !== 'once' && (
             <label className="fin-check-row fin-override-box">
@@ -793,14 +1048,29 @@ export function FinanceItemModal({
 
           <div className="fin-form-row">
             <div className="fin-form-field">
-              <label htmlFor="fin-icon-input">Ícone / Emoji (opcional)</label>
+              <div className="fin-field-head-row">
+                <label htmlFor="fin-icon-input">Emoji ou logo</label>
+                <button
+                  type="button"
+                  className="fin-link-btn"
+                  onClick={() => setPickerOpen(true)}
+                >
+                  Escolher marca
+                </button>
+              </div>
               <input
                 id="fin-icon-input"
                 type="text"
                 className="fin-input"
-                placeholder="Ex.: 🎵, 🏠 ou deixe vazio"
+                placeholder={
+                  activeBrand
+                    ? `Marca ativa: ${activeBrand.name}`
+                    : isCustomMediaIcon
+                      ? 'Imagem personalizada ativa'
+                      : 'Automático pela descrição ou emoji (ex.: 🎵)'
+                }
                 maxLength={16}
-                value={draft.icon}
+                value={emojiInputValue}
                 onChange={(e) => setDraft((p) => ({ ...p, icon: e.target.value }))}
               />
             </div>
@@ -899,6 +1169,7 @@ export interface AccountDraft {
   editingId: string | null;
   name: string;
   institution: string;
+  icon: string;
   type: AccountType;
   color: string;
   balanceText: string;
@@ -917,6 +1188,7 @@ export function createAccountDraft(
       editingId: account.id,
       name: account.name,
       institution: account.institution ?? '',
+      icon: account.icon ?? '',
       type: account.type,
       color: account.color ?? getAccountTypeMeta(account.type).color,
       balanceText: formatSignedCentsForInput(account.balanceCents, currency),
@@ -932,6 +1204,7 @@ export function createAccountDraft(
       editingId: null,
       name: preset.name,
       institution: preset.institution ?? '',
+      icon: preset.icon ?? '',
       type: preset.type,
       color: preset.color,
       balanceText: '',
@@ -946,6 +1219,7 @@ export function createAccountDraft(
     editingId: null,
     name: '',
     institution: '',
+    icon: '',
     type: 'checking',
     color: '#2563EB',
     balanceText: '',
@@ -1011,12 +1285,14 @@ export function FinanceAccountModal({
     const closingDay = draft.type === 'credit' ? parseDay(draft.closingDayText) : undefined;
     const dueDay = draft.type === 'credit' ? parseDay(draft.dueDayText) : undefined;
     const institution = draft.institution.trim().slice(0, 40) || undefined;
+    const icon = draft.icon.trim().slice(0, 64) || undefined;
 
     onSave({
       id: draft.editingId ?? makeFinanceAccountId(),
       name: name.slice(0, 60),
       type: draft.type,
       ...(institution ? { institution } : {}),
+      ...(icon ? { icon } : {}),
       color: draft.color,
       balanceCents,
       ...(creditLimitCents > 0 ? { creditLimitCents } : {}),
@@ -1045,22 +1321,67 @@ export function FinanceAccountModal({
         </div>
 
         <form onSubmit={handleSubmit} className="fin-modal-body">
+          <div className="fin-form-field">
+            <label>Banco / Instituição (atalhos)</label>
+            <div className="fin-bank-strip">
+              {FINANCE_BANK_BRANDS.map((bank) => (
+                <button
+                  key={bank.id}
+                  type="button"
+                  className={`fin-preset-pill${draft.icon === bank.id ? ' is-selected' : ''}`}
+                  onClick={() =>
+                    setDraft((p) => ({
+                      ...p,
+                      icon: bank.id,
+                      institution: bank.name,
+                      color: bank.color,
+                      name: p.name.trim() ? p.name : bank.name,
+                    }))
+                  }
+                >
+                  <FinanceBadge
+                    item={{
+                      name: bank.name,
+                      icon: bank.id,
+                      color: bank.color,
+                      category: bank.category,
+                    }}
+                    size="xs"
+                  />
+                  <span>{bank.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="fin-form-row">
             <div className="fin-form-field">
               <label htmlFor="fin-acc-name">Nome</label>
-              <input
-                ref={nameRef}
-                id="fin-acc-name"
-                type="text"
-                className="fin-input"
-                placeholder="Ex.: Nubank Ultravioleta"
-                maxLength={60}
-                value={draft.name}
-                onChange={(e) => {
-                  setDraft((p) => ({ ...p, name: e.target.value }));
-                  if (error) setError(null);
-                }}
-              />
+              <div className="fin-name-with-badge">
+                <FinanceBankBadge
+                  account={{
+                    name: draft.name || 'Conta',
+                    type: draft.type,
+                    institution: draft.institution || undefined,
+                    color: draft.color,
+                    icon: draft.icon || undefined,
+                  }}
+                  size="md"
+                />
+                <input
+                  ref={nameRef}
+                  id="fin-acc-name"
+                  type="text"
+                  className="fin-input"
+                  placeholder="Ex.: Nubank Ultravioleta"
+                  maxLength={60}
+                  value={draft.name}
+                  onChange={(e) => {
+                    setDraft((p) => ({ ...p, name: e.target.value }));
+                    if (error) setError(null);
+                  }}
+                />
+              </div>
             </div>
 
             <div className="fin-form-field">
@@ -2042,7 +2363,15 @@ export function StatementImportModal({
                       />
                       <span className="fin-imp-date">{r.date.split('-').reverse().join('/')}</span>
                       <span className="fin-imp-name">
-                        {r.name}
+                        <FinanceBadge
+                          item={{
+                            name: r.name,
+                            icon: r.detectedBrandId,
+                            category: r.category,
+                          }}
+                          size="xs"
+                        />
+                        <span>{r.name}</span>
                         {r.possibleDuplicate && (
                           <span className="fin-row-tag fin-row-tag--overdue">Possível duplicada</span>
                         )}

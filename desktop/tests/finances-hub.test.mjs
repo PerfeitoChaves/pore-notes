@@ -147,6 +147,15 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
+  // Quick-add appleTV directly in Extrato and verify real SVG icon renders (no monogram)
+  await live('input[aria-label="Descrição do lançamento rápido"]').fill('appleTV');
+  await live('input[aria-label="Valor do lançamento rápido"]').fill('21,90');
+  await live('.fin-quick-add-submit').click();
+  const appleRow = live('.fin-row', { hasText: 'appleTV' }).first();
+  await appleRow.waitFor({ state: 'visible' });
+  assert.equal(await appleRow.locator('.fin-badge svg.fin-brand-svg').count(), 1);
+  assert.equal(await appleRow.locator('.fin-badge-mono').count(), 0);
+
   // 8. Contas & Cartões with virtual card + invoice detail + Pagar fatura
   await clickTab('Contas & Cartões');
   await live('.fin-detail-panel').waitFor({ state: 'visible' });
@@ -161,9 +170,17 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   }
   await maybeShot(page, 'fin-v2-accounts-desktop.png');
 
-  // 9. Assinaturas & Calendário spiral view
+  // 9. Assinaturas & Calendário spiral view + Cut Simulator
   await clickTab('Assinaturas');
   await live('.fin-cal-sheet').waitFor({ state: 'visible' });
+  const appleSubCard = live('.fin-sub-card', { hasText: 'appleTV' });
+  await appleSubCard.waitFor({ state: 'visible' });
+  await appleSubCard.locator('.fin-sub-cut-btn').click();
+  const simBanner = live('.fin-sim-banner');
+  await simBanner.waitFor({ state: 'visible' });
+  assert.match(await simBanner.innerText(), /21,90/);
+  await simBanner.locator('button', { hasText: 'Limpar' }).click();
+  await simBanner.waitFor({ state: 'detached' });
 
   // 10. Planejamento (50/30/20 + 12-month projection)
   await clickTab('Planejamento');

@@ -8,6 +8,7 @@ import {
 } from 'react';
 import { useTodayIso } from '../../hooks/useTodayIso';
 import {
+  FINANCE_BRANDS,
   FINANCE_CURRENCIES,
   contributeToGoal,
   daysInMonth,
@@ -19,12 +20,16 @@ import {
   formatMoney,
   formatShortDateLabelPt,
   getCycleLabel,
+  getFinanceBrand,
   getInstallmentProgress,
   getMonthNamePt,
+  getMonthlyEquivalentCents,
   getMonthlyTrend,
+  getNextOccurrenceDate,
   getOccurrencesForMonth,
   makeFinanceItemId,
   markOverduePaidInMonth,
+  matchFinanceBrandByName,
   parseFinancesData,
   parseIsoDateParts,
   parseMoneyInputToCents,
@@ -67,6 +72,7 @@ import {
   CloseIcon,
   CreditCardIcon,
   DownloadIcon,
+  EditIcon,
   EyeIcon,
   EyeOffIcon,
   FilePlusIcon,
@@ -129,6 +135,23 @@ const HUB_TABS: readonly {
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
 const TILE_TILTS = [-4.5, 3.2, -2.8, 4.0, -3.6, 2.4] as const;
+const SUB_QUICK_PRESET_IDS = [
+  'appletv',
+  'netflix',
+  'spotify',
+  'youtube',
+  'prime',
+  'disney',
+  'max',
+  'globoplay',
+  'icloud',
+  'chatgpt',
+  'claude',
+  'gemini',
+  'xbox',
+  'playstation',
+  'mercadolivre',
+] as const;
 
 function tileTiltForId(id: string): number {
   let hash = 0;
@@ -228,6 +251,9 @@ export function FinancesPage({
   const [tagFilter, setTagFilter] = useState<string | 'all'>('all');
 
   const [editorDraft, setEditorDraft] = useState<EditorDraft | null>(null);
+  const [editorPickerOpen, setEditorPickerOpen] = useState(false);
+  const [calFilter, setCalFilter] = useState<'all' | 'subscriptions' | 'bills'>('all');
+  const [simCutIds, setSimCutIds] = useState<ReadonlySet<string>>(() => new Set());
   const [importOpen, setImportOpen] = useState(false);
   const [pageMenuOpen, setPageMenuOpen] = useState(false);
   const [budgetDraft, setBudgetDraft] = useState('');
@@ -346,23 +372,62 @@ export function FinancesPage({
     const map = new Map<string, FinanceOccurrence[]>();
     for (const occ of monthOccurrences) {
       if (occ.item.kind === 'transfer') continue;
+      if (calFilter === 'subscriptions' && occ.item.kind !== 'subscription') continue;
+      if (calFilter === 'bills' && occ.item.kind !== 'expense') continue;
       const list = map.get(occ.date) ?? [];
       list.push(occ);
       map.set(occ.date, list);
     }
     return map;
-  }, [monthOccurrences]);
+  }, [monthOccurrences, calFilter]);
 
   const calendarCells = useMemo(() => buildMonthCells(viewYear, viewMonth0), [viewYear, viewMonth0]);
   const calendarVisibleOccs = useMemo(() => {
     const list = selectedDate
       ? occurrencesByDate.get(selectedDate) ?? []
-      : monthOccurrences.filter((o) => o.item.kind !== 'transfer');
+      : monthOccurrences.filter((occ) => {
+          if (occ.item.kind === 'transfer') return false;
+          if (calFilter === 'subscriptions') return occ.item.kind === 'subscription';
+          if (calFilter === 'bills') return occ.item.kind === 'expense';
+          return true;
+        });
     return [...list].sort((a, b) => {
       if (a.paid !== b.paid) return Number(a.paid) - Number(b.paid);
       return a.date.localeCompare(b.date) || b.amountCents - a.amountCents;
     });
-  }, [selectedDate, occurrencesByDate, monthOccurrences]);
+  }, [selectedDate, occurrencesByDate, monthOccurrences, calFilter]);
+
+  const allSubscriptions = useMemo(
+    () =>
+      data.items
+        .filter((it) => it.kind === 'subscription')
+        .sort((a, b) => {
+          if (a.active !== b.active) return Number(b.active) - Number(a.active);
+          return getMonthlyEquivalentCents(b) - getMonthlyEquivalentCents(a);
+        }),
+    [data.items],
+  );
+
+  const simStats = useMemo(() => {
+    let count = 0;
+    let monthlyCents = 0;
+    for (const sub of allSubscriptions) {
+      if (sub.active && simCutIds.has(sub.id)) {
+        count += 1;
+        monthlyCents += getMonthlyEquivalentCents(sub);
+      }
+    }
+    return { count, monthlyCents, annualCents: monthlyCents * 12 };
+  }, [allSubscriptions, simCutIds]);
+
+  const toggleSimCut = (id: string) => {
+    setSimCutIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
 
   /* ── Handlers ── */
 
@@ -371,18 +436,57 @@ export function FinancesPage({
     preset?: FinanceServicePreset,
     dateOverride?: string,
     defaultAccountId = '',
+    openBrandPicker = false,
   ) => {
     if (readOnly) return;
     const defaultDate =
       dateOverride ??
       selectedDate ??
       (isCurrentMonth ? todayIso : formatIsoDate(viewYear, viewMonth0, 1));
+    setEditorPickerOpen(openBrandPicker);
     setEditorDraft(createEmptyDraft(defaultDate, preset, data.currency, defaultKind, defaultAccountId));
   };
 
   const handleOpenEdit = (item: FinanceItem, occ?: FinanceOccurrence) => {
     if (readOnly) return;
+    setEditorPickerOpen(false);
     setEditorDraft(createDraftFromItem(item, data.currency, occ?.date, occ?.amountCents));
+  };
+
+  const handleQuickAddItem = (input: {
+    name: string;
+    amountCents: number;
+    kind: 'expense' | 'subscription' | 'income';
+    accountId?: string;
+  }) => {
+    if (readOnly) return;
+    const cleanedName = input.name.trim();
+    if (!cleanedName || input.amountCents <= 0) return;
+    const brand = matchFinanceBrandByName(cleanedName);
+    const defaultDate = isCurrentMonth ? todayIso : formatIsoDate(viewYear, viewMonth0, 1);
+    const accountId = input.accountId?.trim() || undefined;
+    const category: FinanceCategory =
+      input.kind === 'income'
+        ? brand?.kind === 'income'
+          ? brand.category
+          : 'salario'
+        : brand?.category ?? (input.kind === 'subscription' ? 'streaming' : 'outros');
+    const created: FinanceItem = {
+      id: makeFinanceItemId(),
+      name: cleanedName,
+      amountCents: input.amountCents,
+      kind: input.kind,
+      cycle: input.kind === 'subscription' ? (brand?.cycle ?? 'monthly') : 'once',
+      category,
+      startDate: defaultDate,
+      ...(brand ? { icon: brand.id, color: brand.color } : {}),
+      ...(accountId ? { accountId, paymentMethod: accountNameMap.get(accountId) } : {}),
+      active: true,
+      autoPay: input.kind === 'subscription',
+      paidDates: input.kind === 'expense' || input.kind === 'income' ? [defaultDate] : [],
+    };
+    commit((prev) => ({ ...prev, items: [created, ...prev.items] }));
+    onNotify?.(`Adicionado: ${cleanedName}`);
   };
 
   const handleSaveDraft = (draft: EditorDraft) => {
@@ -501,12 +605,14 @@ export function FinancesPage({
           ? `Atualizado: ${cleanedName}`
           : `Adicionado: ${cleanedName}`,
     );
+    setEditorPickerOpen(false);
     setEditorDraft(null);
   };
 
   const handleDeleteItem = (id: string) => {
     const target = data.items.find((i) => i.id === id);
     commit((prev) => ({ ...prev, items: prev.items.filter((i) => i.id !== id) }));
+    setEditorPickerOpen(false);
     setEditorDraft(null);
     if (target) onNotify?.(`Removido: ${target.name}`);
   };
@@ -1022,6 +1128,7 @@ export function FinancesPage({
             onDuplicate={handleDuplicate}
             onOpenEdit={handleOpenEdit}
             onOpenAdd={(kind) => handleOpenAdd(kind ?? 'expense')}
+            onQuickAdd={handleQuickAddItem}
             onOpenImport={() => setImportOpen(true)}
             onExportCsv={handleExportCsv}
           />
@@ -1109,6 +1216,26 @@ export function FinancesPage({
                       </div>
                     </div>
 
+                    <div className="fin-cal-filter" role="group" aria-label="Filtrar itens do calendário">
+                      {(
+                        [
+                          { id: 'all', label: 'Tudo' },
+                          { id: 'subscriptions', label: 'Assinaturas' },
+                          { id: 'bills', label: 'Contas' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          className={`fin-cal-filter-btn${calFilter === opt.id ? ' is-active' : ''}`}
+                          aria-pressed={calFilter === opt.id}
+                          onClick={() => setCalFilter(opt.id)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
                     <div className="fin-cal-weekdays" aria-hidden="true">
                       {WEEKDAYS_SHORT.map((wd) => (
                         <span key={wd} className="fin-cal-weekday">{wd}</span>
@@ -1124,6 +1251,18 @@ export function FinancesPage({
                         const allPaid = occs.length > 0 && occs.every((o) => o.paid);
                         const allIncome = occs.length > 0 && occs.every((o) => o.item.kind === 'income');
                         const hasOverdue = occs.some((o) => o.item.kind !== 'income' && o.status === 'overdue');
+                        const daySumCents = occs.reduce(
+                          (s, o) => s + (o.item.kind === 'income' ? 0 : o.amountCents),
+                          0,
+                        );
+                        const dayTitle =
+                          occs.length > 0
+                            ? `${occs.map((o) => o.item.name).join(', ')}${
+                                daySumCents > 0
+                                  ? ` · ${formatDisplayMoney(daySumCents, data.currency, data.hideValues)}`
+                                  : ''
+                              }`
+                            : undefined;
 
                         let pillVariant: 'paid' | 'overdue' | 'income' | 'active' | 'future' = 'active';
                         if (allPaid) pillVariant = 'paid';
@@ -1136,8 +1275,9 @@ export function FinancesPage({
                             key={cell.iso}
                             type="button"
                             className={`fin-day${!cell.inCurrentMonth ? ' fin-day--outside' : ''}${isToday && occs.length === 0 ? ' fin-day--today' : ''}${isSelected ? ' fin-day--selected' : ''}`}
-                            aria-label={`${cell.day} de ${getMonthNamePt(cell.monthIndex0)}`}
+                            aria-label={`${cell.day} de ${getMonthNamePt(cell.monthIndex0)}${dayTitle ? ` — ${dayTitle}` : ''}`}
                             aria-pressed={isSelected}
+                            title={dayTitle}
                             onClick={() => {
                               if (!cell.inCurrentMonth) {
                                 jumpToMonth(cell.year, cell.monthIndex0);
@@ -1309,6 +1449,189 @@ export function FinancesPage({
                 )}
               </div>
             </div>
+
+            {!readOnly && (
+              <section className="fin-panel-card fin-subs-quickbar" aria-label="Adicionar serviço popular">
+                <div className="fin-card-head">
+                  <div>
+                    <h3 className="fin-card-title">Adicionar serviço rápido</h3>
+                    <span className="fin-card-subtitle">
+                      Escolha uma plataforma com ícone oficial offline ou busque no catálogo completo
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="fin-link-btn"
+                    onClick={() => handleOpenAdd('subscription', undefined, undefined, '', true)}
+                  >
+                    Ver todos ({FINANCE_BRANDS.length}) <ChevronRightIcon size={12} />
+                  </button>
+                </div>
+                <div className="fin-quick-presets">
+                  {SUB_QUICK_PRESET_IDS.map((pid) => {
+                    const preset = getFinanceBrand(pid);
+                    if (!preset) return null;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="fin-quick-preset-btn"
+                        onClick={() => handleOpenAdd('subscription', preset)}
+                      >
+                        <FinanceBadge
+                          item={{
+                            name: preset.name,
+                            icon: preset.id,
+                            color: preset.color,
+                            category: preset.category,
+                          }}
+                          size="xs"
+                        />
+                        <span>{preset.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="fin-panel-card" aria-label="Simulador e gestão de assinaturas">
+              <div className="fin-card-head">
+                <div>
+                  <h3 className="fin-card-title">
+                    Painel de Assinaturas &amp; Simulador de Corte
+                  </h3>
+                  <span className="fin-card-subtitle">
+                    Marque assinaturas para simular economia mensal e anual sem alterar seus dados reais
+                  </span>
+                </div>
+                {simStats.count > 0 && (
+                  <button
+                    type="button"
+                    className="spec-ghost-btn"
+                    onClick={() => setSimCutIds(new Set())}
+                  >
+                    Limpar simulação
+                  </button>
+                )}
+              </div>
+
+              {simStats.count > 0 && (
+                <div className="fin-sim-banner" role="status">
+                  <span>
+                    Simulando corte de <strong>{simStats.count}</strong> assinatura(s): economia de{' '}
+                    <strong>{formatDisplayMoney(simStats.monthlyCents, data.currency, data.hideValues)}/mês</strong>{' '}
+                    ({formatDisplayMoney(simStats.annualCents, data.currency, data.hideValues)}/ano)
+                  </span>
+                  <button
+                    type="button"
+                    className="fin-link-btn"
+                    onClick={() => setSimCutIds(new Set())}
+                  >
+                    Limpar
+                  </button>
+                </div>
+              )}
+
+              {allSubscriptions.length === 0 ? (
+                <div className="fin-inline-empty">
+                  Nenhuma assinatura cadastrada ainda. Use os botões acima para adicionar Apple TV+, Netflix, Spotify ou qualquer serviço.
+                </div>
+              ) : (
+                <div className="fin-subs-grid">
+                  {allSubscriptions.map((sub) => {
+                    const monthlyCents = getMonthlyEquivalentCents(sub);
+                    const annualCents = monthlyCents * 12;
+                    const sharePct =
+                      sub.active && radar.monthlyTotalCents > 0
+                        ? Math.round((monthlyCents / radar.monthlyTotalCents) * 100)
+                        : null;
+                    const nextDate = sub.active ? getNextOccurrenceDate(sub, todayIso) : null;
+                    const accountLabel =
+                      (sub.accountId && accountNameMap.get(sub.accountId)) || sub.paymentMethod;
+                    const isSimCut = sub.active && simCutIds.has(sub.id);
+
+                    return (
+                      <article
+                        key={sub.id}
+                        className={`fin-sub-card${!sub.active ? ' is-paused' : ''}${isSimCut ? ' is-sim-cut' : ''}`}
+                      >
+                        <div className="fin-sub-card-head">
+                          <FinanceBadge item={sub} size="md" />
+                          <div className="fin-compact-body">
+                            <span className="fin-compact-title">
+                              {sub.name}
+                              {!sub.active && <span className="fin-row-tag">Pausada</span>}
+                              {isSimCut && <span className="fin-row-tag fin-row-tag--overdue">Simulado</span>}
+                            </span>
+                            <span className="fin-compact-sub">
+                              {getCycleLabel(sub.cycle)}
+                              {accountLabel ? ` · ${accountLabel}` : ''}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="fin-sub-card-metrics">
+                          <div>
+                            <span className="fin-kpi-label">Mensal</span>
+                            <strong>{formatDisplayMoney(monthlyCents, data.currency, data.hideValues)}</strong>
+                          </div>
+                          <div>
+                            <span className="fin-kpi-label">Anual</span>
+                            <strong>{formatDisplayMoney(annualCents, data.currency, data.hideValues)}</strong>
+                          </div>
+                          {sharePct !== null && (
+                            <div>
+                              <span className="fin-kpi-label">Peso</span>
+                              <strong>{sharePct}%</strong>
+                            </div>
+                          )}
+                        </div>
+
+                        {nextDate && (
+                          <div className="fin-sub-card-next">
+                            Próx. cobrança: {formatShortDateLabelPt(nextDate, todayIso)}
+                          </div>
+                        )}
+
+                        {!readOnly && (
+                          <div className="fin-sub-card-actions">
+                            {sub.active && (
+                              <button
+                                type="button"
+                                className={`fin-sub-cut-btn${isSimCut ? ' is-active' : ''}`}
+                                aria-pressed={isSimCut}
+                                onClick={() => toggleSimCut(sub.id)}
+                              >
+                                {isSimCut ? 'Em simulação' : 'Simular corte'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="fin-row-action-btn"
+                              aria-label={sub.active ? `Pausar ${sub.name}` : `Reativar ${sub.name}`}
+                              title={sub.active ? 'Pausar assinatura' : 'Reativar'}
+                              onClick={() => handleToggleActive(sub)}
+                            >
+                              {sub.active ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="fin-row-action-btn"
+                              aria-label={`Editar ${sub.name}`}
+                              title="Editar assinatura"
+                              onClick={() => handleOpenEdit(sub)}
+                            >
+                              <EditIcon size={14} />
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </div>
         )}
 
@@ -1353,9 +1676,13 @@ export function FinancesPage({
             draft={editorDraft}
             currency={data.currency}
             accounts={data.accounts ?? []}
+            initialPickerOpen={editorPickerOpen}
             onSave={handleSaveDraft}
             onDelete={handleDeleteItem}
-            onClose={() => setEditorDraft(null)}
+            onClose={() => {
+              setEditorPickerOpen(false);
+              setEditorDraft(null);
+            }}
           />
         )}
 

@@ -265,22 +265,37 @@ describe('statement import parser (CSV & OFX)', () => {
       'Data;Descrição;Valor',
       '10/12/2026;Spotify;-21,90',
       '12/12/2026;iFood Restaurante;-64,50',
+      '13/12/2026;Apple TV+;-21,90',
+      '14/12/2026;Netflix;-44,90',
       '05/12/2026;Salário Empresa;7.500,00',
     ].join('\n');
 
     const rows = parseStatementImport(csv, existing);
-    assert.equal(rows.length, 3);
+    assert.equal(rows.length, 5);
     assert.equal(rows[0].possibleDuplicate, true);
     assert.equal(rows[0].selected, false);
+    assert.equal(rows[0].detectedBrandId, 'spotify');
     assert.equal(rows[1].category, 'alimentacao');
     assert.equal(rows[1].kind, 'expense');
     assert.equal(rows[1].amountCents, 64_50);
-    assert.equal(rows[2].category, 'salario');
-    assert.equal(rows[2].kind, 'income');
-    assert.equal(rows[2].amountCents, 7500_00);
+    assert.equal(rows[1].detectedBrandId, 'ifood');
+    assert.equal(rows[2].detectedBrandId, 'appletv');
+    assert.equal(rows[2].category, 'streaming');
+    assert.equal(rows[3].detectedBrandId, 'netflix');
+    assert.equal(rows[4].category, 'salario');
+    assert.equal(rows[4].kind, 'income');
+    assert.equal(rows[4].amountCents, 7500_00);
 
     const built = buildItemsFromImport(rows, 'acc_1', true);
-    assert.equal(built.length, 2); // skips probable duplicate
+    assert.equal(built.length, 4); // skips probable duplicate
+    const appleItem = built.find((i) => i.name.includes('Apple TV+'));
+    assert.ok(appleItem);
+    assert.equal(appleItem.icon, 'appletv');
+    assert.equal(appleItem.color, '#111114');
+    const netflixItem = built.find((i) => i.name === 'Netflix');
+    assert.ok(netflixItem);
+    assert.equal(netflixItem.icon, 'netflix');
+    assert.equal(netflixItem.color, '#E50914');
   });
 
   it('parses OFX STMTTRN blocks cleanly', () => {
@@ -304,6 +319,7 @@ describe('statement import parser (CSV & OFX)', () => {
     assert.equal(rows[0].date, '2026-12-14');
     assert.equal(rows[0].category, 'transporte');
     assert.equal(rows[0].kind, 'expense');
+    assert.equal(rows[0].detectedBrandId, 'uber');
     assert.equal(rows[1].date, '2026-12-15');
     assert.equal(rows[1].category, 'freelance');
     assert.equal(rows[1].kind, 'income');

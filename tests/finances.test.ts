@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  FINANCE_BRANDS,
   collectUpcomingFinances,
   contributeToGoal,
   countTodayUnpaidFinances,
@@ -18,9 +20,12 @@ import {
   getMonthlyTrend,
   getNextOccurrenceDate,
   getOccurrencesForMonth,
+  matchFinanceBankBrand,
+  matchFinanceBrandByName,
   parseFinancesData,
   parseMoneyInputToCents,
   parseSignedMoneyInputToCents,
+  resolveFinanceBrand,
   serializeFinancesData,
   setCategoryBudget,
   summarizeAccounts,
@@ -666,6 +671,104 @@ describe('financial control center: income, accounts, goals, and category budget
     // Clearing category budget
     const cleared = setCategoryBudget(reparsed, 'alimentacao', 0);
     assert.equal(cleared.categoryBudgets, undefined);
+  });
+});
+
+describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => {
+  it('matches popular streaming, delivery, tech, games, health, and bank names accurately', () => {
+    const cases: [string, string][] = [
+      ['appleTV', 'appletv'],
+      ['Apple TV+', 'appletv'],
+      ['apple.com/bill tv', 'appletv'],
+      ['Apple Music', 'applemusic'],
+      ['Netflix', 'netflix'],
+      ['Globoplay', 'globoplay'],
+      ['HBO Max', 'max'],
+      ['Max', 'max'],
+      ['Disney+', 'disney'],
+      ['Meli+', 'mercadolivre'],
+      ['iFood', 'ifood'],
+      ['Uber One', 'uber'],
+      ['PlayStation Plus', 'playstation'],
+      ['Xbox Game Pass', 'xbox'],
+      ['Nubank', 'nubank'],
+      ['Banco Inter', 'inter'],
+      ['Itaú', 'itau'],
+      ['Smart Fit', 'smartfit'],
+      ['Wellhub', 'wellhub'],
+      ['99Pop', 'ninety9'],
+      ['99', 'ninety9'],
+      ['X Premium', 'x'],
+    ];
+
+    for (const [input, expectedId] of cases) {
+      assert.equal(matchFinanceBrandByName(input)?.id, expectedId, `Expected "${input}" -> "${expectedId}"`);
+    }
+  });
+
+  it('avoids false-positive matches on generic words, substrings, and short tokens', () => {
+    assert.equal(matchFinanceBrandByName('Internet Fibra')?.id, 'internet');
+    assert.equal(matchFinanceBrandByName('Parcela 3 x 100'), undefined);
+    assert.equal(matchFinanceBrandByName('Camisa 99 reais'), undefined);
+    assert.equal(matchFinanceBrandByName('TV a cabo'), undefined);
+    assert.equal(matchFinanceBrandByName('iPhone 16 Pro Max'), undefined);
+    assert.equal(matchFinanceBrandByName('Taxa de juros'), undefined);
+    assert.equal(matchFinanceBrandByName('Ótimo'), undefined);
+    assert.equal(matchFinanceBrandByName('Máximo'), undefined);
+  });
+
+  it('respects explicit emoji and custom media icons in resolveFinanceBrand and matches bank brands', () => {
+    assert.equal(resolveFinanceBrand(undefined, 'appleTV')?.id, 'appletv');
+    assert.equal(resolveFinanceBrand('🎬', 'appleTV'), undefined);
+    assert.equal(resolveFinanceBrand('media:custom_logo_1234', 'appleTV'), undefined);
+    assert.equal(resolveFinanceBrand('netflix', 'Outro nome')?.id, 'netflix');
+
+    assert.equal(matchFinanceBankBrand('Nubank')?.id, 'nubank');
+    assert.equal(matchFinanceBankBrand('Banco Inter')?.id, 'inter');
+    assert.equal(matchFinanceBankBrand(undefined, 'Cartão Itaú')?.id, 'itau');
+  });
+
+  it('preserves 64-char custom media icon IDs on both items and accounts during parsing', () => {
+    const mediaIcon = 'media:custom_logo_1234567890_abcdef';
+    const raw = JSON.stringify({
+      version: 1,
+      currency: 'BRL',
+      accounts: [{ id: 'a1', name: 'Meu Banco', type: 'checking', balanceCents: 0, icon: mediaIcon }],
+      items: [
+        {
+          id: 'i1',
+          name: 'Serviço Próprio',
+          amountCents: 1990,
+          kind: 'subscription',
+          cycle: 'monthly',
+          category: 'outros',
+          startDate: '2026-12-01',
+          icon: mediaIcon,
+        },
+      ],
+    });
+    const parsed = parseFinancesData(raw);
+    assert.equal(parsed.accounts?.[0]?.icon, mediaIcon);
+    assert.equal(parsed.items[0]?.icon, mediaIcon);
+  });
+
+  it('has unique valid hex presets and an explicit SVG case for every brand in FinanceBrandIcons.tsx', () => {
+    const svgSource = readFileSync(new URL('../src/components/FinanceBrandIcons.tsx', import.meta.url), 'utf8');
+    const seenIds = new Set<string>();
+    const hexRe = /^#[0-9a-fA-F]{6}$/;
+
+    for (const brand of FINANCE_BRANDS) {
+      assert.equal(seenIds.has(brand.id), false, `Duplicate brand id: ${brand.id}`);
+      seenIds.add(brand.id);
+      assert.match(brand.color, hexRe, `Invalid color hex on ${brand.id}`);
+      assert.match(brand.tileBg, hexRe, `Invalid tileBg hex on ${brand.id}`);
+      assert.match(brand.tileInk, hexRe, `Invalid tileInk hex on ${brand.id}`);
+      assert.equal(
+        svgSource.includes(`case '${brand.id}':`),
+        true,
+        `Missing SVG case for brand '${brand.id}' in FinanceBrandIcons.tsx`,
+      );
+    }
   });
 });
 

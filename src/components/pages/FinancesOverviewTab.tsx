@@ -3,6 +3,7 @@ import {
   formatShortDateLabelPt,
   getCategoryMeta,
   getGoalProgress,
+  getMonthlyEquivalentCents,
   type AccountsPortfolioSummary,
   type CurrencyCode,
   type FinanceCategory,
@@ -20,7 +21,7 @@ import type {
   FinanceInsightTarget,
   MonthComparison,
 } from '../../lib/financesAnalytics';
-import { FinanceBadge } from '../FinanceBadge';
+import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
@@ -37,7 +38,7 @@ import {
   formatDisplayMoney,
 } from './FinancesCharts';
 
-const QUICK_START_IDS = ['salario', 'netflix', 'spotify', 'chatgpt', 'aluguel', 'cartao'] as const;
+const QUICK_START_IDS = ['salario', 'appletv', 'netflix', 'spotify', 'chatgpt', 'aluguel', 'cartao'] as const;
 
 function DeltaBadge({
   diffPct,
@@ -117,6 +118,11 @@ export function FinancesOverviewTab({
 
   const isEmpty =
     data.items.length === 0 && !hasAccounts && goals.length === 0;
+
+  const activeSubs = data.items
+    .filter((it) => it.active && it.kind === 'subscription')
+    .sort((a, b) => getMonthlyEquivalentCents(b) - getMonthlyEquivalentCents(a));
+  const subsMonthlyCents = activeSubs.reduce((s, it) => s + getMonthlyEquivalentCents(it), 0);
 
   const incomeReceivedRatio =
     summary.incomeTotalCents > 0
@@ -355,6 +361,49 @@ export function FinancesOverviewTab({
         </div>
       )}
 
+      {/* Row 2.5: Active Subscriptions Showcase */}
+      {activeSubs.length > 0 && (
+        <section className="fin-subs-strip" aria-label="Assinaturas ativas em destaque">
+          <div className="fin-subs-strip-head">
+            <strong className="fin-card-title">Assinaturas ativas</strong>
+            <span className="fin-card-subtitle">
+              {activeSubs.length} ativa(s) · {formatDisplayMoney(subsMonthlyCents, cur, hide)}/mês (
+              {formatDisplayMoney(subsMonthlyCents * 12, cur, hide)}/ano)
+            </span>
+          </div>
+          <div className="fin-subs-icons-row">
+            {activeSubs.slice(0, 10).map((sub) => (
+              <button
+                key={sub.id}
+                type="button"
+                className="fin-subs-icon-btn"
+                title={`${sub.name} · ${formatDisplayMoney(getMonthlyEquivalentCents(sub), cur, hide)}/mês`}
+                aria-label={`Editar ${sub.name}`}
+                onClick={() => onOpenEdit(sub)}
+              >
+                <FinanceBadge item={sub} size="sm" />
+              </button>
+            ))}
+            {activeSubs.length > 10 && (
+              <button
+                type="button"
+                className="fin-subs-more-pill"
+                onClick={() => onNavigateTab('calendar')}
+              >
+                +{activeSubs.length - 10}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="fin-link-btn"
+            onClick={() => onNavigateTab('calendar')}
+          >
+            Gerenciar <ChevronRightIcon size={12} />
+          </button>
+        </section>
+      )}
+
       {/* Row 3: Main Bento Grid (Charts left + Actionable Right Rail) */}
       <div className="fin-bento-main">
         <div className="fin-bento-col">
@@ -541,10 +590,7 @@ export function FinancesOverviewTab({
                     >
                       <div className="fin-mini-card-head">
                         <span className="fin-mini-card-name">
-                          <span
-                            className="fin-cat-dot"
-                            style={{ background: inv.account.color || '#7C3AED' }}
-                          />
+                          <FinanceBankBadge account={inv.account} size="xs" />
                           {inv.account.name}
                         </span>
                         <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>

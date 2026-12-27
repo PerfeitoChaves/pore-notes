@@ -16,17 +16,15 @@ import {
   getCreditCardInvoice,
   type CreditCardInvoice,
 } from '../../lib/financesAnalytics';
-import { FinanceBadge } from '../FinanceBadge';
+import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
-  CreditCardIcon,
   EditIcon,
   PlusIcon,
-  WalletIcon,
 } from '../Icons';
 import { formatDisplayMoney } from './FinancesCharts';
 import {
@@ -191,7 +189,16 @@ export function FinancesAccountsTab({
                     className="fin-quick-preset-btn"
                     onClick={() => setAccountDraft(createAccountDraft(cur, undefined, tpl))}
                   >
-                    <span className="fin-cat-dot" style={{ background: tpl.color }} />
+                    <FinanceBankBadge
+                      account={{
+                        name: tpl.name,
+                        type: tpl.type,
+                        institution: tpl.institution,
+                        color: tpl.color,
+                        icon: tpl.icon,
+                      }}
+                      size="xs"
+                    />
                     <span>+ {tpl.name}</span>
                   </button>
                 ))}
@@ -250,11 +257,14 @@ export function FinancesAccountsTab({
                       }}
                     >
                       <div className="fin-vcard-top">
-                        <div>
-                          <div className="fin-vcard-inst">
-                            {entry.account.institution || 'Cartão de crédito'}
+                        <div className="fin-vcard-id">
+                          <FinanceBankBadge account={entry.account} size="sm" />
+                          <div>
+                            <div className="fin-vcard-inst">
+                              {entry.account.institution || 'Cartão de crédito'}
+                            </div>
+                            <div className="fin-vcard-name">{entry.account.name}</div>
                           </div>
-                          <div className="fin-vcard-name">{entry.account.name}</div>
                         </div>
                         <div className="fin-vcard-top-right">
                           <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>
@@ -341,7 +351,6 @@ export function FinancesAccountsTab({
                 {bankEntries.map((entry) => {
                   const { account } = entry;
                   const typeMeta = getAccountTypeMeta(account.type);
-                  const accent = account.color || typeMeta.color;
                   const isSel = effectiveSelectedId === account.id;
                   return (
                     <article
@@ -359,9 +368,7 @@ export function FinancesAccountsTab({
                     >
                       <div className="fin-account-head">
                         <div className="fin-account-id">
-                          <span className="fin-account-icon" style={{ background: accent }}>
-                            <WalletIcon size={14} />
-                          </span>
+                          <FinanceBankBadge account={account} size="md" />
                           <div>
                             <div className="fin-account-name">{account.name}</div>
                             <div className="fin-account-type">
@@ -448,7 +455,7 @@ export function FinancesAccountsTab({
               <div className="fin-card-head">
                 <div>
                   <div className="fin-detail-title-line">
-                    <CreditCardIcon size={16} />
+                    <FinanceBankBadge account={selectedInvoice.account} size="sm" />
                     <h3 className="fin-card-title">
                       Fatura · {selectedInvoice.account.name}
                     </h3>
