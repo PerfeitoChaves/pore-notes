@@ -6,7 +6,9 @@ import {
   formatIsoDate,
   formatMoney,
   getCategoryMeta,
+  getFinanceBrand,
   getItemNature,
+  matchFinanceBrandByName,
   getMonthNamePt,
   getMonthlyEquivalentCents,
   getNextOccurrenceDate,
@@ -985,6 +987,7 @@ export interface ImportedStatementRow {
   amountCents: number;
   kind: FinanceKind;
   category: FinanceCategory;
+  detectedBrandId?: string;
   possibleDuplicate: boolean;
   selected: boolean;
   notes?: string;
@@ -1135,6 +1138,11 @@ export function parseStatementImport(
       if (!date || signedCents === 0) return;
       const isIncome = signedCents > 0;
       const amountCents = Math.abs(signedCents);
+      const brand = matchFinanceBrandByName(name);
+      let category = guessCategoryFromMerchant(name, isIncome);
+      if (!isIncome && brand && brand.kind !== 'income' && category === 'outros') {
+        category = brand.category;
+      }
       const isDup = existingKeys.has(duplicateKey(date, amountCents, name));
       parsedRows.push({
         id: `imp_ofx_${idx}_${date}`,
@@ -1142,7 +1150,8 @@ export function parseStatementImport(
         name,
         amountCents,
         kind: isIncome ? 'income' : 'expense',
-        category: guessCategoryFromMerchant(name, isIncome),
+        category,
+        ...(brand ? { detectedBrandId: brand.id } : {}),
         possibleDuplicate: isDup,
         selected: !isDup,
         notes: 'Importado via OFX',
@@ -1202,6 +1211,11 @@ export function parseStatementImport(
     // Nubank card CSV exports positive amounts for charges! If header has "title" and no negative values at all, caller can toggle or flip.
     const isIncome = signedCents > 0 && !(looksLikeHeader && headerCols.includes('title') && headerCols.includes('amount'));
     const amountCents = Math.abs(signedCents);
+    const brand = matchFinanceBrandByName(name);
+    let category = guessCategoryFromMerchant(name, isIncome);
+    if (!isIncome && brand && brand.kind !== 'income' && category === 'outros') {
+      category = brand.category;
+    }
     const isDup = existingKeys.has(duplicateKey(date, amountCents, name));
 
     parsedRows.push({
@@ -1210,7 +1224,8 @@ export function parseStatementImport(
       name,
       amountCents,
       kind: isIncome ? 'income' : 'expense',
-      category: guessCategoryFromMerchant(name, isIncome),
+      category,
+      ...(brand ? { detectedBrandId: brand.id } : {}),
       possibleDuplicate: isDup,
       selected: !isDup,
       notes: 'Importado via CSV',
@@ -1228,6 +1243,7 @@ export function buildItemsFromImport(
   return rows
     .filter((r) => r.selected && r.amountCents > 0)
     .map((r) => {
+      const brand = r.detectedBrandId ? getFinanceBrand(r.detectedBrandId) : undefined;
       const catColor = getCategoryMeta(r.category).color;
       return {
         id: makeFinanceItemId(),
@@ -1237,7 +1253,8 @@ export function buildItemsFromImport(
         cycle: 'once',
         category: r.category,
         startDate: r.date,
-        color: catColor,
+        ...(brand ? { icon: brand.id } : {}),
+        color: brand ? brand.color : catColor,
         ...(targetAccountId ? { accountId: targetAccountId } : {}),
         ...(r.notes ? { notes: r.notes } : {}),
         active: true,

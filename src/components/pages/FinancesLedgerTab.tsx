@@ -11,6 +11,7 @@ import {
   getMonthlyEquivalentCents,
   getNextOccurrenceDate,
   getTagsFromData,
+  matchFinanceBrandByName,
   parseMoneyInputToCents,
   type FinanceCategory,
   type FinanceItem,
@@ -37,6 +38,7 @@ export type LedgerKindFilter = 'all' | FinanceKind;
 export type LedgerStatusFilter = 'all' | 'paid' | 'pending' | 'overdue';
 type LedgerSort = 'date' | 'amount' | 'category';
 type CatalogSort = 'name' | 'amount' | 'monthly' | 'category';
+type QuickAddKind = 'expense' | 'subscription' | 'income';
 
 const MODE_OPTIONS = [
   { value: 'month' as const, label: 'Extrato do mês' },
@@ -66,6 +68,7 @@ export function FinancesLedgerTab({
   onDuplicate,
   onOpenEdit,
   onOpenAdd,
+  onQuickAdd,
   onOpenImport,
   onExportCsv,
 }: {
@@ -91,6 +94,12 @@ export function FinancesLedgerTab({
   onDuplicate: (item: FinanceItem) => void;
   onOpenEdit: (item: FinanceItem, occ?: FinanceOccurrence) => void;
   onOpenAdd: (defaultKind?: FinanceKind) => void;
+  onQuickAdd?: (input: {
+    name: string;
+    amountCents: number;
+    kind: QuickAddKind;
+    accountId?: string;
+  }) => void;
   onOpenImport: () => void;
   onExportCsv: () => void;
 }) {
@@ -100,6 +109,14 @@ export function FinancesLedgerTab({
   const [catalogSort, setCatalogSort] = useState<CatalogSort>('name');
   const [inlineEditKey, setInlineEditKey] = useState<string | null>(null);
   const [inlineAmountText, setInlineAmountText] = useState('');
+  const [quickName, setQuickName] = useState('');
+  const [quickAmount, setQuickAmount] = useState('');
+  const [quickKind, setQuickKind] = useState<QuickAddKind>('expense');
+  const [quickKindTouched, setQuickKindTouched] = useState(false);
+  const [quickAccountId, setQuickAccountId] = useState('');
+
+  const quickBrand = useMemo(() => matchFinanceBrandByName(quickName), [quickName]);
+  const quickAmountCents = useMemo(() => parseMoneyInputToCents(quickAmount), [quickAmount]);
 
   const cur = data.currency;
   const hide = data.hideValues;
@@ -401,6 +418,108 @@ export function FinancesLedgerTab({
 
   return (
     <div className="fin-hub-stack">
+      {/* 1-line Quick Entry bar with live brand icon auto-detection */}
+      {!readOnly && onQuickAdd && (
+        <form
+          className="fin-quick-add-bar"
+          aria-label="Lançamento rápido"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = quickName.trim();
+            if (!trimmed || quickAmountCents <= 0) return;
+            onQuickAdd({
+              name: trimmed,
+              amountCents: quickAmountCents,
+              kind: quickKind,
+              accountId: quickAccountId || undefined,
+            });
+            setQuickName('');
+            setQuickAmount('');
+            setQuickKind('expense');
+            setQuickKindTouched(false);
+          }}
+        >
+          <FinanceBadge
+            item={{
+              name: quickName || 'Novo',
+              category:
+                quickBrand?.category ??
+                (quickKind === 'subscription'
+                  ? 'streaming'
+                  : quickKind === 'income'
+                    ? 'salario'
+                    : 'outros'),
+              icon: quickBrand?.id,
+              color: quickBrand?.color,
+            }}
+            size="sm"
+          />
+          <input
+            type="text"
+            className="fin-input fin-quick-add-name"
+            aria-label="Descrição do lançamento rápido"
+            placeholder="Lançamento rápido… Ex.: Apple TV+, iFood, Uber, Salário"
+            maxLength={80}
+            value={quickName}
+            onChange={(e) => {
+              const nextName = e.target.value;
+              setQuickName(nextName);
+              if (!quickKindTouched) {
+                const match = matchFinanceBrandByName(nextName);
+                if (match && (match.kind === 'expense' || match.kind === 'subscription' || match.kind === 'income')) {
+                  setQuickKind(match.kind);
+                }
+              }
+            }}
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            className="fin-input fin-quick-add-amount"
+            aria-label="Valor do lançamento rápido"
+            placeholder="0,00"
+            value={quickAmount}
+            onChange={(e) => setQuickAmount(e.target.value)}
+          />
+          <select
+            className="fin-select fin-quick-add-kind"
+            aria-label="Tipo do lançamento rápido"
+            value={quickKind}
+            onChange={(e) => {
+              setQuickKind(e.target.value as QuickAddKind);
+              setQuickKindTouched(true);
+            }}
+          >
+            <option value="expense">Gasto</option>
+            <option value="subscription">Assinatura</option>
+            <option value="income">Receita</option>
+          </select>
+          {activeAccounts.length > 0 && (
+            <select
+              className="fin-select fin-quick-add-acc"
+              aria-label="Conta do lançamento rápido"
+              value={quickAccountId}
+              onChange={(e) => setQuickAccountId(e.target.value)}
+            >
+              <option value="">Sem conta</option>
+              {activeAccounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="submit"
+            className="spec-primary-btn fin-quick-add-submit"
+            disabled={!quickName.trim() || quickAmountCents <= 0}
+          >
+            <PlusIcon size={14} />
+            <span>Lançar</span>
+          </button>
+        </form>
+      )}
+
       {/* Filtered totals summary strip */}
       {mode === 'month' && (
         <div className="fin-summary-kpis" aria-label="Resumo do extrato filtrado">
