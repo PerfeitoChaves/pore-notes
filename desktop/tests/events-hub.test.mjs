@@ -150,7 +150,40 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.ev-page').getByText('Mesa 1').waitFor();
   await page.locator('.ev-page').getByText('2 lugares').waitFor();
 
-  // Mobile layout check across all 5 tabs at 412x915
+  // Verify Kanban Funnel & Comparator views in Fornecedores
+  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Fornecedores' }).click();
+  await page.locator('.ev-subtabs [role="tab"]', { hasText: 'Funil' }).click();
+  await page.getByRole('region', { name: 'Funil de fornecedores' }).waitFor();
+  await page.locator('.ev-subtabs [role="tab"]', { hasText: 'Comparador' }).click();
+  await page.locator('.ev-compare-grid').waitFor();
+
+  // Verify Finanças simulator & Aporte modal
+  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Finanças' }).click();
+  await page.locator('.ev-sim-card').waitFor();
+  await page.getByRole('button', { name: 'Aporte' }).click();
+  const ctrDlg = page.getByRole('dialog');
+  await ctrDlg.locator('#ev-ctr-label').fill('Depósito casal');
+  await ctrDlg.locator('#ev-ctr-amount').fill('5000,00');
+  await ctrDlg.getByRole('button', { name: 'Salvar aporte' }).click();
+  await ctrDlg.waitFor({ state: 'detached' });
+  await page.locator('.ev-page').getByText('Depósito casal').waitFor();
+
+  // Bulk guest import
+  await page.locator('.ev-tabs [role="tab"]', { hasText: /Convidados/ }).click();
+  await page.getByRole('button', { name: 'Importar lista' }).click();
+  const bulkDlg = page.getByRole('dialog');
+  await bulkDlg.locator('#ev-bulk-text').fill('Ana & Pedro (2)\nCarlos Lima');
+  await bulkDlg.getByRole('button', { name: /Importar \(2\)/ }).click();
+  await bulkDlg.waitFor({ state: 'detached' });
+  await page.locator('.ev-page').getByText('Ana & Pedro').waitFor();
+
+  // Studio / Produção & Dossiê tab
+  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Produção & Dossiê' }).click();
+  await page.getByRole('radio', { name: /Botânico/ }).click();
+  await page.locator('.ev-page[data-cover="botanical"]').waitFor();
+  await page.getByRole('button', { name: /Dossiê Completo/ }).waitFor();
+
+  // Mobile layout check across all 6 tabs at 412x915
   await page.setViewportSize({ width: 412, height: 915 });
   await page.waitForTimeout(300);
   const drawerOpen = await page.locator('.sidebar[aria-hidden="false"]').isVisible().catch(() => false);
@@ -161,7 +194,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.sidebar .sidebar-nav-item', { hasText: 'Eventos' }).click();
   await page.locator('.sidebar[aria-hidden="true"]').waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(350);
-  const tabs = ['Visão Geral', 'Datas & Cronograma', 'Fornecedores', 'Finanças', 'Convidados'];
+  const tabs = ['Visão Geral', 'Datas & Cronograma', 'Fornecedores', 'Finanças', 'Convidados', 'Produção & Dossiê'];
   const problems = [];
   for (const name of tabs) {
     await page.locator('.ev-tabs [role="tab"]', { hasText: name }).click();

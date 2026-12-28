@@ -12,16 +12,28 @@ import {
   makeEventItemId,
   parseEventsData,
   summarizeEvent,
+  weddingCategoryBudgets,
   type EventCategoryId,
+  type EventColorSwatch,
+  type EventContribution,
+  type EventCoverTheme,
   type EventDateItem,
   type EventGuest,
   type EventMilestone,
   type EventMilestonePhase,
+  type EventMusicCue,
+  type EventPackingItem,
   type EventPresetKind,
   type EventScheduleBlock,
+  type EventTableConfig,
   type EventVendor,
   type EventVendorPayment,
+  type VendorStatus,
 } from '../../lib/events';
+import {
+  exportEventDossierMarkdown,
+  recalculateWeddingMilestoneDates,
+} from '../../lib/eventsAnalytics';
 import type { Note } from '../../types/note';
 import {
   CalendarIcon,
@@ -31,6 +43,7 @@ import {
   ListChecksIcon,
   LockIcon,
   MoreHorizontalIcon,
+  PaletteIcon,
   PlusIcon,
   TrashIcon,
   UnlockIcon,
@@ -38,19 +51,23 @@ import {
 } from '../Icons';
 import type { PinModalMode } from '../PinModal';
 import { EventsFinancesTab } from './EventsFinancesTab';
-import { EventsGuestsTab } from './EventsGuestsTab';
+import { EventsGuestsTab, PRIORITY_NEXT } from './EventsGuestsTab';
 import {
+  BulkGuestsModal,
+  ContributionModal,
   CreateEventModal,
   EventSettingsModal,
   GuestModal,
   ImportantDateModal,
   MilestoneModal,
   ScheduleBlockModal,
+  TableConfigModal,
   VendorModal,
   type CreateEventFormValues,
 } from './EventsModals';
 import { EventsOverviewTab, type EventsTabId } from './EventsOverviewTab';
 import { EventsScheduleTab } from './EventsScheduleTab';
+import { EventsStudioTab } from './EventsStudioTab';
 import { EventsVendorsTab } from './EventsVendorsTab';
 import { useNoteJsonState } from './useNoteJsonState';
 
@@ -86,6 +103,7 @@ const TABS: readonly { id: EventsTabId; label: string }[] = [
   { id: 'vendors', label: 'Fornecedores' },
   { id: 'finances', label: 'Finanças' },
   { id: 'guests', label: 'Convidados' },
+  { id: 'studio', label: 'Produção & Dossiê' },
 ];
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -99,13 +117,15 @@ function triggerDownload(filename: string, content: string, mime: string) {
 }
 
 function safeSlug(raw: string): string {
-  return (raw || 'evento')
-    .toLocaleLowerCase('pt-BR')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'evento';
+  return (
+    (raw || 'evento')
+      .toLocaleLowerCase('pt-BR')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'evento'
+  );
 }
 
 export function EventsPage({
@@ -138,23 +158,32 @@ export function EventsPage({
   // Modals
   const [createOpen, setCreateOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [vendorModal, setVendorModal] = useState<{ open: boolean; item: EventVendor | null; defaultCategory?: EventCategoryId }>({
-    open: false,
-    item: null,
-  });
-  const [milestoneModal, setMilestoneModal] = useState<{ open: boolean; item: EventMilestone | null; defaultPhase?: EventMilestonePhase }>({
-    open: false,
-    item: null,
-  });
+  const [bulkGuestsOpen, setBulkGuestsOpen] = useState(false);
+  const [contributionOpen, setContributionOpen] = useState(false);
+  const [vendorModal, setVendorModal] = useState<{
+    open: boolean;
+    item: EventVendor | null;
+    defaultCategory?: EventCategoryId;
+    defaultItemName?: string;
+  }>({ open: false, item: null });
+  const [milestoneModal, setMilestoneModal] = useState<{
+    open: boolean;
+    item: EventMilestone | null;
+    defaultPhase?: EventMilestonePhase;
+  }>({ open: false, item: null });
   const [dateModal, setDateModal] = useState<{ open: boolean; item: EventDateItem | null }>({
     open: false,
     item: null,
   });
-  const [scheduleModal, setScheduleModal] = useState<{ open: boolean; item: EventScheduleBlock | null }>({
+  const [scheduleModal, setScheduleModal] = useState<{
+    open: boolean;
+    item: EventScheduleBlock | null;
+  }>({ open: false, item: null });
+  const [guestModal, setGuestModal] = useState<{ open: boolean; item: EventGuest | null }>({
     open: false,
     item: null,
   });
-  const [guestModal, setGuestModal] = useState<{ open: boolean; item: EventGuest | null }>({
+  const [tableModal, setTableModal] = useState<{ open: boolean; item: EventTableConfig | null }>({
     open: false,
     item: null,
   });
@@ -171,6 +200,14 @@ export function EventsPage({
   }, [menuOpen]);
 
   const summary = useMemo(() => summarizeEvent(data, todayIso), [data, todayIso]);
+
+  const allTableNames = useMemo(() => {
+    const names = new Set<string>((data.tables ?? []).map((t) => t.name));
+    for (const g of data.guests) {
+      if (g.table?.trim()) names.add(g.table.trim());
+    }
+    return [...names].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
+  }, [data.tables, data.guests]);
 
   const eventStats = useMemo(() => {
     if (!allEventNotes || allEventNotes.length === 0) return [];
@@ -222,13 +259,7 @@ export function EventsPage({
       ...prev,
       milestones: [
         ...prev.milestones,
-        {
-          id: makeEventItemId('ms'),
-          phase,
-          title,
-          done: false,
-          priority: 'media',
-        },
+        { id: makeEventItemId('ms'), phase, title, done: false, priority: 'media' },
       ],
     }));
   };
@@ -249,6 +280,14 @@ export function EventsPage({
   const handleDeleteMilestone = (id: string) => {
     commit((prev) => ({ ...prev, milestones: prev.milestones.filter((m) => m.id !== id) }));
     setMilestoneModal({ open: false, item: null });
+  };
+
+  const handleRecalculateMilestones = () => {
+    commit((prev) => ({
+      ...prev,
+      milestones: recalculateWeddingMilestoneDates(prev.milestones, prev.eventDate),
+    }));
+    onNotify?.('Prazos das tarefas pendentes recalculados.');
   };
 
   const handleToggleScheduleBlock = (id: string) => {
@@ -294,6 +333,28 @@ export function EventsPage({
     setVendorModal({ open: false, item: null });
   };
 
+  const handleChangeVendorStatus = (vendorId: string, status: VendorStatus) => {
+    commit((prev) => ({
+      ...prev,
+      vendors: prev.vendors.map((v) =>
+        v.id === vendorId
+          ? {
+              ...v,
+              status,
+              contractedCents:
+                (status === 'contratado' || status === 'pago') && v.contractedCents <= 0
+                  ? v.quotedCents
+                  : v.contractedCents,
+              contractDate:
+                (status === 'contratado' || status === 'pago') && !v.contractDate
+                  ? todayIso
+                  : v.contractDate,
+            }
+          : v,
+      ),
+    }));
+  };
+
   const handleCloseContract = (vendor: EventVendor) => {
     commit((prev) => ({
       ...prev,
@@ -324,6 +385,22 @@ export function EventsPage({
       ),
     }));
     onNotify?.(`Outras cotações de "${itemName}" marcadas como descartadas.`);
+  };
+
+  const handleToggleDeliverable = (vendorId: string, deliverableId: string) => {
+    commit((prev) => ({
+      ...prev,
+      vendors: prev.vendors.map((v) =>
+        v.id !== vendorId
+          ? v
+          : {
+              ...v,
+              deliverables: (v.deliverables ?? []).map((d) =>
+                d.id === deliverableId ? { ...d, done: !d.done } : d,
+              ),
+            },
+      ),
+    }));
   };
 
   const handleTogglePaymentPaid = (vendorId: string, paymentId: string) => {
@@ -411,6 +488,48 @@ export function EventsPage({
     }));
   };
 
+  const handleAddPayer = (name: string) => {
+    commit((prev) => {
+      const existing = prev.payers ?? [];
+      if (existing.includes(name)) return prev;
+      return { ...prev, payers: [...existing, name] };
+    });
+  };
+
+  const handleRemovePayer = (name: string) => {
+    commit((prev) => ({ ...prev, payers: (prev.payers ?? []).filter((p) => p !== name) }));
+  };
+
+  const handleSaveContribution = (contribution: EventContribution) => {
+    commit((prev) => ({ ...prev, contributions: [...(prev.contributions ?? []), contribution] }));
+    setContributionOpen(false);
+    onNotify?.('Aporte adicionado.');
+  };
+
+  const handleToggleContributionReceived = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      contributions: (prev.contributions ?? []).map((c) =>
+        c.id === id ? { ...c, received: !c.received } : c,
+      ),
+    }));
+  };
+
+  const handleDeleteContribution = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      contributions: (prev.contributions ?? []).filter((c) => c.id !== id),
+    }));
+  };
+
+  const handleRedistributeBudgets = () => {
+    commit((prev) => ({
+      ...prev,
+      categoryBudgets: weddingCategoryBudgets(prev.totalBudgetCents),
+    }));
+    onNotify?.('Tetos redistribuídos proporcionalmente ao orçamento total.');
+  };
+
   const handleSaveGuest = (guest: EventGuest) => {
     commit((prev) => {
       const exists = prev.guests.some((g) => g.id === guest.id);
@@ -422,6 +541,12 @@ export function EventsPage({
       };
     });
     setGuestModal({ open: false, item: null });
+  };
+
+  const handleBulkImportGuests = (guests: EventGuest[]) => {
+    commit((prev) => ({ ...prev, guests: [...prev.guests, ...guests] }));
+    setBulkGuestsOpen(false);
+    onNotify?.(`${guests.length} convite(s) importado(s)!`);
   };
 
   const handleDeleteGuest = (id: string) => {
@@ -438,10 +563,129 @@ export function EventsPage({
     }));
   };
 
+  const handleCyclePriority = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      guests: prev.guests.map((g) =>
+        g.id === id ? { ...g, priority: PRIORITY_NEXT[g.priority ?? 'B'] } : g,
+      ),
+    }));
+  };
+
+  const handleToggleSaveTheDate = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      guests: prev.guests.map((g) =>
+        g.id === id ? { ...g, saveTheDateSent: !g.saveTheDateSent } : g,
+      ),
+    }));
+  };
+
   const handleToggleInviteSent = (id: string) => {
     commit((prev) => ({
       ...prev,
       guests: prev.guests.map((g) => (g.id === id ? { ...g, inviteSent: !g.inviteSent } : g)),
+    }));
+  };
+
+  const handleAssignGuestTable = (guestId: string, tableName: string) => {
+    commit((prev) => ({
+      ...prev,
+      guests: prev.guests.map((g) =>
+        g.id === guestId ? { ...g, table: tableName || undefined } : g,
+      ),
+    }));
+  };
+
+  const handleSaveTable = (table: EventTableConfig) => {
+    commit((prev) => {
+      const list = prev.tables ?? [];
+      const exists = list.some((t) => t.id === table.id);
+      return {
+        ...prev,
+        tables: exists ? list.map((t) => (t.id === table.id ? table : t)) : [...list, table],
+      };
+    });
+    setTableModal({ open: false, item: null });
+  };
+
+  const handleDeleteTable = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      tables: (prev.tables ?? []).filter((t) => t.id !== id),
+    }));
+    setTableModal({ open: false, item: null });
+  };
+
+  const handleGenerateTables = (count: number, capacity: number) => {
+    commit((prev) => {
+      const existing = prev.tables ?? [];
+      const existingNames = new Set(existing.map((t) => t.name));
+      const added: EventTableConfig[] = [];
+      let num = 1;
+      while (added.length < count && num <= 200) {
+        const name = `Mesa ${num}`;
+        if (!existingNames.has(name)) {
+          added.push({
+            id: makeEventItemId('tbl'),
+            name,
+            capacity,
+            shape: 'round',
+          });
+        }
+        num += 1;
+      }
+      return { ...prev, tables: [...existing, ...added] };
+    });
+    onNotify?.(`${count} mesa(s) de ${capacity} lugares gerada(s).`);
+  };
+
+  const handleChangeCoverStyle = (coverStyle: EventCoverTheme) => {
+    commit((prev) => ({ ...prev, coverStyle }));
+  };
+
+  const handleAddSwatch = (swatch: EventColorSwatch) => {
+    commit((prev) => ({ ...prev, palette: [...(prev.palette ?? []), swatch] }));
+  };
+
+  const handleRemoveSwatch = (id: string) => {
+    commit((prev) => ({ ...prev, palette: (prev.palette ?? []).filter((s) => s.id !== id) }));
+  };
+
+  const handleAddMusicCue = (cue: EventMusicCue) => {
+    commit((prev) => ({ ...prev, musicCues: [...(prev.musicCues ?? []), cue] }));
+  };
+
+  const handleToggleMusicConfirmed = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      musicCues: (prev.musicCues ?? []).map((m) =>
+        m.id === id ? { ...m, confirmed: !m.confirmed } : m,
+      ),
+    }));
+  };
+
+  const handleDeleteMusicCue = (id: string) => {
+    commit((prev) => ({ ...prev, musicCues: (prev.musicCues ?? []).filter((m) => m.id !== id) }));
+  };
+
+  const handleAddPackingItem = (item: EventPackingItem) => {
+    commit((prev) => ({ ...prev, packingItems: [...(prev.packingItems ?? []), item] }));
+  };
+
+  const handleTogglePackingDone = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      packingItems: (prev.packingItems ?? []).map((p) =>
+        p.id === id ? { ...p, done: !p.done } : p,
+      ),
+    }));
+  };
+
+  const handleDeletePackingItem = (id: string) => {
+    commit((prev) => ({
+      ...prev,
+      packingItems: (prev.packingItems ?? []).filter((p) => p.id !== id),
     }));
   };
 
@@ -460,17 +704,31 @@ export function EventsPage({
   };
 
   const slug = safeSlug(note.title);
+  const eventTitle = note.title.trim() || 'Evento';
 
   const tabCount = (id: EventsTabId): number | undefined => {
-    if (id === 'schedule') return data.milestones.filter((m) => !m.done).length + data.dates.filter((d) => !d.done).length || undefined;
+    if (id === 'schedule') {
+      return data.milestones.filter((m) => !m.done).length + data.dates.filter((d) => !d.done).length || undefined;
+    }
     if (id === 'vendors') return summary.vendorsTotal || undefined;
     if (id === 'guests') return summary.guestsTotalPeople || undefined;
+    if (id === 'studio') {
+      const count = (data.packingItems ?? []).filter((p) => !p.done).length;
+      return count > 0 ? count : undefined;
+    }
     return undefined;
   };
 
+  const exportDossier = () =>
+    triggerDownload(
+      `${slug}-dossie.md`,
+      exportEventDossierMarkdown(data, eventTitle),
+      'text/markdown;charset=utf-8',
+    );
+
   return (
     <div className="spec-page-scroll">
-      <div className="spec-page-container ev-page">
+      <div className="spec-page-container ev-page" data-cover={data.coverStyle ?? 'champagne'}>
         {/* Multi-event switcher */}
         {allEventNotes && allEventNotes.length > 0 && (
           <div className="ev-books-bar" role="tablist" aria-label="Eventos">
@@ -565,9 +823,21 @@ export function EventsPage({
                     className="ev-menu-item"
                     onClick={() => {
                       setMenuOpen(false);
+                      exportDossier();
+                    }}
+                  >
+                    <DownloadIcon size={14} />
+                    <span>Exportar dossiê completo (Markdown)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ev-menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
                       triggerDownload(
                         `${slug}.md`,
-                        exportEventToMarkdown(data, note.title),
+                        exportEventToMarkdown(data, eventTitle),
                         'text/markdown;charset=utf-8',
                       );
                     }}
@@ -690,6 +960,7 @@ export function EventsPage({
                 onClick={() => setActiveTab(tab.id)}
               >
                 {tab.id === 'schedule' && <CalendarIcon size={14} />}
+                {tab.id === 'studio' && <PaletteIcon size={14} />}
                 <span>{tab.label}</span>
                 {count !== undefined && <span className="ev-tab-count">{count}</span>}
               </button>
@@ -715,12 +986,15 @@ export function EventsPage({
               setVendorInitialCat(cat);
               setActiveTab('vendors');
             }}
+            onQuoteEssentialSlot={(category, itemName) =>
+              setVendorModal({ open: true, item: null, defaultCategory: category, defaultItemName: itemName })
+            }
           />
         )}
 
         {activeTab === 'schedule' && (
           <EventsScheduleTab
-            title={note.title.trim() || 'Evento'}
+            title={eventTitle}
             data={data}
             todayIso={todayIso}
             readOnly={readOnly}
@@ -733,6 +1007,7 @@ export function EventsPage({
             onAddMilestone={(phase) => setMilestoneModal({ open: true, item: null, defaultPhase: phase })}
             onEditMilestone={(item) => setMilestoneModal({ open: true, item })}
             onDeleteMilestone={handleDeleteMilestone}
+            onRecalculateMilestones={handleRecalculateMilestones}
             onToggleScheduleBlock={handleToggleScheduleBlock}
             onAddScheduleBlock={() => setScheduleModal({ open: true, item: null })}
             onEditScheduleBlock={(item) => setScheduleModal({ open: true, item })}
@@ -748,11 +1023,15 @@ export function EventsPage({
             readOnly={readOnly}
             initialCategory={vendorInitialCat}
             onClearInitialCategory={() => setVendorInitialCat('all')}
-            onAddVendor={(cat) => setVendorModal({ open: true, item: null, defaultCategory: cat })}
+            onAddVendor={(cat, defaultItemName) =>
+              setVendorModal({ open: true, item: null, defaultCategory: cat, defaultItemName })
+            }
             onEditVendor={(item) => setVendorModal({ open: true, item })}
             onDeleteVendor={handleDeleteVendor}
+            onChangeVendorStatus={handleChangeVendorStatus}
             onCloseContract={handleCloseContract}
             onDiscardCompetitors={handleDiscardCompetitors}
+            onToggleDeliverable={handleToggleDeliverable}
             onTogglePaymentPaid={handleTogglePaymentPaid}
             onSyncPaymentToFinances={handleSyncSinglePayment}
             onNotify={onNotify}
@@ -765,6 +1044,8 @@ export function EventsPage({
             todayIso={todayIso}
             readOnly={readOnly}
             onUpdateTotalBudget={(totalBudgetCents) => commit((prev) => ({ ...prev, totalBudgetCents }))}
+            onRedistributeBudgets={handleRedistributeBudgets}
+            onUpdateContingencyPct={(contingencyPct) => commit((prev) => ({ ...prev, contingencyPct }))}
             onUpdateCategoryBudget={(category, cents) =>
               commit((prev) => {
                 const next = { ...prev.categoryBudgets };
@@ -773,6 +1054,11 @@ export function EventsPage({
                 return { ...prev, categoryBudgets: next };
               })
             }
+            onAddPayer={handleAddPayer}
+            onRemovePayer={handleRemovePayer}
+            onAddContribution={() => setContributionOpen(true)}
+            onToggleContributionReceived={handleToggleContributionReceived}
+            onDeleteContribution={handleDeleteContribution}
             onTogglePaymentPaid={handleTogglePaymentPaid}
             onSyncPaymentToFinances={handleSyncSinglePayment}
             onSyncAllPendingToFinances={handleSyncAllPendingPayments}
@@ -788,14 +1074,23 @@ export function EventsPage({
 
         {activeTab === 'guests' && (
           <EventsGuestsTab
+            title={eventTitle}
             data={data}
             todayIso={todayIso}
             readOnly={readOnly}
             onAddGuest={() => setGuestModal({ open: true, item: null })}
+            onOpenBulkImport={() => setBulkGuestsOpen(true)}
             onEditGuest={(item) => setGuestModal({ open: true, item })}
             onDeleteGuest={handleDeleteGuest}
             onCycleRsvp={handleCycleRsvp}
+            onCyclePriority={handleCyclePriority}
+            onToggleSaveTheDate={handleToggleSaveTheDate}
             onToggleInviteSent={handleToggleInviteSent}
+            onAssignGuestTable={handleAssignGuestTable}
+            onAddTable={() => setTableModal({ open: true, item: null })}
+            onGenerateTables={handleGenerateTables}
+            onEditTable={(item) => setTableModal({ open: true, item })}
+            onDeleteTable={handleDeleteTable}
             onExportGuestsCsv={() =>
               triggerDownload(
                 `${slug}-convidados.csv`,
@@ -803,6 +1098,41 @@ export function EventsPage({
                 'text/csv;charset=utf-8',
               )
             }
+            onNotify={onNotify}
+          />
+        )}
+
+        {activeTab === 'studio' && (
+          <EventsStudioTab
+            title={eventTitle}
+            data={data}
+            readOnly={readOnly}
+            onChangeCoverStyle={handleChangeCoverStyle}
+            onAddSwatch={handleAddSwatch}
+            onRemoveSwatch={handleRemoveSwatch}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onAddMusicCue={handleAddMusicCue}
+            onToggleMusicConfirmed={handleToggleMusicConfirmed}
+            onDeleteMusicCue={handleDeleteMusicCue}
+            onAddPackingItem={handleAddPackingItem}
+            onTogglePackingDone={handleTogglePackingDone}
+            onDeletePackingItem={handleDeletePackingItem}
+            onExportDossier={exportDossier}
+            onExportBudgetCsv={() =>
+              triggerDownload(
+                `${slug}-orcamento.csv`,
+                exportEventBudgetCsv(data),
+                'text/csv;charset=utf-8',
+              )
+            }
+            onExportGuestsCsv={() =>
+              triggerDownload(
+                `${slug}-convidados.csv`,
+                exportEventGuestsCsv(data),
+                'text/csv;charset=utf-8',
+              )
+            }
+            onNotify={onNotify}
           />
         )}
       </div>
@@ -830,6 +1160,9 @@ export function EventsPage({
           currency={data.currency}
           initial={vendorModal.item}
           defaultCategory={vendorModal.defaultCategory}
+          defaultItemName={vendorModal.defaultItemName}
+          payers={data.payers}
+          expectedGuests={data.expectedGuests || 100}
           onSave={handleSaveVendor}
           onDelete={handleDeleteVendor}
           onNotify={onNotify}
@@ -866,9 +1199,31 @@ export function EventsPage({
       {guestModal.open && (
         <GuestModal
           initial={guestModal.item}
+          tableNames={allTableNames}
           onSave={handleSaveGuest}
           onDelete={handleDeleteGuest}
           onClose={() => setGuestModal({ open: false, item: null })}
+        />
+      )}
+      {bulkGuestsOpen && (
+        <BulkGuestsModal
+          onImport={handleBulkImportGuests}
+          onClose={() => setBulkGuestsOpen(false)}
+        />
+      )}
+      {tableModal.open && (
+        <TableConfigModal
+          initial={tableModal.item}
+          onSave={handleSaveTable}
+          onDelete={handleDeleteTable}
+          onClose={() => setTableModal({ open: false, item: null })}
+        />
+      )}
+      {contributionOpen && (
+        <ContributionModal
+          payers={data.payers}
+          onSave={handleSaveContribution}
+          onClose={() => setContributionOpen(false)}
         />
       )}
     </div>

@@ -50,6 +50,72 @@ export type GuestGroup =
 
 export type EventPriority = 'baixa' | 'media' | 'alta';
 
+export type EventCoverTheme = 'champagne' | 'botanical' | 'terracotta' | 'midnight' | 'pearl';
+
+export interface EventColorSwatch {
+  id: string;
+  name: string;
+  hex: string;
+}
+
+export interface EventContribution {
+  id: string;
+  label: string;
+  contributor: string;
+  date: string; // YYYY-MM-DD
+  amountCents: number;
+  received: boolean;
+  notes?: string;
+}
+
+export type EventTableShape = 'round' | 'rect' | 'imperial';
+
+export interface EventTableConfig {
+  id: string;
+  name: string;
+  capacity: number;
+  shape: EventTableShape;
+  zone?: string;
+  notes?: string;
+}
+
+export type EventMusicSection = 'cerimonia' | 'recepcao' | 'festa' | 'proibidas';
+
+export interface EventMusicCue {
+  id: string;
+  section: EventMusicSection;
+  moment: string;
+  song: string;
+  artist?: string;
+  link?: string;
+  confirmed: boolean;
+  notes?: string;
+}
+
+export type EventPackingCategory = 'documentos' | 'kit_dia' | 'diy_compras' | 'enxoval' | 'logistica';
+
+export interface EventPackingItem {
+  id: string;
+  category: EventPackingCategory;
+  title: string;
+  quantity: number;
+  owner?: string;
+  vendorId?: string;
+  estimatedCents?: number;
+  done: boolean;
+  notes?: string;
+}
+
+export interface EventVendorDeliverable {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export type GuestPriority = 'A' | 'B' | 'C';
+
+export type ScheduleTrack = 'cerimonia' | 'festa' | 'bastidores' | 'noivos';
+
 export interface EventAttachment {
   mediaId: string;
   name: string;
@@ -63,6 +129,7 @@ export interface EventVendorPayment {
   paid: boolean;
   paidDate?: string; // YYYY-MM-DD
   method?: string;
+  paidBy?: string;
   notes?: string;
   linkedFinanceNoteId?: string;
   linkedFinanceItemId?: string;
@@ -76,6 +143,11 @@ export interface EventVendor {
   status: VendorStatus;
   quotedCents: number;
   contractedCents: number;
+  pricingModel?: 'fixed' | 'per_guest';
+  unitPriceCents?: number;
+  contractSigned?: boolean;
+  pixKey?: string;
+  deliverables?: EventVendorDeliverable[];
   rating?: number; // 1..5
   contactName?: string;
   phone?: string;
@@ -119,6 +191,8 @@ export interface EventScheduleBlock {
   startTime: string; // HH:mm
   endTime?: string; // HH:mm
   title: string;
+  track?: ScheduleTrack;
+  musicCue?: string;
   location?: string;
   owner?: string;
   vendorId?: string;
@@ -131,26 +205,44 @@ export interface EventGuest {
   name: string;
   group: GuestGroup;
   rsvp: GuestRsvpStatus;
+  priority?: GuestPriority;
   adults: number;
   children: number;
+  babies?: number;
   table?: string;
   phone?: string;
   dietary?: string;
+  saveTheDateSent?: boolean;
   inviteSent: boolean;
+  giftReceived?: string;
+  thankYouSent?: boolean;
   notes?: string;
 }
 
 export interface EventData {
   version: 1;
   preset: EventPresetKind;
+  coverStyle?: EventCoverTheme;
   subtitle?: string;
   eventDate: string; // YYYY-MM-DD
   eventTime?: string; // HH:mm
+  ceremonyVenueName?: string;
+  ceremonyVenueAddress?: string;
+  ceremonyTime?: string;
   venueName?: string;
   venueAddress?: string;
+  dressCode?: string;
+  eventStyle?: string;
+  palette?: EventColorSwatch[];
   currency: CurrencyCode;
   expectedGuests: number;
   totalBudgetCents: number;
+  contingencyPct?: number;
+  payers?: string[];
+  contributions?: EventContribution[];
+  tables?: EventTableConfig[];
+  musicCues?: EventMusicCue[];
+  packingItems?: EventPackingItem[];
   categoryBudgets: Partial<Record<EventCategoryId, number>>;
   notes?: string;
   vendors: EventVendor[];
@@ -181,8 +273,16 @@ export interface EventSummary {
   guestsConfirmedPeople: number;
   guestsPendingPeople: number;
   guestsDeclinedPeople: number;
+  guestsAdultsPeople: number;
+  guestsChildrenPeople: number;
+  guestsBabiesPeople: number;
   invitesSentCount: number;
   dietaryCount: number;
+  contributionsReceivedCents: number;
+  contributionsPlannedCents: number;
+  contingencyCents: number;
+  contractsSignedCount: number;
+  contractsUnsignedCount: number;
 }
 
 export interface EventCategorySummary {
@@ -362,10 +462,17 @@ const VALID_GUEST_GROUPS = new Set<GuestGroup>(GUEST_GROUPS.map((g) => g.id));
 const VALID_RSVP = new Set<GuestRsvpStatus>(['pendente', 'confirmado', 'recusado']);
 const VALID_PRIORITIES = new Set<EventPriority>(['baixa', 'media', 'alta']);
 const VALID_CURRENCIES = new Set<CurrencyCode>(['BRL', 'USD', 'EUR']);
+const VALID_COVER_THEMES = new Set<EventCoverTheme>(['champagne', 'botanical', 'terracotta', 'midnight', 'pearl']);
+const VALID_TABLE_SHAPES = new Set<EventTableShape>(['round', 'rect', 'imperial']);
+const VALID_MUSIC_SECTIONS = new Set<EventMusicSection>(['cerimonia', 'recepcao', 'festa', 'proibidas']);
+const VALID_PACKING_CATS = new Set<EventPackingCategory>(['documentos', 'kit_dia', 'diy_compras', 'enxoval', 'logistica']);
+const VALID_GUEST_PRIORITIES = new Set<GuestPriority>(['A', 'B', 'C']);
+const VALID_SCHEDULE_TRACKS = new Set<ScheduleTrack>(['cerimonia', 'festa', 'bastidores', 'noivos']);
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const IG_HANDLE_RE = /^[a-zA-Z0-9._]{1,30}$/;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const MAX_CENTS = 10_000_000_000;
 
 const MONTHS_PT_FULL = [
@@ -446,6 +553,21 @@ export function buildWhatsAppUrl(phone: string | undefined): string | undefined 
   if (digits.length < 8 || digits.length > 15) return undefined;
   const normalized = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
   return `https://wa.me/${normalized}`;
+}
+
+export function buildWhatsAppUrlWithText(phone: string | undefined, text: string | undefined): string | undefined {
+  const base = buildWhatsAppUrl(phone);
+  if (!base) return undefined;
+  const clean = text?.trim();
+  if (!clean) return base;
+  return `${base}?text=${encodeURIComponent(clean)}`;
+}
+
+export function buildGoogleMapsUrl(query: string | undefined): string | undefined {
+  if (!query) return undefined;
+  const clean = query.trim();
+  if (!clean) return undefined;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
 }
 
 function csvCell(value: string | number | boolean | undefined): string {
@@ -640,10 +762,26 @@ export function parseEventsData(raw: string): EventData {
               paid: Boolean(p.paid),
               paidDate: cleanIsoDate(p.paidDate),
               method: cleanStr(p.method, 60),
+              paidBy: cleanStr(p.paidBy, 80),
               notes: cleanStr(p.notes, 400),
               linkedFinanceNoteId: cleanStr(p.linkedFinanceNoteId, 80),
               linkedFinanceItemId: cleanStr(p.linkedFinanceItemId, 80),
             });
+          }
+        }
+        const deliverables: EventVendorDeliverable[] = [];
+        if (Array.isArray(v.deliverables)) {
+          for (const dRaw of v.deliverables) {
+            if (!dRaw || typeof dRaw !== 'object') continue;
+            const d = dRaw as Record<string, unknown>;
+            const text = cleanStr(d.text, 200);
+            if (text) {
+              deliverables.push({
+                id: cleanStr(d.id, 64) ?? makeEventItemId('dlv'),
+                text,
+                done: Boolean(d.done),
+              });
+            }
           }
         }
         const attachments: EventAttachment[] = [];
@@ -662,6 +800,9 @@ export function parseEventsData(raw: string): EventData {
           typeof v.rating === 'number' && Number.isFinite(v.rating)
             ? Math.max(1, Math.min(5, Math.round(v.rating)))
             : undefined;
+        const pricingModel: 'fixed' | 'per_guest' | undefined =
+          v.pricingModel === 'per_guest' ? 'per_guest' : v.pricingModel === 'fixed' ? 'fixed' : undefined;
+        const unitPriceCents = clampCents(v.unitPriceCents, 0);
         vendors.push({
           id: cleanStr(v.id, 64) ?? makeEventItemId('vnd'),
           itemName: itemName || vendorName,
@@ -670,6 +811,11 @@ export function parseEventsData(raw: string): EventData {
           status,
           quotedCents: clampCents(v.quotedCents, 0),
           contractedCents: clampCents(v.contractedCents, 0),
+          pricingModel,
+          unitPriceCents: unitPriceCents > 0 ? unitPriceCents : undefined,
+          contractSigned: typeof v.contractSigned === 'boolean' ? v.contractSigned : undefined,
+          pixKey: cleanStr(v.pixKey, 160),
+          deliverables: deliverables.length > 0 ? deliverables : undefined,
           rating: ratingRaw,
           contactName: cleanStr(v.contactName, 120),
           phone: cleanStr(v.phone, 40),
@@ -746,11 +892,17 @@ export function parseEventsData(raw: string): EventData {
         const title = cleanStr(s.title, 180);
         const startTime = cleanTime(s.startTime);
         if (!title || !startTime) continue;
+        const track: ScheduleTrack | undefined =
+          typeof s.track === 'string' && VALID_SCHEDULE_TRACKS.has(s.track as ScheduleTrack)
+            ? (s.track as ScheduleTrack)
+            : undefined;
         schedule.push({
           id: cleanStr(s.id, 64) ?? makeEventItemId('sch'),
           startTime,
           endTime: cleanTime(s.endTime),
           title,
+          track,
+          musicCue: cleanStr(s.musicCue, 200),
           location: cleanStr(s.location, 180),
           owner: cleanStr(s.owner, 100),
           vendorId: cleanStr(s.vendorId, 64),
@@ -775,6 +927,14 @@ export function parseEventsData(raw: string): EventData {
           typeof g.children === 'number' && Number.isFinite(g.children)
             ? Math.max(0, Math.min(50, Math.round(g.children)))
             : 0;
+        const babiesRaw =
+          typeof g.babies === 'number' && Number.isFinite(g.babies)
+            ? Math.max(0, Math.min(20, Math.round(g.babies)))
+            : 0;
+        const priority: GuestPriority | undefined =
+          typeof g.priority === 'string' && VALID_GUEST_PRIORITIES.has(g.priority as GuestPriority)
+            ? (g.priority as GuestPriority)
+            : undefined;
         guests.push({
           id: cleanStr(g.id, 64) ?? makeEventItemId('gst'),
           name,
@@ -786,28 +946,175 @@ export function parseEventsData(raw: string): EventData {
             typeof g.rsvp === 'string' && VALID_RSVP.has(g.rsvp as GuestRsvpStatus)
               ? (g.rsvp as GuestRsvpStatus)
               : 'pendente',
+          priority,
           adults,
           children,
+          babies: babiesRaw > 0 ? babiesRaw : undefined,
           table: cleanStr(g.table, 60),
           phone: cleanStr(g.phone, 40),
           dietary: cleanStr(g.dietary, 240),
+          saveTheDateSent: typeof g.saveTheDateSent === 'boolean' ? g.saveTheDateSent : undefined,
           inviteSent: Boolean(g.inviteSent),
+          giftReceived: cleanStr(g.giftReceived, 240),
+          thankYouSent: typeof g.thankYouSent === 'boolean' ? g.thankYouSent : undefined,
           notes: cleanStr(g.notes, 600),
         });
       }
     }
 
+    const palette: EventColorSwatch[] = [];
+    if (Array.isArray(parsed.palette)) {
+      for (const swRaw of parsed.palette) {
+        if (!swRaw || typeof swRaw !== 'object') continue;
+        const sw = swRaw as Record<string, unknown>;
+        const name = cleanStr(sw.name, 60);
+        const hex = typeof sw.hex === 'string' ? sw.hex.trim() : '';
+        if (name && HEX_COLOR_RE.test(hex)) {
+          palette.push({ id: cleanStr(sw.id, 64) ?? makeEventItemId('clr'), name, hex: hex.toLowerCase() });
+        }
+      }
+    }
+
+    const payers: string[] = [];
+    if (Array.isArray(parsed.payers)) {
+      for (const p of parsed.payers) {
+        const cleaned = cleanStr(p, 80);
+        if (cleaned && !payers.includes(cleaned)) payers.push(cleaned);
+      }
+    }
+
+    const contributions: EventContribution[] = [];
+    if (Array.isArray(parsed.contributions)) {
+      for (const cRaw of parsed.contributions) {
+        if (!cRaw || typeof cRaw !== 'object') continue;
+        const c = cRaw as Record<string, unknown>;
+        const label = cleanStr(c.label, 140);
+        if (!label) continue;
+        contributions.push({
+          id: cleanStr(c.id, 64) ?? makeEventItemId('ctr'),
+          label,
+          contributor: cleanStr(c.contributor, 100) ?? 'Não informado',
+          date: cleanIsoDate(c.date) ?? getLocalTodayIso(),
+          amountCents: clampCents(c.amountCents, 0),
+          received: Boolean(c.received),
+          notes: cleanStr(c.notes, 400),
+        });
+      }
+    }
+
+    const tables: EventTableConfig[] = [];
+    if (Array.isArray(parsed.tables)) {
+      for (const tRaw of parsed.tables) {
+        if (!tRaw || typeof tRaw !== 'object') continue;
+        const t = tRaw as Record<string, unknown>;
+        const name = cleanStr(t.name, 60);
+        if (!name) continue;
+        const capacity =
+          typeof t.capacity === 'number' && Number.isFinite(t.capacity)
+            ? Math.max(1, Math.min(100, Math.round(t.capacity)))
+            : 8;
+        const shape: EventTableShape =
+          typeof t.shape === 'string' && VALID_TABLE_SHAPES.has(t.shape as EventTableShape)
+            ? (t.shape as EventTableShape)
+            : 'round';
+        tables.push({
+          id: cleanStr(t.id, 64) ?? makeEventItemId('tbl'),
+          name,
+          capacity,
+          shape,
+          zone: cleanStr(t.zone, 80),
+          notes: cleanStr(t.notes, 300),
+        });
+      }
+    }
+
+    const musicCues: EventMusicCue[] = [];
+    if (Array.isArray(parsed.musicCues)) {
+      for (const mRaw of parsed.musicCues) {
+        if (!mRaw || typeof mRaw !== 'object') continue;
+        const m = mRaw as Record<string, unknown>;
+        const moment = cleanStr(m.moment, 120);
+        if (!moment) continue;
+        const section: EventMusicSection =
+          typeof m.section === 'string' && VALID_MUSIC_SECTIONS.has(m.section as EventMusicSection)
+            ? (m.section as EventMusicSection)
+            : 'cerimonia';
+        musicCues.push({
+          id: cleanStr(m.id, 64) ?? makeEventItemId('mus'),
+          section,
+          moment,
+          song: cleanStr(m.song, 160) ?? '',
+          artist: cleanStr(m.artist, 120),
+          link: sanitizeEventUrl(typeof m.link === 'string' ? m.link : undefined),
+          confirmed: Boolean(m.confirmed),
+          notes: cleanStr(m.notes, 400),
+        });
+      }
+    }
+
+    const packingItems: EventPackingItem[] = [];
+    if (Array.isArray(parsed.packingItems)) {
+      for (const pRaw of parsed.packingItems) {
+        if (!pRaw || typeof pRaw !== 'object') continue;
+        const pk = pRaw as Record<string, unknown>;
+        const title = cleanStr(pk.title, 180);
+        if (!title) continue;
+        const category: EventPackingCategory =
+          typeof pk.category === 'string' && VALID_PACKING_CATS.has(pk.category as EventPackingCategory)
+            ? (pk.category as EventPackingCategory)
+            : 'kit_dia';
+        const quantity =
+          typeof pk.quantity === 'number' && Number.isFinite(pk.quantity)
+            ? Math.max(1, Math.min(9999, Math.round(pk.quantity)))
+            : 1;
+        const estimatedCents = clampCents(pk.estimatedCents, 0);
+        packingItems.push({
+          id: cleanStr(pk.id, 64) ?? makeEventItemId('pak'),
+          category,
+          title,
+          quantity,
+          owner: cleanStr(pk.owner, 80),
+          vendorId: cleanStr(pk.vendorId, 64),
+          estimatedCents: estimatedCents > 0 ? estimatedCents : undefined,
+          done: Boolean(pk.done),
+          notes: cleanStr(pk.notes, 400),
+        });
+      }
+    }
+
+    const coverStyle: EventCoverTheme | undefined =
+      typeof parsed.coverStyle === 'string' && VALID_COVER_THEMES.has(parsed.coverStyle as EventCoverTheme)
+        ? (parsed.coverStyle as EventCoverTheme)
+        : undefined;
+    const contingencyPct =
+      typeof parsed.contingencyPct === 'number' && Number.isFinite(parsed.contingencyPct)
+        ? Math.max(0, Math.min(50, Math.round(parsed.contingencyPct)))
+        : undefined;
+
     return {
       version: 1,
       preset,
+      coverStyle,
       subtitle: cleanStr(parsed.subtitle, 160),
       eventDate,
       eventTime: cleanTime(parsed.eventTime),
+      ceremonyVenueName: cleanStr(parsed.ceremonyVenueName, 160),
+      ceremonyVenueAddress: cleanStr(parsed.ceremonyVenueAddress, 240),
+      ceremonyTime: cleanTime(parsed.ceremonyTime),
       venueName: cleanStr(parsed.venueName, 160),
       venueAddress: cleanStr(parsed.venueAddress, 240),
+      dressCode: cleanStr(parsed.dressCode, 100),
+      eventStyle: cleanStr(parsed.eventStyle, 100),
+      palette: palette.length > 0 ? palette : undefined,
       currency,
       expectedGuests,
       totalBudgetCents,
+      contingencyPct,
+      payers: payers.length > 0 ? payers : undefined,
+      contributions: contributions.length > 0 ? contributions : undefined,
+      tables: tables.length > 0 ? tables : undefined,
+      musicCues: musicCues.length > 0 ? musicCues : undefined,
+      packingItems: packingItems.length > 0 ? packingItems : undefined,
       categoryBudgets,
       notes: cleanStr(parsed.notes, 4000),
       vendors,
@@ -827,7 +1134,7 @@ export function serializeEventsData(data: EventData): string {
 
 /* ──────────────────────────── Presets ──────────────────────────── */
 
-function weddingCategoryBudgets(totalCents: number): Partial<Record<EventCategoryId, number>> {
+export function weddingCategoryBudgets(totalCents: number): Partial<Record<EventCategoryId, number>> {
   const shares: [EventCategoryId, number][] = [
     ['local', 0.18],
     ['buffet', 0.35],
@@ -870,50 +1177,90 @@ export function createDefaultEventsData(
       priority: EventPriority,
       category: EventCategoryId,
       offsetMonths?: number,
+      offsetDays?: number,
     ): EventMilestone => ({
       id: makeEventItemId('ms'),
       phase,
       title,
       priority,
       category,
-      dueDate: offsetMonths !== undefined ? addMonthsIso(defaultDate, offsetMonths) : undefined,
+      dueDate:
+        offsetDays !== undefined
+          ? addDaysIso(defaultDate, offsetDays)
+          : offsetMonths !== undefined
+            ? addMonthsIso(defaultDate, offsetMonths)
+            : undefined,
       done: false,
     });
-    const sch = (startTime: string, endTime: string, title: string, owner?: string): EventScheduleBlock => ({
+    const sch = (
+      startTime: string,
+      endTime: string,
+      title: string,
+      owner: string,
+      track: ScheduleTrack,
+      location?: string,
+    ): EventScheduleBlock => ({
       id: makeEventItemId('sch'),
       startTime,
       endTime,
       title,
       owner,
+      track,
+      location,
       done: false,
     });
 
     return {
       version: 1,
       preset: 'wedding',
+      coverStyle: 'champagne',
       subtitle: 'Planejamento do casamento',
       eventDate: defaultDate,
       eventTime: '16:30',
+      dressCode: 'Passeio Completo',
+      eventStyle: 'Clássico contemporâneo',
+      palette: [
+        { id: makeEventItemId('clr'), name: 'Champagne', hex: '#d9c5a3' },
+        { id: makeEventItemId('clr'), name: 'Oliva', hex: '#6b7d5c' },
+        { id: makeEventItemId('clr'), name: 'Terracota', hex: '#b56e4d' },
+        { id: makeEventItemId('clr'), name: 'Marfim', hex: '#f4efe6' },
+      ],
       currency: 'BRL',
       expectedGuests: 120,
       totalBudgetCents,
+      contingencyPct: 10,
+      payers: ['Noiva', 'Noivo', 'Fundo do casal'],
       categoryBudgets: weddingCategoryBudgets(totalBudgetCents),
       vendors: [],
       guests: [],
       milestones: [
-        ms('12m+', 'Definir orçamento total e prioridade do casal', 'alta', 'outros', -12),
-        ms('12m+', 'Escolher data e estilo do casamento', 'alta', 'cerimonial', -12),
-        ms('12m+', 'Montar pré-lista de convidados', 'alta', 'convites', -11),
+        ms('12m+', 'Definir orçamento total e divisão entre o casal', 'alta', 'outros', -12),
+        ms('12m+', 'Escolher data, horário e estilo da celebração', 'alta', 'cerimonial', -12),
+        ms('12m+', 'Montar pré-lista de convidados e prioridades (A/B/C)', 'alta', 'convites', -11),
+        ms('12m+', 'Pesquisar bairros, espaços e disponibilidade de hospedagem', 'media', 'local', -11),
         ms('9-12m', 'Visitar e fechar local da cerimônia e recepção', 'alta', 'local', -10),
         ms('9-12m', 'Contratar assessoria / cerimonialista', 'alta', 'cerimonial', -10),
-        ms('9-12m', 'Comparar e fechar buffet e bebidas', 'alta', 'buffet', -9),
-        ms('6-9m', 'Fechar fotografia e filmagem', 'alta', 'foto_video', -8),
-        ms('6-9m', 'Definir projeto de decoração e flores', 'media', 'decoracao', -7),
+        ms('9-12m', 'Comparar propostas e fechar buffet e open bar', 'alta', 'buffet', -9),
+        ms('9-12m', 'Definir celebrante ou agenda da igreja / cartório', 'alta', 'documentos', -9),
+        ms('6-9m', 'Fechar fotografia, filmagem e ensaio pré-wedding', 'alta', 'foto_video', -8),
+        ms('6-9m', 'Aprovar projeto de decoração, iluminação e flores', 'media', 'decoracao', -7),
         ms('6-9m', 'Contratar música da cerimônia, DJ ou banda', 'media', 'musica', -6),
-        ms('3-6m', 'Escolher trajes dos noivos e madrinhas/padrinhos', 'alta', 'traje_beleza', -5),
-        ms('3-6m', 'Enviar save the date e convites', 'alta', 'convites', -4),
+        ms('6-9m', 'Reservar dia da noiva/noivo e maquiagem', 'media', 'traje_beleza', -6),
+        ms('3-6m', 'Escolher trajes dos noivos e definir paleta dos padrinhos', 'alta', 'traje_beleza', -5),
+        ms('3-6m', 'Definir bolo, mesa de doces e bem-casados', 'media', 'buffet', -5),
+        ms('3-6m', 'Enviar save the date e iniciar convites formais', 'alta', 'convites', -4),
+        ms('3-6m', 'Criar site do casamento e lista de presentes', 'baixa', 'convites', -4),
+        ms('3-6m', 'Planejar lua de mel, passagens e passaportes', 'media', 'hospedagem', -3),
         ms('1-3m', 'Dar entrada nos documentos do casamento civil', 'alta', 'documentos', -2),
-        ms('semana', 'Confirmar lista final (RSVP) e mapa de mesas', 'alta', 'convites', 0),
+        ms('1-3m', 'Realizar degustação final e aprovar menu com restrições', 'alta', 'buffet', -2),
+        ms('1-3m', 'Fechar papelaria do dia (menus, placas e reservado)', 'baixa', 'convites', -1),
+        ms('1-3m', 'Confirmar alianças, gravatas e acessórios', 'media', 'traje_beleza', -1),
+        ms('semana', 'Confirmar lista final (RSVP) e fechar mapa de mesas', 'alta', 'convites', undefined, -7),
+        ms('semana', 'Enviar roteiro minuto a minuto para todos os fornecedores', 'alta', 'cerimonial', undefined, -5),
+        ms('semana', 'Separar pagamentos finais, envelopes e kit de emergência', 'alta', 'outros', undefined, -3),
+        ms('semana', 'Retirar trajes e conferir provas finais', 'alta', 'traje_beleza', undefined, -2),
+        ms('dia', 'Conferir alianças, documentos e bateria dos celulares', 'alta', 'documentos', undefined, 0),
+        ms('pos', 'Devolver trajes alugados e conferir notas fiscais', 'media', 'traje_beleza', undefined, 5),
         ms('pos', 'Enviar agradecimentos e organizar álbum de fotos', 'baixa', 'foto_video', 1),
       ],
       dates: [
@@ -943,15 +1290,37 @@ export function createDefaultEventsData(
         },
       ],
       schedule: [
-        sch('13:00', '15:30', 'Montagem de decoração, som e luz', 'Cerimonial'),
-        sch('14:00', '16:00', 'Making of dos noivos e fotos', 'Foto/Vídeo'),
-        sch('16:00', '16:30', 'Chegada dos convidados e padrinhos', 'Recepção'),
-        sch('16:30', '17:30', 'Cerimônia', 'Celebrante'),
-        sch('17:30', '18:15', 'Fotos protocolares e brinde', 'Foto/Vídeo'),
-        sch('18:15', '20:00', 'Coquetel e jantar', 'Buffet'),
-        sch('20:00', '20:30', 'Primeira dança e abertura da pista', 'DJ / Banda'),
-        sch('20:30', '23:30', 'Festa e pista de dança', 'DJ / Banda'),
-        sch('23:30', '00:00', 'Despedida dos noivos e encerramento', 'Cerimonial'),
+        sch('13:00', '15:30', 'Montagem de decoração, som e luz', 'Cerimonial', 'bastidores', 'Espaço principal'),
+        sch('14:00', '16:00', 'Making of dos noivos e fotos', 'Foto/Vídeo', 'noivos', 'Suíte / Hotel'),
+        sch('16:00', '16:30', 'Chegada dos convidados e padrinhos', 'Recepção', 'cerimonia', 'Foyer / Jardim'),
+        sch('16:30', '17:30', 'Cerimônia', 'Celebrante', 'cerimonia', 'Altar'),
+        sch('17:30', '18:15', 'Fotos protocolares e brinde', 'Foto/Vídeo', 'noivos', 'Lounge'),
+        sch('18:15', '20:00', 'Coquetel e jantar', 'Buffet', 'festa', 'Salão'),
+        sch('20:00', '20:30', 'Primeira dança e abertura da pista', 'DJ / Banda', 'festa', 'Pista de dança'),
+        sch('20:30', '23:30', 'Festa e pista de dança', 'DJ / Banda', 'festa', 'Pista de dança'),
+        sch('23:30', '00:00', 'Despedida dos noivos e encerramento', 'Cerimonial', 'bastidores', 'Entrada principal'),
+      ],
+      musicCues: [
+        { id: makeEventItemId('mus'), section: 'cerimonia', moment: 'Entrada do noivo e pais', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'cerimonia', moment: 'Entrada dos padrinhos', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'cerimonia', moment: 'Entrada da noiva', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'cerimonia', moment: 'Alianças e bênção', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'cerimonia', moment: 'Saída dos noivos', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'recepcao', moment: 'Entrada no salão / brinde', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'festa', moment: 'Primeira dança', song: '', confirmed: false },
+        { id: makeEventItemId('mus'), section: 'proibidas', moment: 'Evitar tocar na pista', song: '', confirmed: false },
+      ],
+      packingItems: [
+        { id: makeEventItemId('pak'), category: 'documentos', title: 'RG / CNH e certidões originais', quantity: 2, owner: 'Noivos', done: false },
+        { id: makeEventItemId('pak'), category: 'documentos', title: 'Contratos impressos dos fornecedores principais', quantity: 1, owner: 'Cerimonial', done: false },
+        { id: makeEventItemId('pak'), category: 'kit_dia', title: 'Alianças + porta-alianças', quantity: 1, owner: 'Cerimonial', done: false },
+        { id: makeEventItemId('pak'), category: 'kit_dia', title: 'Votos impressos (2 cópias)', quantity: 2, owner: 'Noivos', done: false },
+        { id: makeEventItemId('pak'), category: 'kit_dia', title: 'Kit costura, alfinetes e tira-manchas', quantity: 1, owner: 'Cerimonial', done: false },
+        { id: makeEventItemId('pak'), category: 'kit_dia', title: 'Remédios básicos, band-aid e analgésico', quantity: 1, owner: 'Cerimonial', done: false },
+        { id: makeEventItemId('pak'), category: 'kit_dia', title: 'Carregadores portáteis e cabos USB', quantity: 2, owner: 'Noivos', done: false },
+        { id: makeEventItemId('pak'), category: 'diy_compras', title: 'Topo de bolo e espátula', quantity: 1, owner: 'Noivos', done: false },
+        { id: makeEventItemId('pak'), category: 'diy_compras', title: 'Lembrancinhas / bem-casados conferidos', quantity: 120, owner: 'Cerimonial', done: false },
+        { id: makeEventItemId('pak'), category: 'logistica', title: 'Envelopes / comprovantes de pagamentos do dia', quantity: 1, owner: 'Noivos', done: false },
       ],
     };
   }
@@ -1126,6 +1495,17 @@ export function isVendorContracted(vendor: EventVendor): boolean {
   return vendor.status === 'contratado' || vendor.status === 'pago';
 }
 
+export function computeVendorEffectiveForGuests(vendor: EventVendor, headcount: number): number {
+  if (vendor.status === 'descartado') return 0;
+  if (vendor.pricingModel === 'per_guest' && vendor.unitPriceCents && vendor.unitPriceCents > 0) {
+    return Math.round(vendor.unitPriceCents * Math.max(0, headcount));
+  }
+  if (isVendorContracted(vendor)) {
+    return vendor.contractedCents > 0 ? vendor.contractedCents : vendor.quotedCents;
+  }
+  return vendor.quotedCents;
+}
+
 export function getVendorEffectiveCents(vendor: EventVendor): number {
   if (vendor.status === 'descartado') return 0;
   if (isVendorContracted(vendor)) {
@@ -1146,11 +1526,15 @@ export function summarizeEvent(data: EventData, todayIso: string = getLocalToday
   let overdueCount = 0;
   let vendorsContracted = 0;
   let vendorsQuoting = 0;
+  let contractsSignedCount = 0;
+  let contractsUnsignedCount = 0;
 
   for (const v of data.vendors) {
     if (v.status === 'descartado') continue;
     if (isVendorContracted(v)) {
       vendorsContracted += 1;
+      if (v.contractSigned) contractsSignedCount += 1;
+      else contractsUnsignedCount += 1;
       const effective = getVendorEffectiveCents(v);
       contractedCents += effective;
       const paymentSum = v.payments.reduce((acc, p) => acc + p.amountCents, 0);
@@ -1185,12 +1569,19 @@ export function summarizeEvent(data: EventData, todayIso: string = getLocalToday
   let guestsConfirmedPeople = 0;
   let guestsPendingPeople = 0;
   let guestsDeclinedPeople = 0;
+  let guestsAdultsPeople = 0;
+  let guestsChildrenPeople = 0;
+  let guestsBabiesPeople = 0;
   let invitesSentCount = 0;
   let dietaryCount = 0;
 
   for (const g of data.guests) {
-    const headcount = g.adults + g.children;
+    const babies = g.babies ?? 0;
+    const headcount = g.adults + g.children + babies;
     guestsTotalPeople += headcount;
+    guestsAdultsPeople += g.adults;
+    guestsChildrenPeople += g.children;
+    guestsBabiesPeople += babies;
     if (g.rsvp === 'confirmado') guestsConfirmedPeople += headcount;
     else if (g.rsvp === 'recusado') guestsDeclinedPeople += headcount;
     else guestsPendingPeople += headcount;
@@ -1198,9 +1589,18 @@ export function summarizeEvent(data: EventData, todayIso: string = getLocalToday
     if (g.dietary) dietaryCount += 1;
   }
 
+  let contributionsReceivedCents = 0;
+  let contributionsPlannedCents = 0;
+  for (const c of data.contributions ?? []) {
+    contributionsPlannedCents += c.amountCents;
+    if (c.received) contributionsReceivedCents += c.amountCents;
+  }
+
   const headcountBasis = guestsConfirmedPeople > 0 ? guestsConfirmedPeople : data.expectedGuests;
   const costBasis = contractedCents > 0 ? contractedCents : data.totalBudgetCents;
   const costPerGuestCents = headcountBasis > 0 ? Math.round(costBasis / headcountBasis) : 0;
+  const contingencyPct = data.contingencyPct ?? 0;
+  const contingencyCents = Math.round(((contractedCents > 0 ? contractedCents : data.totalBudgetCents) * contingencyPct) / 100);
 
   const milestonesTotal = data.milestones.length;
   const milestonesDone = data.milestones.filter((m) => m.done).length;
@@ -1227,8 +1627,16 @@ export function summarizeEvent(data: EventData, todayIso: string = getLocalToday
     guestsConfirmedPeople,
     guestsPendingPeople,
     guestsDeclinedPeople,
+    guestsAdultsPeople,
+    guestsChildrenPeople,
+    guestsBabiesPeople,
     invitesSentCount,
     dietaryCount,
+    contributionsReceivedCents,
+    contributionsPlannedCents,
+    contingencyCents,
+    contractsSignedCount,
+    contractsUnsignedCount,
   };
 }
 
@@ -1463,8 +1871,12 @@ export function getEventsSearchText(raw: string): string {
   const data = parseEventsData(raw);
   return [
     data.subtitle ?? '',
+    data.ceremonyVenueName ?? '',
+    data.ceremonyVenueAddress ?? '',
     data.venueName ?? '',
     data.venueAddress ?? '',
+    data.dressCode ?? '',
+    data.eventStyle ?? '',
     data.eventDate,
     data.notes ?? '',
     ...data.vendors.map(
@@ -1472,8 +1884,12 @@ export function getEventsSearchText(raw: string): string {
     ),
     ...data.milestones.map((m) => `${m.title} ${m.owner ?? ''} ${m.notes ?? ''}`),
     ...data.dates.map((d) => `${d.title} ${d.date} ${d.location ?? ''} ${d.notes ?? ''}`),
-    ...data.schedule.map((s) => `${s.startTime} ${s.title} ${s.owner ?? ''} ${s.location ?? ''}`),
-    ...data.guests.map((g) => `${g.name} ${g.table ?? ''} ${g.dietary ?? ''}`),
+    ...data.schedule.map((s) => `${s.startTime} ${s.title} ${s.owner ?? ''} ${s.location ?? ''} ${s.musicCue ?? ''}`),
+    ...data.guests.map((g) => `${g.name} ${g.table ?? ''} ${g.dietary ?? ''} ${g.giftReceived ?? ''}`),
+    ...(data.musicCues ?? []).map((m) => `${m.moment} ${m.song} ${m.artist ?? ''}`),
+    ...(data.packingItems ?? []).map((p) => `${p.title} ${p.owner ?? ''}`),
+    ...(data.contributions ?? []).map((c) => `${c.label} ${c.contributor}`),
+    ...(data.tables ?? []).map((t) => `${t.name} ${t.zone ?? ''}`),
   ]
     .filter(Boolean)
     .join('\n');
@@ -1610,28 +2026,41 @@ export function exportEventGuestsCsv(data: EventData): string {
   const header = [
     'Nome',
     'Grupo',
+    'Prioridade',
     'RSVP',
     'Adultos',
     'Crianças',
+    'Bebês',
     'Total',
     'Mesa',
+    'Save-the-date',
     'Convite enviado',
     'Restrição alimentar',
     'Telefone',
+    'Presente',
+    'Agradecimento',
     'Observações',
   ];
-  const rows = data.guests.map((g) => [
-    g.name,
-    getGuestGroupLabel(g.group),
-    GUEST_RSVP_META[g.rsvp].label,
-    g.adults,
-    g.children,
-    g.adults + g.children,
-    g.table ?? '',
-    g.inviteSent ? 'Sim' : 'Não',
-    g.dietary ?? '',
-    g.phone ?? '',
-    g.notes ?? '',
-  ]);
+  const rows = data.guests.map((g) => {
+    const babies = g.babies ?? 0;
+    return [
+      g.name,
+      getGuestGroupLabel(g.group),
+      g.priority ?? '',
+      GUEST_RSVP_META[g.rsvp].label,
+      g.adults,
+      g.children,
+      babies,
+      g.adults + g.children + babies,
+      g.table ?? '',
+      g.saveTheDateSent ? 'Sim' : 'Não',
+      g.inviteSent ? 'Sim' : 'Não',
+      g.dietary ?? '',
+      g.phone ?? '',
+      g.giftReceived ?? '',
+      g.thankYouSent ? 'Sim' : 'Não',
+      g.notes ?? '',
+    ];
+  });
   return `\uFEFF${[header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')}`;
 }

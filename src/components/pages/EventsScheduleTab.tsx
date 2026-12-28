@@ -1,20 +1,36 @@
 import { useMemo, useState } from 'react';
 import {
+  EVENT_CATEGORIES,
   EVENT_PHASES,
+  buildGoogleMapsUrl,
+  buildWhatsAppUrlWithText,
   diffDaysIso,
   exportEventScheduleMarkdown,
   formatEventShortDatePt,
   getEventCategoryMeta,
+  type EventCategoryId,
   type EventData,
   type EventDateItem,
   type EventMilestone,
   type EventMilestonePhase,
   type EventScheduleBlock,
+  type ScheduleTrack,
 } from '../../lib/events';
-import { CheckIcon, CopyIcon, EditIcon, PlusIcon, TrashIcon } from '../Icons';
+import { SCHEDULE_TRACK_META, computeScheduleMetrics } from '../../lib/eventsAnalytics';
+import { CheckIcon, ClockIcon, CopyIcon, EditIcon, MapPinIcon, PlusIcon, RefreshCwIcon, TrashIcon } from '../Icons';
 
 type ScheduleSubView = 'dates' | 'milestones' | 'day';
-type MilestoneFilter = 'all' | 'pending' | 'done' | 'high';
+type MilestoneFilter = 'all' | 'pending' | 'overdue' | 'done' | 'high';
+type DateFilter = 'all' | 'upcoming' | 'done';
+
+function formatDuration(mins: number): string {
+  if (mins >= 60) {
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m > 0 ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`;
+  }
+  return `${mins} min`;
+}
 
 export function EventsScheduleTab({
   title,
@@ -30,6 +46,7 @@ export function EventsScheduleTab({
   onAddMilestone,
   onEditMilestone,
   onDeleteMilestone,
+  onRecalculateMilestones,
   onToggleScheduleBlock,
   onAddScheduleBlock,
   onEditScheduleBlock,
@@ -49,6 +66,7 @@ export function EventsScheduleTab({
   onAddMilestone: (phase: EventMilestonePhase) => void;
   onEditMilestone: (item: EventMilestone) => void;
   onDeleteMilestone: (id: string) => void;
+  onRecalculateMilestones: () => void;
   onToggleScheduleBlock: (id: string) => void;
   onAddScheduleBlock: () => void;
   onEditScheduleBlock: (item: EventScheduleBlock) => void;
@@ -57,21 +75,41 @@ export function EventsScheduleTab({
 }) {
   const [subView, setSubView] = useState<ScheduleSubView>('milestones');
   const [msFilter, setMsFilter] = useState<MilestoneFilter>('all');
+  const [msCatFilter, setMsCatFilter] = useState<EventCategoryId | 'all'>('all');
+  const [msSearch, setMsSearch] = useState('');
+  const [activePhase, setActivePhase] = useState<EventMilestonePhase | 'all'>('all');
+  const [collapsedPhases, setCollapsedPhases] = useState<Partial<Record<EventMilestonePhase, boolean>>>({});
+  const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  const [trackFilter, setTrackFilter] = useState<ScheduleTrack | 'all'>('all');
   const [quickDrafts, setQuickDrafts] = useState<Partial<Record<EventMilestonePhase, string>>>({});
 
   const vendorMap = useMemo(
-    () => new Map(data.vendors.map((v) => [v.id, `${v.itemName} · ${v.vendorName}`])),
+    () => new Map(data.vendors.map((v) => [v.id, v])),
     [data.vendors],
   );
 
   const sortedDates = useMemo(
-    () => [...data.dates].sort((a, b) => a.date.localeCompare(b.date)),
-    [data.dates],
+    () =>
+      [...data.dates]
+        .filter((d) => {
+          if (dateFilter === 'upcoming') return !d.done;
+          if (dateFilter === 'done') return d.done;
+          return true;
+        })
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [data.dates, dateFilter],
   );
 
   const sortedSchedule = useMemo(
     () => [...data.schedule].sort((a, b) => a.startTime.localeCompare(b.startTime)),
     [data.schedule],
+  );
+
+  const schMetrics = useMemo(() => computeScheduleMetrics(sortedSchedule), [sortedSchedule]);
+
+  const visibleSchedule = useMemo(
+    () => sortedSchedule.filter((s) => trackFilter === 'all' || (s.track ?? 'cerimonia') === trackFilter),
+    [sortedSchedule, trackFilter],
   );
 
   const handleCopySchedule = async () => {
@@ -84,8 +122,11 @@ export function EventsScheduleTab({
     }
   };
 
+  const pendingMilestones = data.milestones.filter((m) => !m.done).length;
+  const msQuery = msSearch.trim().toLocaleLowerCase('pt-BR');
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="ev-stack">
       <div className="ev-toolbar">
         <div className="ev-subtabs" role="tablist" aria-label="Visões de datas e cronograma">
           <button
@@ -117,7 +158,7 @@ export function EventsScheduleTab({
           </button>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div className="ev-toolbar-actions">
           {subView === 'dates' && !readOnly && (
             <button type="button" className="ev-btn ev-btn--primary" onClick={onAddDate}>
               <PlusIcon size={14} />
@@ -125,10 +166,23 @@ export function EventsScheduleTab({
             </button>
           )}
           {subView === 'milestones' && !readOnly && (
-            <button type="button" className="ev-btn ev-btn--primary" onClick={() => onAddMilestone('6-9m')}>
-              <PlusIcon size={14} />
-              <span>Nova tarefa</span>
-            </button>
+            <>
+              {pendingMilestones > 0 && (
+                <button
+                  type="button"
+                  className="ev-btn"
+                  title="Recalcular prazos das tarefas pendentes com base na data do evento"
+                  onClick={onRecalculateMilestones}
+                >
+                  <RefreshCwIcon size={14} />
+                  <span>Recalcular prazos</span>
+                </button>
+              )}
+              <button type="button" className="ev-btn ev-btn--primary" onClick={() => onAddMilestone('6-9m')}>
+                <PlusIcon size={14} />
+                <span>Nova tarefa</span>
+              </button>
+            </>
           )}
           {subView === 'day' && (
             <>
@@ -149,116 +203,222 @@ export function EventsScheduleTab({
 
       {/* ─────────── Datas Importantes ─────────── */}
       {subView === 'dates' && (
-        sortedDates.length === 0 ? (
-          <div className="ev-empty">
-            <strong>Nenhuma data importante cadastrada.</strong>
-            <span>Registre degustações, provas de traje, cartório civil, ensaio e reuniões com fornecedores.</span>
-          </div>
-        ) : (
-          <ul className="ev-row-list">
-            {sortedDates.map((d) => {
-              const days = diffDaysIso(todayIso, d.date);
-              const overdue = !d.done && days < 0;
-              const label =
-                d.done
-                  ? 'Concluído'
-                  : days === 0
-                    ? 'Hoje'
-                    : days === 1
-                      ? 'Amanhã'
-                      : days < 0
-                        ? `Atrasado ${Math.abs(days)}d`
-                        : `Em ${days}d`;
-              const vendorLabel = d.vendorId ? vendorMap.get(d.vendorId) : undefined;
-              return (
-                <li key={d.id} className={`ev-row${d.done ? ' is-done' : ''}`}>
-                  <button
-                    type="button"
-                    className={`ev-check${d.done ? ' is-checked' : ''}`}
-                    disabled={readOnly}
-                    aria-label={d.done ? `Reabrir ${d.title}` : `Concluir ${d.title}`}
-                    onClick={() => onToggleDate(d.id)}
-                  >
-                    {d.done && <CheckIcon size={12} />}
-                  </button>
-                  <div className="ev-row-body">
-                    <span className="ev-row-title">{d.title}</span>
-                    <div className="ev-row-meta">
-                      <span className={`ev-badge${d.done ? ' ev-badge--ok' : overdue ? ' ev-badge--danger' : days === 0 ? ' ev-badge--warn' : ' ev-badge--info'}`}>
-                        {label} · {formatEventShortDatePt(d.date)}
-                        {d.time ? ` às ${d.time}` : ''}
-                      </span>
-                      {d.location && <span>{d.location}</span>}
-                      {vendorLabel && <span className="ev-badge">{vendorLabel}</span>}
-                    </div>
-                    {d.notes && (
-                      <span style={{ fontSize: '0.78rem', color: 'var(--ink-secondary)' }}>{d.notes}</span>
-                    )}
-                  </div>
-                  {!readOnly && (
-                    <div className="ev-row-actions">
-                      <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${d.title}`} onClick={() => onEditDate(d)}>
-                        <EditIcon size={14} />
-                      </button>
-                      <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${d.title}`} onClick={() => onDeleteDate(d.id)}>
-                        <TrashIcon size={14} />
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )
-      )}
-
-      {/* ─────────── Cronograma por Fase ─────────── */}
-      {subView === 'milestones' && (
         <>
-          <div className="ev-chip-row" role="group" aria-label="Filtrar tarefas">
+          <div className="ev-chip-row" role="group" aria-label="Filtrar datas">
             {(
               [
                 ['all', 'Todas'],
-                ['pending', 'Pendentes'],
+                ['upcoming', 'Próximas'],
                 ['done', 'Concluídas'],
-                ['high', 'Alta prioridade'],
               ] as const
             ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
-                className={`ev-chip${msFilter === id ? ' is-active' : ''}`}
-                aria-pressed={msFilter === id}
-                onClick={() => setMsFilter(id)}
+                className={`ev-chip${dateFilter === id ? ' is-active' : ''}`}
+                aria-pressed={dateFilter === id}
+                onClick={() => setDateFilter(id)}
               >
                 {label}
               </button>
             ))}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {sortedDates.length === 0 ? (
+            <div className="ev-empty">
+              <strong>Nenhuma data importante neste filtro.</strong>
+              <span>Registre degustações, provas de traje, cartório civil, ensaio e reuniões com fornecedores.</span>
+            </div>
+          ) : (
+            <ul className="ev-row-list">
+              {sortedDates.map((d) => {
+                const days = diffDaysIso(todayIso, d.date);
+                const overdue = !d.done && days < 0;
+                const label =
+                  d.done
+                    ? 'Concluído'
+                    : days === 0
+                      ? 'Hoje'
+                      : days === 1
+                        ? 'Amanhã'
+                        : days < 0
+                          ? `Atrasado ${Math.abs(days)}d`
+                          : `Em ${days}d`;
+                const vendor = d.vendorId ? vendorMap.get(d.vendorId) : undefined;
+                const mapsUrl = buildGoogleMapsUrl(d.location);
+                return (
+                  <li key={d.id} className={`ev-row${d.done ? ' is-done' : ''}`}>
+                    <button
+                      type="button"
+                      className={`ev-check${d.done ? ' is-checked' : ''}`}
+                      disabled={readOnly}
+                      aria-label={d.done ? `Reabrir ${d.title}` : `Concluir ${d.title}`}
+                      onClick={() => onToggleDate(d.id)}
+                    >
+                      {d.done && <CheckIcon size={12} />}
+                    </button>
+                    <div className="ev-row-body">
+                      <span className="ev-row-title">{d.title}</span>
+                      <div className="ev-row-meta">
+                        <span className={`ev-badge${d.done ? ' ev-badge--ok' : overdue ? ' ev-badge--danger' : days === 0 ? ' ev-badge--warn' : ' ev-badge--info'}`}>
+                          {label} · {formatEventShortDatePt(d.date)}
+                          {d.time ? ` às ${d.time}` : ''}
+                        </span>
+                        {d.location && (
+                          mapsUrl ? (
+                            <a className="ev-link-pill" href={mapsUrl} target="_blank" rel="noopener noreferrer">
+                              <MapPinIcon size={12} />
+                              <span>{d.location}</span>
+                            </a>
+                          ) : (
+                            <span>{d.location}</span>
+                          )
+                        )}
+                        {vendor && <span className="ev-badge">{vendor.itemName} · {vendor.vendorName}</span>}
+                      </div>
+                      {d.notes && (
+                        <span className="ev-row-note">{d.notes}</span>
+                      )}
+                    </div>
+                    {!readOnly && (
+                      <div className="ev-row-actions">
+                        <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${d.title}`} onClick={() => onEditDate(d)}>
+                          <EditIcon size={14} />
+                        </button>
+                        <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${d.title}`} onClick={() => onDeleteDate(d.id)}>
+                          <TrashIcon size={14} />
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+
+      {/* ─────────── Cronograma por Fase ─────────── */}
+      {subView === 'milestones' && (
+        <>
+          {/* Phase Stepper Strip */}
+          <div className="ev-phase-strip" role="group" aria-label="Progresso por fase">
+            <button
+              type="button"
+              className={`ev-phase-pill${activePhase === 'all' ? ' is-active' : ''}`}
+              onClick={() => setActivePhase('all')}
+            >
+              <strong>Todas</strong>
+              <span>{data.milestones.filter((m) => m.done).length}/{data.milestones.length}</span>
+            </button>
             {EVENT_PHASES.map((phase) => {
+              const all = data.milestones.filter((m) => m.phase === phase.id);
+              const done = all.filter((m) => m.done).length;
+              const pct = all.length > 0 ? Math.round((done / all.length) * 100) : 0;
+              return (
+                <button
+                  key={phase.id}
+                  type="button"
+                  className={`ev-phase-pill${activePhase === phase.id ? ' is-active' : ''}${all.length > 0 && done === all.length ? ' is-complete' : ''}`}
+                  onClick={() => setActivePhase((cur) => (cur === phase.id ? 'all' : phase.id))}
+                >
+                  <strong>{phase.shortLabel}</strong>
+                  <span>{done}/{all.length}</span>
+                  <i className="ev-phase-bar"><b style={{ width: `${pct}%` }} /></i>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ev-toolbar">
+            <input
+              type="search"
+              className="ev-search"
+              value={msSearch}
+              onChange={(e) => setMsSearch(e.target.value)}
+              placeholder="Buscar tarefa ou responsável..."
+              aria-label="Buscar tarefas do cronograma"
+            />
+            <div className="ev-chip-row" role="group" aria-label="Filtrar tarefas">
+              {(
+                [
+                  ['all', 'Todas'],
+                  ['pending', 'Pendentes'],
+                  ['overdue', 'Atrasadas'],
+                  ['high', 'Alta prioridade'],
+                  ['done', 'Concluídas'],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`ev-chip${msFilter === id ? ' is-active' : ''}`}
+                  aria-pressed={msFilter === id}
+                  onClick={() => setMsFilter(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="ev-chip-row" role="group" aria-label="Filtrar tarefas por categoria">
+            <button
+              type="button"
+              className={`ev-chip${msCatFilter === 'all' ? ' is-active' : ''}`}
+              onClick={() => setMsCatFilter('all')}
+            >
+              Todas categorias
+            </button>
+            {EVENT_CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={`ev-chip${msCatFilter === c.id ? ' is-active' : ''}`}
+                onClick={() => setMsCatFilter(c.id)}
+              >
+                <span className="ev-chip-dot" style={{ background: c.color }} />
+                <span>{c.shortLabel}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="ev-stack ev-stack--sm">
+            {EVENT_PHASES.filter((p) => activePhase === 'all' || p.id === activePhase).map((phase) => {
               const allInPhase = data.milestones.filter((m) => m.phase === phase.id);
               const visible = allInPhase.filter((m) => {
-                if (msFilter === 'pending') return !m.done;
-                if (msFilter === 'done') return m.done;
-                if (msFilter === 'high') return m.priority === 'alta';
+                if (msFilter === 'pending' && m.done) return false;
+                if (msFilter === 'done' && !m.done) return false;
+                if (msFilter === 'high' && m.priority !== 'alta') return false;
+                if (msFilter === 'overdue' && (m.done || !m.dueDate || m.dueDate >= todayIso)) return false;
+                if (msCatFilter !== 'all' && m.category !== msCatFilter) return false;
+                if (msQuery && !`${m.title} ${m.owner ?? ''} ${m.notes ?? ''}`.toLocaleLowerCase('pt-BR').includes(msQuery)) {
+                  return false;
+                }
                 return true;
               });
-              if (allInPhase.length === 0 && msFilter !== 'all') return null;
+              if (allInPhase.length === 0 && (msFilter !== 'all' || msCatFilter !== 'all' || msQuery)) return null;
+              if (visible.length === 0 && (msFilter !== 'all' || msCatFilter !== 'all' || msQuery)) return null;
               const doneCount = allInPhase.filter((m) => m.done).length;
               const pct = allInPhase.length > 0 ? Math.round((doneCount / allInPhase.length) * 100) : 0;
+              const collapsed = Boolean(collapsedPhases[phase.id]);
               const draft = quickDrafts[phase.id] ?? '';
 
               return (
                 <section key={phase.id} className="ev-card">
                   <div className="ev-card-head">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="ev-kpi-edit-btn"
+                      onClick={() =>
+                        setCollapsedPhases((prev) => ({ ...prev, [phase.id]: !collapsed }))
+                      }
+                    >
                       <h3 className="ev-card-title">{phase.label}</h3>
                       <span className="ev-badge">
                         {doneCount}/{allInPhase.length}
                       </span>
-                    </div>
+                    </button>
                     {!readOnly && (
                       <button
                         type="button"
@@ -276,7 +436,7 @@ export function EventsScheduleTab({
                     </div>
                   )}
 
-                  {visible.length > 0 && (
+                  {!collapsed && visible.length > 0 && (
                     <ul className="ev-row-list">
                       {visible.map((m) => {
                         const overdue = !m.done && Boolean(m.dueDate && m.dueDate < todayIso);
@@ -329,7 +489,7 @@ export function EventsScheduleTab({
                     </ul>
                   )}
 
-                  {!readOnly && (
+                  {!collapsed && !readOnly && (
                     <form
                       className="ev-inline-add"
                       onSubmit={(e) => {
@@ -358,60 +518,129 @@ export function EventsScheduleTab({
         </>
       )}
 
-      {/* ─────────── Roteiro do Dia ─────────── */}
+      {/* ─────────── Roteiro do Dia (Run-of-Show Pro) ─────────── */}
       {subView === 'day' && (
-        sortedSchedule.length === 0 ? (
-          <div className="ev-empty">
-            <strong>Roteiro do dia ainda vazio.</strong>
-            <span>Monte o minuto a minuto da cerimônia e festa para compartilhar com cerimonial e fornecedores.</span>
-          </div>
-        ) : (
-          <div className="ev-timeline">
-            {sortedSchedule.map((block) => {
-              const vendorLabel = block.vendorId ? vendorMap.get(block.vendorId) : undefined;
-              return (
-                <div key={block.id} className={`ev-timeline-item${block.done ? ' is-done' : ''}`}>
-                  <div className="ev-timeline-time">
-                    {block.startTime}
-                    {block.endTime ? `–${block.endTime}` : ''}
-                  </div>
-                  <div className="ev-timeline-content">
-                    <span className="ev-timeline-title">{block.title}</span>
-                    <div className="ev-row-meta">
-                      {block.location && <span>{block.location}</span>}
-                      {block.owner && <span className="ev-badge">{block.owner}</span>}
-                      {vendorLabel && <span className="ev-badge ev-badge--info">{vendorLabel}</span>}
+        <>
+          {sortedSchedule.length > 0 && (
+            <div className="ev-runshow-bar">
+              <div className="ev-runshow-stats">
+                <span className="ev-badge">
+                  <ClockIcon size={12} />
+                  <span>{formatDuration(schMetrics.totalMinutes)} de programação</span>
+                </span>
+                <span className="ev-badge ev-badge--ok">
+                  {schMetrics.doneCount}/{sortedSchedule.length} concluído(s)
+                </span>
+                {schMetrics.overlaps.size > 0 && (
+                  <span className="ev-badge ev-badge--warn">
+                    {schMetrics.overlaps.size} bloco(s) sobreposto(s)
+                  </span>
+                )}
+              </div>
+              <div className="ev-chip-row" role="group" aria-label="Filtrar trilha do roteiro">
+                <button
+                  type="button"
+                  className={`ev-chip${trackFilter === 'all' ? ' is-active' : ''}`}
+                  onClick={() => setTrackFilter('all')}
+                >
+                  Todas as trilhas
+                </button>
+                {(['cerimonia', 'festa', 'noivos', 'bastidores'] as const).map((tr) => (
+                  <button
+                    key={tr}
+                    type="button"
+                    className={`ev-chip${trackFilter === tr ? ' is-active' : ''}`}
+                    onClick={() => setTrackFilter(tr)}
+                  >
+                    <span className="ev-chip-dot" style={{ background: SCHEDULE_TRACK_META[tr].color }} />
+                    <span>{SCHEDULE_TRACK_META[tr].label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {visibleSchedule.length === 0 ? (
+            <div className="ev-empty">
+              <strong>Roteiro do dia ainda vazio.</strong>
+              <span>Monte o minuto a minuto da cerimônia e festa para compartilhar com cerimonial e fornecedores.</span>
+            </div>
+          ) : (
+            <div className="ev-timeline">
+              {visibleSchedule.map((block) => {
+                const vendor = block.vendorId ? vendorMap.get(block.vendorId) : undefined;
+                const track = block.track ?? 'cerimonia';
+                const trackMeta = SCHEDULE_TRACK_META[track];
+                const durMins = schMetrics.durationsById.get(block.id) ?? 0;
+                const hasOverlap = schMetrics.overlaps.has(block.id);
+                const vendorWa = vendor
+                  ? buildWhatsAppUrlWithText(
+                      vendor.phone,
+                      `Olá! Sobre o roteiro de "${title}" às ${block.startTime} (${block.title}).`,
+                    )
+                  : undefined;
+
+                return (
+                  <div
+                    key={block.id}
+                    className={`ev-timeline-item ev-timeline-item--${track}${block.done ? ' is-done' : ''}${hasOverlap ? ' is-overlap' : ''}`}
+                  >
+                    <div className="ev-timeline-time">
+                      <span>
+                        {block.startTime}
+                        {block.endTime ? `–${block.endTime}` : ''}
+                      </span>
+                      {block.endTime && durMins > 0 && (
+                        <small className="ev-timeline-dur">{formatDuration(durMins)}</small>
+                      )}
                     </div>
-                    {block.notes && (
-                      <span style={{ fontSize: '0.78rem', color: 'var(--ink-secondary)' }}>{block.notes}</span>
-                    )}
+                    <div className="ev-timeline-content">
+                      <span className="ev-timeline-title">{block.title}</span>
+                      <div className="ev-row-meta">
+                        <span className="ev-badge">
+                          <span className="ev-chip-dot" style={{ background: trackMeta.color }} />
+                          {trackMeta.label}
+                        </span>
+                        {hasOverlap && <span className="ev-badge ev-badge--warn">Conflito / paralelo</span>}
+                        {block.location && <span>{block.location}</span>}
+                        {block.owner && <span className="ev-badge">{block.owner}</span>}
+                        {block.musicCue && <span className="ev-badge ev-badge--info">♪ {block.musicCue}</span>}
+                        {vendor && <span className="ev-badge ev-badge--info">{vendor.itemName} · {vendor.vendorName}</span>}
+                        {vendorWa && (
+                          <a className="ev-link-pill" href={vendorWa} target="_blank" rel="noopener noreferrer">
+                            WhatsApp
+                          </a>
+                        )}
+                      </div>
+                      {block.notes && <span className="ev-row-note">{block.notes}</span>}
+                    </div>
+                    <div className="ev-row-actions">
+                      <button
+                        type="button"
+                        className={`ev-check${block.done ? ' is-checked' : ''}`}
+                        disabled={readOnly}
+                        aria-label={block.done ? `Desmarcar ${block.title}` : `Concluir ${block.title}`}
+                        onClick={() => onToggleScheduleBlock(block.id)}
+                      >
+                        {block.done && <CheckIcon size={12} />}
+                      </button>
+                      {!readOnly && (
+                        <>
+                          <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${block.title}`} onClick={() => onEditScheduleBlock(block)}>
+                            <EditIcon size={14} />
+                          </button>
+                          <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${block.title}`} onClick={() => onDeleteScheduleBlock(block.id)}>
+                            <TrashIcon size={14} />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
-                  <div className="ev-row-actions">
-                    <button
-                      type="button"
-                      className={`ev-check${block.done ? ' is-checked' : ''}`}
-                      disabled={readOnly}
-                      aria-label={block.done ? `Desmarcar ${block.title}` : `Concluir ${block.title}`}
-                      onClick={() => onToggleScheduleBlock(block.id)}
-                    >
-                      {block.done && <CheckIcon size={12} />}
-                    </button>
-                    {!readOnly && (
-                      <>
-                        <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${block.title}`} onClick={() => onEditScheduleBlock(block)}>
-                          <EditIcon size={14} />
-                        </button>
-                        <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${block.title}`} onClick={() => onDeleteScheduleBlock(block.id)}>
-                          <TrashIcon size={14} />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </div>
   );

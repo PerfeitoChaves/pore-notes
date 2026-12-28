@@ -283,3 +283,170 @@ test('exporters escape CSV formulas and produce valid Markdown and search text',
   assert.ok(getEventsSearchText(serializeEventsData(data)).includes('Chácara das Flores'));
   assert.equal(diffDaysIso('2026-12-28', addMonthsIso('2026-12-28', 1)), 31);
 });
+
+test('Eventos v2 parser sanitizes palette hex, music links, tables, contributions, packing, and guest fields', () => {
+  const raw = JSON.stringify({
+    preset: 'wedding',
+    coverStyle: 'botanical',
+    contingencyPct: 80,
+    palette: [
+      { id: 'c1', name: 'Oliva', hex: '#4A6B52' },
+      { id: 'c2', name: 'Invalida', hex: 'red' },
+    ],
+    payers: ['Noiva', 'Noivo', 'Noiva'],
+    contributions: [
+      { id: 'ctr1', label: 'Ajuda pais', contributor: 'Pais', date: '2026-12-01', amountCents: 500_000, received: true },
+    ],
+    tables: [
+      { id: 't1', name: 'Mesa 1', capacity: 8, shape: 'imperial' },
+      { id: 't2', name: 'Mesa 2', capacity: 0, shape: 'unknown' },
+    ],
+    musicCues: [
+      { id: 'm1', section: 'cerimonia', moment: 'Entrada', song: 'Canon in D', link: 'javascript:alert(1)', confirmed: true },
+      { id: 'm2', section: 'festa', moment: 'Pista', song: 'Song', link: 'https://open.spotify.com/track/abc', confirmed: false },
+    ],
+    packingItems: [
+      { id: 'pk1', category: 'kit_dia', title: 'Alianças', quantity: 1, done: false },
+    ],
+    vendors: [
+      {
+        id: 'v1',
+        itemName: 'Buffet',
+        category: 'buffet',
+        vendorName: 'Sabor',
+        status: 'contratado',
+        pricingModel: 'per_guest',
+        unitPriceCents: 20_000,
+        quotedCents: 2_000_000,
+        contractedCents: 2_000_000,
+        contractSigned: true,
+        pixKey: 'buffet@exemplo.com',
+        deliverables: [{ id: 'd1', text: 'Coquetel volante', done: true }],
+        payments: [{ id: 'p1', label: 'Sinal', dueDate: '2027-01-10', amountCents: 500_000, paid: true, paidBy: 'Noiva' }],
+      },
+    ],
+    guests: [
+      { id: 'g1', name: 'Casal', group: 'familia', priority: 'A', rsvp: 'confirmado', adults: 2, children: 1, babies: 1, saveTheDateSent: true, inviteSent: true },
+    ],
+  });
+
+  const parsed = parseEventsData(raw);
+  assert.equal(parsed.coverStyle, 'botanical');
+  assert.equal(parsed.contingencyPct, 50); // clamped
+  assert.equal(parsed.palette?.length, 1);
+  assert.equal(parsed.palette?.[0].hex, '#4a6b52');
+  assert.deepEqual(parsed.payers, ['Noiva', 'Noivo']);
+  assert.equal(parsed.tables?.length, 2);
+  assert.equal(parsed.tables?.[1].capacity, 1);
+  assert.equal(parsed.tables?.[1].shape, 'round');
+  assert.equal(parsed.musicCues?.[0].link, undefined);
+  assert.equal(parsed.musicCues?.[1].link, 'https://open.spotify.com/track/abc');
+  assert.equal(parsed.vendors[0].pricingModel, 'per_guest');
+  assert.equal(parsed.vendors[0].unitPriceCents, 20_000);
+  assert.equal(parsed.vendors[0].contractSigned, true);
+  assert.equal(parsed.vendors[0].payments[0].paidBy, 'Noiva');
+  assert.equal(parsed.guests[0].babies, 1);
+  assert.equal(parsed.guests[0].priority, 'A');
+});
+
+test('eventsAnalytics computes readiness, insights, savings, payers, simulator, overlaps, comparator, catering, bulk import, and dossier', async () => {
+  const analytics = await import('../src/lib/eventsAnalytics.ts');
+  const data = createDefaultEventsData('wedding', '2027-06-28', '2026-12-28');
+  assert.ok(data.milestones.length >= 25);
+  data.totalBudgetCents = 5_000_000;
+  data.expectedGuests = 100;
+  data.contingencyPct = 10;
+  data.contributions = [
+    { id: 'c1', label: 'Depósito casal', contributor: 'Noivos', date: '2026-12-01', amountCents: 1_000_000, received: true },
+  ];
+  data.vendors = [
+    {
+      id: 'v1',
+      itemName: 'Buffet',
+      category: 'buffet',
+      vendorName: 'Buffet A',
+      status: 'contratado',
+      pricingModel: 'per_guest',
+      unitPriceCents: 20_000,
+      quotedCents: 2_000_000,
+      contractedCents: 2_000_000,
+      contractSigned: false,
+      payments: [
+        { id: 'p1', label: 'Entrada', dueDate: '2026-12-10', amountCents: 500_000, paid: true, paidBy: 'Noiva' },
+        { id: 'p2', label: 'Restante', dueDate: '2026-12-20', amountCents: 1_500_000, paid: false, paidBy: 'Noivo' },
+      ],
+    },
+    {
+      id: 'v2',
+      itemName: 'Buffet',
+      category: 'buffet',
+      vendorName: 'Buffet B',
+      status: 'orcado',
+      quotedCents: 2_500_000,
+      contractedCents: 0,
+      payments: [],
+    },
+  ];
+  data.guests = [
+    { id: 'g1', name: 'Família Silva', group: 'familia', priority: 'A', rsvp: 'confirmado', adults: 2, children: 2, babies: 1, table: 'Mesa 1', dietary: 'Sem glúten', inviteSent: true },
+  ];
+  data.tables = [{ id: 't1', name: 'Mesa 1', capacity: 4, shape: 'round' }];
+  data.schedule = [
+    { id: 's1', startTime: '13:00', endTime: '15:30', title: 'Montagem', done: false },
+    { id: 's2', startTime: '14:00', endTime: '16:00', title: 'Making of', done: false },
+    { id: 's3', startTime: '23:30', endTime: '00:00', title: 'Encerramento', done: false },
+  ];
+
+  const readiness = analytics.computeEventReadiness(data, '2026-12-28');
+  assert.ok(readiness.score > 0 && readiness.score <= 100);
+
+  const insights = analytics.generateEventInsights(data, '2026-12-28');
+  assert.ok(insights.some((i) => i.id === 'overdue-payments'));
+  assert.ok(insights.some((i) => i.id === 'unsigned-contracts'));
+  assert.ok(insights.some((i) => i.id === 'tables-overbooked'));
+
+  const savings = analytics.computeSavingsPlan(data, '2026-12-28');
+  assert.equal(savings.contingencyCents, 500_000);
+  assert.equal(savings.coveredCents, 1_500_000);
+  assert.equal(savings.remainingToSaveCents, 4_000_000);
+  assert.ok(savings.monthlyTargetCents > 0);
+
+  const payers = analytics.computePayerBreakdown(data);
+  assert.equal(payers.rows.length, 3);
+  assert.equal(payers.rows.find((r) => r.payer === 'Noivo')?.pendingCents, 1_500_000);
+
+  const sim = analytics.simulateGuestScenario(data, 150);
+  assert.equal(sim.baseGuests, 5);
+  assert.equal(sim.simulatedTotalCents, 150 * 20_000);
+
+  const metrics = analytics.computeScheduleMetrics(data.schedule);
+  assert.equal(metrics.overlaps.has('s1'), true);
+  assert.equal(metrics.overlaps.has('s2'), true);
+  assert.equal(metrics.overlaps.has('s3'), false);
+  assert.equal(metrics.durationsById.get('s3'), 30);
+
+  const comps = analytics.groupVendorComparisons(data.vendors, 100);
+  assert.equal(comps[0].rows.length, 2);
+  assert.equal(comps[0].rows[0].isLowest, true);
+  assert.equal(comps[0].spreadCents, 500_000);
+
+  const catering = analytics.computeCateringCounts(data.guests);
+  assert.equal(catering.adultsConfirmed, 2);
+  assert.equal(catering.childrenConfirmed, 2);
+  assert.equal(catering.babiesConfirmed, 1);
+  assert.equal(catering.buffetEquivalentConfirmed, 3);
+  assert.equal(catering.dietaryGroups[0].label, 'Sem glúten');
+
+  const bulk = analytics.parseBulkGuestsText('Ana & Pedro (2)\nFamília Lima; 2 adultos, 1 criança; Mesa 2; Vegano\nCarlos - 3', 'amigos', 'A');
+  assert.equal(bulk.length, 3);
+  assert.equal(bulk[0].adults, 2);
+  assert.equal(bulk[1].children, 1);
+  assert.equal(bulk[1].table, 'Mesa 2');
+  assert.equal(bulk[1].dietary, 'Vegano');
+  assert.equal(bulk[2].adults, 3);
+
+  const dossier = analytics.exportEventDossierMarkdown(data, 'Nosso Casamento');
+  assert.ok(dossier.includes('# Dossiê Completo — Nosso Casamento'));
+  assert.ok(dossier.includes('Rateio por pagador'));
+  assert.ok(dossier.includes('Briefing') || dossier.includes('Resumo para Buffet'));
+});

@@ -1,18 +1,28 @@
 import {
+  buildGoogleMapsUrl,
   diffDaysIso,
   formatCountdownLabel,
   formatEventDatePt,
   formatEventShortDatePt,
   getEventCategorySummary,
+  getEventMonthlyCashflow,
   getEventPhaseMeta,
   summarizeEvent,
   type EventCategoryId,
   type EventData,
 } from '../../lib/events';
+import {
+  computeEventReadiness,
+  computeSavingsPlan,
+  generateEventInsights,
+  getEssentialCoverage,
+  type EventInsightTab,
+} from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
-import { CalendarIcon, PlusIcon } from '../Icons';
+import { CalendarIcon, MapPinIcon, PlusIcon, SparklesIcon } from '../Icons';
+import { EventBudgetDonutChart, EventCashflowBarChart, ReadinessRingChart } from './EventsCharts';
 
-export type EventsTabId = 'overview' | 'schedule' | 'vendors' | 'finances' | 'guests';
+export type EventsTabId = EventInsightTab;
 
 export function EventsOverviewTab({
   data,
@@ -27,6 +37,7 @@ export function EventsOverviewTab({
   onToggleMilestone,
   onTogglePaymentPaid,
   onFilterVendorsCategory,
+  onQuoteEssentialSlot,
 }: {
   data: EventData;
   todayIso: string;
@@ -40,9 +51,16 @@ export function EventsOverviewTab({
   onToggleMilestone: (id: string) => void;
   onTogglePaymentPaid: (vendorId: string, paymentId: string) => void;
   onFilterVendorsCategory: (category: EventCategoryId) => void;
+  onQuoteEssentialSlot: (category: EventCategoryId, itemName: string) => void;
 }) {
   const summary = summarizeEvent(data, todayIso);
   const categories = getEventCategorySummary(data);
+  const cashflow = getEventMonthlyCashflow(data, todayIso);
+  const readiness = computeEventReadiness(data, todayIso);
+  const insights = generateEventInsights(data, todayIso);
+  const savings = computeSavingsPlan(data, todayIso);
+  const coverage = data.preset === 'wedding' ? getEssentialCoverage(data) : [];
+  const essentialDone = coverage.filter((c) => c.contracted).length;
 
   const budgetPct =
     summary.totalBudgetCents > 0
@@ -61,6 +79,17 @@ export function EventsOverviewTab({
   const guestTarget = data.expectedGuests || summary.guestsTotalPeople;
   const guestPct =
     guestTarget > 0 ? Math.min(100, Math.round((summary.guestsConfirmedPeople / guestTarget) * 100)) : 0;
+
+  const countdownDays = summary.countdownDays;
+  const monthsPart = countdownDays !== null && countdownDays > 0 ? Math.floor(countdownDays / 30) : 0;
+  const daysPart = countdownDays !== null && countdownDays > 0 ? countdownDays % 30 : 0;
+
+  const receptionMaps = buildGoogleMapsUrl(
+    [data.venueName, data.venueAddress].filter(Boolean).join(', '),
+  );
+  const ceremonyMaps = buildGoogleMapsUrl(
+    [data.ceremonyVenueName, data.ceremonyVenueAddress].filter(Boolean).join(', '),
+  );
 
   type NextItem = {
     key: string;
@@ -119,50 +148,142 @@ export function EventsOverviewTab({
   nextItems.sort((a, b) => a.date.localeCompare(b.date));
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Hero Banner */}
-      <section className="ev-hero">
+    <div className="ev-stack">
+      {/* Editorial Hero Banner */}
+      <section className="ev-hero ev-hero--command">
         <div className="ev-hero-main">
-          <span className="ev-countdown-pill">
-            <CalendarIcon size={14} />
-            <span>{formatCountdownLabel(summary.countdownDays)}</span>
-          </span>
+          <div className="ev-hero-top-row">
+            <span className="ev-countdown-pill">
+              <CalendarIcon size={14} />
+              <span>{formatCountdownLabel(countdownDays)}</span>
+            </span>
+            {data.dressCode && <span className="ev-badge">Traje: {data.dressCode}</span>}
+            {data.eventStyle && <span className="ev-badge">{data.eventStyle}</span>}
+          </div>
+
+          {countdownDays !== null && countdownDays > 0 && (
+            <div className="ev-countdown-blocks" aria-hidden="true">
+              {monthsPart > 0 && (
+                <div className="ev-cd-unit">
+                  <strong>{monthsPart}</strong>
+                  <span>{monthsPart === 1 ? 'mês' : 'meses'}</span>
+                </div>
+              )}
+              <div className="ev-cd-unit">
+                <strong>{monthsPart > 0 ? daysPart : countdownDays}</strong>
+                <span>{(monthsPart > 0 ? daysPart : countdownDays) === 1 ? 'dia' : 'dias'}</span>
+              </div>
+              <div className="ev-cd-unit ev-cd-unit--muted">
+                <strong>{countdownDays}</strong>
+                <span>dias totais</span>
+              </div>
+            </div>
+          )}
+
           <div className="ev-hero-meta">
             <strong>
               {formatEventDatePt(data.eventDate)}
               {data.eventTime ? ` às ${data.eventTime}` : ''}
             </strong>
-            <span>
-              {data.venueName
-                ? `${data.venueName}${data.venueAddress ? ` · ${data.venueAddress}` : ''}`
-                : 'Local ainda não definido — clique em “Detalhes” para preencher.'}
-            </span>
+            <div className="ev-hero-venues">
+              {data.ceremonyVenueName && (
+                <span className="ev-venue-line">
+                  <span>
+                    Cerimônia: <b>{data.ceremonyVenueName}</b>
+                    {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
+                  </span>
+                  {ceremonyMaps && (
+                    <a className="ev-link-pill" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
+                      <MapPinIcon size={12} />
+                      <span>Maps</span>
+                    </a>
+                  )}
+                </span>
+              )}
+              <span className="ev-venue-line">
+                <span>
+                  {data.venueName
+                    ? `${data.ceremonyVenueName ? 'Recepção: ' : ''}${data.venueName}${data.venueAddress ? ` · ${data.venueAddress}` : ''}`
+                    : 'Local ainda não definido — clique em “Detalhes” para preencher.'}
+                </span>
+                {receptionMaps && (
+                  <a className="ev-link-pill" href={receptionMaps} target="_blank" rel="noopener noreferrer">
+                    <MapPinIcon size={12} />
+                    <span>Maps</span>
+                  </a>
+                )}
+              </span>
+            </div>
           </div>
+
+          {data.palette && data.palette.length > 0 && (
+            <div className="ev-hero-palette" aria-label="Paleta de cores do evento">
+              {data.palette.slice(0, 6).map((sw) => (
+                <span key={sw.id} className="ev-hero-swatch" title={`${sw.name} (${sw.hex})`}>
+                  <i style={{ background: sw.hex }} />
+                  <span>{sw.name}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {!readOnly && (
+            <div className="ev-hero-actions">
+              <button type="button" className="ev-btn ev-btn--primary" onClick={onQuickAddVendor}>
+                <PlusIcon size={14} />
+                <span>Fornecedor</span>
+              </button>
+              <button type="button" className="ev-btn" onClick={onQuickAddDate}>
+                <PlusIcon size={14} />
+                <span>Data</span>
+              </button>
+              <button type="button" className="ev-btn" onClick={onQuickAddMilestone}>
+                <PlusIcon size={14} />
+                <span>Tarefa</span>
+              </button>
+              <button type="button" className="ev-btn" onClick={onQuickAddGuest}>
+                <PlusIcon size={14} />
+                <span>Convidado</span>
+              </button>
+            </div>
+          )}
         </div>
 
-        {!readOnly && (
-          <div className="ev-hero-actions">
-            <button type="button" className="ev-btn ev-btn--primary" onClick={onQuickAddVendor}>
-              <PlusIcon size={14} />
-              <span>Fornecedor</span>
-            </button>
-            <button type="button" className="ev-btn" onClick={onQuickAddDate}>
-              <PlusIcon size={14} />
-              <span>Data</span>
-            </button>
-            <button type="button" className="ev-btn" onClick={onQuickAddMilestone}>
-              <PlusIcon size={14} />
-              <span>Tarefa</span>
-            </button>
-            <button type="button" className="ev-btn" onClick={onQuickAddGuest}>
-              <PlusIcon size={14} />
-              <span>Convidado</span>
-            </button>
-          </div>
-        )}
+        <ReadinessRingChart readiness={readiness} />
       </section>
 
-      {/* 4 KPI Cards */}
+      {/* Central de Alertas & Inteligência */}
+      <section className="ev-insights-strip" aria-label="Central de alertas e inteligência">
+        <div className="ev-insights-head">
+          <SparklesIcon size={14} />
+          <span>Central de Alertas ({insights.length})</span>
+        </div>
+        <div className="ev-insights-grid">
+          {insights.slice(0, 6).map((ins) => (
+            <div key={ins.id} className={`ev-insight-card ev-insight-card--${ins.severity}`}>
+              <div className="ev-insight-copy">
+                <strong>{ins.title}</strong>
+                <span>{ins.detail}</span>
+              </div>
+              <button
+                type="button"
+                className="ev-btn ev-btn--sm"
+                onClick={() => {
+                  if (ins.filterCategory && ins.targetTab === 'vendors') {
+                    onFilterVendorsCategory(ins.filterCategory);
+                  } else {
+                    onNavigateTab(ins.targetTab);
+                  }
+                }}
+              >
+                {ins.actionLabel}
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 4 Executive KPI Cards */}
       <div className="ev-kpi-grid">
         <div className="ev-kpi-card">
           <span className="ev-kpi-label">Orçamento contratado</span>
@@ -177,13 +298,13 @@ export function EventsOverviewTab({
           </div>
           <span className="ev-kpi-sub">
             {summary.totalBudgetCents > 0
-              ? `${budgetPct}% de ${formatMoney(summary.totalBudgetCents, data.currency)}`
+              ? `${budgetPct}% de ${formatMoney(summary.totalBudgetCents, data.currency)} · Reserva +${formatMoney(savings.contingencyCents, data.currency)}`
               : 'Defina um orçamento total em Finanças'}
           </span>
         </div>
 
         <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Pagamentos</span>
+          <span className="ev-kpi-label">Pagamentos & Poupança</span>
           <span className="ev-kpi-value ev-kpi-value--ok">
             {formatMoney(summary.paidCents, data.currency)}
           </span>
@@ -191,25 +312,29 @@ export function EventsOverviewTab({
             <div className="ev-progress-fill ev-progress-fill--ok" style={{ width: `${paidPct}%` }} />
           </div>
           <span className="ev-kpi-sub">
-            {summary.overdueCount > 0
-              ? `${summary.overdueCount} vencida(s) · ${formatMoney(summary.pendingCents, data.currency)} pendente`
-              : `${formatMoney(summary.pendingCents, data.currency)} a pagar`}
+            {savings.monthlyTargetCents > 0
+              ? `Meta: ${formatMoney(savings.monthlyTargetCents, data.currency)}/mês (${savings.monthsLeft}m)`
+              : summary.overdueCount > 0
+                ? `${summary.overdueCount} vencida(s)`
+                : 'Meta concluída'}
           </span>
         </div>
 
         <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Preparação</span>
+          <span className="ev-kpi-label">Preparação & Essenciais</span>
           <span className="ev-kpi-value">{milestonePct}%</span>
           <div className="ev-progress">
             <div className="ev-progress-fill" style={{ width: `${milestonePct}%` }} />
           </div>
           <span className="ev-kpi-sub">
-            {summary.milestonesDone}/{summary.milestonesTotal} tarefas · {summary.vendorsContracted} fechados
+            {coverage.length > 0
+              ? `${essentialDone}/${coverage.length} essenciais · ${summary.milestonesDone}/${summary.milestonesTotal} tarefas`
+              : `${summary.milestonesDone}/${summary.milestonesTotal} tarefas · ${summary.vendorsContracted} fechados`}
           </span>
         </div>
 
         <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Convidados</span>
+          <span className="ev-kpi-label">Convidados & Custo/Pess.</span>
           <span className="ev-kpi-value">
             {summary.guestsConfirmedPeople}
             {guestTarget > 0 ? ` / ${guestTarget}` : ''}
@@ -225,11 +350,39 @@ export function EventsOverviewTab({
         </div>
       </div>
 
-      {/* Two-Column Details */}
+      {/* Charts Two-Column */}
+      <div className="ev-two-col ev-two-col--even">
+        <section className="ev-card">
+          <div className="ev-card-head">
+            <h2 className="ev-card-title">Distribuição por categoria</h2>
+            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('finances')}>
+              Abrir Finanças
+            </button>
+          </div>
+          <EventBudgetDonutChart
+            categories={categories}
+            currency={data.currency}
+            totalBudgetCents={summary.totalBudgetCents}
+            onSelectCategory={onFilterVendorsCategory}
+          />
+        </section>
+
+        <section className="ev-card">
+          <div className="ev-card-head">
+            <h2 className="ev-card-title">Fluxo mensal de pagamentos</h2>
+            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('finances')}>
+              Detalhar
+            </button>
+          </div>
+          <EventCashflowBarChart cashflow={cashflow} currency={data.currency} />
+        </section>
+      </div>
+
+      {/* Coverage Radar + Next Items */}
       <div className="ev-two-col">
         <section className="ev-card">
           <div className="ev-card-head">
-            <h2 className="ev-card-title">Próximos passos & Datas</h2>
+            <h2 className="ev-card-title">Próximos passos, Datas & Parcelas</h2>
             <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('schedule')}>
               Ver tudo
             </button>
@@ -287,12 +440,47 @@ export function EventsOverviewTab({
 
         <section className="ev-card">
           <div className="ev-card-head">
-            <h2 className="ev-card-title">Orçamento por categoria</h2>
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('finances')}>
-              Abrir Finanças
+            <h2 className="ev-card-title">
+              {coverage.length > 0 ? 'Radar de fornecedores essenciais' : 'Orçamento por categoria'}
+            </h2>
+            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('vendors')}>
+              Fornecedores
             </button>
           </div>
-          {categories.length === 0 ? (
+          {coverage.length > 0 ? (
+            <div className="ev-coverage-grid">
+              {coverage.map((c) => (
+                <div
+                  key={`${c.slot.category}:${c.slot.itemName}`}
+                  className={`ev-coverage-pill${c.contracted ? ' is-done' : c.quoting ? ' is-quoting' : ''}`}
+                >
+                  <div className="ev-coverage-info">
+                    <strong>{c.slot.itemName}</strong>
+                    <span>
+                      {c.contracted
+                        ? c.vendors[0]?.vendorName || 'Fechado'
+                        : c.quoting
+                          ? `${c.vendors.length} cotação(ões)`
+                          : `Ideal: ${c.slot.criticalByMonthsBefore}m antes`}
+                    </span>
+                  </div>
+                  {!c.contracted && !readOnly ? (
+                    <button
+                      type="button"
+                      className="ev-btn ev-btn--sm"
+                      onClick={() => onQuoteEssentialSlot(c.slot.category, c.slot.itemName)}
+                    >
+                      + Cotar
+                    </button>
+                  ) : (
+                    <span className={`ev-badge${c.contracted ? ' ev-badge--ok' : ''}`}>
+                      {c.contracted ? 'Fechado' : 'Pendente'}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : categories.length === 0 ? (
             <div className="ev-empty">
               <strong>Sem categorias com valores ainda.</strong>
               <span>Adicione fornecedores ou tetos por categoria na aba Finanças.</span>
@@ -318,9 +506,6 @@ export function EventsOverviewTab({
                       <span className="ev-cat-name">
                         <span className="ev-cat-dot" style={{ background: cat.color }} />
                         <span>{cat.shortLabel}</span>
-                        {cat.quotingCount > 0 && (
-                          <span className="ev-badge ev-badge--info">{cat.quotingCount} cotação</span>
-                        )}
                       </span>
                       <span className="ev-cat-numbers">
                         <strong style={{ color: isOver ? 'var(--ev-danger)' : 'var(--ink-primary)' }}>
@@ -332,10 +517,7 @@ export function EventsOverviewTab({
                     <div className="ev-progress">
                       <div
                         className={`ev-progress-fill${isOver ? ' ev-progress-fill--danger' : ''}`}
-                        style={{
-                          width: `${pct}%`,
-                          ...(isOver ? {} : { background: cat.color }),
-                        }}
+                        style={{ width: `${pct}%`, ...(isOver ? {} : { background: cat.color }) }}
                       />
                     </div>
                   </button>
@@ -351,9 +533,7 @@ export function EventsOverviewTab({
           <div className="ev-card-head">
             <h2 className="ev-card-title">Notas gerais</h2>
           </div>
-          <p style={{ margin: 0, fontSize: '0.88rem', lineHeight: 1.55, color: 'var(--ink-secondary)', whiteSpace: 'pre-wrap' }}>
-            {data.notes}
-          </p>
+          <p className="ev-notes-prose">{data.notes}</p>
         </section>
       )}
     </div>

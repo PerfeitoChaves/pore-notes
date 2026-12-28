@@ -17,11 +17,29 @@ import {
   type EventVendorPayment,
   type VendorStatus,
 } from '../../lib/events';
+import { getEssentialCoverage, groupVendorComparisons } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
 import { getMediaBlobUrl } from '../../lib/mediaStore';
-import { CheckIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon } from '../Icons';
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  CheckIcon,
+  CopyIcon,
+  DownloadIcon,
+  EditIcon,
+  PlusIcon,
+  TrashIcon,
+} from '../Icons';
 
-type VendorViewMode = 'grouped' | 'all';
+type VendorViewMode = 'grouped' | 'funnel' | 'compare';
+
+const FUNNEL_COLUMNS: readonly { id: VendorStatus; label: string }[] = [
+  { id: 'pesquisando', label: 'Pesquisando' },
+  { id: 'orcado', label: 'Orçado' },
+  { id: 'negociando', label: 'Negociando' },
+  { id: 'contratado', label: 'Contratado' },
+  { id: 'pago', label: 'Quitado' },
+];
 
 export function EventsVendorsTab({
   data,
@@ -32,8 +50,10 @@ export function EventsVendorsTab({
   onAddVendor,
   onEditVendor,
   onDeleteVendor,
+  onChangeVendorStatus,
   onCloseContract,
   onDiscardCompetitors,
+  onToggleDeliverable,
   onTogglePaymentPaid,
   onSyncPaymentToFinances,
   onNotify,
@@ -43,11 +63,13 @@ export function EventsVendorsTab({
   readOnly: boolean;
   initialCategory?: EventCategoryId | 'all';
   onClearInitialCategory?: () => void;
-  onAddVendor: (category?: EventCategoryId) => void;
+  onAddVendor: (category?: EventCategoryId, defaultItemName?: string) => void;
   onEditVendor: (vendor: EventVendor) => void;
   onDeleteVendor: (id: string) => void;
+  onChangeVendorStatus: (vendorId: string, status: VendorStatus) => void;
   onCloseContract: (vendor: EventVendor) => void;
   onDiscardCompetitors: (itemName: string, keepVendorId: string) => void;
+  onToggleDeliverable: (vendorId: string, deliverableId: string) => void;
   onTogglePaymentPaid: (vendorId: string, paymentId: string) => void;
   onSyncPaymentToFinances: (vendor: EventVendor, payment: EventVendorPayment) => void;
   onNotify?: (msg: string) => void;
@@ -56,6 +78,7 @@ export function EventsVendorsTab({
   const [catFilter, setCatFilter] = useState<EventCategoryId | 'all'>(initialCategory);
   const [statusFilter, setStatusFilter] = useState<VendorStatus | 'all'>('all');
   const [viewMode, setViewMode] = useState<VendorViewMode>('grouped');
+  const [showCoverage, setShowCoverage] = useState(data.preset === 'wedding');
   const [expandedPayments, setExpandedPayments] = useState<Record<string, boolean>>({});
   const [pendingDiscardOffer, setPendingDiscardOffer] = useState<{
     itemName: string;
@@ -76,7 +99,7 @@ export function EventsVendorsTab({
       if (activeCategory !== 'all' && v.category !== activeCategory) return false;
       if (statusFilter !== 'all' && v.status !== statusFilter) return false;
       if (!q) return true;
-      const hay = `${v.itemName} ${v.vendorName} ${v.contactName ?? ''} ${v.notes ?? ''}`.toLocaleLowerCase('pt-BR');
+      const hay = `${v.itemName} ${v.vendorName} ${v.contactName ?? ''} ${v.notes ?? ''} ${v.pros ?? ''} ${v.cons ?? ''}`.toLocaleLowerCase('pt-BR');
       return hay.includes(q);
     });
   }, [data.vendors, activeCategory, statusFilter, search]);
@@ -93,6 +116,17 @@ export function EventsVendorsTab({
       items: map.get(meta.id)!.sort((a, b) => a.itemName.localeCompare(b.itemName, 'pt-BR') || a.vendorName.localeCompare(b.vendorName, 'pt-BR')),
     }));
   }, [filtered]);
+
+  const comparisonGroups = useMemo(
+    () => groupVendorComparisons(filtered, data.expectedGuests || 100),
+    [filtered, data.expectedGuests],
+  );
+
+  const coverage = useMemo(
+    () => (data.preset === 'wedding' ? getEssentialCoverage(data) : []),
+    [data],
+  );
+  const missingCoverage = coverage.filter((c) => !c.contracted);
 
   const handleCloseClick = (vendor: EventVendor) => {
     onCloseContract(vendor);
@@ -124,6 +158,15 @@ export function EventsVendorsTab({
     a.click();
   };
 
+  const handleCopyPix = async (pixKey: string, vendorName: string) => {
+    try {
+      await navigator.clipboard.writeText(pixKey);
+      onNotify?.(`Chave Pix de ${vendorName} copiada!`);
+    } catch {
+      onNotify?.('Não foi possível copiar a chave Pix.');
+    }
+  };
+
   const renderCard = (vendor: EventVendor) => {
     const contracted = isVendorContracted(vendor);
     const effective = getVendorEffectiveCents(vendor);
@@ -134,6 +177,8 @@ export function EventsVendorsTab({
     const webUrl = sanitizeEventUrl(vendor.website);
     const showPay = expandedPayments[vendor.id] ?? (contracted && vendor.payments.length > 0);
     const catMeta = getEventCategoryMeta(vendor.category);
+    const deliverables = vendor.deliverables ?? [];
+    const dlvDone = deliverables.filter((d) => d.done).length;
 
     return (
       <article
@@ -152,7 +197,7 @@ export function EventsVendorsTab({
           </span>
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 }}>
+        <div className="ev-vendor-price-row">
           <span className="ev-vendor-price">{formatMoney(effective, data.currency)}</span>
           {vendor.rating ? (
             <span className="ev-stars" aria-label={`Avaliação ${vendor.rating} de 5`}>
@@ -161,8 +206,22 @@ export function EventsVendorsTab({
           ) : null}
         </div>
 
+        <div className="ev-row-meta">
+          {contracted && (
+            <span className={`ev-badge${vendor.contractSigned ? ' ev-badge--ok' : ' ev-badge--warn'}`}>
+              {vendor.contractSigned ? 'Contrato assinado' : 'Contrato pendente'}
+            </span>
+          )}
+          {vendor.pricingModel === 'per_guest' && vendor.unitPriceCents ? (
+            <span className="ev-badge ev-badge--info">
+              {formatMoney(vendor.unitPriceCents, data.currency)}/convidado
+            </span>
+          ) : null}
+          {vendor.contractDate && <span className="ev-badge">Fechado em {formatEventShortDatePt(vendor.contractDate)}</span>}
+        </div>
+
         {contracted && vendor.quotedCents > 0 && vendor.contractedCents > 0 && vendor.contractedCents !== vendor.quotedCents && (
-          <span style={{ fontSize: '0.75rem', color: 'var(--ink-muted)' }}>
+          <span className="ev-kpi-sub">
             Orçado inicialmente: {formatMoney(vendor.quotedCents, data.currency)}
           </span>
         )}
@@ -174,11 +233,32 @@ export function EventsVendorsTab({
           </div>
         )}
 
-        {vendor.notes && (
-          <span style={{ fontSize: '0.8rem', color: 'var(--ink-secondary)' }}>{vendor.notes}</span>
+        {deliverables.length > 0 && (
+          <div className="ev-deliverables-box">
+            <span className="ev-kpi-label">Entregáveis ({dlvDone}/{deliverables.length})</span>
+            <ul className="ev-dlv-list">
+              {deliverables.map((d) => (
+                <li key={d.id}>
+                  <button
+                    type="button"
+                    className={`ev-dlv-item${d.done ? ' is-done' : ''}`}
+                    disabled={readOnly}
+                    onClick={() => onToggleDeliverable(vendor.id, d.id)}
+                  >
+                    <span className={`ev-check ev-check--sm${d.done ? ' is-checked' : ''}`}>
+                      {d.done && <CheckIcon size={12} />}
+                    </span>
+                    <span>{d.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
-        {(waUrl || igUrl || webUrl || vendor.email) && (
+        {vendor.notes && <span className="ev-row-note">{vendor.notes}</span>}
+
+        {(waUrl || igUrl || webUrl || vendor.email || vendor.pixKey) && (
           <div className="ev-vendor-links">
             {waUrl && (
               <a className="ev-link-pill" href={waUrl} target="_blank" rel="noopener noreferrer">
@@ -199,6 +279,16 @@ export function EventsVendorsTab({
               <a className="ev-link-pill" href={`mailto:${vendor.email}`}>
                 E-mail
               </a>
+            )}
+            {vendor.pixKey && (
+              <button
+                type="button"
+                className="ev-link-pill"
+                onClick={() => void handleCopyPix(vendor.pixKey!, vendor.vendorName)}
+              >
+                <CopyIcon size={12} />
+                <span>Copiar Pix</span>
+              </button>
             )}
           </div>
         )}
@@ -223,7 +313,7 @@ export function EventsVendorsTab({
         {(contracted || vendor.payments.length > 0) && (
           <div className="ev-payments-strip">
             <div className="ev-cat-top">
-              <span style={{ fontSize: '0.76rem', color: 'var(--ink-muted)' }}>
+              <span className="ev-kpi-sub">
                 Pago: <strong style={{ color: 'var(--ev-ok)' }}>{formatMoney(paidSum, data.currency)}</strong>
                 {vendor.payments.length > 0 ? ` (${vendor.payments.filter((p) => p.paid).length}/${vendor.payments.length})` : ''}
               </span>
@@ -264,6 +354,7 @@ export function EventsVendorsTab({
                           {overdue ? 'Vencida · ' : ''}
                           {formatEventShortDatePt(p.dueDate)}
                           {p.method ? ` · ${p.method}` : ''}
+                          {p.paidBy ? ` · ${p.paidBy}` : ''}
                         </span>
                       </div>
                       <span className="ev-payment-amount">{formatMoney(p.amountCents, data.currency)}</span>
@@ -286,7 +377,7 @@ export function EventsVendorsTab({
 
         {/* Footer Actions */}
         {!readOnly && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
+          <div className="ev-vendor-foot">
             {!contracted && vendor.status !== 'descartado' ? (
               <button
                 type="button"
@@ -318,7 +409,7 @@ export function EventsVendorsTab({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div className="ev-stack">
       <div className="ev-toolbar">
         <input
           type="search"
@@ -328,7 +419,7 @@ export function EventsVendorsTab({
           placeholder="Buscar item, fornecedor ou contato..."
           aria-label="Buscar fornecedores"
         />
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <div className="ev-toolbar-actions">
           <div className="ev-subtabs" role="tablist" aria-label="Modo de visualização">
             <button
               type="button"
@@ -342,11 +433,20 @@ export function EventsVendorsTab({
             <button
               type="button"
               role="tab"
-              aria-selected={viewMode === 'all'}
-              className={`ev-subtab${viewMode === 'all' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('all')}
+              aria-selected={viewMode === 'funnel'}
+              className={`ev-subtab${viewMode === 'funnel' ? ' is-active' : ''}`}
+              onClick={() => setViewMode('funnel')}
             >
-              Todos
+              Funil
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'compare'}
+              className={`ev-subtab${viewMode === 'compare' ? ' is-active' : ''}`}
+              onClick={() => setViewMode('compare')}
+            >
+              Comparador
             </button>
           </div>
           {!readOnly && (
@@ -409,6 +509,40 @@ export function EventsVendorsTab({
         ))}
       </div>
 
+      {/* Essential Wedding Coverage Strip */}
+      {coverage.length > 0 && missingCoverage.length > 0 && (
+        <section className="ev-coverage-drawer">
+          <div className="ev-card-head">
+            <strong style={{ fontSize: '0.84rem' }}>
+              Itens essenciais sem contrato ({missingCoverage.length}/{coverage.length})
+            </strong>
+            <button
+              type="button"
+              className="ev-btn ev-btn--sm ev-btn--ghost"
+              onClick={() => setShowCoverage((v) => !v)}
+            >
+              {showCoverage ? 'Recolher' : 'Mostrar'}
+            </button>
+          </div>
+          {showCoverage && (
+            <div className="ev-chip-row">
+              {missingCoverage.map((c) => (
+                <button
+                  key={`${c.slot.category}:${c.slot.itemName}`}
+                  type="button"
+                  className="ev-chip"
+                  disabled={readOnly}
+                  onClick={() => onAddVendor(c.slot.category, c.slot.itemName)}
+                >
+                  <PlusIcon size={12} />
+                  <span>{c.slot.itemName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
       {pendingDiscardOffer && (
         <div className="ev-compare-banner" role="status">
           <span>
@@ -448,10 +582,163 @@ export function EventsVendorsTab({
             </button>
           )}
         </div>
-      ) : viewMode === 'all' ? (
-        <div className="ev-vendor-grid">{filtered.map(renderCard)}</div>
+      ) : viewMode === 'funnel' ? (
+        <div className="ev-kanban" role="region" aria-label="Funil de fornecedores">
+          {FUNNEL_COLUMNS.map((col, colIdx) => {
+            const items = filtered.filter((v) => v.status === col.id);
+            const sumCents = items.reduce((s, v) => s + getVendorEffectiveCents(v), 0);
+            const prevStatus = colIdx > 0 ? FUNNEL_COLUMNS[colIdx - 1].id : null;
+            const nextStatus = colIdx < FUNNEL_COLUMNS.length - 1 ? FUNNEL_COLUMNS[colIdx + 1].id : null;
+            return (
+              <div key={col.id} className="ev-kanban-col">
+                <div className="ev-kanban-head">
+                  <strong>{col.label}</strong>
+                  <span className="ev-badge">{items.length}</span>
+                </div>
+                <span className="ev-kanban-sum">{formatMoney(sumCents, data.currency)}</span>
+                <div className="ev-kanban-cards">
+                  {items.length === 0 ? (
+                    <span className="ev-kanban-empty">Vazio</span>
+                  ) : (
+                    items.map((v) => (
+                      <div key={v.id} className="ev-kanban-card">
+                        <div className="ev-vendor-item">{v.itemName}</div>
+                        <button
+                          type="button"
+                          className="ev-kpi-edit-btn ev-kanban-title"
+                          onClick={() => onEditVendor(v)}
+                        >
+                          {v.vendorName}
+                        </button>
+                        <div className="ev-kanban-price">{formatMoney(getVendorEffectiveCents(v), data.currency)}</div>
+                        {!readOnly && (
+                          <div className="ev-kanban-move">
+                            <button
+                              type="button"
+                              className="ev-icon-btn ev-icon-btn--bare"
+                              disabled={!prevStatus}
+                              aria-label={`Voltar ${v.vendorName}`}
+                              onClick={() => prevStatus && onChangeVendorStatus(v.id, prevStatus)}
+                            >
+                              <ArrowLeftIcon size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ev-btn ev-btn--sm ev-btn--ghost"
+                              onClick={() => onEditVendor(v)}
+                            >
+                              Abrir
+                            </button>
+                            <button
+                              type="button"
+                              className="ev-icon-btn ev-icon-btn--bare"
+                              disabled={!nextStatus}
+                              aria-label={`Avançar ${v.vendorName}`}
+                              onClick={() => nextStatus && onChangeVendorStatus(v.id, nextStatus)}
+                            >
+                              <ArrowRightIcon size={12} />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : viewMode === 'compare' ? (
+        <div className="ev-stack">
+          {comparisonGroups.map((group) => {
+            const catMeta = getEventCategoryMeta(group.category);
+            return (
+              <section key={group.key} className="ev-card">
+                <div className="ev-card-head">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <span className="ev-cat-dot" style={{ background: catMeta.color }} />
+                    <h3 className="ev-card-title">{group.itemName}</h3>
+                    <span className="ev-badge">{group.rows.length} proposta(s)</span>
+                    {group.spreadCents > 0 && (
+                      <span className="ev-badge ev-badge--info">
+                        Economia de até {formatMoney(group.spreadCents, data.currency)}
+                      </span>
+                    )}
+                  </div>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="ev-btn ev-btn--sm"
+                      onClick={() => onAddVendor(group.category, group.itemName)}
+                    >
+                      <PlusIcon size={12} />
+                      <span>Outra cotação</span>
+                    </button>
+                  )}
+                </div>
+                <div className="ev-compare-grid">
+                  {group.rows.map((row) => {
+                    const v = row.vendor;
+                    const contracted = isVendorContracted(v);
+                    return (
+                      <article
+                        key={v.id}
+                        className={`ev-compare-card${contracted ? ' is-winner' : row.isLowest ? ' is-best' : ''}`}
+                      >
+                        <div className="ev-vendor-head">
+                          <strong>{v.vendorName}</strong>
+                          <span className={`ev-status-pill ev-status-pill--${v.status}`}>
+                            {VENDOR_STATUS_META[v.status].shortLabel}
+                          </span>
+                        </div>
+                        <div className="ev-compare-price-block">
+                          <span className="ev-vendor-price">{formatMoney(row.effectiveCents, data.currency)}</span>
+                          <div className="ev-row-meta">
+                            {row.isLowest && <span className="ev-badge ev-badge--ok">Menor preço</span>}
+                            {row.deltaVsMinCents > 0 && (
+                              <span className="ev-badge ev-badge--warn">
+                                +{formatMoney(row.deltaVsMinCents, data.currency)} (+{row.deltaPct}%)
+                              </span>
+                            )}
+                            <span>{formatMoney(row.perGuestCents, data.currency)}/pess.</span>
+                          </div>
+                        </div>
+                        {v.rating ? (
+                          <span className="ev-stars">{'★'.repeat(v.rating)}{'☆'.repeat(5 - v.rating)}</span>
+                        ) : null}
+                        {(v.pros || v.cons) && (
+                          <div className="ev-vendor-notes-box">
+                            {v.pros && <span><strong>+</strong> {v.pros}</span>}
+                            {v.cons && <span><strong>−</strong> {v.cons}</span>}
+                          </div>
+                        )}
+                        {v.deliverables && v.deliverables.length > 0 && (
+                          <span className="ev-kpi-sub">{v.deliverables.length} item(ns) no escopo</span>
+                        )}
+                        {!readOnly && (
+                          <div className="ev-vendor-foot">
+                            {!contracted ? (
+                              <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={() => handleCloseClick(v)}>
+                                Fechar contrato
+                              </button>
+                            ) : (
+                              <span className="ev-badge ev-badge--ok">Escolhido</span>
+                            )}
+                            <button type="button" className="ev-btn ev-btn--sm" onClick={() => onEditVendor(v)}>
+                              Editar
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        <div className="ev-stack">
           {groupedByCategory.map(({ meta, items }) => {
             const catContracted = items.filter(isVendorContracted).reduce((s, v) => s + getVendorEffectiveCents(v), 0);
             const catPlanned = data.categoryBudgets[meta.id] ?? 0;

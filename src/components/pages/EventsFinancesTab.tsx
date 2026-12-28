@@ -6,19 +6,35 @@ import {
   getEventMonthlyCashflow,
   summarizeEvent,
   type EventCategoryId,
+  type EventContribution,
   type EventData,
   type EventVendor,
   type EventVendorPayment,
 } from '../../lib/events';
+import {
+  computePayerBreakdown,
+  computeSavingsPlan,
+  simulateGuestScenario,
+} from '../../lib/eventsAnalytics';
 import { formatCentsForInput, formatMoney, parseMoneyInputToCents } from '../../lib/finances';
-import { CheckIcon, DownloadIcon, EditIcon } from '../Icons';
+import { CheckIcon, DownloadIcon, EditIcon, PlusIcon, SparklesIcon, TrashIcon } from '../Icons';
+import { EventBudgetDonutChart, EventCashflowBarChart, PayerSplitBar } from './EventsCharts';
+
+type CashflowFilter = 'all' | 'pending' | 'overdue' | 'paid';
 
 export function EventsFinancesTab({
   data,
   todayIso,
   readOnly,
   onUpdateTotalBudget,
+  onRedistributeBudgets,
+  onUpdateContingencyPct,
   onUpdateCategoryBudget,
+  onAddPayer,
+  onRemovePayer,
+  onAddContribution,
+  onToggleContributionReceived,
+  onDeleteContribution,
   onTogglePaymentPaid,
   onSyncPaymentToFinances,
   onSyncAllPendingToFinances,
@@ -28,7 +44,14 @@ export function EventsFinancesTab({
   todayIso: string;
   readOnly: boolean;
   onUpdateTotalBudget: (cents: number) => void;
+  onRedistributeBudgets: () => void;
+  onUpdateContingencyPct: (pct: number) => void;
   onUpdateCategoryBudget: (category: EventCategoryId, cents: number) => void;
+  onAddPayer: (name: string) => void;
+  onRemovePayer: (name: string) => void;
+  onAddContribution: () => void;
+  onToggleContributionReceived: (id: string) => void;
+  onDeleteContribution: (id: string) => void;
   onTogglePaymentPaid: (vendorId: string, paymentId: string) => void;
   onSyncPaymentToFinances: (vendor: EventVendor, payment: EventVendorPayment) => void;
   onSyncAllPendingToFinances: () => void;
@@ -37,11 +60,19 @@ export function EventsFinancesTab({
   const summary = summarizeEvent(data, todayIso);
   const categories = getEventCategorySummary(data);
   const cashflow = getEventMonthlyCashflow(data, todayIso);
+  const savings = computeSavingsPlan(data, todayIso);
+  const payerInfo = computePayerBreakdown(data);
 
   const [editingTotal, setEditingTotal] = useState(false);
   const [totalDraft, setTotalDraft] = useState('');
   const [editingCat, setEditingCat] = useState<EventCategoryId | null>(null);
   const [catDraft, setCatDraft] = useState('');
+  const [newPayerDraft, setNewPayerDraft] = useState('');
+  const [flowFilter, setFlowFilter] = useState<CashflowFilter>('all');
+
+  const defaultSimGuests = Math.max(20, summary.guestsConfirmedPeople || data.expectedGuests || 120);
+  const [simGuests, setSimGuests] = useState(defaultSimGuests);
+  const scenario = simulateGuestScenario(data, simGuests);
 
   const vendorById = new Map(data.vendors.map((v) => [v.id, v]));
   const unlinkedPendingCount = data.vendors
@@ -68,6 +99,14 @@ export function EventsFinancesTab({
     setEditingCat(null);
   };
 
+  const handleAddPayerSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const clean = newPayerDraft.trim();
+    if (!clean) return;
+    onAddPayer(clean);
+    setNewPayerDraft('');
+  };
+
   const categoryRows = EVENT_CATEGORIES.map((meta) => {
     const existing = categories.find((c) => c.category === meta.id);
     return (
@@ -87,8 +126,22 @@ export function EventsFinancesTab({
     );
   });
 
+  const contributions: readonly EventContribution[] = data.contributions ?? [];
+
+  const filteredCashflow = cashflow
+    .map((month) => ({
+      ...month,
+      rows: month.rows.filter((r) => {
+        if (flowFilter === 'paid') return r.status === 'paid';
+        if (flowFilter === 'overdue') return r.status === 'overdue';
+        if (flowFilter === 'pending') return r.status === 'pending' || r.status === 'overdue';
+        return true;
+      }),
+    }))
+    .filter((m) => m.rows.length > 0);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="ev-stack">
       {/* 5-KPI Bar */}
       <div className="ev-kpi-grid ev-kpi-grid--5">
         <div className="ev-kpi-card">
@@ -143,7 +196,9 @@ export function EventsFinancesTab({
           <span className="ev-kpi-value ev-kpi-value--ok">
             {formatMoney(summary.paidCents, data.currency)}
           </span>
-          <span className="ev-kpi-sub">Já quitado até hoje</span>
+          <span className="ev-kpi-sub">
+            Aportes recebidos: {formatMoney(summary.contributionsReceivedCents, data.currency)}
+          </span>
         </div>
 
         <div className="ev-kpi-card">
@@ -169,14 +224,234 @@ export function EventsFinancesTab({
         </div>
       </div>
 
+      {/* Savings Plan & Contingency */}
+      <section className="ev-card ev-savings-card">
+        <div className="ev-card-head">
+          <div>
+            <h2 className="ev-card-title">Plano de Reserva Mensal & Contingência</h2>
+            <span className="ev-kpi-sub">
+              Base ({formatMoney(savings.baseCents, data.currency)}) + reserva de {savings.contingencyPct}% ({formatMoney(savings.contingencyCents, data.currency)}) ={' '}
+              <strong>{formatMoney(savings.totalNeededCents, data.currency)}</strong>
+            </span>
+          </div>
+          {!readOnly && (
+            <div className="ev-chip-row" role="group" aria-label="Percentual de contingência">
+              {[0, 5, 10, 15, 20].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  className={`ev-chip${(data.contingencyPct ?? 0) === pct ? ' is-active' : ''}`}
+                  onClick={() => onUpdateContingencyPct(pct)}
+                >
+                  {pct}%
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="ev-savings-metrics">
+          <div>
+            <span className="ev-kpi-label">Já coberto (Pago + Aportes)</span>
+            <strong className="ev-kpi-value ev-kpi-value--ok">{formatMoney(savings.coveredCents, data.currency)}</strong>
+          </div>
+          <div>
+            <span className="ev-kpi-label">Ainda falta juntar</span>
+            <strong className="ev-kpi-value">{formatMoney(savings.remainingToSaveCents, data.currency)}</strong>
+          </div>
+          <div>
+            <span className="ev-kpi-label">Meta mensal ({savings.monthsLeft} meses)</span>
+            <strong className="ev-kpi-value">{formatMoney(savings.monthlyTargetCents, data.currency)}/mês</strong>
+          </div>
+        </div>
+      </section>
+
+      {/* Charts */}
+      <div className="ev-two-col ev-two-col--even">
+        <section className="ev-card">
+          <h2 className="ev-card-title">Fluxo mensal (Pago / A vencer / Vencido)</h2>
+          <EventCashflowBarChart cashflow={cashflow} currency={data.currency} />
+        </section>
+        <section className="ev-card">
+          <h2 className="ev-card-title">Participação por categoria</h2>
+          <EventBudgetDonutChart
+            categories={categories}
+            currency={data.currency}
+            totalBudgetCents={summary.totalBudgetCents}
+          />
+        </section>
+      </div>
+
+      {/* What-If Guest Scenario Simulator */}
+      <section className="ev-card ev-sim-card">
+        <div className="ev-card-head">
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <SparklesIcon size={16} />
+            <h2 className="ev-card-title">Simulador “E se…” de Convidados</h2>
+          </div>
+          <span className="ev-badge ev-badge--info">{simGuests} convidados</span>
+        </div>
+        <div className="ev-sim-controls">
+          <input
+            type="range"
+            min="20"
+            max="400"
+            step="5"
+            className="ev-range"
+            value={simGuests}
+            aria-label="Simular número de convidados"
+            onChange={(e) => setSimGuests(Number(e.target.value))}
+          />
+          <div className="ev-sim-stats">
+            <div>
+              <span className="ev-kpi-label">Custo projetado</span>
+              <strong>{formatMoney(scenario.simulatedTotalCents, data.currency)}</strong>
+            </div>
+            <div>
+              <span className="ev-kpi-label">Diferença vs base ({scenario.baseGuests})</span>
+              <strong style={{ color: scenario.deltaCents > 0 ? 'var(--ev-danger)' : scenario.deltaCents < 0 ? 'var(--ev-ok)' : 'var(--ink-primary)' }}>
+                {scenario.deltaCents > 0 ? '+' : ''}
+                {formatMoney(scenario.deltaCents, data.currency)}
+              </strong>
+            </div>
+            <div>
+              <span className="ev-kpi-label">Com reserva ({savings.contingencyPct}%)</span>
+              <strong>{formatMoney(scenario.withContingencyCents, data.currency)}</strong>
+            </div>
+            <div>
+              <span className="ev-kpi-label">Por convidado</span>
+              <strong>{formatMoney(scenario.costPerGuestCents, data.currency)}</strong>
+            </div>
+          </div>
+        </div>
+        {scenario.affectedVendors.length > 0 && (
+          <div className="ev-row-meta">
+            <span>Impacto em:</span>
+            {scenario.affectedVendors.map((av) => (
+              <span key={av.name} className="ev-badge">
+                {av.name}: {av.deltaCents >= 0 ? '+' : ''}{formatMoney(av.deltaCents, data.currency)}
+                {av.estimated ? ' (est.)' : ''}
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Payer Split & Contributions */}
+      <div className="ev-two-col ev-two-col--even">
+        <section className="ev-card">
+          <div className="ev-card-head">
+            <h2 className="ev-card-title">Rateio por Pagador</h2>
+          </div>
+          <PayerSplitBar
+            rows={payerInfo.rows}
+            unassignedCents={payerInfo.unassignedCents}
+            currency={data.currency}
+          />
+          <div className="ev-chip-row">
+            {(data.payers ?? []).map((p) => (
+              <span key={p} className="ev-badge">
+                <span>{p}</span>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    className="ev-chip-x"
+                    aria-label={`Remover pagador ${p}`}
+                    onClick={() => onRemovePayer(p)}
+                  >
+                    ×
+                  </button>
+                )}
+              </span>
+            ))}
+          </div>
+          {!readOnly && (
+            <form className="ev-inline-add" onSubmit={handleAddPayerSubmit}>
+              <input
+                className="ev-input"
+                placeholder="Novo pagador (ex.: Pais da noiva)"
+                value={newPayerDraft}
+                onChange={(e) => setNewPayerDraft(e.target.value)}
+              />
+              <button type="submit" className="ev-btn ev-btn--sm">Adicionar</button>
+            </form>
+          )}
+        </section>
+
+        <section className="ev-card">
+          <div className="ev-card-head">
+            <div>
+              <h2 className="ev-card-title">Entradas, Aportes & Presentes</h2>
+              <span className="ev-kpi-sub">
+                Recebido: {formatMoney(summary.contributionsReceivedCents, data.currency)} / Previsto:{' '}
+                {formatMoney(summary.contributionsPlannedCents, data.currency)}
+              </span>
+            </div>
+            {!readOnly && (
+              <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={onAddContribution}>
+                <PlusIcon size={12} />
+                <span>Aporte</span>
+              </button>
+            )}
+          </div>
+          {contributions.length === 0 ? (
+            <div className="ev-empty">
+              <strong>Nenhum aporte ou cota cadastrado.</strong>
+              <span>Registre ajuda da família, depósitos mensais do casal ou presentes em dinheiro.</span>
+            </div>
+          ) : (
+            <ul className="ev-row-list">
+              {contributions.map((c) => (
+                <li key={c.id} className={`ev-row${c.received ? ' is-done' : ''}`} style={{ padding: '8px 10px' }}>
+                  <button
+                    type="button"
+                    className={`ev-check${c.received ? ' is-checked' : ''}`}
+                    disabled={readOnly}
+                    aria-label={c.received ? `Marcar ${c.label} como pendente` : `Confirmar recebimento de ${c.label}`}
+                    onClick={() => onToggleContributionReceived(c.id)}
+                  >
+                    {c.received && <CheckIcon size={12} />}
+                  </button>
+                  <div className="ev-row-body">
+                    <span className="ev-row-title" style={{ fontSize: '0.84rem' }}>{c.label}</span>
+                    <span className="ev-kpi-sub">
+                      {c.contributor} · {formatEventShortDatePt(c.date)}
+                    </span>
+                  </div>
+                  <strong className="ev-payment-amount" style={{ color: c.received ? 'var(--ev-ok)' : 'var(--ink-primary)' }}>
+                    {formatMoney(c.amountCents, data.currency)}
+                  </strong>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
+                      aria-label={`Excluir ${c.label}`}
+                      onClick={() => onDeleteContribution(c.id)}
+                    >
+                      <TrashIcon size={12} />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+
       {/* Category Ceilings */}
       <section className="ev-card">
         <div className="ev-card-head">
           <h2 className="ev-card-title">Teto por categoria</h2>
-          <button type="button" className="ev-btn ev-btn--sm" onClick={onExportBudgetCsv}>
-            <DownloadIcon size={14} />
-            <span>Exportar CSV</span>
-          </button>
+          <div className="ev-toolbar-actions">
+            {!readOnly && summary.totalBudgetCents > 0 && (
+              <button type="button" className="ev-btn ev-btn--sm" onClick={onRedistributeBudgets}>
+                Distribuir orçamento
+              </button>
+            )}
+            <button type="button" className="ev-btn ev-btn--sm" onClick={onExportBudgetCsv}>
+              <DownloadIcon size={14} />
+              <span>Exportar CSV</span>
+            </button>
+          </div>
         </div>
 
         <div className="ev-cat-list">
@@ -255,22 +530,46 @@ export function EventsFinancesTab({
       <section className="ev-card">
         <div className="ev-card-head">
           <h2 className="ev-card-title">Fluxo de pagamentos por mês</h2>
-          {!readOnly && unlinkedPendingCount > 0 && (
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={onSyncAllPendingToFinances}>
-              Sincronizar pendentes com Finanças ({unlinkedPendingCount})
-            </button>
-          )}
+          <div className="ev-toolbar-actions">
+            {!readOnly && unlinkedPendingCount > 0 && (
+              <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={onSyncAllPendingToFinances}>
+                Sincronizar pendentes com Finanças ({unlinkedPendingCount})
+              </button>
+            )}
+          </div>
         </div>
 
-        {cashflow.length === 0 ? (
+        {cashflow.length > 0 && (
+          <div className="ev-chip-row" role="group" aria-label="Filtrar parcelas">
+            {(
+              [
+                ['all', 'Todas'],
+                ['pending', 'A pagar'],
+                ['overdue', 'Vencidas'],
+                ['paid', 'Pagas'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className={`ev-chip${flowFilter === id ? ' is-active' : ''}`}
+                onClick={() => setFlowFilter(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {filteredCashflow.length === 0 ? (
           <div className="ev-empty">
-            <strong>Nenhuma parcela cadastrada ainda.</strong>
+            <strong>Nenhuma parcela neste filtro.</strong>
             <span>Na aba Fornecedores, abra um fornecedor e use “Gerar parcelas automaticamente” para ver o fluxo mensal aqui.</span>
           </div>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {cashflow.map((month) => (
-              <div key={month.monthKey} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div className="ev-stack">
+            {filteredCashflow.map((month) => (
+              <div key={month.monthKey} className="ev-stack ev-stack--sm">
                 <div className="ev-cat-top">
                   <strong style={{ fontSize: '0.9rem' }}>{month.label}</strong>
                   <div className="ev-cat-numbers">
@@ -303,6 +602,7 @@ export function EventsFinancesTab({
                           <span style={{ fontSize: '0.73rem', color: row.status === 'overdue' ? 'var(--ev-danger)' : 'var(--ink-muted)' }}>
                             {row.itemName} · {formatEventShortDatePt(row.payment.dueDate)}
                             {row.payment.method ? ` · ${row.payment.method}` : ''}
+                            {row.payment.paidBy ? ` · ${row.payment.paidBy}` : ''}
                           </span>
                         </div>
                         <span className="ev-payment-amount">{formatMoney(row.payment.amountCents, data.currency)}</span>

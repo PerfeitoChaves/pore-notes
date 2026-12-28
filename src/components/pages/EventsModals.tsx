@@ -12,6 +12,8 @@ import {
   sanitizeEventUrl,
   type EventAttachment,
   type EventCategoryId,
+  type EventContribution,
+  type EventCoverTheme,
   type EventData,
   type EventDateItem,
   type EventGuest,
@@ -20,12 +22,22 @@ import {
   type EventPresetKind,
   type EventPriority,
   type EventScheduleBlock,
+  type EventTableConfig,
+  type EventTableShape,
   type EventVendor,
+  type EventVendorDeliverable,
   type EventVendorPayment,
   type GuestGroup,
+  type GuestPriority,
   type GuestRsvpStatus,
+  type ScheduleTrack,
   type VendorStatus,
 } from '../../lib/events';
+import {
+  EVENT_COVER_THEMES,
+  SCHEDULE_TRACK_META,
+  parseBulkGuestsText,
+} from '../../lib/eventsAnalytics';
 import {
   FINANCE_CURRENCIES,
   formatCentsForInput,
@@ -34,7 +46,7 @@ import {
   type CurrencyCode,
 } from '../../lib/finances';
 import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
-import { CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
+import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
 
@@ -253,13 +265,20 @@ export function EventSettingsModal({
   onSave: (patch: Partial<EventData>) => void;
   onClose: () => void;
 }) {
+  const [coverStyle, setCoverStyle] = useState<EventCoverTheme>(data.coverStyle ?? 'champagne');
   const [subtitle, setSubtitle] = useState(data.subtitle ?? '');
   const [eventDate, setEventDate] = useState(data.eventDate);
   const [eventTime, setEventTime] = useState(data.eventTime ?? '');
+  const [ceremonyVenueName, setCeremonyVenueName] = useState(data.ceremonyVenueName ?? '');
+  const [ceremonyVenueAddress, setCeremonyVenueAddress] = useState(data.ceremonyVenueAddress ?? '');
+  const [ceremonyTime, setCeremonyTime] = useState(data.ceremonyTime ?? '');
   const [venueName, setVenueName] = useState(data.venueName ?? '');
   const [venueAddress, setVenueAddress] = useState(data.venueAddress ?? '');
+  const [dressCode, setDressCode] = useState(data.dressCode ?? '');
+  const [eventStyle, setEventStyle] = useState(data.eventStyle ?? '');
   const [currency, setCurrency] = useState<CurrencyCode>(data.currency);
   const [expectedGuests, setExpectedGuests] = useState(String(data.expectedGuests));
+  const [contingencyPct, setContingencyPct] = useState(String(data.contingencyPct ?? 10));
   const [totalBudget, setTotalBudget] = useState(
     data.totalBudgetCents > 0 ? formatCentsForInput(data.totalBudgetCents, data.currency) : '',
   );
@@ -268,20 +287,27 @@ export function EventSettingsModal({
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     onSave({
+      coverStyle,
       subtitle: subtitle.trim() || undefined,
       eventDate: eventDate || data.eventDate,
       eventTime: eventTime.trim() || undefined,
+      ceremonyVenueName: ceremonyVenueName.trim() || undefined,
+      ceremonyVenueAddress: ceremonyVenueAddress.trim() || undefined,
+      ceremonyTime: ceremonyTime.trim() || undefined,
       venueName: venueName.trim() || undefined,
       venueAddress: venueAddress.trim() || undefined,
+      dressCode: dressCode.trim() || undefined,
+      eventStyle: eventStyle.trim() || undefined,
       currency,
       expectedGuests: Math.max(0, Math.round(Number(expectedGuests) || 0)),
+      contingencyPct: Math.max(0, Math.min(50, Math.round(Number(contingencyPct) || 0))),
       totalBudgetCents: parseMoneyInputToCents(totalBudget),
       notes: notes.trim() || undefined,
     });
   };
 
   return (
-    <EventModalShell title="Detalhes do evento" onClose={onClose}>
+    <EventModalShell title="Detalhes do evento" wide onClose={onClose}>
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
@@ -296,7 +322,30 @@ export function EventSettingsModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-date">Data</label>
+            <label className="ev-field-label" htmlFor="ev-set-cover">Tema visual</label>
+            <select
+              id="ev-set-cover"
+              className="ev-select"
+              value={coverStyle}
+              onChange={(e) => setCoverStyle(e.target.value as EventCoverTheme)}
+            >
+              {EVENT_COVER_THEMES.map((t) => (
+                <option key={t.id} value={t.id}>{t.label} — {t.description}</option>
+              ))}
+            </select>
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-style">Estilo</label>
+            <input
+              id="ev-set-style"
+              className="ev-input"
+              value={eventStyle}
+              onChange={(e) => setEventStyle(e.target.value)}
+              placeholder="Ex.: Clássico, Boho, Jardim"
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-date">Data do evento</label>
             <input
               id="ev-set-date"
               type="date"
@@ -306,7 +355,7 @@ export function EventSettingsModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-time">Horário</label>
+            <label className="ev-field-label" htmlFor="ev-set-time">Horário da recepção</label>
             <input
               id="ev-set-time"
               type="time"
@@ -315,8 +364,38 @@ export function EventSettingsModal({
               onChange={(e) => setEventTime(e.target.value)}
             />
           </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-cvenue">Local da cerimônia (opcional)</label>
+            <input
+              id="ev-set-cvenue"
+              className="ev-input"
+              value={ceremonyVenueName}
+              onChange={(e) => setCeremonyVenueName(e.target.value)}
+              placeholder="Ex.: Capela São Pedro"
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-ctime">Horário da cerimônia</label>
+            <input
+              id="ev-set-ctime"
+              type="time"
+              className="ev-input"
+              value={ceremonyTime}
+              onChange={(e) => setCeremonyTime(e.target.value)}
+            />
+          </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-venue">Nome do local</label>
+            <label className="ev-field-label" htmlFor="ev-set-caddr">Endereço da cerimônia</label>
+            <input
+              id="ev-set-caddr"
+              className="ev-input"
+              value={ceremonyVenueAddress}
+              onChange={(e) => setCeremonyVenueAddress(e.target.value)}
+              placeholder="Rua, número, cidade"
+            />
+          </div>
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-set-venue">Local principal / recepção</label>
             <input
               id="ev-set-venue"
               className="ev-input"
@@ -326,13 +405,23 @@ export function EventSettingsModal({
             />
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-addr">Endereço</label>
+            <label className="ev-field-label" htmlFor="ev-set-addr">Endereço da recepção</label>
             <input
               id="ev-set-addr"
               className="ev-input"
               value={venueAddress}
               onChange={(e) => setVenueAddress(e.target.value)}
               placeholder="Rua, número, cidade"
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-dress">Dress code / traje</label>
+            <input
+              id="ev-set-dress"
+              className="ev-input"
+              value={dressCode}
+              onChange={(e) => setDressCode(e.target.value)}
+              placeholder="Ex.: Passeio Completo, Esporte Fino"
             />
           </div>
           <div className="ev-field">
@@ -357,6 +446,18 @@ export function EventSettingsModal({
             />
           </div>
           <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-set-cont">Reserva de contingência (%)</label>
+            <input
+              id="ev-set-cont"
+              type="number"
+              min="0"
+              max="50"
+              className="ev-input"
+              value={contingencyPct}
+              onChange={(e) => setContingencyPct(e.target.value)}
+            />
+          </div>
+          <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-set-currency">Moeda</label>
             <select
               id="ev-set-currency"
@@ -376,7 +477,7 @@ export function EventSettingsModal({
               className="ev-textarea"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Estilo, paleta de cores, regras do local..."
+              placeholder="Estilo, regras do local, horários de montagem..."
             />
           </div>
         </div>
@@ -400,6 +501,9 @@ export function VendorModal({
   currency,
   initial,
   defaultCategory = 'local',
+  defaultItemName = '',
+  payers = [],
+  expectedGuests = 100,
   onSave,
   onDelete,
   onNotify,
@@ -409,15 +513,22 @@ export function VendorModal({
   currency: CurrencyCode;
   initial: EventVendor | null;
   defaultCategory?: EventCategoryId;
+  defaultItemName?: string;
+  payers?: readonly string[];
+  expectedGuests?: number;
   onSave: (vendor: EventVendor) => void;
   onDelete?: (id: string) => void;
   onNotify?: (msg: string) => void;
   onClose: () => void;
 }) {
-  const [itemName, setItemName] = useState(initial?.itemName ?? '');
+  const [itemName, setItemName] = useState(initial?.itemName ?? defaultItemName);
   const [category, setCategory] = useState<EventCategoryId>(initial?.category ?? defaultCategory);
   const [vendorName, setVendorName] = useState(initial?.vendorName ?? '');
   const [status, setStatus] = useState<VendorStatus>(initial?.status ?? 'orcado');
+  const [pricingModel, setPricingModel] = useState<'fixed' | 'per_guest'>(initial?.pricingModel ?? 'fixed');
+  const [unitPrice, setUnitPrice] = useState(
+    initial?.unitPriceCents ? formatCentsForInput(initial.unitPriceCents, currency) : '',
+  );
   const [quoted, setQuoted] = useState(
     initial && initial.quotedCents > 0 ? formatCentsForInput(initial.quotedCents, currency) : '',
   );
@@ -426,6 +537,10 @@ export function VendorModal({
       ? formatCentsForInput(initial.contractedCents, currency)
       : '',
   );
+  const [contractSigned, setContractSigned] = useState(Boolean(initial?.contractSigned));
+  const [pixKey, setPixKey] = useState(initial?.pixKey ?? '');
+  const [deliverables, setDeliverables] = useState<EventVendorDeliverable[]>(initial?.deliverables ?? []);
+  const [newDeliverable, setNewDeliverable] = useState('');
   const [rating, setRating] = useState(initial?.rating ? String(initial.rating) : '');
   const [contactName, setContactName] = useState(initial?.contactName ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '');
@@ -445,14 +560,23 @@ export function VendorModal({
   const [newPayDate, setNewPayDate] = useState(getLocalTodayIso());
   const [newPayAmount, setNewPayAmount] = useState('');
   const [newPayMethod, setNewPayMethod] = useState('');
+  const [newPayBy, setNewPayBy] = useState(payers[0] ?? '');
 
   // Installment generator state
   const [genDown, setGenDown] = useState('');
   const [genCount, setGenCount] = useState('3');
   const [genStart, setGenStart] = useState(getLocalTodayIso());
   const [genMethod, setGenMethod] = useState('Pix');
+  const [genPaidBy, setGenPaidBy] = useState(payers[0] ?? '');
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleAddDeliverable = () => {
+    const clean = newDeliverable.trim();
+    if (!clean) return;
+    setDeliverables((prev) => [...prev, { id: makeEventItemId('dlv'), text: clean, done: false }]);
+    setNewDeliverable('');
+  };
 
   const handleAddManualPayment = () => {
     const amountCents = parseMoneyInputToCents(newPayAmount);
@@ -466,6 +590,7 @@ export function VendorModal({
         amountCents,
         paid: false,
         method: newPayMethod.trim() || undefined,
+        paidBy: newPayBy.trim() || undefined,
       },
     ]);
     setNewPayLabel('');
@@ -473,7 +598,9 @@ export function VendorModal({
   };
 
   const handleGenerateInstallments = () => {
-    const total = parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted);
+    const unitCents = parseMoneyInputToCents(unitPrice);
+    const computedFromUnit = pricingModel === 'per_guest' && unitCents > 0 ? unitCents * Math.max(1, expectedGuests) : 0;
+    const total = parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted) || computedFromUnit;
     if (total <= 0) {
       onNotify?.('Informe o valor orçado ou contratado antes de gerar parcelas.');
       return;
@@ -487,7 +614,7 @@ export function VendorModal({
       installmentsCount,
       firstInstallmentDate: genStart || getLocalTodayIso(),
       method: genMethod.trim() || undefined,
-    });
+    }).map((p) => (genPaidBy.trim() ? { ...p, paidBy: genPaidBy.trim() } : p));
     setPayments(plan);
     onNotify?.(`${plan.length} parcela(s) gerada(s) somando ${formatMoney(total, currency)}.`);
   };
@@ -533,7 +660,12 @@ export function VendorModal({
     const safeItem = itemName.trim() || vendorName.trim();
     const safeVendor = vendorName.trim() || itemName.trim();
     if (!safeItem) return;
-    const quotedCents = parseMoneyInputToCents(quoted);
+    const unitPriceCents = parseMoneyInputToCents(unitPrice);
+    const derivedFromGuests =
+      pricingModel === 'per_guest' && unitPriceCents > 0
+        ? unitPriceCents * Math.max(1, expectedGuests)
+        : 0;
+    const quotedCents = parseMoneyInputToCents(quoted) || derivedFromGuests;
     const contractedCentsRaw = parseMoneyInputToCents(contracted);
     const contractedCents =
       contractedCentsRaw > 0
@@ -551,6 +683,11 @@ export function VendorModal({
       status,
       quotedCents,
       contractedCents,
+      pricingModel,
+      unitPriceCents: pricingModel === 'per_guest' && unitPriceCents > 0 ? unitPriceCents : undefined,
+      contractSigned: contractSigned || undefined,
+      pixKey: pixKey.trim() || undefined,
+      deliverables: deliverables.length > 0 ? deliverables : undefined,
       rating:
         Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
           ? Math.round(parsedRating)
@@ -674,6 +811,68 @@ export function VendorModal({
             />
           </div>
           <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-vnd-pricing">Modelo de cobrança</label>
+            <select
+              id="ev-vnd-pricing"
+              className="ev-select"
+              value={pricingModel}
+              onChange={(e) => setPricingModel(e.target.value as 'fixed' | 'per_guest')}
+            >
+              <option value="fixed">Valor fixo</option>
+              <option value="per_guest">Por convidado</option>
+            </select>
+          </div>
+          {pricingModel === 'per_guest' ? (
+            <div className="ev-field">
+              <label className="ev-field-label" htmlFor="ev-vnd-unit">Valor por pessoa</label>
+              <input
+                id="ev-vnd-unit"
+                className="ev-input"
+                value={unitPrice}
+                onChange={(e) => setUnitPrice(e.target.value)}
+                placeholder="Ex.: 220,00"
+              />
+              {parseMoneyInputToCents(unitPrice) > 0 && (
+                <small className="ev-kpi-sub">
+                  ≈ {formatMoney(parseMoneyInputToCents(unitPrice) * Math.max(1, expectedGuests), currency)} para {expectedGuests} convidados
+                </small>
+              )}
+            </div>
+          ) : (
+            <div className="ev-field">
+              <label className="ev-field-label" htmlFor="ev-vnd-pix">Chave Pix</label>
+              <input
+                id="ev-vnd-pix"
+                className="ev-input"
+                value={pixKey}
+                onChange={(e) => setPixKey(e.target.value)}
+                placeholder="CNPJ, e-mail, telefone ou aleatória"
+              />
+            </div>
+          )}
+          {pricingModel === 'per_guest' && (
+            <div className="ev-field">
+              <label className="ev-field-label" htmlFor="ev-vnd-pix">Chave Pix</label>
+              <input
+                id="ev-vnd-pix"
+                className="ev-input"
+                value={pixKey}
+                onChange={(e) => setPixKey(e.target.value)}
+                placeholder="CNPJ, e-mail, telefone ou aleatória"
+              />
+            </div>
+          )}
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={contractSigned}
+                onChange={(e) => setContractSigned(e.target.checked)}
+              />
+              <span>Contrato formal assinado</span>
+            </label>
+          </div>
+          <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-vnd-contact">Pessoa de contato</label>
             <input
               id="ev-vnd-contact"
@@ -763,11 +962,73 @@ export function VendorModal({
           </div>
         </div>
 
+        {/* Deliverables / Scope Checklist */}
+        <div className="ev-modal-section">
+          <div className="ev-card-head">
+            <h3 className="ev-modal-section-title">Entregáveis & Escopo ({deliverables.length})</h3>
+          </div>
+          {deliverables.length > 0 && (
+            <ul className="ev-row-list">
+              {deliverables.map((d) => (
+                <li key={d.id} className="ev-payment-row" style={{ padding: '6px 10px' }}>
+                  <button
+                    type="button"
+                    className={`ev-check ev-check--sm${d.done ? ' is-checked' : ''}`}
+                    aria-label={d.done ? `Reabrir ${d.text}` : `Concluir ${d.text}`}
+                    onClick={() =>
+                      setDeliverables((prev) =>
+                        prev.map((row) => (row.id === d.id ? { ...row, done: !row.done } : row)),
+                      )
+                    }
+                  >
+                    {d.done && <CheckIcon size={12} />}
+                  </button>
+                  <span style={{ flex: 1, fontSize: '0.82rem', textDecoration: d.done ? 'line-through' : 'none' }}>
+                    {d.text}
+                  </span>
+                  <button
+                    type="button"
+                    className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
+                    aria-label={`Remover entregável ${d.text}`}
+                    onClick={() => setDeliverables((prev) => prev.filter((row) => row.id !== d.id))}
+                  >
+                    <TrashIcon size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="ev-inline-add">
+            <input
+              className="ev-input"
+              placeholder="Ex.: Álbum impresso 30x30, cobertura 10h, drone..."
+              value={newDeliverable}
+              onChange={(e) => setNewDeliverable(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddDeliverable();
+                }
+              }}
+            />
+            <button type="button" className="ev-btn ev-btn--sm" onClick={handleAddDeliverable}>
+              <PlusIcon size={12} />
+              <span>Adicionar</span>
+            </button>
+          </div>
+        </div>
+
         {/* Payments & Installment generator */}
         <div className="ev-modal-section">
           <div className="ev-card-head">
             <h3 className="ev-modal-section-title">Parcelas & Pagamentos ({payments.length})</h3>
           </div>
+
+          <datalist id="ev-payers-list">
+            {payers.map((p) => (
+              <option key={p} value={p} />
+            ))}
+          </datalist>
 
           <div className="ev-form-grid">
             <div className="ev-field">
@@ -812,6 +1073,17 @@ export function VendorModal({
                 placeholder="Pix, Cartão, Boleto..."
               />
             </div>
+            <div className="ev-field ev-field--full">
+              <label className="ev-field-label" htmlFor="ev-gen-paidby">Quem paga (rateio opcional)</label>
+              <input
+                id="ev-gen-paidby"
+                list="ev-payers-list"
+                className="ev-input"
+                value={genPaidBy}
+                onChange={(e) => setGenPaidBy(e.target.value)}
+                placeholder="Ex.: Noiva, Noivo, Fundo do casal"
+              />
+            </div>
           </div>
           <div>
             <button
@@ -846,7 +1118,9 @@ export function VendorModal({
                   <div className="ev-payment-main">
                     <span style={{ fontWeight: 600 }}>{p.label}</span>
                     <span style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>
-                      {p.dueDate}{p.method ? ` · ${p.method}` : ''}
+                      {p.dueDate}
+                      {p.method ? ` · ${p.method}` : ''}
+                      {p.paidBy ? ` · ${p.paidBy}` : ''}
                     </span>
                   </div>
                   <span className="ev-payment-amount">{formatMoney(p.amountCents, currency)}</span>
@@ -890,6 +1164,14 @@ export function VendorModal({
               placeholder="Forma"
               value={newPayMethod}
               onChange={(e) => setNewPayMethod(e.target.value)}
+            />
+            <input
+              list="ev-payers-list"
+              className="ev-input"
+              style={{ flex: '0 0 120px' }}
+              placeholder="Pagador"
+              value={newPayBy}
+              onChange={(e) => setNewPayBy(e.target.value)}
             />
             <button type="button" className="ev-btn ev-btn--sm" onClick={handleAddManualPayment}>
               <PlusIcon size={14} />
@@ -1258,6 +1540,8 @@ export function ScheduleBlockModal({
   const [startTime, setStartTime] = useState(initial?.startTime ?? '16:00');
   const [endTime, setEndTime] = useState(initial?.endTime ?? '');
   const [title, setTitle] = useState(initial?.title ?? '');
+  const [track, setTrack] = useState<ScheduleTrack>(initial?.track ?? 'cerimonia');
+  const [musicCue, setMusicCue] = useState(initial?.musicCue ?? '');
   const [location, setLocation] = useState(initial?.location ?? '');
   const [owner, setOwner] = useState(initial?.owner ?? '');
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? '');
@@ -1271,6 +1555,8 @@ export function ScheduleBlockModal({
       startTime,
       endTime: endTime.trim() || undefined,
       title: title.trim(),
+      track,
+      musicCue: musicCue.trim() || undefined,
       location: location.trim() || undefined,
       owner: owner.trim() || undefined,
       vendorId: vendorId || undefined,
@@ -1317,6 +1603,29 @@ export function ScheduleBlockModal({
             />
           </div>
           <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-sch-track">Trilha</label>
+            <select
+              id="ev-sch-track"
+              className="ev-select"
+              value={track}
+              onChange={(e) => setTrack(e.target.value as ScheduleTrack)}
+            >
+              {(['cerimonia', 'festa', 'noivos', 'bastidores'] as const).map((tr) => (
+                <option key={tr} value={tr}>{SCHEDULE_TRACK_META[tr].label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-sch-music">Música / cue</label>
+            <input
+              id="ev-sch-music"
+              className="ev-input"
+              value={musicCue}
+              onChange={(e) => setMusicCue(e.target.value)}
+              placeholder="Ex.: Marcha Nupcial"
+            />
+          </div>
+          <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-sch-loc">Local</label>
             <input
               id="ev-sch-loc"
@@ -1351,7 +1660,7 @@ export function ScheduleBlockModal({
             </select>
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-sch-notes">Detalhes / música / cues</label>
+            <label className="ev-field-label" htmlFor="ev-sch-notes">Detalhes / orientações</label>
             <textarea
               id="ev-sch-notes"
               className="ev-textarea"
@@ -1381,40 +1690,53 @@ export function ScheduleBlockModal({
 
 export function GuestModal({
   initial,
+  tableNames = [],
   onSave,
   onDelete,
   onClose,
 }: {
   initial: EventGuest | null;
+  tableNames?: readonly string[];
   onSave: (guest: EventGuest) => void;
   onDelete?: (id: string) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [group, setGroup] = useState<GuestGroup>(initial?.group ?? 'amigos');
+  const [priority, setPriority] = useState<GuestPriority>(initial?.priority ?? 'B');
   const [rsvp, setRsvp] = useState<GuestRsvpStatus>(initial?.rsvp ?? 'pendente');
   const [adults, setAdults] = useState(String(initial?.adults ?? 1));
   const [children, setChildren] = useState(String(initial?.children ?? 0));
+  const [babies, setBabies] = useState(String(initial?.babies ?? 0));
   const [table, setTable] = useState(initial?.table ?? '');
   const [phone, setPhone] = useState(initial?.phone ?? '');
   const [dietary, setDietary] = useState(initial?.dietary ?? '');
+  const [saveTheDateSent, setSaveTheDateSent] = useState(Boolean(initial?.saveTheDateSent));
   const [inviteSent, setInviteSent] = useState(initial?.inviteSent ?? false);
+  const [giftReceived, setGiftReceived] = useState(initial?.giftReceived ?? '');
+  const [thankYouSent, setThankYouSent] = useState(Boolean(initial?.thankYouSent));
   const [notes, setNotes] = useState(initial?.notes ?? '');
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const babiesCount = Math.max(0, Math.round(Number(babies) || 0));
     onSave({
       id: initial?.id ?? makeEventItemId('gst'),
       name: name.trim(),
       group,
+      priority,
       rsvp,
       adults: Math.max(0, Math.round(Number(adults) || 0)),
       children: Math.max(0, Math.round(Number(children) || 0)),
+      babies: babiesCount > 0 ? babiesCount : undefined,
       table: table.trim() || undefined,
       phone: phone.trim() || undefined,
       dietary: dietary.trim() || undefined,
+      saveTheDateSent: saveTheDateSent || undefined,
       inviteSent,
+      giftReceived: giftReceived.trim() || undefined,
+      thankYouSent: thankYouSent || undefined,
       notes: notes.trim() || undefined,
     });
   };
@@ -1422,6 +1744,11 @@ export function GuestModal({
   return (
     <EventModalShell title={initial ? 'Editar convidado' : 'Novo convidado / família'} onClose={onClose}>
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <datalist id="ev-tables-datalist">
+          {tableNames.map((tn) => (
+            <option key={tn} value={tn} />
+          ))}
+        </datalist>
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
             <label className="ev-field-label" htmlFor="ev-gst-name">Nome / família</label>
@@ -1449,6 +1776,19 @@ export function GuestModal({
             </select>
           </div>
           <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-gst-prio">Prioridade</label>
+            <select
+              id="ev-gst-prio"
+              className="ev-select"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as GuestPriority)}
+            >
+              <option value="A">Lista A (Essenciais)</option>
+              <option value="B">Lista B (Importantes)</option>
+              <option value="C">Lista C (Se houver vaga)</option>
+            </select>
+          </div>
+          <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-gst-rsvp">RSVP</label>
             <select
               id="ev-gst-rsvp"
@@ -1473,7 +1813,7 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-gst-kids">Crianças</label>
+            <label className="ev-field-label" htmlFor="ev-gst-kids">Crianças (meia)</label>
             <input
               id="ev-gst-kids"
               type="number"
@@ -1484,9 +1824,21 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-gst-babies">Bebês / Colo</label>
+            <input
+              id="ev-gst-babies"
+              type="number"
+              min="0"
+              className="ev-input"
+              value={babies}
+              onChange={(e) => setBabies(e.target.value)}
+            />
+          </div>
+          <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-gst-table">Mesa</label>
             <input
               id="ev-gst-table"
+              list="ev-tables-datalist"
               className="ev-input"
               value={table}
               onChange={(e) => setTable(e.target.value)}
@@ -1513,13 +1865,27 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={inviteSent}
-                onChange={(e) => setInviteSent(e.target.checked)}
-              />
-              <span>Convite já enviado</span>
+            <label className="ev-field-label" htmlFor="ev-gst-gift">Presente recebido (opcional)</label>
+            <input
+              id="ev-gst-gift"
+              className="ev-input"
+              value={giftReceived}
+              onChange={(e) => setGiftReceived(e.target.value)}
+              placeholder="Ex.: Cafeteira, Cota lua de mel R$ 500"
+            />
+          </div>
+          <div className="ev-field ev-field--full" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
+            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input type="checkbox" checked={saveTheDateSent} onChange={(e) => setSaveTheDateSent(e.target.checked)} />
+              <span>Save-the-date enviado</span>
+            </label>
+            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input type="checkbox" checked={inviteSent} onChange={(e) => setInviteSent(e.target.checked)} />
+              <span>Convite enviado</span>
+            </label>
+            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <input type="checkbox" checked={thankYouSent} onChange={(e) => setThankYouSent(e.target.checked)} />
+              <span>Agradecimento enviado</span>
             </label>
           </div>
           <div className="ev-field ev-field--full">
@@ -1543,6 +1909,323 @@ export function GuestModal({
             <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
             <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
           </div>
+        </div>
+      </form>
+    </EventModalShell>
+  );
+}
+
+/* ────────────────────── Bulk Guests Import Modal ─────────────────── */
+
+export function BulkGuestsModal({
+  onImport,
+  onClose,
+}: {
+  onImport: (guests: EventGuest[]) => void;
+  onClose: () => void;
+}) {
+  const [rawText, setRawText] = useState('');
+  const [group, setGroup] = useState<GuestGroup>('amigos');
+  const [priority, setPriority] = useState<GuestPriority>('B');
+
+  const preview = parseBulkGuestsText(rawText, group, priority);
+  const totalPeople = preview.reduce((s, g) => s + g.adults + g.children + (g.babies ?? 0), 0);
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (preview.length === 0) return;
+    onImport(preview);
+  };
+
+  return (
+    <EventModalShell title="Importar lista de convidados" wide onClose={onClose}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <p className="ev-kpi-sub" style={{ margin: 0 }}>
+          Cole 1 convidado ou família por linha. Aceita formatos como:{' '}
+          <code>Ana &amp; Pedro (2)</code>, <code>Família Silva; 2 adultos, 1 criança; Mesa 1; Sem glúten</code> ou{' '}
+          <code>Lucas Mendes - 3</code>.
+        </p>
+        <div className="ev-form-grid">
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-bulk-group">Grupo padrão</label>
+            <select
+              id="ev-bulk-group"
+              className="ev-select"
+              value={group}
+              onChange={(e) => setGroup(e.target.value as GuestGroup)}
+            >
+              {GUEST_GROUPS.map((g) => (
+                <option key={g.id} value={g.id}>{g.label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-bulk-prio">Prioridade padrão</label>
+            <select
+              id="ev-bulk-prio"
+              className="ev-select"
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as GuestPriority)}
+            >
+              <option value="A">Lista A</option>
+              <option value="B">Lista B</option>
+              <option value="C">Lista C</option>
+            </select>
+          </div>
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-bulk-text">Nomes</label>
+            <textarea
+              id="ev-bulk-text"
+              className="ev-textarea"
+              style={{ minHeight: 160 }}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              placeholder={'Ana & Pedro (2)\nFamília Souza; 2 adultos, 1 criança; Mesa 2; Vegetariano\nCarlos Lima'}
+              autoFocus
+            />
+          </div>
+        </div>
+        {preview.length > 0 && (
+          <div className="ev-modal-section">
+            <strong style={{ fontSize: '0.82rem' }}>
+              Prévia: {preview.length} convite(s) · {totalPeople} pessoa(s)
+            </strong>
+            <div className="ev-row-meta">
+              {preview.slice(0, 6).map((g) => (
+                <span key={g.id} className="ev-badge">
+                  {g.name} ({g.adults + g.children + (g.babies ?? 0)})
+                </span>
+              ))}
+              {preview.length > 6 && <span className="ev-kpi-sub">+{preview.length - 6} mais…</span>}
+            </div>
+          </div>
+        )}
+        <div className="ev-modal-foot">
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary" disabled={preview.length === 0}>
+            Importar {preview.length > 0 ? `(${preview.length})` : ''}
+          </button>
+        </div>
+      </form>
+    </EventModalShell>
+  );
+}
+
+/* ────────────────────── Table Config Modal ───────────────────────── */
+
+export function TableConfigModal({
+  initial,
+  onSave,
+  onDelete,
+  onClose,
+}: {
+  initial: EventTableConfig | null;
+  onSave: (table: EventTableConfig) => void;
+  onDelete?: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? '');
+  const [capacity, setCapacity] = useState(String(initial?.capacity ?? 8));
+  const [shape, setShape] = useState<EventTableShape>(initial?.shape ?? 'round');
+  const [zone, setZone] = useState(initial?.zone ?? '');
+  const [notes, setNotes] = useState(initial?.notes ?? '');
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    onSave({
+      id: initial?.id ?? makeEventItemId('tbl'),
+      name: name.trim(),
+      capacity: Math.max(1, Math.min(100, Math.round(Number(capacity) || 8))),
+      shape,
+      zone: zone.trim() || undefined,
+      notes: notes.trim() || undefined,
+    });
+  };
+
+  return (
+    <EventModalShell title={initial ? 'Editar mesa' : 'Nova mesa'} onClose={onClose}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="ev-form-grid">
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-tbl-name">Nome da mesa</label>
+            <input
+              id="ev-tbl-name"
+              className="ev-input"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Ex.: Mesa 01, Família da Noiva"
+              autoFocus
+              required
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-tbl-cap">Capacidade</label>
+            <input
+              id="ev-tbl-cap"
+              type="number"
+              min="1"
+              max="100"
+              className="ev-input"
+              value={capacity}
+              onChange={(e) => setCapacity(e.target.value)}
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-tbl-shape">Formato</label>
+            <select
+              id="ev-tbl-shape"
+              className="ev-select"
+              value={shape}
+              onChange={(e) => setShape(e.target.value as EventTableShape)}
+            >
+              <option value="round">Redonda</option>
+              <option value="rect">Retangular</option>
+              <option value="imperial">Imperial (longa)</option>
+            </select>
+          </div>
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-tbl-zone">Setor / área (opcional)</label>
+            <input
+              id="ev-tbl-zone"
+              className="ev-input"
+              value={zone}
+              onChange={(e) => setZone(e.target.value)}
+              placeholder="Ex.: Próximo ao altar, Jardim, Pista"
+            />
+          </div>
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-tbl-notes">Observações</label>
+            <textarea
+              id="ev-tbl-notes"
+              className="ev-textarea"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+          {initial && onDelete && (
+            <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
+              <TrashIcon size={14} />
+              <span>Excluir</span>
+            </button>
+          )}
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+            <button type="submit" className="ev-btn ev-btn--primary">Salvar mesa</button>
+          </div>
+        </div>
+      </form>
+    </EventModalShell>
+  );
+}
+
+/* ────────────────────── Contribution Modal ───────────────────────── */
+
+export function ContributionModal({
+  payers = [],
+  onSave,
+  onClose,
+}: {
+  payers?: readonly string[];
+  onSave: (contribution: EventContribution) => void;
+  onClose: () => void;
+}) {
+  const [label, setLabel] = useState('');
+  const [contributor, setContributor] = useState(payers[0] ?? '');
+  const [date, setDate] = useState(getLocalTodayIso());
+  const [amount, setAmount] = useState('');
+  const [received, setReceived] = useState(true);
+  const [notes, setNotes] = useState('');
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const amountCents = parseMoneyInputToCents(amount);
+    if (!label.trim() || amountCents <= 0) return;
+    onSave({
+      id: makeEventItemId('ctr'),
+      label: label.trim(),
+      contributor: contributor.trim() || 'Fundo do casal',
+      date: date || getLocalTodayIso(),
+      amountCents,
+      received,
+      notes: notes.trim() || undefined,
+    });
+  };
+
+  return (
+    <EventModalShell title="Novo aporte / entrada" onClose={onClose}>
+      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div className="ev-form-grid">
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-ctr-label">Descrição</label>
+            <input
+              id="ev-ctr-label"
+              className="ev-input"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              placeholder="Ex.: Ajuda dos pais, Depósito mensal, Presente em dinheiro"
+              autoFocus
+              required
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-ctr-who">Quem contribuiu</label>
+            <input
+              id="ev-ctr-who"
+              list="ev-ctr-payers"
+              className="ev-input"
+              value={contributor}
+              onChange={(e) => setContributor(e.target.value)}
+              placeholder="Ex.: Pais da noiva, Noivo"
+            />
+            <datalist id="ev-ctr-payers">
+              {payers.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-ctr-amount">Valor</label>
+            <input
+              id="ev-ctr-amount"
+              className="ev-input"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="0,00"
+              required
+            />
+          </div>
+          <div className="ev-field">
+            <label className="ev-field-label" htmlFor="ev-ctr-date">Data</label>
+            <input
+              id="ev-ctr-date"
+              type="date"
+              className="ev-input"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </div>
+          <div className="ev-field" style={{ justifyContent: 'flex-end' }}>
+            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', minHeight: 34 }}>
+              <input type="checkbox" checked={received} onChange={(e) => setReceived(e.target.checked)} />
+              <span>Já recebido</span>
+            </label>
+          </div>
+          <div className="ev-field ev-field--full">
+            <label className="ev-field-label" htmlFor="ev-ctr-notes">Observações</label>
+            <textarea
+              id="ev-ctr-notes"
+              className="ev-textarea"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </div>
+        </div>
+        <div className="ev-modal-foot">
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar aporte</button>
         </div>
       </form>
     </EventModalShell>
