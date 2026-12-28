@@ -8,11 +8,19 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { useMediaUrl } from '../hooks/useMediaUrl';
+import { fetchDriveMediaNow } from '../lib/driveSync';
 import { bundledCopyOf } from '../lib/localMedia';
+import {
+  dispatchOpenSync,
+  dispatchRequestMediaSync,
+  onDriveStateUpdated,
+  whyNotHere,
+  type FileNotHere,
+} from '../lib/mediaArrival';
 import { isSafeLinkUrl } from './ContextMenu';
 import { extractVimeoId, extractYouTubeId } from '../lib/markdown';
 import { getUrlHost, useLinkPreview } from '../lib/linkPreview';
-import { downloadMediaSrc, resolveSrcToBlob } from '../lib/mediaStore';
+import { downloadMediaSrc, extractMediaId, resolveSrcToBlob } from '../lib/mediaStore';
 import { fileBadgeOf } from '../lib/sidePanel';
 import type { AttachmentKind, GifSize, MediaAlignment, TableAlignment } from '../types/note';
 import { FileGlyph } from './FileGlyph';
@@ -40,6 +48,142 @@ const ALIGN_LABELS: { id: MediaAlignment; label: string }[] = [
   { id: 'center', label: 'Centro' },
   { id: 'right', label: 'Dir' },
 ];
+
+type MissingMediaKind = 'image' | 'audio' | 'video';
+
+const PLAIN_UNAVAILABLE: Record<MissingMediaKind, string> = {
+  image: 'Imagem indisponível.',
+  audio: 'Áudio indisponível.',
+  video: 'Vídeo indisponível.',
+};
+
+const MEDIA_NOUN: Record<MissingMediaKind, string> = {
+  image: 'imagem',
+  audio: 'áudio',
+  video: 'vídeo',
+};
+
+const MEDIA_NOUN_CAP: Record<MissingMediaKind, string> = {
+  image: 'Imagem',
+  audio: 'Áudio',
+  video: 'Vídeo',
+};
+
+function MissingMediaPlaceholder({ kind, src }: { kind: MissingMediaKind; src: string }) {
+  const mediaId = extractMediaId(src);
+  const [info, setInfo] = useState<FileNotHere | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const autoAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    autoAttemptedRef.current = false;
+  }, [src]);
+
+  useEffect(() => {
+    if (!mediaId) {
+      setInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const inspect = () => {
+      void whyNotHere(src).then((res) => {
+        if (cancelled) return;
+        setInfo(res);
+        if (autoAttemptedRef.current) return;
+        if (res.reason === 'drive-coming') {
+          autoAttemptedRef.current = true;
+          setDownloading(true);
+          void fetchDriveMediaNow(mediaId).then((status) => {
+            if (cancelled) return;
+            setDownloading(false);
+            if (status === 'not-found') {
+              dispatchRequestMediaSync({ manual: false, mediaIds: [mediaId] });
+            }
+          });
+        } else if (res.reason === 'drive-missing') {
+          autoAttemptedRef.current = true;
+          dispatchRequestMediaSync({ manual: false, mediaIds: [mediaId] });
+        }
+      });
+    };
+    const off = onDriveStateUpdated(inspect);
+    inspect();
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, [mediaId, src]);
+
+  if (!mediaId) {
+    return <div className="pore-media-placeholder">{PLAIN_UNAVAILABLE[kind]}</div>;
+  }
+
+  if (!info) {
+    return <div className="pore-media-placeholder">{PLAIN_UNAVAILABLE[kind]}</div>;
+  }
+
+  const noun = MEDIA_NOUN[kind];
+  const nounCap = MEDIA_NOUN_CAP[kind];
+  const title =
+    downloading || info.reason === 'drive-coming'
+      ? `Baixando ${noun} do Google Drive…`
+      : info.reason === 'drive-off-hybrid'
+        ? `${nounCap} no Google Drive`
+        : info.reason === 'drive-missing' || info.reason === 'drive-stuck'
+          ? `${nounCap} ainda não baixado`
+          : info.reason === 'locked'
+            ? `${nounCap} protegido`
+            : PLAIN_UNAVAILABLE[kind];
+
+  const handleDownloadNow = () => {
+    setDownloading(true);
+    void fetchDriveMediaNow(mediaId).then((status) => {
+      setDownloading(false);
+      if (status === 'needs-auth') {
+        dispatchOpenSync();
+      } else if (status === 'not-found') {
+        dispatchRequestMediaSync({ manual: true, mediaIds: [mediaId] });
+      }
+    });
+  };
+
+  const handleSearchDrive = () => {
+    setChecking(true);
+    dispatchRequestMediaSync({ manual: true, mediaIds: [mediaId] });
+    window.setTimeout(() => setChecking(false), 2000);
+  };
+
+  return (
+    <div className="pore-media-placeholder pore-media-placeholder--rich" role="status">
+      <strong className="pore-media-placeholder-title">{title}</strong>
+      <span className="pore-media-placeholder-detail">{info.message}</span>
+      {info.reason === 'drive-off-hybrid' || info.reason === 'local-only' ? (
+        <button type="button" className="pore-media-placeholder-btn" onClick={dispatchOpenSync}>
+          Conectar Google Drive
+        </button>
+      ) : info.reason === 'drive-coming' || info.reason === 'drive-stuck' ? (
+        <button
+          type="button"
+          className="pore-media-placeholder-btn"
+          disabled={downloading}
+          onClick={handleDownloadNow}
+        >
+          {downloading ? 'Baixando…' : 'Baixar agora'}
+        </button>
+      ) : info.reason === 'drive-missing' ? (
+        <button
+          type="button"
+          className="pore-media-placeholder-btn"
+          disabled={checking}
+          onClick={handleSearchDrive}
+        >
+          {checking ? 'Buscando…' : 'Buscar no Drive'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 interface ImageBlockViewProps {
   url: string;
@@ -144,7 +288,7 @@ export function ImageBlockView({
           {loading ? (
             <div className="pore-media-placeholder">Carregando imagem…</div>
           ) : error || !resolvedUrl ? (
-            <div className="pore-media-placeholder">Imagem indisponível.</div>
+            <MissingMediaPlaceholder kind="image" src={url} />
           ) : (
             <img
               src={useBundled && bundledCopy ? bundledCopy : resolvedUrl}
@@ -280,6 +424,11 @@ export function AudioBlockView({
   onRemove,
 }: AudioBlockViewProps) {
   const { url, loading, error } = useMediaUrl(src);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
+
+  useEffect(() => {
+    setPlaybackFailed(false);
+  }, [url]);
 
   return (
     <div className="pore-media-card" data-media-src={src}>
@@ -329,9 +478,28 @@ export function AudioBlockView({
       {loading ? (
         <div className="pore-media-placeholder">Carregando áudio…</div>
       ) : error || !url ? (
-        <div className="pore-media-placeholder">Áudio indisponível.</div>
+        <MissingMediaPlaceholder kind="audio" src={src} />
+      ) : playbackFailed ? (
+        <div className="pore-media-placeholder pore-media-placeholder--rich" role="status">
+          <span className="pore-media-placeholder-detail">
+            Este aparelho não conseguiu reproduzir este áudio.
+          </span>
+          <button
+            type="button"
+            className="pore-media-placeholder-btn"
+            onClick={() => void downloadMediaSrc(src, title || 'audio').catch(() => {})}
+          >
+            Baixar áudio
+          </button>
+        </div>
       ) : (
-        <audio className="pore-audio-player" controls preload="metadata" src={url} />
+        <audio
+          className="pore-audio-player"
+          controls
+          preload="metadata"
+          src={url}
+          onError={() => setPlaybackFailed(true)}
+        />
       )}
     </div>
   );
@@ -358,6 +526,11 @@ export function VideoBlockView({
   const vimeoId = extractVimeoId(src);
   const isEmbed = Boolean(ytId || vimeoId);
   const { url, loading, error } = useMediaUrl(isEmbed ? '' : src);
+  const [playbackFailed, setPlaybackFailed] = useState(false);
+
+  useEffect(() => {
+    setPlaybackFailed(false);
+  }, [url]);
 
   return (
     <figure className={`pore-video-card pore-gif-card--${size}`} data-media-src={src}>
@@ -382,9 +555,29 @@ export function VideoBlockView({
       ) : loading ? (
         <div className="pore-media-placeholder">Carregando vídeo…</div>
       ) : error || !url ? (
-        <div className="pore-media-placeholder">Vídeo indisponível.</div>
+        <MissingMediaPlaceholder kind="video" src={src} />
+      ) : playbackFailed ? (
+        <div className="pore-media-placeholder pore-media-placeholder--rich" role="status">
+          <span className="pore-media-placeholder-detail">
+            Este aparelho não conseguiu reproduzir este vídeo.
+          </span>
+          <button
+            type="button"
+            className="pore-media-placeholder-btn"
+            onClick={() => void downloadMediaSrc(src, title || 'video').catch(() => {})}
+          >
+            Baixar vídeo
+          </button>
+        </div>
       ) : (
-        <video className="pore-video-player" controls playsInline preload="metadata" src={url} />
+        <video
+          className="pore-video-player"
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          onError={() => setPlaybackFailed(true)}
+        />
       )}
 
       {editable ? (

@@ -306,12 +306,37 @@ export function useWorkspaceSync({
   } = useSupabaseSync(driveAdapter, notes, folders, categories, readOnly);
 
   const supabaseActive = supabaseStatus.phase !== 'off';
+  const supabaseNotesSynced =
+    !supabaseActive || (supabaseStatus.phase === 'idle' && Boolean(supabaseStatus.lastSyncAt));
 
   const {
     status: driveStatus,
     syncNow: driveSyncNow,
     refresh: refreshDrive,
-  } = useDriveSync(driveAdapter, notes, folders, categories, readOnly, supabaseActive);
+  } = useDriveSync(driveAdapter, notes, folders, categories, readOnly, supabaseActive, supabaseNotesSynced);
+
+  const drivePhaseRef = useRef(driveStatus.phase);
+  drivePhaseRef.current = driveStatus.phase;
+  const lastAutoMediaSyncRef = useRef(0);
+
+  useEffect(() => {
+    const onRequestMediaSync = (evt: Event) => {
+      if (readOnly || drivePhaseRef.current === 'off') return;
+      const detail = (evt as CustomEvent<{ manual?: boolean; mediaIds?: string[] }>).detail;
+      if (detail?.manual) {
+        lastAutoMediaSyncRef.current = Date.now();
+        void driveSyncNow({ interactive: true, forceFull: true });
+        return;
+      }
+      if (drivePhaseRef.current === 'needs-auth') return;
+      const now = Date.now();
+      if (now - lastAutoMediaSyncRef.current < 25_000) return;
+      lastAutoMediaSyncRef.current = now;
+      void driveSyncNow({ forceFull: true });
+    };
+    window.addEventListener('pore:request-media-sync', onRequestMediaSync);
+    return () => window.removeEventListener('pore:request-media-sync', onRequestMediaSync);
+  }, [driveSyncNow, readOnly]);
 
   const refreshPendingConflicts = useCallback(async () => {
     const list = await listPendingDriveConflicts();

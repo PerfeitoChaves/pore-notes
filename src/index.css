@@ -4413,6 +4413,53 @@ a:focus-visible {
   width: 100%;
 }
 
+.pore-media-placeholder--rich {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 18px 16px;
+}
+
+.pore-media-placeholder-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.pore-media-placeholder-detail {
+  max-width: 340px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.pore-media-placeholder-btn {
+  margin-top: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pore-media-placeholder-btn:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+}
+
+.pore-media-placeholder-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .pore-media-card,
 .pore-file-card {
   border: 1px solid var(--border-hairline);
@@ -20248,3 +20295,92 @@ html[data-surface='jabuticaba'] .cal-now::before {
 .group-ai-popover button:hover {
   background: var(--bg-hover);
 }
+
+/* ── Eventos card in Meu Dia ── */
+.day-ev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.day-ev-countdown {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.day-ev-meta {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.day-ev-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.day-ev-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.day-ev-item:hover {
+  background: var(--bg-hover);
+}
+
+.day-ev-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.day-ev-item-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-ev-item-meta {
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.day-ev-item-meta.is-overdue {
+  color: #b42336;
+  font-weight: 600;
+}
+
+[data-theme='dark'] .day-ev-item-meta.is-overdue {
+  color: #f27484;
+}
+
+.day-ev-item-val {
+  font-size: 0.76rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+

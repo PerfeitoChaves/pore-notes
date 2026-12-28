@@ -35,6 +35,7 @@ import {
   LibraryFrame,
   MediaColumns,
   MediaRow,
+  MissingMediaBanner,
   SORTS,
   deleteLibraryEntry,
   downloadEntry,
@@ -385,7 +386,7 @@ export function GalleryScreen({
   onNotify,
 }: LibraryScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { items, error } = useWorkspaceMedia(notes, unlockedIds);
+  const { items, missingIds, error } = useWorkspaceMedia(notes, unlockedIds);
   const [query, setQuery] = useState('');
   const [pageId, setPageId] = useState<string | null>(null);
   const [sort, setSort] = useKept<MediaSort>('pore.gallery.sort', SORTS, 'newest');
@@ -499,6 +500,7 @@ export function GalleryScreen({
     >
       {(openPicker) => (
         <>
+          <MissingMediaBanner missingIds={missingIds} />
           {showChips && all && (
             <div className="media-chips" role="group" aria-label="Filtrar por origem">
               <PageChip label="Todas" count={all.length} active={!activeFilterId} onClick={() => setPageId(null)} />

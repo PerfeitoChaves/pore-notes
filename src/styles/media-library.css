@@ -116,6 +116,27 @@
   cursor: pointer;
 }
 
+.library-sync-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sidebar);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}
+
+.library-sync-banner-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--ink-secondary);
+}
+
 .library-empty {
   display: flex;
   flex-direction: column;

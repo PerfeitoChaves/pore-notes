@@ -1,15 +1,19 @@
 import '../styles/books-shelf.css';
 import {
   useCallback,
+  useEffect,
   useRef,
   useState,
   type DragEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
+import { fetchDriveMediaNow, loadDriveState } from '../lib/driveSync';
+import { dispatchOpenSync, dispatchRequestMediaSync, onDriveStateUpdated } from '../lib/mediaArrival';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { MEDIA_SORT_LABELS, mediaDayLabel, type MediaSort } from '../lib/sidePanel';
+import { loadSupabaseState } from '../lib/supabaseSync';
 import type { Note } from '../types/note';
 import { useContextMenu, useMenuButton, type MenuEntry } from './ContextMenu';
 import { EmptyStateArt } from './EmptyStateArt';
@@ -311,6 +315,58 @@ export function EmptyLibrary({
           {action}
         </button>
       )}
+    </div>
+  );
+}
+
+/** Shows a compact notice on Arquivos/Galeria when pages cite media not yet present on this device. */
+export function MissingMediaBanner({
+  missingIds,
+}: {
+  missingIds: string[];
+}) {
+  const [driveEnabled, setDriveEnabled] = useState(() => loadDriveState().enabled);
+  const [supabaseEnabled, setSupabaseEnabled] = useState(() => loadSupabaseState().enabled);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setDriveEnabled(loadDriveState().enabled);
+      setSupabaseEnabled(loadSupabaseState().enabled);
+    };
+    return onDriveStateUpdated(sync);
+  }, []);
+
+  const count = missingIds.length;
+  if (count === 0 || (!driveEnabled && !supabaseEnabled)) return null;
+
+  const handleFetch = () => {
+    setBusy(true);
+    const { remoteMedia } = loadDriveState();
+    const knownRemote = missingIds.filter((id) => Boolean(remoteMedia?.[id]));
+    if (knownRemote.length > 0) {
+      void Promise.all(knownRemote.map((id) => fetchDriveMediaNow(id))).finally(() => setBusy(false));
+    } else {
+      window.setTimeout(() => setBusy(false), 2000);
+    }
+    dispatchRequestMediaSync({ manual: true, mediaIds: missingIds });
+  };
+
+  return (
+    <div className="library-sync-banner" role="status">
+      <span className="library-sync-banner-text">
+        {driveEnabled
+          ? `${plural(count, 'arquivo das suas páginas ainda não chegou', 'arquivos das suas páginas ainda não chegaram')} neste aparelho.`
+          : `${plural(count, 'arquivo das suas páginas está', 'arquivos das suas páginas estão')} no Google Drive. Conecte o Google Drive neste aparelho para exibir.`}
+      </span>
+      <button
+        type="button"
+        className="library-ghost-btn"
+        disabled={busy}
+        onClick={driveEnabled ? handleFetch : dispatchOpenSync}
+      >
+        {driveEnabled ? (busy ? 'Baixando…' : 'Baixar do Drive') : 'Conectar Google Drive'}
+      </button>
     </div>
   );
 }

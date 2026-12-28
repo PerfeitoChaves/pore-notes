@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { cofreHeaders } from '../lib/cofre';
 import { extensionOf, looksLikeText, readerOf, type ReadableFile, type ReaderId } from '../lib/fileKinds';
 import { HeldBytes } from '../lib/heldBytes';
+import { dispatchOpenSync, dispatchRequestMediaSync } from '../lib/mediaArrival';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
-import { downloadBlob, resolveSrcToBlob } from '../lib/mediaStore';
+import { downloadBlob, extractMediaId, resolveSrcToBlob } from '../lib/mediaStore';
 import { fileBadgeOf, fileGroupOf } from '../lib/sidePanel';
 import { FileGlyph, fileTint } from './FileGlyph';
 import { DownloadIcon, PauseIcon, PlayIcon } from './Icons';
@@ -160,11 +161,28 @@ function FileCard({ file, note, onNotify, children }: ContentProps & { note?: st
   );
 }
 
-const Broken = () => (
-  <div className="reader reader--message">
-    <p>Não foi possível abrir este arquivo.</p>
-  </div>
-);
+const Broken = ({ why, src }: { why?: string; src?: string }) => {
+  const mediaId = src ? extractMediaId(src) : null;
+  const mentionsDrive = Boolean(mediaId && why && /Google Drive|Drive/i.test(why));
+  const needsConnect = Boolean(mentionsDrive && why && /Conecte o Google Drive/i.test(why));
+  return (
+    <div className="reader reader--message">
+      <p>{why || 'Não foi possível abrir este arquivo.'}</p>
+      {mentionsDrive && mediaId && (
+        <button
+          type="button"
+          className="pore-media-placeholder-btn"
+          onClick={() => {
+            if (needsConnect) dispatchOpenSync();
+            else dispatchRequestMediaSync({ manual: true, mediaIds: [mediaId] });
+          }}
+        >
+          {needsConnect ? 'Conectar Google Drive' : 'Buscar no Drive'}
+        </button>
+      )}
+    </div>
+  );
+};
 
 /**
  * The type a file is shown as. From inside a ZIP comes only a name, and what has no type may be refused
@@ -179,7 +197,7 @@ function MediaFile({ kind, ...props }: ContentProps & { kind: 'image' | 'audio' 
   const { file, alone = false } = props;
   const read = useFileUrl({ ...file, mime: shownAs(file, kind) });
   const [failed, setFailed] = useState(false);
-  if (read.status === 'broken') return <Broken />;
+  if (read.status === 'broken') return <Broken why={read.why} src={file.key} />;
   const url = read.status === 'ready' ? read.value : null;
   if (failed) {
     return <FileCard {...props} note={`Este aparelho não reconhece o formato deste arquivo. ${elsewhere(file, 'abrir em outro programa')}`} />;

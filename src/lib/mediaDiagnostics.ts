@@ -36,6 +36,8 @@ export interface MediaDiagnosticsReport {
   hasLockedNotes: boolean;
   /** A page or a version with a PIN does not say which files it uses, so none is known to be unused. */
   unsaid: boolean;
+  /** Media IDs cited by visible notes/library that are not currently stored locally. */
+  missingIds: string[];
   quotaUsedBytes?: number;
   quotaTotalBytes?: number;
 }
@@ -65,6 +67,7 @@ export async function inspectWorkspaceMedia(
   const noteRefsByMedia = new Map<string, { id: string; title: string }[]>();
   const libraryMediaIds = new Set<string>();
   const systemMediaIds = new Set<string>();
+  const referencedMediaIds = new Set<string>();
   const canRead = (n: Note) => !n.lock || unlockedIds.has(n.id);
   const hasLockedNotes = !notes.every(canRead);
   let unsaid = history.protectedOwners.size > 0;
@@ -73,6 +76,7 @@ export async function inspectWorkspaceMedia(
     const { open, locked, silent } = mediaInUse([n], canRead);
     if (silent.size) unsaid = true;
     const allIds = [...open, ...locked];
+    for (const mediaId of allIds) referencedMediaIds.add(mediaId);
     if (isMediaLibraryNote(n)) {
       for (const mediaId of allIds) libraryMediaIds.add(mediaId);
       continue;
@@ -88,6 +92,9 @@ export async function inspectWorkspaceMedia(
       noteRefsByMedia.set(mediaId, arr);
     }
   }
+
+  const storedIds = new Set(rawRecords.map((rec) => rec.id));
+  const missingIds = [...referencedMediaIds].filter((id) => !storedIds.has(id));
 
   let totalBytes = 0;
   let imageBytes = 0;
@@ -159,6 +166,7 @@ export async function inspectWorkspaceMedia(
     orphanBytes,
     hasLockedNotes,
     unsaid,
+    missingIds,
     quotaUsedBytes,
     quotaTotalBytes,
   };

@@ -1,5 +1,5 @@
 -- pore. — Sincronização de textos via Supabase
--- Imagens, PDFs, EPUBs e áudios continuam sincronizados pelo Google Drive.
+-- Imagens, vídeos, PDFs, EPUBs e áudios continuam sincronizados pelo Google Drive.
 -- Execute este script no SQL Editor do seu projeto Supabase (pode reexecutar com segurança).
 
 create table if not exists public.pore_notes (

@@ -62,6 +62,7 @@ import {
   DatabaseIcon,
   DownloadIcon,
   DumbbellIcon,
+  EventsIcon,
   FileDocIcon,
   FilePlusIcon,
   FlashcardsIcon,
@@ -149,6 +150,7 @@ interface CommandPaletteProps {
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
   onOpenFinances?: () => void;
+  onOpenEvents?: () => void;
   /** Opens the full Books, Gallery, Files or Cofre screen. */
   onOpenLibrary?: (screen: LibraryScreen) => void;
   onOpenStudyDeck?: () => void;
@@ -247,6 +249,7 @@ interface PaletteEntry {
     | 'routine'
     | 'calendar'
     | 'finances'
+    | 'events'
     | 'library'
     | 'book'
     | 'stream'
@@ -308,6 +311,7 @@ export function CommandPalette({
   onDeleteNote,
   onOpenMyDay,
   onOpenFinances,
+  onOpenEvents,
   onOpenLibrary,
   onOpenStudyDeck,
   onToggleStudyRecall,
@@ -442,6 +446,19 @@ export function CommandPalette({
               keywords: 'financas dinheiro gastos assinaturas receitas contas cartoes metas orcamento',
               icon: 'finances' as const,
               run: onOpenFinances,
+            },
+          ]
+        : []),
+      ...(onOpenEvents
+        ? [
+            {
+              id: 'action-events',
+              section: 'Ações' as const,
+              label: 'Abrir Eventos (casamento, datas, fornecedores e orçamento)',
+              shortcut: 'Alt+E',
+              keywords: 'eventos casamento festa cronograma fornecedores convidados rsvp datas orcamento',
+              icon: 'events' as const,
+              run: onOpenEvents,
             },
           ]
         : []),
@@ -1481,6 +1498,7 @@ export function CommandPalette({
     });
   }, [
     onOpenFinances,
+    onOpenEvents,
     onOpenCalendarItem,
     onCreateSampleNotebook,
     notes,
@@ -1711,6 +1729,8 @@ export function CommandPalette({
         return <CalendarGridIcon size={14} />;
       case 'finances':
         return <CreditCardIcon size={14} />;
+      case 'events':
+        return <EventsIcon size={14} />;
       case 'library':
         return <FolderIcon size={14} />;
       case 'myday':

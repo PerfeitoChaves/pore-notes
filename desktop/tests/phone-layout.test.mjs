@@ -166,7 +166,7 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
     await page.locator('.sidebar .note-item-title', { hasText: title }).first().click();
     await check(`Página "${title}"`);
   }
-  for (const entry of ['Livros', 'Calendário', 'Finanças', 'Galeria', 'Arquivos']) {
+  for (const entry of ['Livros', 'Calendário', 'Finanças', 'Eventos', 'Galeria', 'Arquivos']) {
     await openDrawer();
     await page.locator('.sidebar').getByText(entry, { exact: true }).first().click();
     await check(entry);

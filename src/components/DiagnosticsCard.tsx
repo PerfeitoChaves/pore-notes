@@ -11,6 +11,7 @@ import {
 import { loadDriveState } from '../lib/driveSync';
 import { downloadBlob } from '../lib/mediaStore';
 import { formatRelativeTime } from '../lib/storage';
+import { loadSupabaseState } from '../lib/supabaseSync';
 
 const SOURCE_LABEL: Record<DiagEntry['source'], string> = {
   sync: 'Sync',
@@ -24,6 +25,7 @@ function driveSummary() {
   const s = loadDriveState();
   return {
     enabled: s.enabled,
+    supabaseEnabled: loadSupabaseState().enabled,
     encrypted: s.encrypted,
     authMode: s.authMode ?? null,
     lastSyncAt: s.lastSyncAt ? new Date(s.lastSyncAt).toISOString() : null,
@@ -31,6 +33,7 @@ function driveSummary() {
     lastError: s.lastError ? redact(s.lastError) : null,
     trackedNotes: Object.keys(s.notes).length,
     trackedMedia: Object.keys(s.media).length,
+    remoteMedia: Object.keys(s.remoteMedia ?? {}).length,
     stuckFiles: Object.values(s.stuck ?? {}).map(({ way, why, tries }) => ({ way, why: redact(why), tries })),
   };
 }

@@ -68,6 +68,9 @@ SELECT set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111
 INSERT INTO public.pore_notes (user_id, id, title, content, page_type, content_hash, created_at, updated_at)
 VALUES ('11111111-1111-1111-1111-111111111111', 'note-1', 'Alice Secret', 'private text', 'note', 'hash1', 1000, 1000);
 
+INSERT INTO public.pore_notes (user_id, id, title, content, page_type, content_hash, created_at, updated_at)
+VALUES ('11111111-1111-1111-1111-111111111111', 'event-wedding-1', 'Nosso Casamento', '{"version":1,"preset":"wedding","eventDate":"2027-06-12","vendors":[],"milestones":[],"dates":[],"schedule":[],"guests":[]}', 'events', 'hashev1', 1000, 1000);
+
 INSERT INTO public.pore_state (user_id, key, payload, content_hash, updated_at)
 VALUES ('11111111-1111-1111-1111-111111111111', 'workspace', '{"ok":true}'::jsonb, 'hstate', 1000);
 

@@ -16,6 +16,11 @@ import {
   type CurrencyCode,
 } from '../lib/finances';
 import {
+  collectUpcomingEvents,
+  formatCountdownLabel,
+  formatEventShortDatePt,
+} from '../lib/events';
+import {
   getNotePageType,
   getTodayIso,
   makePageItemId,
@@ -52,6 +57,7 @@ interface MyDayViewProps {
   onCreateQuickNote: () => void;
   onOpenCalendar?: () => void;
   onOpenFinances?: (noteId?: string) => void;
+  onOpenEvents?: (noteId?: string) => void;
   onOpenBooks?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
@@ -173,6 +179,7 @@ export function MyDayView({
   onCreateQuickNote,
   onOpenCalendar,
   onOpenFinances,
+  onOpenEvents,
   onOpenBooks,
   onOpenStudyDeck,
   onNotify,
@@ -217,6 +224,10 @@ export function MyDayView({
   );
   const financesOverview = useMemo(
     () => collectUpcomingFinances(notes, unlockedIds, todayIso, 7),
+    [notes, unlockedIds, todayIso],
+  );
+  const eventsOverview = useMemo(
+    () => collectUpcomingEvents(notes, unlockedIds, todayIso, 14),
     [notes, unlockedIds, todayIso],
   );
   const todayDow = useMemo(
@@ -712,13 +723,14 @@ export function MyDayView({
   const workouts = shows('routine') ? summary.routineWorkouts : [];
   const reading = shows('reading') ? readingNow : [];
   const showFinances = shows('finances') && financesOverview.pageCount > 0;
+  const showEvents = shows('events') && eventsOverview.eventCount > 0;
   const financeCurrencies = (
     Object.entries(financesOverview.remainingByCurrency) as [CurrencyCode, number][]
   );
   const primaryFinanceCurrency: CurrencyCode = financeCurrencies[0]?.[0] ?? 'BRL';
   const primaryFinanceRemaining = financeCurrencies[0]?.[1] ?? 0;
   const primaryFinanceParts = formatMoneyParts(primaryFinanceRemaining, primaryFinanceCurrency);
-  const hasAside = workouts.length > 0 || reading.length > 0 || showFinances || shows('study');
+  const hasAside = workouts.length > 0 || reading.length > 0 || showFinances || showEvents || shows('study');
 
   return (
     <div className="spec-page-scroll">
@@ -920,6 +932,74 @@ export function MyDayView({
                           </li>
                         );
                       })}
+                    </ul>
+                  )}
+                </section>
+              )}
+
+              {showEvents && eventsOverview.primaryEvent && (
+                <section className="day-section">
+                  <h2>
+                    Eventos &amp; Prazos
+                    <button
+                      type="button"
+                      className="day-row-source"
+                      data-opens="*events"
+                      onClick={() =>
+                        onOpenEvents
+                          ? onOpenEvents(eventsOverview.primaryEvent!.noteId)
+                          : onSelectNote(eventsOverview.primaryEvent!.noteId)
+                      }
+                    >
+                      Abrir
+                    </button>
+                  </h2>
+
+                  <div className="day-ev-head">
+                    <span className="day-ev-countdown">
+                      {formatCountdownLabel(eventsOverview.primaryEvent.countdownDays)}
+                    </span>
+                    <span className="day-ev-meta">
+                      {eventsOverview.primaryEvent.title}
+                      {eventsOverview.primaryEvent.venueName
+                        ? ` · ${eventsOverview.primaryEvent.venueName}`
+                        : ''}
+                    </span>
+                  </div>
+
+                  {eventsOverview.entries.length === 0 ? (
+                    <p className="day-empty">Sem prazos ou parcelas nos próximos 14 dias.</p>
+                  ) : (
+                    <ul className="day-ev-list">
+                      {eventsOverview.entries.slice(0, 4).map((entry) => (
+                        <li key={entry.key}>
+                          <button
+                            type="button"
+                            className="day-ev-item"
+                            data-opens="*events"
+                            onClick={() =>
+                              onOpenEvents
+                                ? onOpenEvents(entry.noteId)
+                                : onSelectNote(entry.noteId)
+                            }
+                          >
+                            <span className="day-ev-item-main">
+                              <span className="day-ev-item-name">{entry.title}</span>
+                              <span className={`day-ev-item-meta${entry.overdue ? ' is-overdue' : ''}`}>
+                                {entry.overdue
+                                  ? `Atrasado · ${formatEventShortDatePt(entry.date)}`
+                                  : formatEventShortDatePt(entry.date)}
+                                {entry.subtitle ? ` · ${entry.subtitle}` : ''}
+                              </span>
+                            </span>
+                            {entry.amountCents !== undefined && (
+                              <span className="day-ev-item-val">
+                                {formatMoney(entry.amountCents, entry.currency)}
+                              </span>
+                            )}
+                          </button>
+                        </li>
+                      ))}
                     </ul>
                   )}
                 </section>

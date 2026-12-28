@@ -225,5 +225,89 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       assert.deepEqual(before.filter((id) => !after.includes(id)), [], 'pages were deleted from Drive');
       assert.deepEqual(drive.errors, []);
     }),
+
+    t.test('on mobile, a missing video shows Drive download status and plays once delivered', async (t) => {
+      const drive = await openDrive(t, app);
+      const { page: pc } = await drive.openDevice('pc');
+      await newPage(pc);
+      await pc.keyboard.type('Clipes');
+      const mediaId = 'media_mobile_clip_1';
+      await pc.evaluate(async (id) => {
+        const db = await new Promise((resolve, reject) => {
+          const open = indexedDB.open('pore.media.v1', 1);
+          open.onupgradeneeded = () => {
+            if (!open.result.objectStoreNames.contains('files')) {
+              open.result.createObjectStore('files', { keyPath: 'id' });
+            }
+          };
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+        const blob = new Blob(
+          [new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50])],
+          { type: 'video/mp4' },
+        );
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('files', 'readwrite');
+          tx.objectStore('files').put({
+            id,
+            name: 'clipe.mp4',
+            mime: 'video/mp4',
+            size: blob.size,
+            createdAt: Date.now(),
+            blob,
+          });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error);
+        });
+        db.close();
+      }, mediaId);
+      await pc.getByRole('tab', { name: 'Markdown' }).click();
+      await pc.locator('textarea.body-textarea').fill(`:::video[clipe](media:${mediaId})`);
+      await until('the video did not get to Drive', async () => (await filesOn(drive)).length);
+
+      let release;
+      drive.holds = new Promise((resolve) => { release = resolve; });
+      const { page: phone } = await drive.openDevice('mobile-video', { viewport: { width: 390, height: 844 } });
+      await phone.getByRole('button', { name: 'Abrir páginas e pastas' }).click();
+      await openNote(phone, 'Clipes');
+      // Wait for Drive download status message (not silent "Vídeo indisponível.")
+      await phone.getByText(/Baixando vídeo do Google Drive|O arquivo está no Drive/i).first().waitFor({ timeout: 20000 });
+      release();
+      const video = phone.locator('video.pore-video-player');
+      await video.waitFor({ timeout: 20000 });
+      const src = await video.getAttribute('src');
+      assert.ok(src && src.startsWith('blob:'), `expected blob: video src, got ${src}`);
+      assert.deepEqual(drive.errors, []);
+    }),
+
+    t.test('on mobile in hybrid mode (Supabase on, Drive off), missing video prompts to connect Google Drive', async (t) => {
+      const { browser, url } = app;
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+      t.after(() => context.close());
+      await context.addInitScript(() => {
+        localStorage.setItem('pore.supabase.state.v1', JSON.stringify({
+          enabled: true,
+          notes: {},
+          accountEmail: 'user@example.test',
+        }));
+      });
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      await page.goto(url, { waitUntil: 'networkidle' });
+      await newPage(page);
+      const titleInput = page.locator('.title-input').first();
+      await titleInput.fill('Arquivos híbridos');
+      await page.locator('.mobile-mode-pill').click();
+      await page.locator('textarea.body-textarea').fill(':::video[12 encontros](media:media_remote_only_1)');
+      await page.locator('.mobile-mode-pill').click();
+
+      await page.getByText('Vídeo no Google Drive').waitFor({ timeout: 15000 });
+      await page.getByRole('button', { name: 'Conectar Google Drive' }).click();
+      await page.locator('[aria-label="Sincronização"]').waitFor({ state: 'visible', timeout: 10000 });
+      assert.deepEqual(errors, []);
+    }),
   ]);
 });

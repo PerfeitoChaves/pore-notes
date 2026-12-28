@@ -31,6 +31,14 @@ import {
   getFinancesSearchText,
   serializeFinancesData,
 } from './finances';
+import {
+  createDefaultEventsData,
+  exportEventToMarkdown,
+  getEventsExcerpt,
+  getEventsSearchText,
+  parseEventsData,
+  serializeEventsData,
+} from './events';
 import { SYSTEM_MEDIA_LIBRARY_NOTE_ID } from './mediaLibrary';
 
 export { SYSTEM_MEDIA_LIBRARY_NOTE_ID };
@@ -139,6 +147,13 @@ export const SYSTEM_PAGE_TYPE_META: PageTypeMeta[] = [
     defaultTitle: 'Finanças',
   },
   {
+    type: 'events',
+    label: 'Eventos',
+    shortLabel: 'Eventos',
+    description: 'Planejamento de eventos e casamento: datas, cronograma, fornecedores, orçamento e convidados',
+    defaultTitle: 'Nosso Casamento',
+  },
+  {
     type: 'library',
     label: 'Biblioteca de mídia',
     shortLabel: 'Mídia',
@@ -184,7 +199,8 @@ export function isSystemNote(
   note: Pick<Note, 'id' | 'pageType'> | null | undefined,
 ): boolean {
   if (!note) return false;
-  return getNotePageType(note) === 'finances' || isMediaLibraryNote(note);
+  const pageType = getNotePageType(note);
+  return pageType === 'finances' || pageType === 'events' || isMediaLibraryNote(note);
 }
 
 export function makePageItemId(prefix = 'id'): string {
@@ -1857,6 +1873,8 @@ export function createDefaultPageContent(pageType: PageType): string {
       return serializeCalendarData(createDefaultCalendarData());
     case 'finances':
       return serializeFinancesData(createDefaultFinancesData());
+    case 'events':
+      return serializeEventsData(createDefaultEventsData('wedding'));
     case 'library':
       return JSON.stringify({ version: 1, refs: [] });
     case 'stream':
@@ -1900,6 +1918,10 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
 
   if (pageType === 'finances') {
     return getFinancesExcerpt(note.content);
+  }
+
+  if (pageType === 'events') {
+    return getEventsExcerpt(note.content);
   }
 
   if (pageType === 'library') {
@@ -2020,6 +2042,7 @@ export function getNoteSearchableText(note: Note): string {
   if (pageType === 'book') return getBookSearchText(parseBookData(note.content));
   if (pageType === 'calendar') return getCalendarSearchText(note.content);
   if (pageType === 'finances') return getFinancesSearchText(note.content);
+  if (pageType === 'events') return getEventsSearchText(note.content);
   if (pageType === 'library') return '';
 
   if (pageType === 'agenda') {
@@ -2136,6 +2159,10 @@ export function exportPageToMarkdown(note: Note): string {
 
   if (pageType === 'finances') {
     return exportFinancesToMarkdown(note.content);
+  }
+
+  if (pageType === 'events') {
+    return exportEventToMarkdown(parseEventsData(note.content), note.title);
   }
 
   if (pageType === 'library') {

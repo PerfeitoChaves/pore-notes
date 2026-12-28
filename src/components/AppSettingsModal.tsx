@@ -157,6 +157,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
   { id: 'myday', label: 'Meu Dia' },
   { id: 'calendar', label: 'Calendário' },
   { id: 'finances', label: 'Finanças' },
+  { id: 'events', label: 'Eventos' },
   { id: 'graph', label: 'Galáxia' },
   { id: 'theme', label: 'Tema claro/escuro' },
 ];
@@ -165,6 +166,7 @@ const MY_DAY_SECTION_OPTIONS: { id: MyDaySection; label: string }[] = [
   { id: 'overdue', label: 'Atrasadas' },
   { id: 'agenda', label: 'Agenda de hoje' },
   { id: 'finances', label: 'Gastos & Assinaturas' },
+  { id: 'events', label: 'Eventos & Prazos' },
   { id: 'reading', label: 'Lendo agora' },
   { id: 'study', label: 'Estudos' },
   { id: 'routine', label: 'Rotinas' },

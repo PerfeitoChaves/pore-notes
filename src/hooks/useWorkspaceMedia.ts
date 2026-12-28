@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IMAGE_HEAD_BYTES, readImageSize, type ImageSize } from '../lib/imageSize';
+import { onDriveStateUpdated } from '../lib/mediaArrival';
 import { inspectWorkspaceMedia, type MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { listAllRawMediaRecords } from '../lib/mediaStore';
 import type { Note } from '../types/note';
@@ -7,6 +8,7 @@ import type { Note } from '../types/note';
 /** Every file the visible pages keep, read again by itself whenever that can have changed. */
 export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
   const [items, setItems] = useState<MediaDiagnosticItem[] | null>(null);
+  const [missingIds, setMissingIds] = useState<string[]>([]);
   const [error, setError] = useState(false);
   const seq = useRef(0);
   const latest = useRef({ notes, unlockedIds });
@@ -17,7 +19,10 @@ export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
     setError(false);
     try {
       const report = await inspectWorkspaceMedia(latest.current.notes, latest.current.unlockedIds);
-      if (id === seq.current) setItems(report.items);
+      if (id === seq.current) {
+        setItems(report.items);
+        setMissingIds(report.missingIds);
+      }
     } catch {
       if (id === seq.current) setError(true);
     }
@@ -36,23 +41,25 @@ export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
     return () => window.clearTimeout(timer);
   }, [load, notes, unlockedIds]);
 
-  // Files that arrived on their own (another device, another window).
+  // Files that arrived on their own (another device, another window) or Drive status changed.
   useEffect(() => {
     const again = () => void load();
     const onVisible = () => {
       if (document.visibilityState === 'visible') again();
     };
+    const offDrive = onDriveStateUpdated(again);
     window.addEventListener('pore:media-updated', again);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       seq.current++;
       read.current = false;
+      offDrive();
       window.removeEventListener('pore:media-updated', again);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
 
-  return { items, error, reload: load };
+  return { items, missingIds, error, reload: load };
 }
 
 /** Sizes already read; a file never changes under the same id. */

@@ -116,9 +116,14 @@ export function inferMimeFromFilename(filename: string): string {
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.ogg')) return 'audio/ogg';
   if (lower.endsWith('.m4a')) return 'audio/mp4';
-  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.aac')) return 'audio/aac';
+  if (lower.endsWith('.flac')) return 'audio/flac';
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4v')) return 'video/mp4';
   if (lower.endsWith('.webm')) return 'video/webm';
   if (lower.endsWith('.mov')) return 'video/quicktime';
+  if (lower.endsWith('.mkv')) return 'video/x-matroska';
+  if (lower.endsWith('.3gp')) return 'video/3gpp';
+  if (lower.endsWith('.ogv')) return 'video/ogg';
   if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.docx')) {
     return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -399,7 +404,11 @@ export async function getMediaBlobUrl(
   const promise = getMediaRecord(id)
     .then(async (record) => {
       if (!record?.blob) return null;
-      const mime = record.mime || record.blob.type || 'application/octet-stream';
+      const rawMime = record.mime || record.blob.type || '';
+      const mime =
+        !rawMime || rawMime === 'application/octet-stream'
+          ? inferMimeFromFilename(record.name)
+          : rawMime;
       if (expectedNormalized === 'application/pdf') {
         if (!matchesExpected(mime) || !(await hasPdfMagic(record.blob))) {
           return null;

@@ -17,7 +17,15 @@ import type { Note, WorkspaceStructure } from '../types/note';
 import { createSeedNotes } from '../data/seedNotes';
 import { syncFiles, type FileVersion, type StuckFile } from './driveFiles';
 import { DriveAuthError, DriveDropError, DriveFullError, DriveOffError, hashText, pool } from './driveShared';
-import { isSvgMedia, sanitizeSvgBlob, type StoredMediaRecord } from './mediaStore';
+import { mediaInUse } from './mediaRefs.ts';
+import {
+  inferMimeFromFilename,
+  isSvgMedia,
+  listMediaIds,
+  putRawMediaRecords,
+  sanitizeSvgBlob,
+  type StoredMediaRecord,
+} from './mediaStore';
 import {
   isStudySyncDataEmpty,
   mergeStudySyncData,
@@ -137,8 +145,13 @@ export function loadDriveState(): DriveSyncState {
   return { enabled: false, encrypted: false, notes: {}, media: {} };
 }
 
+export const DRIVE_STATE_EVENT = 'pore:drive-state-updated';
+
 function saveDriveState(state: DriveSyncState): void {
   localStorage.setItem(STATE_KEY, JSON.stringify(state));
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new Event(DRIVE_STATE_EVENT));
+  }
 }
 
 /** Nothing was agreed with Drive yet. */
@@ -943,8 +956,10 @@ async function sendInParts(start: () => Promise<Response>, data: Blob, resume?: 
     }
     const part = from === undefined ? undefined : data.slice(from, from + PART);
     const range = part ? `${from}-${from! + part.size - 1}` : '*';
+    const putHeaders: Record<string, string> = { 'Content-Range': `bytes ${range}/${data.size}` };
+    if (part) putHeaders['Content-Type'] = 'application/octet-stream';
     // The address is the permission: it takes nothing else.
-    const res = await fetch(uri, { method: 'PUT', headers: { 'Content-Range': `bytes ${range}/${data.size}` }, body: part })
+    const res = await fetch(uri, { method: 'PUT', headers: putHeaders, body: part })
       .catch(() => null);
 
     const id = res?.ok && ((await res.json().catch(() => null)) as { id?: string } | null)?.id;
@@ -956,7 +971,20 @@ async function sendInParts(start: () => Promise<Response>, data: Blob, resume?: 
       const kept = res.headers.get('Range');
       if (part && !kept) {
         resume?.save();
-        return null;
+        // When CORS hides Range on 308, a fresh resumable URI accepts the entire body in one PUT
+        // without Content-Range and responds directly with 200 OK { id } (supporting files > 5 MB).
+        const wholeUri = (await start()).headers.get('Location');
+        if (!wholeUri) return null;
+        const wholeRes = await fetch(wholeUri, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: data,
+        }).catch(() => null);
+        if (!wholeRes) throw new DriveDropError();
+        if (!wholeRes.ok) throw await refusalOf(wholeRes);
+        const wholeId = ((await wholeRes.json().catch(() => null)) as { id?: string } | null)?.id;
+        if (!wholeId) throw new Error('O Google Drive não confirmou o envio do arquivo.');
+        return wholeId;
       }
       const got = Number(/\d+$/.exec(kept ?? '')?.[0] ?? -1) + 1;
       const isMore = got > reached;
@@ -1330,6 +1358,8 @@ export interface SyncOptions {
   forceFull?: boolean;
   /** When true (e.g. Supabase handles text sync), Drive only synchronizes binary media files. */
   mediaOnly?: boolean;
+  /** False when text sync (Supabase) has not completed yet, so missing notes must not prune Drive media. */
+  notesSynced?: boolean;
 }
 
 /** A file as it goes to Drive: the length of its header, the header and the content. */
@@ -1353,7 +1383,7 @@ async function unpackMedia(data: Blob): Promise<StoredMediaRecord> {
   if (start.byteLength < 4) {
     throw new Error('Anexo remoto inválido ou truncado.');
   }
-  const len = new DataView(start.buffer).getUint32(0);
+  const len = new DataView(start.buffer, start.byteOffset, start.byteLength).getUint32(0);
   if (len > data.size - 4) {
     throw new Error('Cabeçalho de anexo remoto inválido.');
   }
@@ -1364,7 +1394,9 @@ async function unpackMedia(data: Blob): Promise<StoredMediaRecord> {
     throw new Error('Metadados de anexo remoto inválidos.');
   }
   const name = typeof head.name === 'string' && head.name ? head.name : 'arquivo';
-  const mime = typeof head.mime === 'string' && head.mime ? head.mime : 'application/octet-stream';
+  const rawMime = typeof head.mime === 'string' && head.mime ? head.mime : '';
+  const mime =
+    !rawMime || rawMime === 'application/octet-stream' ? inferMimeFromFilename(name) : rawMime;
   const payload = data.slice(4 + len, data.size, mime);
   const rec: StoredMediaRecord = {
     id: head.id,
@@ -1420,6 +1452,7 @@ interface QueuedSyncEntry {
   adapter: SyncAdapter;
   forceFull: boolean;
   mediaOnly: boolean;
+  notesSynced: boolean;
   promise: Promise<SyncResult>;
   resolve: (r: SyncResult) => void;
   reject: (err: unknown) => void;
@@ -1432,13 +1465,14 @@ function launchSyncChain(
   adapter: SyncAdapter,
   forceFull: boolean,
   mediaOnly: boolean,
+  notesSynced: boolean,
 ): Promise<SyncResult> {
   const promise = (async (): Promise<SyncResult> => {
-    let outcome = await runSync(adapter, { forceFull, mediaOnly });
+    let outcome = await runSync(adapter, { forceFull, mediaOnly, notesSynced });
     let followUps = 0;
     while (outcome.needsFollowUp && followUps < 2) {
       followUps += 1;
-      const next = await runSync(adapter, { forceFull: false, mediaOnly });
+      const next = await runSync(adapter, { forceFull: false, mediaOnly, notesSynced });
       outcome = {
         result: {
           uploaded: outcome.result.uploaded + next.result.uploaded,
@@ -1456,7 +1490,7 @@ function launchSyncChain(
     if (queuedSync) {
       const next = queuedSync;
       queuedSync = null;
-      launchSyncChain(next.adapter, next.forceFull, next.mediaOnly).then(next.resolve, next.reject);
+      launchSyncChain(next.adapter, next.forceFull, next.mediaOnly, next.notesSynced).then(next.resolve, next.reject);
     }
   });
 
@@ -1471,8 +1505,9 @@ function launchSyncChain(
 export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise<SyncResult> {
   const forceFull = Boolean(opts?.forceFull);
   const mediaOnly = Boolean(opts?.mediaOnly);
+  const notesSynced = opts?.notesSynced !== false;
   if (!activeSyncPromise) {
-    return launchSyncChain(adapter, forceFull, mediaOnly);
+    return launchSyncChain(adapter, forceFull, mediaOnly, notesSynced);
   }
   if (!queuedSync) {
     let resolve!: (r: SyncResult) => void;
@@ -1481,11 +1516,12 @@ export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise
       resolve = res;
       reject = rej;
     });
-    queuedSync = { adapter, forceFull, mediaOnly, promise, resolve, reject };
+    queuedSync = { adapter, forceFull, mediaOnly, notesSynced, promise, resolve, reject };
   } else {
     queuedSync.adapter = adapter;
     queuedSync.forceFull = queuedSync.forceFull || forceFull;
     queuedSync.mediaOnly = mediaOnly;
+    queuedSync.notesSynced = notesSynced;
   }
   return queuedSync.promise;
 }
@@ -1617,6 +1653,18 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
           extras[id] = [...others];
         }
         nextPageToken = delta.newStartPageToken;
+      }
+    }
+
+    if (!useFull && opts?.mediaOnly && Date.now() - (state.lastFullSyncAt ?? 0) > 60_000) {
+      const snap = await adapter.getSnapshot();
+      const used = mediaInUse(snap.notes);
+      const here = await listMediaIds();
+      for (const id of [...used.open, ...used.locked]) {
+        if (!here.has(id) && !remoteMediaMap.has(id)) {
+          useFull = true;
+          break;
+        }
       }
     }
 
@@ -1980,7 +2028,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     keep();
     await syncFiles({
       state, remote: remoteMediaMap, versions: mediaVersions, removed: removedMedia,
-      full: useFull, asked: Boolean(opts?.forceFull), conflicts: result.conflicts > 0,
+      full: useFull, allowRemotePrune: !opts?.mediaOnly || opts.notesSynced !== false,
+      asked: Boolean(opts?.forceFull), conflicts: result.conflicts > 0,
       came: new Set(finalUpserts.map((n) => n.id)), sent: noteUploads, unsettled,
       pages: async () => new Map((await adapter.getSnapshot()).notes.map((n) => [n.id, n])),
       hurry: () => queuedSync !== null,
@@ -2035,4 +2084,123 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     }
     throw err;
   }
+}
+
+/* ───────────────────────── on-demand media download ───────────────────────── */
+
+export type FetchDriveMediaStatus =
+  | 'downloaded'
+  | 'not-found'
+  | 'disabled'
+  | 'needs-auth'
+  | 'error';
+
+const ON_DEMAND_CONCURRENCY = 2;
+const inFlightMediaFetches = new Map<string, Promise<FetchDriveMediaStatus>>();
+const onDemandQueue: Array<() => void> = [];
+let activeOnDemandCount = 0;
+
+function acquireOnDemandSlot(): Promise<void> {
+  if (activeOnDemandCount < ON_DEMAND_CONCURRENCY) {
+    activeOnDemandCount += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    onDemandQueue.push(() => {
+      activeOnDemandCount += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseOnDemandSlot(): void {
+  activeOnDemandCount = Math.max(0, activeOnDemandCount - 1);
+  const next = onDemandQueue.shift();
+  if (next) next();
+}
+
+/**
+ * Downloads a single missing media file directly from Google Drive (deduplicated per ID
+ * and throttled to 2 concurrent downloads so mobile WebView stays responsive).
+ */
+export function fetchDriveMediaNow(mediaId: string): Promise<FetchDriveMediaStatus> {
+  const existing = inFlightMediaFetches.get(mediaId);
+  if (existing) return existing;
+
+  const task = (async (): Promise<FetchDriveMediaStatus> => {
+    await acquireOnDemandSlot();
+    try {
+      if ((await listMediaIds()).has(mediaId)) return 'downloaded';
+      const state = loadDriveState();
+      if (!state.enabled) return 'disabled';
+      const fileId = state.remoteMedia?.[mediaId];
+      if (!fileId) return 'not-found';
+
+      try {
+        await ensureDriveAccessToken();
+      } catch (err) {
+        return err instanceof DriveAuthError ? 'needs-auth' : 'error';
+      }
+
+      const blob = await downloadBlob(fileId);
+      if (!blob) {
+        const latest = loadDriveState();
+        if (latest.remoteMedia?.[mediaId] === fileId) {
+          const nextRemote = { ...latest.remoteMedia };
+          delete nextRemote[mediaId];
+          saveDriveState({ ...latest, remoteMedia: nextRemote });
+        }
+        return 'not-found';
+      }
+
+      const rec = await unpackMedia(blob);
+      if (rec.id !== mediaId) {
+        throw new Error('O arquivo no Drive não é o que a página usa.');
+      }
+
+      if (!(await listMediaIds()).has(mediaId)) {
+        await putRawMediaRecords([rec]);
+      }
+
+      const latest = loadDriveState();
+      const nextStuck = latest.stuck ? { ...latest.stuck } : undefined;
+      if (nextStuck) delete nextStuck[mediaId];
+      saveDriveState({
+        ...latest,
+        media: { ...latest.media, [mediaId]: fileId },
+        ...(nextStuck ? { stuck: nextStuck } : {}),
+      });
+      return 'downloaded';
+    } catch (err) {
+      if (err instanceof DriveAuthError) return 'needs-auth';
+      const why = err instanceof Error ? err.message : 'Falha ao baixar arquivo.';
+      const latest = loadDriveState();
+      if (latest.enabled) {
+        const prev = latest.stuck?.[mediaId];
+        if (!prev || prev.way === 'down') {
+          saveDriveState({
+            ...latest,
+            stuck: {
+              ...(latest.stuck ?? {}),
+              [mediaId]: {
+                name: prev?.name ?? 'Anexo',
+                way: 'down',
+                why,
+                tries: (prev?.way === 'down' ? prev.tries : 0) + 1,
+                next: Date.now() + 5 * 60_000,
+              },
+            },
+          });
+        }
+      }
+      return 'error';
+    } finally {
+      releaseOnDemandSlot();
+    }
+  })().finally(() => {
+    inFlightMediaFetches.delete(mediaId);
+  });
+
+  inFlightMediaFetches.set(mediaId, task);
+  return task;
 }

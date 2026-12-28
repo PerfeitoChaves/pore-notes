@@ -17,7 +17,7 @@ import {
 } from '../lib/placeHistory';
 import type { LibraryScreen, Note, WorkspaceFolder } from '../types/note';
 
-const LIBRARY_SCREENS: readonly string[] = ['books', 'gallery', 'files', 'cofre', 'finances'] satisfies LibraryScreen[];
+const LIBRARY_SCREENS: readonly string[] = ['books', 'gallery', 'files', 'cofre', 'finances', 'events'] satisfies LibraryScreen[];
 
 interface UseNavigationAndTabsOptions {
   activeNotes: Note[];

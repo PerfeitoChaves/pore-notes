@@ -193,7 +193,7 @@ export function DriveSyncPanel({
         <div className="drive-form">
           <p className="drive-text">
             {mediaOnly
-              ? 'Entre com o Google para sincronizar imagens, PDFs, EPUBs e áudios (os textos seguem pelo Supabase).'
+              ? 'Entre com o Google para sincronizar imagens, vídeos, PDFs, EPUBs e áudios (os textos seguem pelo Supabase).'
               : 'Entre com a sua conta e as notas ficam iguais no PC e no celular.'}
           </p>
           <GoogleSignIn
@@ -341,7 +341,7 @@ export function DriveSyncPanel({
 
               <p className="drive-hint">
                 {mediaOnly
-                  ? 'Modo híbrido ativo: imagens, PDFs, EPUBs e áudios sincronizam no Google Drive enquanto os textos sincronizam pelo Supabase.'
+                  ? 'Modo híbrido ativo: imagens, vídeos, PDFs, EPUBs e áudios sincronizam no Google Drive enquanto os textos sincronizam pelo Supabase.'
                   : 'Cada mudança sobe em segundos. Se a mesma nota mudar em dois aparelhos, fica a edição mais recente, e a outra vai para o comparador de conflitos e histórico de versões.'}
               </p>
               {error && (
@@ -395,7 +395,7 @@ export function DriveSyncPanel({
             <span className="drive-ok">
               <CheckIcon size={12} />{' '}
               {mediaOnly
-                ? 'Imagens, PDFs e arquivos · textos via Supabase'
+                ? 'Imagens, vídeos, PDFs e arquivos · textos via Supabase'
                 : `Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
             </span>
           )}

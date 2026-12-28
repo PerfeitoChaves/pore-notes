@@ -41,6 +41,7 @@ import {
   TrashIcon,
   UnlockIcon,
   UploadIcon,
+  EventsIcon,
   WalletIcon,
 } from './components/Icons';
 import { copyText, useFallbackContextMenu, type MenuEntry } from './components/ContextMenu';
@@ -120,7 +121,21 @@ import {
   type WeekdayIndex,
 } from './lib/pageTypes';
 import { collectCalendarPageItems } from './lib/calendar';
-import { countTodayUnpaidFinances, parseFinancesData } from './lib/finances';
+import {
+  countTodayUnpaidFinances,
+  createDefaultFinancesData,
+  makeFinanceItemId,
+  parseFinancesData,
+  serializeFinancesData,
+} from './lib/finances';
+import {
+  countUrgentEventItems,
+  createDefaultEventsData,
+  serializeEventsData,
+  type EventPresetKind,
+  type EventVendor,
+  type EventVendorPayment,
+} from './lib/events';
 import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
@@ -221,6 +236,9 @@ const RoutinePage = lazyScreen(() =>
 const FinancesPage = lazyScreen(() =>
   import('./components/pages/FinancesPage').then((m) => ({ default: m.FinancesPage })),
   'first',
+);
+const EventsPage = lazyScreen(() =>
+  import('./components/pages/EventsPage').then((m) => ({ default: m.EventsPage })),
 );
 const StreamPage = lazyScreen(() =>
   import('./components/pages/StreamPage').then((m) => ({ default: m.StreamPage })),
@@ -653,6 +671,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (desktopSyncOpen) setLazyLoaded((p) => (p.desktop ? p : { ...p, desktop: true }));
   }, [desktopSyncOpen]);
   useEffect(() => {
+    const onOpenSync = () => setDesktopSyncOpen(true);
+    window.addEventListener('pore:open-sync', onOpenSync);
+    return () => window.removeEventListener('pore:open-sync', onOpenSync);
+  }, []);
+  useEffect(() => {
     if (appSettingsOpen) setLazyLoaded((p) => (p.settings ? p : { ...p, settings: true }));
   }, [appSettingsOpen]);
   useEffect(() => {
@@ -1035,7 +1058,23 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeFinanceNoteId, allFinanceNotes],
   );
 
-  // Never keep a system record (Finanças / media library) selected as activeNoteId.
+  const allEventNotes = useMemo(
+    () =>
+      notes
+        .filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'events')
+        .sort((a, b) => b.updatedAt - a.updatedAt),
+    [notes],
+  );
+  const [activeEventNoteId, setActiveEventNoteId] = useState<string | null>(null);
+  const activeEventNote = useMemo(
+    () =>
+      (activeEventNoteId ? allEventNotes.find((n) => n.id === activeEventNoteId) : null) ??
+      allEventNotes[0] ??
+      null,
+    [activeEventNoteId, allEventNotes],
+  );
+
+  // Never keep a system record (Finanças / Eventos / media library) selected as activeNoteId.
   useEffect(() => {
     if (activeNote && isSystemNote(activeNote)) {
       setActiveNoteId(activeNotes[0]?.id ?? null);
@@ -1044,8 +1083,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const userNotes = useMemo(() => notes.filter((n) => !isSystemNote(n)), [notes]);
   const myDaySourceNotes = useMemo(
-    () => [...activeNotes, ...allFinanceNotes],
-    [activeNotes, allFinanceNotes],
+    () => [...activeNotes, ...allFinanceNotes, ...allEventNotes],
+    [activeNotes, allFinanceNotes, allEventNotes],
   );
   const mediaSourceNotes = useMemo(
     () => [
@@ -1847,6 +1886,178 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       permanentlyDeleteNote(id);
     },
     [activeFinanceNoteId, allFinanceNotes, permanentlyDeleteNote, readOnly],
+  );
+
+  const eventsPendingCount = useMemo(
+    () => countUrgentEventItems(allEventNotes, unlockedIds, todayIso),
+    [allEventNotes, unlockedIds, todayIso],
+  );
+
+  /** Opens the system Eventos screen (never auto-creating a blank event so the user picks wedding/preset). */
+  const handleOpenEvents = useCallback(
+    (targetNoteId?: string) => {
+      const requestedId = typeof targetNoteId === 'string' ? targetNoteId : undefined;
+      if (requestedId && allEventNotes.some((n) => n.id === requestedId)) {
+        setActiveEventNoteId(requestedId);
+      } else if (
+        allEventNotes.length > 0 &&
+        (!activeEventNoteId || !allEventNotes.some((n) => n.id === activeEventNoteId))
+      ) {
+        setActiveEventNoteId(allEventNotes[0].id);
+      }
+      handleOpenLibrary('events');
+    },
+    [activeEventNoteId, allEventNotes, handleOpenLibrary],
+  );
+
+  const handleCreateEventBook = useCallback(
+    (opts?: {
+      preset?: EventPresetKind;
+      title?: string;
+      subtitle?: string;
+      eventDate?: string;
+      expectedGuests?: number;
+      totalBudgetCents?: number;
+    }) => {
+      if (readOnly) return;
+      const preset = opts?.preset ?? 'wedding';
+      const data = createDefaultEventsData(preset, opts?.eventDate, todayIso);
+      if (opts?.subtitle !== undefined) data.subtitle = opts.subtitle;
+      if (opts?.expectedGuests !== undefined) data.expectedGuests = opts.expectedGuests;
+      if (opts?.totalBudgetCents !== undefined && opts.totalBudgetCents > 0) {
+        data.totalBudgetCents = opts.totalBudgetCents;
+      }
+      const created = createNewNote(
+        {
+          pageType: 'events',
+          title: opts?.title?.trim() || (preset === 'wedding' ? 'Nosso Casamento' : 'Novo Evento'),
+          content: serializeEventsData(data),
+        },
+        undefined,
+        { activate: false },
+      );
+      if (created) {
+        setActiveEventNoteId(created.id);
+        handleOpenLibrary('events');
+      }
+    },
+    [createNewNote, handleOpenLibrary, readOnly, todayIso],
+  );
+
+  const handleDeleteEventBook = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      if (activeEventNoteId === id) {
+        const fallback = allEventNotes.find((n) => n.id !== id);
+        setActiveEventNoteId(fallback?.id ?? null);
+      }
+      permanentlyDeleteNote(id);
+    },
+    [activeEventNoteId, allEventNotes, permanentlyDeleteNote, readOnly],
+  );
+
+  /** Atomically creates or updates linked Finanças expense items for one or more event vendor payments. */
+  const handleSyncEventPaymentsToFinances = useCallback(
+    ({
+      eventTitle,
+      entries,
+    }: {
+      eventTitle: string;
+      entries: readonly { vendor: EventVendor; payment: EventVendorPayment }[];
+    }): Record<string, { financeNoteId: string; financeItemId: string }> | null => {
+      if (readOnly || entries.length === 0) return null;
+      const target = allFinanceNotes.find((n) => !isNoteLocked(n)) ?? null;
+      if (!target && allFinanceNotes.length > 0) {
+        showFeedback('Desbloqueie o caderno de Finanças para lançar parcelas.');
+        return null;
+      }
+
+      const isNewFinanceNote = !target;
+      const baseData = target ? parseFinancesData(target.content) : createDefaultFinancesData();
+      const targetNoteId = target?.id ?? null;
+      const nextItems = [...baseData.items];
+      const pendingLinks: { paymentId: string; financeItemId: string }[] = [];
+      let createdCount = 0;
+      let updatedCount = 0;
+
+      for (const { vendor, payment } of entries) {
+        const itemName = `${eventTitle} · ${vendor.vendorName} (${payment.label})`;
+        const paidDate = payment.paid ? payment.paidDate || payment.dueDate : undefined;
+        const notesText = `${vendor.itemName} — ${eventTitle}`;
+        const existingIdx = payment.linkedFinanceItemId
+          ? nextItems.findIndex((it) => it.id === payment.linkedFinanceItemId)
+          : -1;
+        if (existingIdx >= 0) {
+          nextItems[existingIdx] = {
+            ...nextItems[existingIdx],
+            name: itemName,
+            amountCents: payment.amountCents,
+            startDate: payment.dueDate,
+            paymentMethod: payment.method ?? nextItems[existingIdx].paymentMethod,
+            notes: notesText,
+            paidDates: paidDate ? [paidDate] : [],
+          };
+          pendingLinks.push({ paymentId: payment.id, financeItemId: nextItems[existingIdx].id });
+          updatedCount += 1;
+        } else {
+          const newId = makeFinanceItemId();
+          nextItems.push({
+            id: newId,
+            name: itemName,
+            amountCents: payment.amountCents,
+            kind: 'expense',
+            cycle: 'once',
+            category: 'outros',
+            startDate: payment.dueDate,
+            paymentMethod: payment.method,
+            tags: ['evento'],
+            notes: notesText,
+            active: true,
+            autoPay: false,
+            paidDates: paidDate ? [paidDate] : [],
+          });
+          pendingLinks.push({ paymentId: payment.id, financeItemId: newId });
+          createdCount += 1;
+        }
+      }
+
+      const nextContent = serializeFinancesData({ ...baseData, items: nextItems });
+      let finalFinanceNoteId = targetNoteId;
+      if (isNewFinanceNote) {
+        const created = createNewNote(
+          {
+            pageType: 'finances',
+            title: 'Finanças',
+            content: nextContent,
+          },
+          undefined,
+          { activate: false },
+        );
+        if (!created) return null;
+        setActiveFinanceNoteId(created.id);
+        finalFinanceNoteId = created.id;
+      } else if (finalFinanceNoteId) {
+        updateNote(finalFinanceNoteId, { content: nextContent });
+      }
+      if (!finalFinanceNoteId) return null;
+
+      const links: Record<string, { financeNoteId: string; financeItemId: string }> = {};
+      for (const pl of pendingLinks) {
+        links[pl.paymentId] = { financeNoteId: finalFinanceNoteId, financeItemId: pl.financeItemId };
+      }
+
+      if (createdCount + updatedCount === 1) {
+        showFeedback(
+          createdCount === 1
+            ? 'Parcela lançada em Finanças!'
+            : 'Parcela atualizada em Finanças!',
+        );
+      } else {
+        showFeedback(`${createdCount + updatedCount} parcela(s) sincronizada(s) com Finanças!`);
+      }
+      return links;
+    },
+    [allFinanceNotes, createNewNote, isNoteLocked, readOnly, showFeedback, updateNote],
   );
 
   /** Opens an existing Flashcards deck (preferring active folder), or creates one. */
@@ -3087,6 +3298,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     handleCreateNote,
     handleOpenCalendar,
     handleOpenFinances,
+    handleOpenEvents,
     handleCloseTab,
     handleSelectNote,
     reopenTab,
@@ -3388,6 +3600,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       { label: 'Buscar e comandos', icon: <SearchIcon size={14} />, shortcut: 'Ctrl+K', onSelect: () => setPaletteOpen(true) },
       { label: 'Meu Dia', icon: <TodayIcon size={14} />, shortcut: 'Alt+H', onSelect: handleOpenMyDay },
       { label: 'Finanças', icon: <WalletIcon size={14} />, shortcut: 'Alt+F', onSelect: handleOpenFinances },
+      { label: 'Eventos', icon: <EventsIcon size={14} />, shortcut: 'Alt+E', onSelect: handleOpenEvents },
       { label: 'Livros (Estante)', icon: <BookOpenIcon size={14} />, onSelect: () => handleOpenLibrary('books') },
       { label: 'Galeria', icon: <ImageIcon size={14} />, onSelect: () => handleOpenLibrary('gallery') },
       { label: 'Arquivos', icon: <FolderIcon size={14} />, onSelect: () => handleOpenLibrary('files') },
@@ -3409,6 +3622,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   const financesActive = myDayOpen && libraryScreen === 'finances';
+  const eventsActive = myDayOpen && libraryScreen === 'events';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
@@ -3446,6 +3660,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           calendarActive={calendarActive && !graphOpen}
           financesActive={financesActive && !graphOpen}
           financesPendingCount={financesPendingCount}
+          eventsActive={eventsActive && !graphOpen}
+          eventsPendingCount={eventsPendingCount}
           galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
           filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
           cofreActive={cofreShown && !graphOpen}
@@ -3456,6 +3672,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
           onOpenFinances={leaveGalaxy(handleOpenFinances)}
+          onOpenEvents={leaveGalaxy(handleOpenEvents)}
           onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
           onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
           onOpenCofre={leaveGalaxy(() => handleOpenLibrary('cofre'))}
@@ -3526,6 +3743,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
         onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
         onOpenFinances={leaveGalaxy(handleOpenFinances)}
+        onOpenEvents={leaveGalaxy(handleOpenEvents)}
         onOpenBooks={leaveGalaxy(() => handleOpenLibrary('books'))}
         onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
         onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
@@ -3536,6 +3754,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         calendarActive={calendarActive && !graphOpen}
         financesActive={financesActive && !graphOpen}
         financesPendingCount={financesPendingCount}
+        eventsActive={eventsActive && !graphOpen}
+        eventsPendingCount={eventsPendingCount}
         booksActive={myDayOpen && libraryScreen === 'books' && !graphOpen}
         galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
         filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
@@ -3674,7 +3894,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                       ? 'Cofre'
                       : libraryScreen === 'finances'
                         ? 'Finanças'
-                        : undefined
+                        : libraryScreen === 'events'
+                          ? 'Eventos'
+                          : undefined
             }
             unlockedProtectedCount={unlockedProtectedCount}
             isPinned={Boolean(activeNote?.pinned)}
@@ -4017,6 +4239,68 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   onNotify={showFeedback}
                 />
               )
+            ) : libraryScreen === 'events' ? (
+              !activeEventNote ? (
+                <section className="empty-state">
+                  <EmptyStateArt kind="blank-page" size={118} />
+                  <p className="empty-state-title">Eventos ainda não iniciado.</p>
+                  <p className="empty-state-sub">
+                    Organize casamentos, festas e viagens: datas, cronograma, fornecedores, orçamento e convidados.
+                  </p>
+                  {!readOnly && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        className="primary-mono-btn"
+                        onClick={() => handleCreateEventBook({ preset: 'wedding', title: 'Nosso Casamento' })}
+                      >
+                        <PlusIcon size={16} />
+                        <span>Planejar Casamento</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-btn"
+                        onClick={() => handleCreateEventBook({ preset: 'custom', title: 'Novo Evento' })}
+                      >
+                        <span>Evento em branco</span>
+                      </button>
+                    </div>
+                  )}
+                </section>
+              ) : isNoteLocked(activeEventNote) ? (
+                <PinLockView
+                  noteId={activeEventNote.id}
+                  noteTitle={activeEventNote.title || 'Eventos'}
+                  noteIcon={activeEventNote.icon}
+                  lockMode={activeEventNote.lock?.mode}
+                  hideTitle={Boolean(activeEventNote.lock?.hideTitle)}
+                  onUnlock={(pin) => unlockNote(activeEventNote.id, pin)}
+                />
+              ) : (
+                <EventsPage
+                  note={activeEventNote}
+                  allEventNotes={allEventNotes}
+                  readOnly={readOnly || Boolean(activeEventNote.lockedEdit)}
+                  isProtected={Boolean(activeEventNote.lock)}
+                  onUpdateTitle={(title) =>
+                    !readOnly &&
+                    !activeEventNote.lockedEdit &&
+                    updateNote(activeEventNote.id, { title })
+                  }
+                  onUpdateContent={(content) =>
+                    !readOnly &&
+                    !activeEventNote.lockedEdit &&
+                    updateNote(activeEventNote.id, { content })
+                  }
+                  onCreateEventPage={readOnly ? undefined : handleCreateEventBook}
+                  onDeleteEventPage={readOnly ? undefined : handleDeleteEventBook}
+                  onSelectEventBook={(id) => setActiveEventNoteId(id)}
+                  onSyncPaymentsToFinances={readOnly ? undefined : handleSyncEventPaymentsToFinances}
+                  onLockNow={() => handleLockNoteWithFeedback(activeEventNote.id)}
+                  onOpenPinModal={(mode) => setPinModal({ noteId: activeEventNote.id, mode })}
+                  onNotify={showFeedback}
+                />
+              )
             ) : libraryScreen === 'cofre' ? (
               <CofreScreen onNotify={showFeedback} />
             ) : (
@@ -4028,6 +4312,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onCreateQuickNote={handleCreateNote}
                 onOpenCalendar={handleOpenCalendar}
                 onOpenFinances={handleOpenFinances}
+                onOpenEvents={handleOpenEvents}
                 onOpenBooks={() => handleOpenLibrary('books')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
@@ -4550,6 +4835,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
         onOpenFinances={handleOpenFinances}
+        onOpenEvents={handleOpenEvents}
         onOpenLibrary={handleOpenLibrary}
         onOpenStudyDeck={handleOpenOrCreateStudyDeck}
         onToggleStudyRecall={
@@ -4967,6 +5253,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               const target = notes.find((n) => n.id === noteId);
               if (target && getNotePageType(target) === 'finances') {
                 handleOpenFinances(noteId);
+              } else if (target && getNotePageType(target) === 'events') {
+                handleOpenEvents(noteId);
               } else if (target && isMediaLibraryNote(target)) {
                 handleOpenLibrary('gallery');
               } else {

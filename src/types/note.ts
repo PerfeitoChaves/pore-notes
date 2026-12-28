@@ -28,6 +28,7 @@ export type PageType =
   | 'calendar'
   | 'book'
   | 'finances'
+  | 'events'
   | 'library';
 
 export type PageWidth = 'normal' | 'wide' | 'full';
@@ -178,10 +179,10 @@ export type TypingAnimationStyle = 'comet' | 'glide';
 export type StartupView = 'last' | 'myday' | 'new';
 
 /** Rail destinations that can be hidden from the desktop icon rail. */
-export type RailItem = 'books' | 'gallery' | 'files' | 'cofre' | 'myday' | 'calendar' | 'finances' | 'graph' | 'theme';
+export type RailItem = 'books' | 'gallery' | 'files' | 'cofre' | 'myday' | 'calendar' | 'finances' | 'events' | 'graph' | 'theme';
 
 /** Full-page system screens that are not user pages. */
-export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre' | 'finances';
+export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre' | 'finances' | 'events';
 
 /** What the side panel shows next to the icon rail, as in an editor's activity bar. */
 export type SideView = 'pages' | 'search' | 'books';
@@ -195,7 +196,8 @@ export type MyDaySection =
   | 'routine'
   | 'matrix'
   | 'highlights'
-  | 'finances';
+  | 'finances'
+  | 'events';
 
 export type HighlightColor =
   | 'amarelo'

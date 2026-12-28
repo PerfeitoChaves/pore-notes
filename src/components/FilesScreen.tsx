@@ -53,6 +53,7 @@ import {
   LibraryFrame,
   MediaColumns,
   MediaRow,
+  MissingMediaBanner,
   SORTS,
   deleteLibraryEntry,
   downloadEntry,
@@ -392,7 +393,7 @@ export function FilesScreen({
   onNotify,
 }: LibraryScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const { items, error } = useWorkspaceMedia(notes, unlockedIds);
+  const { items, missingIds, error } = useWorkspaceMedia(notes, unlockedIds);
   const [query, setQuery] = useState('');
   const [type, setType] = useState<FileGroupId | null>(null);
   const [sort, setSort] = useKept<MediaSort>('pore.files.sort', SORTS, 'newest');
@@ -493,6 +494,7 @@ export function FilesScreen({
     >
       {(openPicker) => (
         <>
+          <MissingMediaBanner missingIds={missingIds} />
           {all && kinds.length > 1 && (
             <div className="files-space">
               <div

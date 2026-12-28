@@ -60,6 +60,7 @@ import {
   TrashIcon,
   UnlockIcon,
   UploadIcon,
+  EventsIcon,
   WalletIcon,
 } from './Icons';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
@@ -95,6 +96,7 @@ interface SidebarProps {
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
   onOpenFinances?: () => void;
+  onOpenEvents?: () => void;
   onOpenBooks?: () => void;
   onOpenGallery?: () => void;
   onOpenFiles?: () => void;
@@ -102,6 +104,8 @@ interface SidebarProps {
   calendarActive: boolean;
   financesActive?: boolean;
   financesPendingCount?: number;
+  eventsActive?: boolean;
+  eventsPendingCount?: number;
   booksActive?: boolean;
   galleryActive?: boolean;
   filesActive?: boolean;
@@ -219,6 +223,7 @@ export function Sidebar({
   onOpenMyDay,
   onOpenCalendar,
   onOpenFinances,
+  onOpenEvents,
   onOpenBooks,
   onOpenGallery,
   onOpenFiles,
@@ -226,6 +231,8 @@ export function Sidebar({
   calendarActive,
   financesActive = false,
   financesPendingCount = 0,
+  eventsActive = false,
+  eventsPendingCount = 0,
   booksActive = false,
   galleryActive = false,
   filesActive = false,
@@ -1801,7 +1808,7 @@ export function Sidebar({
             )}
             <button
               type="button"
-              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive ? ' is-active' : ''}`}
+              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive && !eventsActive ? ' is-active' : ''}`}
               data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
@@ -1826,6 +1833,22 @@ export function Sidebar({
                 <span className="sidebar-nav-label">Finanças</span>
                 {financesPendingCount > 0 && (
                   <span className="sidebar-nav-badge">{financesPendingCount}</span>
+                )}
+              </button>
+            )}
+            {onOpenEvents && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${eventsActive ? ' is-active' : ''}`}
+                data-opens="*events"
+                onClick={onOpenEvents}
+                title="Eventos: casamento, datas, cronograma, fornecedores e orçamento (Alt+E)"
+                tabIndex={open ? 0 : -1}
+              >
+                <EventsIcon size={14} />
+                <span className="sidebar-nav-label">Eventos</span>
+                {eventsPendingCount > 0 && (
+                  <span className="sidebar-nav-badge">{eventsPendingCount}</span>
                 )}
               </button>
             )}

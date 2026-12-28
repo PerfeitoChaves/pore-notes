@@ -427,17 +427,67 @@ const cases: Record<string, () => Promise<void>> = {
   },
 
   async 'a big file goes in one piece where the browser does not let how much got there be read'() {
-    const [a] = await two([page('novel', '')]);
+    const bytes = noise(5_500_000);
+    const [a, b] = await two([page('novel', '')]);
     a.write('novel', { content: 'media:media_last' });
-    await a.put(file('media_last', 'novel', noise(5_500_000)));
+    await a.put(file('media_last', 'novel', bytes));
+    let hidRange = false;
     meets = (what, _id, how) => {
-      if (what !== 'up' || how === 'resumable') return;
-      if (how === 'multipart') return Response.json({ id: 'whole' });
-      return uploads.length > 9 ? refusal(400, 'again and again') : new Response(null, { status: 308 });
+      if (what !== 'up' || how !== 'part' || hidRange) return;
+      hidRange = true;
+      return new Response(null, { status: 308 });
     };
     await a.sync();
     const ways = uploads.map((u) => u.how).join();
-    check(ways === 'page,resumable,part,multipart', `it went by ${ways}`);
+    check(ways === 'page,resumable,part,resumable,part', `it went by ${ways}`);
+    check((await onDrive()) === 'media_last', `Drive has ${(await onDrive()) || 'nothing'}`);
+    await b.sync();
+    check((await sum(b.file('media_last')?.blob)) === (await sum(new Blob([bytes]))), 'it got there different');
+  },
+
+  async 'mediaOnly sync without synced notes does not prune Drive media, and discovers missing media'() {
+    const [a] = await two([page('trip', 'media:media_keep')], file('media_keep', 'trip'));
+    await a.sync(true);
+    // Simulate a fresh hybrid device whose Supabase texts have not arrived yet (0 notes locally).
+    const b = device([]);
+    await b.connect();
+    await b.use(() => syncWithDrive(b.adapter, { forceFull: true, mediaOnly: true, notesSynced: false }));
+    ahead += 25 * HOUR;
+    await b.use(() => syncWithDrive(b.adapter, { forceFull: true, mediaOnly: true, notesSynced: false }));
+    check((await onDrive()) === 'media_keep', `mediaOnly pruned Drive media: ${await onDrive()}`);
+    check(!b.record().unused || Object.keys(b.record().unused!).length === 0, 'mediaOnly poisoned state.unused');
+
+    // Now simulate a note arriving via Supabase citing media that was uploaded after b's last listing.
+    const c = device([page('clip', 'media:media_new')]);
+    await c.put(file('media_new', 'clip', 'video-bytes'));
+    await c.connect();
+    await c.sync();
+    b.pages = [page('clip', 'media:media_new')];
+    // Age lastFullSyncAt past 60s so incremental mediaOnly auto-upgrades to full listing.
+    b.reopen(JSON.stringify({ ...b.record(), lastFullSyncAt: Date.now() - 120_000 }));
+    await b.use(() => syncWithDrive(b.adapter, { forceFull: false, mediaOnly: true, notesSynced: true }));
+    check(b.has('media_new'), 'incremental mediaOnly did not discover and download missing media');
+  },
+
+  async 'fetchDriveMediaNow downloads a single remote media file directly'() {
+    const [a] = await two([page('clip', 'media:media_single')], file('media_single', 'clip', 'hello-video'));
+    await a.sync();
+    const b = device();
+    await b.connect();
+    const remoteFile = (await drive()).find((f) => f.appProperties?.id === 'media_single')!;
+    const { fetchDriveMediaNow } = await import('../../src/lib/driveSync');
+    const status = await b.use(async () => {
+      const s = loadDriveState();
+      localStorage.setItem(STATE, JSON.stringify({
+        ...s,
+        remoteMedia: { media_single: remoteFile.id },
+        mediaVersions: { media_single: { owner: 'clip', rev: 'plain' } },
+      }));
+      return fetchDriveMediaNow('media_single');
+    });
+    check(status === 'downloaded', `expected downloaded, got ${status}`);
+    check(b.has('media_single') && (await b.file('media_single')?.blob?.text()) === 'hello-video', 'file missing after fetchDriveMediaNow');
+    check(b.record().media.media_single === remoteFile.id, 'state.media not updated after fetchDriveMediaNow');
   },
 
   async 'a big file starts over when Google forgot it, though the browser takes that for a drop'() {

@@ -1546,3 +1546,15 @@ export function PieChartIcon(props: IconProps) {
   );
 }
 
+/** Calendar frame with a 4-point celebration star for the Eventos system module. */
+export function EventsIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
+      <line x1="8" y1="2.5" x2="8" y2="6.5" />
+      <line x1="16" y1="2.5" x2="16" y2="6.5" />
+      <line x1="3" y1="9.5" x2="21" y2="9.5" />
+      <path d="M12 11.7l1.05 2.45L15.5 15.2l-2.45 1.05L12 18.7l-1.05-2.45L8.5 15.2l2.45-1.05L12 11.7z" />
+    </SvgBase>
+  );
+}

@@ -54,6 +54,8 @@ export interface FilesPass {
   removed: Set<string>;
   /** Everything on Drive was listed, and not only what changed. */
   full: boolean;
+  /** False when hybrid text sync has not completed yet, so missing notes must not prune Drive media. */
+  allowRemotePrune?: boolean;
   /** The person asked for it now, so no file waits for its turn. */
   asked: boolean;
   /** The pages that came and the ones that went in this pass. */
@@ -239,6 +241,7 @@ export async function syncFiles(pass: FilesPass): Promise<void> {
 
   /** What was erased here goes from Drive, and the other way round; and so does what nobody claims. */
   async function eraseUnused() {
+    if (pass.allowRemotePrune === false) return;
     if (pass.full) {
       // Versions up to 1.0.132 left on Drive the files of the pages they deleted. They wait for a day,
       // for a page that uses one may still be on its way from another device.

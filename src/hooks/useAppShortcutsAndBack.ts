@@ -67,6 +67,7 @@ interface UseAppShortcutsAndBackOptions {
   handleCreateNote: () => void;
   handleOpenCalendar: () => void;
   handleOpenFinances: () => void;
+  handleOpenEvents?: () => void;
   handleCloseTab: (id: string) => void;
   handleSelectNote: (id: string) => void;
   reopenTab: () => void;
@@ -158,6 +159,7 @@ export function useAppShortcutsAndBack({
   handleCreateNote,
   handleOpenCalendar,
   handleOpenFinances,
+  handleOpenEvents,
   handleCloseTab,
   handleSelectNote,
   reopenTab,
@@ -317,6 +319,12 @@ export function useAppShortcutsAndBack({
       if (e.altKey && !mod && !e.shiftKey && key === 'f') {
         e.preventDefault();
         handleOpenFinances();
+        return;
+      }
+
+      if (e.altKey && !mod && !e.shiftKey && key === 'e' && handleOpenEvents) {
+        e.preventDefault();
+        handleOpenEvents();
         return;
       }
 
@@ -632,6 +640,7 @@ export function useAppShortcutsAndBack({
     handleNavBack,
     handleNavForward,
     handleOpenCalendar,
+    handleOpenEvents,
     handleOpenFinances,
     handleSelectSideView,
     handleThemeToggle,

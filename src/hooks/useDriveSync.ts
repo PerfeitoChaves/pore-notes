@@ -65,12 +65,15 @@ export function useDriveSync(
   categories: WorkspaceCategory[],
   readOnly: boolean,
   mediaOnly = false,
+  notesSynced = true,
 ) {
   const [status, setStatus] = useState<DriveStatus>(initialStatus);
   const adapterRef = useRef(adapter);
   adapterRef.current = adapter;
   const mediaOnlyRef = useRef(mediaOnly);
   mediaOnlyRef.current = mediaOnly;
+  const notesSyncedRef = useRef(notesSynced);
+  notesSyncedRef.current = notesSynced;
   const statusRef = useRef(status);
   statusRef.current = status;
 
@@ -162,6 +165,7 @@ export function useDriveSync(
         const result = await syncWithDrive(wrappedAdapterRef.current, {
           forceFull: opts.forceFull,
           mediaOnly: mediaOnlyRef.current,
+          notesSynced: notesSyncedRef.current,
         });
         // Only syncs that moved something: a quiet poll every 10s would bury the rest.
         if (result.uploaded || result.downloaded || result.deletedLocal || result.deletedRemote || result.conflicts) {

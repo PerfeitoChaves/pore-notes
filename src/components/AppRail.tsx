@@ -5,6 +5,7 @@ import {
   BookOpenIcon,
   CalendarIcon,
   CloudIcon,
+  EventsIcon,
   FileDocIcon,
   FolderIcon,
   GraphNetworkIcon,
@@ -23,7 +24,7 @@ import {
  * Desktop navigation rail, laid out like an editor's activity bar. The top
  * group picks what the side panel shows (pages, search, books); clicking the
  * view that is already open hides the panel. The middle group opens full-page
- * destinations (Meu Dia, calendar, finances, gallery, files, Cofre, galaxy). Phones keep
+ * destinations (Meu Dia, calendar, finances, events, gallery, files, Cofre, galaxy). Phones keep
  * MobileBottomNav instead.
  */
 interface AppRailProps {
@@ -37,6 +38,8 @@ interface AppRailProps {
   calendarActive: boolean;
   financesActive: boolean;
   financesPendingCount?: number;
+  eventsActive?: boolean;
+  eventsPendingCount?: number;
   galleryActive: boolean;
   filesActive: boolean;
   cofreActive: boolean;
@@ -47,6 +50,7 @@ interface AppRailProps {
   onOpenMyDay: () => void;
   onOpenCalendar: () => void;
   onOpenFinances: () => void;
+  onOpenEvents?: () => void;
   onOpenGallery: () => void;
   onOpenFiles: () => void;
   onOpenCofre: () => void;
@@ -185,6 +189,8 @@ export function AppRail({
   calendarActive,
   financesActive,
   financesPendingCount,
+  eventsActive = false,
+  eventsPendingCount,
   galleryActive,
   filesActive,
   cofreActive,
@@ -195,6 +201,7 @@ export function AppRail({
   onOpenMyDay,
   onOpenCalendar,
   onOpenFinances,
+  onOpenEvents,
   onOpenGallery,
   onOpenFiles,
   onOpenCofre,
@@ -223,15 +230,17 @@ export function AppRail({
         ? 'calendar'
         : financesActive
           ? 'finances'
-          : galleryActive
-            ? 'gallery'
-            : filesActive
-              ? 'files'
-              : cofreActive
-                ? 'cofre'
-                : galaxyOpen
-                  ? 'graph'
-                  : null,
+          : eventsActive
+            ? 'events'
+            : galleryActive
+              ? 'gallery'
+              : filesActive
+                ? 'files'
+                : cofreActive
+                  ? 'cofre'
+                  : galaxyOpen
+                    ? 'graph'
+                    : null,
     layoutKey,
   );
   return (
@@ -310,6 +319,19 @@ export function AppRail({
             onClick={onOpenFinances}
           >
             <WalletIcon size={20} />
+          </RailButton>
+        )}
+        {shows('events') && onOpenEvents && (
+          <RailButton
+            name={nameOf('Eventos')}
+            label="Eventos & Casamento"
+            shortcut="Alt+E"
+            active={eventsActive}
+            badge={showBadge ? eventsPendingCount : undefined}
+            opens="*events"
+            onClick={onOpenEvents}
+          >
+            <EventsIcon size={20} />
           </RailButton>
         )}
         {shows('gallery') && (

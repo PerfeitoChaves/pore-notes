@@ -19,6 +19,7 @@ import {
   type SupabaseStateRow,
 } from '../src/lib/supabaseSync.ts';
 import type { SyncAdapter } from '../src/lib/driveSync.ts';
+import { createDefaultEventsData, serializeEventsData } from '../src/lib/events.ts';
 import type { Note, WorkspaceStructure } from '../src/types/note.ts';
 
 function installMemoryStorage() {
@@ -140,6 +141,22 @@ describe('Supabase schema and config guardrails', () => {
     assert.ok(back);
     assert.equal(back.id, 'locked_1');
     assert.deepEqual(back.lock, lockedNote.lock);
+
+    const weddingContent = serializeEventsData(createDefaultEventsData('wedding', '2027-06-12', '2026-12-28'));
+    const weddingNote = makeNote({
+      id: 'event_wedding_1',
+      title: 'Nosso Casamento',
+      pageType: 'events',
+      content: weddingContent,
+    });
+    const weddingHash = computeNoteSyncHash(weddingNote, normalizeNoteStub);
+    const weddingRow = noteToSupabaseRow(weddingNote, 'user-1', weddingHash);
+    assert.equal(weddingRow.page_type, 'events');
+    assert.ok(Buffer.byteLength(weddingRow.content, 'utf8') < MAX_TEXT_CONTENT_BYTES);
+    const weddingBack = supabaseRowToNote(weddingRow, normalizeNoteStub);
+    assert.ok(weddingBack);
+    assert.equal(weddingBack.pageType, 'events');
+    assert.equal(weddingBack.content, weddingContent);
 
     const huge = makeNote({ content: 'a'.repeat(MAX_TEXT_CONTENT_BYTES + 10) });
     assert.throws(
