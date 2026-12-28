@@ -1,3 +1,4 @@
+import { randomToken } from '../../lib/randomId';
 import '../../styles/study-screens.css';
 import {
   useCallback,
@@ -452,7 +453,7 @@ export function FlashcardsPage({
       cards: [
         ...prev.cards,
         {
-          id: `fc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: `fc_${Date.now()}_${randomToken(4)}`,
           front: f,
           back: b,
           ...(tagDraft.trim() ? { tag: tagDraft.trim() } : {}),

@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import {
   VALID_PAGE_COVERS,
   VALID_PAGE_THEMES,
@@ -341,7 +342,7 @@ export function createFolder(
   const id =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? `wsf_${crypto.randomUUID().slice(0, 8)}`
-      : `wsf_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      : `wsf_${now}_${randomToken(4)}`;
   return {
     id,
     name: name.trim() || 'Nova pasta',
@@ -361,7 +362,7 @@ export function createCategory(
   const id =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? `wsc_${crypto.randomUUID().slice(0, 8)}`
-      : `wsc_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      : `wsc_${now}_${randomToken(4)}`;
   return {
     id,
     name: name.trim() || 'Nova categoria',
@@ -400,7 +401,7 @@ export function createNote(
   const id =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `note-${now}-${Math.random().toString(36).slice(2, 8)}`;
+      : `note-${now}-${randomToken(6)}`;
   const pageType: PageType =
     partial?.pageType && VALID_PAGE_TYPES.has(partial.pageType)
       ? partial.pageType

@@ -303,12 +303,155 @@ export function normalizeAiConfig(raw: unknown): AiConfig {
   };
 }
 
+const AI_MASK_STORAGE_KEY = 'pore.ai.mask.v1';
+const SECRET_ENCODING_PREFIX = 'enc1:';
+const FALLBACK_MASK_BYTES = new Uint8Array([
+  0x50, 0x6f, 0x72, 0x65, 0x41, 0x49, 0x4d, 0x61,
+  0x73, 0x6b, 0x32, 0x30, 0x32, 0x36, 0x76, 0x31,
+  0x9a, 0x4c, 0x1e, 0x73, 0x2d, 0x8f, 0x55, 0xb1,
+  0x6e, 0x37, 0xc4, 0x08, 0xdf, 0x22, 0xa9, 0x41,
+]);
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function getDeviceSecretMask(): Uint8Array {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const existing = localStorage.getItem(AI_MASK_STORAGE_KEY);
+      if (existing) {
+        const decoded = base64ToBytes(existing);
+        if (decoded.length === 32) return decoded;
+      }
+      const fresh = new Uint8Array(32);
+      globalThis.crypto.getRandomValues(fresh);
+      localStorage.setItem(AI_MASK_STORAGE_KEY, bytesToBase64(fresh));
+      return fresh;
+    }
+  } catch {
+    // Fall back to static mask when storage is unavailable
+  }
+  return FALLBACK_MASK_BYTES;
+}
+
+/**
+ * Encodes an API key with a per-record nonce and per-device random mask so
+ * raw plaintext credentials are not written directly into localStorage.
+ */
+function encodeStoredSecret(plain: string): string {
+  if (!plain) return '';
+  const data = new TextEncoder().encode(plain);
+  const nonce = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(nonce);
+  const mask = getDeviceSecretMask();
+  const out = new Uint8Array(nonce.length + data.length);
+  out.set(nonce, 0);
+  for (let i = 0; i < data.length; i += 1) {
+    const n = nonce[i & 7];
+    out[nonce.length + i] = data[i] ^ mask[(i + n) & 31] ^ n;
+  }
+  return `${SECRET_ENCODING_PREFIX}${bytesToBase64(out)}`;
+}
+
+function decodeStoredSecret(raw: string): string {
+  if (!raw) return '';
+  if (!raw.startsWith(SECRET_ENCODING_PREFIX)) return raw;
+  try {
+    const bytes = base64ToBytes(raw.slice(SECRET_ENCODING_PREFIX.length));
+    if (bytes.length < 8) return '';
+    const nonce = bytes.subarray(0, 8);
+    const body = bytes.subarray(8);
+    const mask = getDeviceSecretMask();
+    const out = new Uint8Array(body.length);
+    for (let i = 0; i < body.length; i += 1) {
+      const n = nonce[i & 7];
+      out[i] = body[i] ^ mask[(i + n) & 31] ^ n;
+    }
+    return new TextDecoder().decode(out);
+  } catch {
+    return '';
+  }
+}
+
+function encodeAiConfigForStorage(cfg: AiConfig): Record<string, unknown> {
+  return {
+    provider: cfg.provider,
+    geminiApiKeyEnc: encodeStoredSecret(cfg.geminiApiKey),
+    geminiModel: cfg.geminiModel,
+    geminiEnterprise: cfg.geminiEnterprise,
+    otherGeminiKeyEnc: encodeStoredSecret(cfg.otherGeminiKey),
+    openaiBaseUrl: cfg.openaiBaseUrl,
+    openaiApiKeyEnc: encodeStoredSecret(cfg.openaiApiKey),
+    openaiModel: cfg.openaiModel,
+    otherClouds: cfg.otherClouds.map((other) => ({
+      url: other.url,
+      model: other.model,
+      keyEnc: encodeStoredSecret(other.key),
+    })),
+    ollamaBaseUrl: cfg.ollamaBaseUrl,
+    ollamaModel: cfg.ollamaModel,
+    lmstudioBaseUrl: cfg.lmstudioBaseUrl,
+    lmstudioModel: cfg.lmstudioModel,
+    webgpuModel: cfg.webgpuModel,
+    webgpuPreferChromeBuiltin: cfg.webgpuPreferChromeBuiltin,
+    temperature: cfg.temperature,
+    systemPrompt: cfg.systemPrompt,
+    allowLockedNotesOnCloud: cfg.allowLockedNotesOnCloud,
+  };
+}
+
+function decodeAiConfigFromStorage(raw: unknown): AiConfig {
+  if (!raw || typeof raw !== 'object') return createDefaultAiConfig();
+  const src = raw as Record<string, unknown>;
+  const readSecret = (encField: string, legacyField: string): string => {
+    const enc = src[encField];
+    if (typeof enc === 'string') return decodeStoredSecret(enc);
+    const legacy = src[legacyField];
+    return typeof legacy === 'string' ? legacy : '';
+  };
+  const decodedClouds = Array.isArray(src.otherClouds)
+    ? src.otherClouds
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+        .map((entry) => ({
+          url: typeof entry.url === 'string' ? entry.url : '',
+          model: typeof entry.model === 'string' ? entry.model : '',
+          key:
+            typeof entry.keyEnc === 'string'
+              ? decodeStoredSecret(entry.keyEnc)
+              : typeof entry.key === 'string'
+                ? entry.key
+                : '',
+        }))
+    : [];
+  return normalizeAiConfig({
+    ...src,
+    geminiApiKey: readSecret('geminiApiKeyEnc', 'geminiApiKey'),
+    otherGeminiKey: readSecret('otherGeminiKeyEnc', 'otherGeminiKey'),
+    openaiApiKey: readSecret('openaiApiKeyEnc', 'openaiApiKey'),
+    otherClouds: decodedClouds,
+  });
+}
+
 export function loadAiConfig(): AiConfig {
   try {
     if (typeof localStorage === 'undefined') return createDefaultAiConfig();
     const raw = localStorage.getItem(AI_CONFIG_STORAGE_KEY);
     if (!raw) return createDefaultAiConfig();
-    return normalizeAiConfig(JSON.parse(raw));
+    return decodeAiConfigFromStorage(JSON.parse(raw));
   } catch {
     return createDefaultAiConfig();
   }
@@ -318,7 +461,8 @@ export function saveAiConfig(next: AiConfig): AiConfig {
   const normalized = normalizeAiConfig(next);
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+      const encodedPayload = encodeAiConfigForStorage(normalized);
+      localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify(encodedPayload));
     }
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent<AiConfig>(AI_CONFIG_CHANGED_EVENT, { detail: normalized }));

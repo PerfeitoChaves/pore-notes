@@ -34,19 +34,16 @@ export function isSafeLinkUrl(raw: string): boolean {
   }
 }
 
-const SAFE_DATA_PREFIXES = [
-  'data:image/png;base64,',
-  'data:image/jpeg;base64,',
-  'data:image/jpg;base64,',
-  'data:image/gif;base64,',
-  'data:image/webp;base64,',
-  'data:image/avif;base64,',
-  'data:image/bmp;base64,',
-  'data:application/pdf;base64,',
-] as const;
+const SAFE_DATA_IMAGE_OR_PDF_RE =
+  /^data:(image\/(?:png|jpeg|jpg|gif|webp|avif|bmp)|application\/pdf);base64,([A-Za-z0-9+/=\s]+)$/i;
 const SAFE_AV_DATA_MEDIA_RE = /^data:(audio|video)\/([a-z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/i;
-const SAFE_BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 const SAFE_RELATIVE_MEDIA_RE = /^\/(?!\/)[^\s<>"'`\\]*$/;
+
+function escapeDisplayUrlMeta(url: string): string {
+  return url.replace(/[<>"']/g, (ch) =>
+    ch === '<' ? '%3C' : ch === '>' ? '%3E' : ch === '"' ? '%22' : '%27',
+  );
+}
 
 export function sanitizeHttpMediaUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -55,10 +52,10 @@ export function sanitizeHttpMediaUrl(raw: string): string | null {
     const parsed = new URL(trimmed);
     const href = parsed.href;
     if (parsed.protocol === 'https:' && href.startsWith('https://')) {
-      return `https://${href.slice('https://'.length)}`;
+      return escapeDisplayUrlMeta(`https://${href.slice('https://'.length)}`);
     }
     if (parsed.protocol === 'http:' && href.startsWith('http://')) {
-      return `http://${href.slice('http://'.length)}`;
+      return escapeDisplayUrlMeta(`http://${href.slice('http://'.length)}`);
     }
   } catch {
     return null;
@@ -70,21 +67,39 @@ export function sanitizeDisplayMediaUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
   if (SAFE_RELATIVE_MEDIA_RE.test(trimmed) && trimmed.startsWith('/')) {
-    return '/' + trimmed.slice(1);
+    return escapeDisplayUrlMeta('/' + trimmed.slice(1));
   }
-  const lower = trimmed.toLowerCase();
-  for (const prefix of SAFE_DATA_PREFIXES) {
-    if (lower.startsWith(prefix)) {
-      const payload = trimmed.slice(prefix.length);
-      return SAFE_BASE64_RE.test(payload) ? `${prefix}${payload}` : null;
+  const dataMatch = SAFE_DATA_IMAGE_OR_PDF_RE.exec(trimmed);
+  if (dataMatch) {
+    const mime = dataMatch[1].toLowerCase();
+    const payload = dataMatch[2];
+    switch (mime) {
+      case 'image/png':
+        return escapeDisplayUrlMeta(`data:image/png;base64,${payload}`);
+      case 'image/jpeg':
+        return escapeDisplayUrlMeta(`data:image/jpeg;base64,${payload}`);
+      case 'image/jpg':
+        return escapeDisplayUrlMeta(`data:image/jpg;base64,${payload}`);
+      case 'image/gif':
+        return escapeDisplayUrlMeta(`data:image/gif;base64,${payload}`);
+      case 'image/webp':
+        return escapeDisplayUrlMeta(`data:image/webp;base64,${payload}`);
+      case 'image/avif':
+        return escapeDisplayUrlMeta(`data:image/avif;base64,${payload}`);
+      case 'image/bmp':
+        return escapeDisplayUrlMeta(`data:image/bmp;base64,${payload}`);
+      case 'application/pdf':
+        return escapeDisplayUrlMeta(`data:application/pdf;base64,${payload}`);
+      default:
+        return null;
     }
   }
   const avMatch = SAFE_AV_DATA_MEDIA_RE.exec(trimmed);
   if (avMatch) {
     const [, kind, subtype, payload] = avMatch;
     return kind.toLowerCase() === 'audio'
-      ? `data:audio/${subtype};base64,${payload}`
-      : `data:video/${subtype};base64,${payload}`;
+      ? escapeDisplayUrlMeta(`data:audio/${subtype};base64,${payload}`)
+      : escapeDisplayUrlMeta(`data:video/${subtype};base64,${payload}`);
   }
   const httpUrl = sanitizeHttpMediaUrl(trimmed);
   if (httpUrl) return httpUrl;
@@ -92,10 +107,10 @@ export function sanitizeDisplayMediaUrl(raw: string): string | null {
     const parsed = new URL(trimmed);
     const href = parsed.href;
     if (parsed.protocol === 'blob:' && href.startsWith('blob:')) {
-      return `blob:${href.slice('blob:'.length)}`;
+      return escapeDisplayUrlMeta(`blob:${href.slice('blob:'.length)}`);
     }
     if (parsed.protocol === 'capacitor:' && href.startsWith('capacitor://')) {
-      return `capacitor://${href.slice('capacitor://'.length)}`;
+      return escapeDisplayUrlMeta(`capacitor://${href.slice('capacitor://'.length)}`);
     }
   } catch {
     return null;

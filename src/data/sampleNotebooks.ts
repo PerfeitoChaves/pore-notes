@@ -1,3 +1,4 @@
+import { randomToken } from '../lib/randomId.ts';
 import type { Note, PageType, WorkspaceCategory, WorkspaceFolder } from '../types/note';
 
 /**
@@ -78,7 +79,7 @@ export function planSampleNotebook(
 function uuid(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
-    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    : `${Date.now().toString(36)}-${randomToken(8)}`;
 }
 
 function newId(prefix: string): string {

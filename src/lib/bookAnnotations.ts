@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 /**
  * What a reader adds to a book: marks on passages (highlight, underline, wavy
  * line, with a colour, a note and a favourite flag) and pins on the page
@@ -78,7 +79,7 @@ const COLOR_IDS = new Set<string>(MARK_COLORS.map((c) => c.id));
 const STYLE_IDS = new Set<string>(MARK_STYLES.map((s) => s.id));
 
 export function newAnnotationId(prefix: 'mk' | 'pin'): string {
-  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}_${Date.now().toString(36)}${randomToken(4)}`;
 }
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');

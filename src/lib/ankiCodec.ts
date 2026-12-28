@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 /**
  * Anki deck import & export codec for Pore Flashcards (FSRS):
  * - `.apkg` (Anki 2.0 / 2.1 ZIP containing SQLite3 `collection.anki21` or `collection.anki2` + `media`)
@@ -1101,7 +1102,7 @@ export function materializeImportedAnkiCards(
     }
     seen.add(k);
     added.push({
-      id: `fc_${nowMs}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      id: `fc_${nowMs}_${i}_${randomToken(4)}`,
       front: item.front,
       back: item.back,
       ...(item.tag ? { tag: item.tag } : {}),

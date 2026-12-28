@@ -29,6 +29,9 @@ const { openSqliteDatabase, buildSqliteDatabase } = await import('../src/lib/sql
 const { zipTree } = await import('../src/lib/zipFile.ts');
 const { buildAnkiApkgBytes, parseAnkiApkgBytes, ankiHtmlToMarkdown } = await import('../src/lib/ankiCodec.ts');
 const { sanitizeDisplayMediaUrl, sanitizeHttpMediaUrl } = await import('../src/lib/mediaSafety.ts');
+const { sanitizeSvgText } = await import('../src/lib/svgSanitizer.ts');
+const { randomToken } = await import('../src/lib/randomId.ts');
+const { AI_CONFIG_STORAGE_KEY, createDefaultAiConfig, loadAiConfig, saveAiConfig } = await import('../src/lib/aiSettings.ts');
 const { serializeBlocksToContent } = await import('../src/lib/blocks.ts');
 const { verifyArchive, sha256 } = await import('../src/lib/archiveIntegrity.ts');
 const { parseWorkspaceBackup, createNote } = await import('../src/lib/storage.ts');
@@ -257,5 +260,107 @@ describe('CodeQL regressions: HTML stripping, media URL sanitization, and table 
       },
     ]);
     assert.ok(md.includes('a\\\\\\|b'), `expected escaped backslash and pipe, got: ${md}`);
+  });
+});
+
+describe('pure-TS SVG sanitizer, URL escaping, AI key encoding, and CSPRNG tokens', () => {
+  it('escapes HTML/CSS metacharacters in display media URLs while keeping safe URLs intact', () => {
+    assert.equal(
+      sanitizeDisplayMediaUrl("https://example.com/a'b.png?x=1&y=2"),
+      'https://example.com/a%27b.png?x=1&y=2',
+    );
+    assert.equal(
+      sanitizeDisplayMediaUrl('https://example.com/space name.png'),
+      'https://example.com/space%20name.png',
+    );
+    assert.equal(
+      sanitizeDisplayMediaUrl('https://example.com/a<b>c"d.png'),
+      'https://example.com/a%3Cb%3Ec%22d.png',
+    );
+  });
+
+  it('sanitizes SVGs without DOMParser, stripping active payloads and blocking DOCTYPE', () => {
+    const dirty =
+      '<svg width="24" height="24" onload="alert(1)" style="color:red">' +
+      '<defs><linearGradient id="grad1"/></defs>' +
+      '<script>alert(1)</script>' +
+      '<foreignObject><div>xss</div></foreignObject>' +
+      '<circle cx="12" cy="12" r="10" fill="url(#grad1)" stroke="url(https://evil.test/x)"/>' +
+      '<a href="&#106;avascript:alert(1)"><path d="M0 0"/></a>' +
+      '<a href="#grad1"><text>Ok &amp; Go</text></a>' +
+      '<use xlink:href="https://evil.test/sprite.svg#a"/>' +
+      '<use xlink:href="#grad1"/>' +
+      '</svg>';
+    const clean = sanitizeSvgText(dirty);
+    assert.ok(clean.includes('xmlns="http://www.w3.org/2000/svg"'));
+    assert.ok(clean.includes('xmlns:xlink="http://www.w3.org/1999/xlink"'));
+    assert.ok(clean.includes('<path d="M0 0"/>'));
+    assert.ok(clean.includes('fill="url(#grad1)"'));
+    assert.ok(clean.includes('href="#grad1"'));
+    assert.ok(clean.includes('xlink:href="#grad1"'));
+    assert.ok(clean.includes('Ok &amp; Go'));
+    assert.ok(!/script|foreignObject|onload|style=|javascript:|evil\.test/i.test(clean), clean);
+
+    assert.throws(() => sanitizeSvgText('<!DOCTYPE svg [<!ENTITY x "y">]><svg/>'), /inválido/i);
+    assert.throws(() => sanitizeSvgText('<svg><circle></svg>'), /inválido/i);
+    assert.throws(() => sanitizeSvgText('<div>not svg</div>'), /inválido/i);
+  });
+
+  it('encodes AI API keys in localStorage and transparently reads legacy plaintext configs', () => {
+    const store = new Map<string, string>();
+    const prevStorage = globalThis.localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, String(v));
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+    try {
+      const cfg = createDefaultAiConfig();
+      cfg.geminiApiKey = 'AIza-test-secret';
+      cfg.otherGeminiKey = 'AIza-other-secret';
+      cfg.openaiApiKey = 'sk-test-secret';
+      cfg.otherClouds = [{ url: 'https://api.groq.com/openai/v1', key: 'gsk-other-secret', model: 'llama' }];
+      saveAiConfig(cfg);
+
+      const raw = store.get(AI_CONFIG_STORAGE_KEY) ?? '';
+      assert.ok(raw.length > 0);
+      for (const secret of ['AIza-test-secret', 'AIza-other-secret', 'sk-test-secret', 'gsk-other-secret']) {
+        assert.equal(raw.includes(secret), false, `secret leaked in localStorage: ${secret}`);
+      }
+
+      const loaded = loadAiConfig();
+      assert.equal(loaded.geminiApiKey, 'AIza-test-secret');
+      assert.equal(loaded.otherGeminiKey, 'AIza-other-secret');
+      assert.equal(loaded.openaiApiKey, 'sk-test-secret');
+      assert.deepEqual(loaded.otherClouds, cfg.otherClouds);
+
+      // Legacy plaintext JSON still loads seamlessly.
+      store.set(
+        AI_CONFIG_STORAGE_KEY,
+        JSON.stringify({ provider: 'openai', openaiApiKey: 'sk-legacy-plain', otherClouds: [{ url: 'https://x.test/v1', key: 'k-legacy', model: 'm' }] }),
+      );
+      const legacy = loadAiConfig();
+      assert.equal(legacy.openaiApiKey, 'sk-legacy-plain');
+      assert.equal(legacy.otherClouds[0]?.key, 'k-legacy');
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage });
+    }
+  });
+
+  it('generates CSPRNG base-36 tokens with expected length and charset', () => {
+    const tokens = new Set<string>();
+    for (let i = 0; i < 32; i += 1) {
+      const t = randomToken(8);
+      assert.match(t, /^[0-9a-z]{8}$/);
+      tokens.add(t);
+    }
+    assert.equal(tokens.size, 32);
   });
 });

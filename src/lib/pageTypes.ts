@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import type { Note, PageType, PostitColor } from '../types/note';
 import {
   addDays as calAddDays,
@@ -190,7 +191,7 @@ export function makePageItemId(prefix = 'id'): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `${prefix}_${Date.now().toString(36)}_${randomToken(4)}`;
 }
 
 export function getTodayIso(): string {

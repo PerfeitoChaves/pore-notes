@@ -88,7 +88,7 @@ function authFilePath(vaultDir) {
   return path.join(vaultDir, 'google-auth.json');
 }
 
-function readAuthRecord(vaultDir) {
+function readStoredCredentials(vaultDir) {
   try {
     const p = authFilePath(vaultDir);
     if (!fs.existsSync(p)) return null;
@@ -110,7 +110,7 @@ function readAuthRecord(vaultDir) {
   }
 }
 
-function writeAuthRecord(vaultDir, record) {
+function saveStoredCredentials(vaultDir, record) {
   const filePath = authFilePath(vaultDir);
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
@@ -347,7 +347,7 @@ function cancelActiveFlow(reason = 'Login cancelado.') {
 }
 
 function buildPublicStatus(vaultDir) {
-  const stored = readAuthRecord(vaultDir);
+  const stored = readStoredCredentials(vaultDir);
   const client = clientFor(stored);
   const ownClient = Boolean(client && !client.builtIn);
   return {
@@ -362,7 +362,7 @@ function buildPublicStatus(vaultDir) {
   };
 }
 
-function forgetAuthRecord(vaultDir) {
+function removeStoredCredentials(vaultDir) {
   try {
     fs.rmSync(authFilePath(vaultDir), { force: true });
   } catch {
@@ -373,17 +373,17 @@ function forgetAuthRecord(vaultDir) {
 function configureCredentials(vaultDir, input) {
   if (input?.builtIn) {
     if (!builtInClient()) throw new GoogleConfigError('Este app não veio registrado no Google.');
-    forgetAuthRecord(vaultDir);
+    removeStoredCredentials(vaultDir);
     return buildPublicStatus(vaultDir);
   }
   const { clientId, clientSecret } = parseGoogleCredentialsInput(input);
-  const existing = readAuthRecord(vaultDir);
+  const existing = readStoredCredentials(vaultDir);
   const sameCredentials =
     existing && existing.clientId === clientId && existing.clientSecret === clientSecret;
   const next = sameCredentials
     ? { ...existing, builtIn: false }
     : { v: 1, clientId, clientSecret };
-  writeAuthRecord(vaultDir, next);
+  saveStoredCredentials(vaultDir, next);
   return buildPublicStatus(vaultDir);
 }
 
@@ -415,7 +415,7 @@ async function exchangeAuthCode({ clientId, clientSecret, code, codeVerifier, re
 
 /** `chooseAccount`: shows every account of the browser, instead of going back to the last one. */
 async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
-  const stored = readAuthRecord(vaultDir);
+  const stored = readStoredCredentials(vaultDir);
   const client = clientFor(stored);
   if (!client) throw new SignInError('Falta registrar o pore. no Google.', 'unregistered');
 
@@ -440,8 +440,23 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
     waiters: new Set(),
   };
 
-  const server = http.createServer(async (req, res) => {
-    try {
+  const finishCallbackError = (res, oauthError) => {
+    const msg =
+      (oauthError && Object.prototype.hasOwnProperty.call(OAUTH_CALLBACK_ERRORS, oauthError)
+        ? OAUTH_CALLBACK_ERRORS[oauthError]
+        : null) || OAUTH_DEFAULT_ERROR;
+    flow.status = 'error';
+    flow.error = msg;
+    sendCallbackHtml(res, 400, {
+      ok: false,
+      title: 'Login não concluído',
+      subtitle: msg,
+    });
+    closeFlowServer(flow);
+    wakeFlowWaiters(flow);
+  };
+
+  const handleCallbackRequest = async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://127.0.0.1:${flow.port || 80}`);
     if (reqUrl.pathname === '/favicon.ico') {
       res.writeHead(204);
@@ -471,20 +486,13 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
       return;
     }
 
-    if (oauthError || !code) {
-      const msg =
-        (oauthError && Object.prototype.hasOwnProperty.call(OAUTH_CALLBACK_ERRORS, oauthError)
-          ? OAUTH_CALLBACK_ERRORS[oauthError]
-          : null) || OAUTH_DEFAULT_ERROR;
-      flow.status = 'error';
-      flow.error = msg;
-      sendCallbackHtml(res, 400, {
-        ok: false,
-        title: 'Login não concluído',
-        subtitle: msg,
-      });
-      closeFlowServer(flow);
-      wakeFlowWaiters(flow);
+    if (oauthError) {
+      finishCallbackError(res, oauthError);
+      return;
+    }
+
+    if (!code) {
+      finishCallbackError(res, '');
       return;
     }
 
@@ -511,7 +519,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
       const email = (await fetchAccountEmail(tokenData.access_token)) || (same ? stored.accountEmail : undefined);
 
       const expiresIn = Number(tokenData.expires_in) || 3600;
-      writeAuthRecord(vaultDir, {
+      saveStoredCredentials(vaultDir, {
         ...client,
         refreshToken,
         accessToken: tokenData.access_token,
@@ -542,12 +550,17 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
       closeFlowServer(flow);
       wakeFlowWaiters(flow);
     }
-    } catch {
+  };
+
+  const server = http.createServer((req, res) => {
+    void handleCallbackRequest(req, res).catch(() => {
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
       }
-      res.end('Erro interno no callback de autenticação.');
-    }
+      if (!res.writableEnded) {
+        res.end('Erro interno no callback de autenticação.');
+      }
+    });
   });
 
   await new Promise((resolve, reject) => {
@@ -603,7 +616,7 @@ async function refreshAccessToken(vaultDir) {
   if (existingPromise) return existingPromise;
 
   const task = (async () => {
-    const stored = readAuthRecord(vaultDir);
+    const stored = readStoredCredentials(vaultDir);
     if (!stored?.refreshToken || !stored?.clientId || !stored?.clientSecret) {
       return {
         statusCode: 401,
@@ -640,7 +653,7 @@ async function refreshAccessToken(vaultDir) {
     if (res.ok && data.access_token) {
       const expiresIn = Number(data.expires_in) || 3600;
       const expiresAt = Date.now() + expiresIn * 1000;
-      writeAuthRecord(vaultDir, {
+      saveStoredCredentials(vaultDir, {
         ...stored,
         accessToken: data.access_token,
         expiresAt,
@@ -664,7 +677,7 @@ async function refreshAccessToken(vaultDir) {
     ) {
       // Who it was stays, so that signing in again is with the same account.
       const { clientId, clientSecret, builtIn, accountEmail } = stored;
-      writeAuthRecord(vaultDir, { clientId, clientSecret, builtIn, accountEmail });
+      saveStoredCredentials(vaultDir, { clientId, clientSecret, builtIn, accountEmail });
       return {
         statusCode: 401,
         payload: {
@@ -694,7 +707,7 @@ async function refreshAccessToken(vaultDir) {
 
 async function disconnectGoogle(vaultDir) {
   cancelActiveFlow('Desconectado.');
-  const stored = readAuthRecord(vaultDir);
+  const stored = readStoredCredentials(vaultDir);
   const tokenToRevoke = stored?.refreshToken || stored?.accessToken;
   if (tokenToRevoke) {
     try {
@@ -709,9 +722,9 @@ async function disconnectGoogle(vaultDir) {
     }
   }
   if (stored?.clientId && stored?.clientSecret && !stored.builtIn) {
-    writeAuthRecord(vaultDir, { clientId: stored.clientId, clientSecret: stored.clientSecret });
+    saveStoredCredentials(vaultDir, { clientId: stored.clientId, clientSecret: stored.clientSecret });
   } else {
-    forgetAuthRecord(vaultDir);
+    removeStoredCredentials(vaultDir);
   }
   return buildPublicStatus(vaultDir);
 }
@@ -766,7 +779,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
     const flowId = urlObj.searchParams.get('flowId') || '';
     const flow = activeFlow;
     if (!flow || (flowId && flow.id !== flowId)) {
-      const stored = readAuthRecord(vaultDir);
+      const stored = readStoredCredentials(vaultDir);
       sendJson(res, 200, {
         ok: true,
         status: stored?.refreshToken ? 'done' : 'cancelled',
@@ -795,7 +808,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
     }
 
     if (res.writableEnded || res.destroyed) return true;
-    const stored = readAuthRecord(vaultDir);
+    const stored = readStoredCredentials(vaultDir);
     sendJson(res, 200, {
       ok: true,
       status: flow.status,
@@ -810,7 +823,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
   if (pathname === '/__pore_google/token' && req.method === 'POST') {
     const body = await readJsonBody(req).catch(() => ({}));
     const forceRefresh = Boolean(body?.forceRefresh);
-    const stored = readAuthRecord(vaultDir);
+    const stored = readStoredCredentials(vaultDir);
 
     if (!stored?.refreshToken) {
       sendJson(res, 401, { ok: false, needsAuth: true, error: 'Conecte sua conta do Google.' });

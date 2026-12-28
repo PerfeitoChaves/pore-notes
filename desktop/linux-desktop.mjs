@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -270,7 +271,7 @@ function saveQuickCaptureOffline(content, title = '') {
     queue = [];
   }
   const item = {
-    id: `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    id: `qc-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
     title: title || 'Captura rápida',
     content,
     createdAt: Date.now(),

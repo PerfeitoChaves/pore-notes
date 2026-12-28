@@ -77,6 +77,28 @@ function parseIpv6Groups(ip) {
   return groups.some((n) => !Number.isFinite(n)) ? null : groups;
 }
 
+/** Rebuilds an IP literal strictly from validated numeric octets or hextets. */
+export function canonicalizeIpLiteral(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase();
+  if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
+  const zoneIdx = ip.indexOf('%');
+  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
+  const family = net.isIP(ip);
+  if (family === 4) {
+    const parts = ip.split('.');
+    if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return null;
+    const octets = parts.map(Number);
+    if (octets.some((n) => n < 0 || n > 255)) return null;
+    return { ip: octets.join('.'), family: 4 };
+  }
+  if (family === 6) {
+    const groups = parseIpv6Groups(ip);
+    if (!groups) return null;
+    return { ip: groups.map((g) => g.toString(16)).join(':'), family: 6 };
+  }
+  return null;
+}
+
 export function isPrivateOrReservedIp(rawIp) {
   let ip = String(rawIp || '').trim().toLowerCase();
   if (ip.startsWith('[') && ip.endsWith(']')) ip = ip.slice(1, -1);
@@ -272,17 +294,70 @@ function decompressStream(res) {
   return res;
 }
 
+function lookupPublicAddresses(hostname) {
+  return new Promise((resolve, reject) => {
+    safeLookup(hostname, { all: true }, (err, list) => {
+      if (err) reject(err);
+      else resolve(list);
+    });
+  });
+}
+
+/**
+ * Resolves a validated HTTP/HTTPS URL once and returns a DNS-pinned numeric IP endpoint
+ * so the socket connects only to the checked address (closing DNS-rebinding TOCTOU).
+ */
+async function resolvePinnedEndpoint(parsed) {
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new BadUrlError('Apenas endereços HTTP ou HTTPS são permitidos.');
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new BadUrlError('Porta inválida.');
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host) throw new BadUrlError('URL inválida.');
+
+  let pinned;
+  const isLiteral = net.isIP(host) !== 0;
+  if (isLiteral) {
+    // Callers on public routes already gate private literals via assertSafePublicUrl;
+    // unit tests may hit 127.0.0.1 directly through requestOnce.
+    pinned = canonicalizeIpLiteral(host);
+  } else {
+    const records = await lookupPublicAddresses(host);
+    pinned = records.length > 0 ? canonicalizeIpLiteral(records[0].address) : null;
+  }
+  if (!pinned) throw new BlockedDestinationError();
+
+  return {
+    isHttps,
+    ip: pinned.ip,
+    family: pinned.family,
+    port,
+    servername: isLiteral ? undefined : host,
+    hostHeader: parsed.host,
+    path: `${parsed.pathname}${parsed.search}`,
+  };
+}
+
 /**
  * One GET to a user-supplied URL, without following redirects. The socket connects
- * through safeLookup, and the size limit applies to the decompressed body.
+ * to a DNS-pinned IP verified through safeLookup, and the size limit applies to the
+ * decompressed body.
  *
  * mode 'head': reads HTML/XML only and stops at </head> or at maxBytes (truncating).
  * mode 'full': reads the whole 2xx body and fails past maxBytes.
  */
-export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 'full', tooLargeMessage } = {}) {
+export async function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 'full', tooLargeMessage } = {}) {
+  const parsed = new URL(targetUrl);
+  const target = await resolvePinnedEndpoint(parsed);
+  if (signal?.aborted) {
+    throw signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  }
   return new Promise((resolve, reject) => {
-    const parsed = new URL(targetUrl);
-    const client = parsed.protocol === 'https:' ? https : http;
+    const client = target.isHttps ? https : http;
     let settled = false;
     let body = null;
     const finish = (fn, value) => {
@@ -292,14 +367,16 @@ export function requestOnce(targetUrl, { headers = {}, signal, maxBytes, mode = 
     };
 
     const req = client.request(
-      parsed,
       {
+        host: target.ip,
+        port: target.port,
+        family: target.family,
+        path: target.path,
         method: 'GET',
         agent: false,
-        // IP literals skip the lookup; assertSafePublicUrl checks those before any request.
-        lookup: safeLookup,
+        ...(target.isHttps && target.servername ? { servername: target.servername } : {}),
         signal,
-        headers: { ...headers, 'Accept-Encoding': 'gzip, br' },
+        headers: { ...headers, Host: target.hostHeader, 'Accept-Encoding': 'gzip, br' },
       },
       (res) => {
         const status = res.statusCode || 0;

@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   VALID_PAGE_COVERS,
@@ -145,7 +146,7 @@ function randomUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${Date.now().toString(36)}-${randomToken(8)}`;
 }
 
 function makePrefixedId(prefix: string): string {

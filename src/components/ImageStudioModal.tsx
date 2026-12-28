@@ -1,3 +1,4 @@
+import { randomToken } from '../lib/randomId';
 import '../styles/lazy-modals.css';
 import {
   useCallback,
@@ -552,7 +553,7 @@ export function ImageStudioModal({
     ];
 
     const [sx, sy] = toNorm(e.clientX, e.clientY);
-    const id = `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const id = `ann_${Date.now().toString(36)}_${randomToken(4)}`;
 
     if (annotTool === 'text') {
       const label = annotText.trim() || 'Nota';

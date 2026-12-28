@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import type { Note, NoteLockPayload, PageType } from '../types/note';
 import { extractAllMediaIdsFromText } from './mediaRefs.ts';
 import {
@@ -98,7 +99,7 @@ function makeSnapshotId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `ver_${crypto.randomUUID()}`;
   }
-  return `ver_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `ver_${Date.now().toString(36)}_${randomToken(6)}`;
 }
 
 function countWords(title: string, content: string): number {

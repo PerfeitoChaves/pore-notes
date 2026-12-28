@@ -54,6 +54,9 @@ for (const family of FAMILIES) {
     continue;
   }
   const css = await get(`https://fonts.googleapis.com/css2?family=${family.query}&display=swap`, 'text');
+  if (css.length > 256 * 1024 || !css.includes('@font-face')) {
+    throw new Error(`unexpected stylesheet for ${family.slug}`);
+  }
   const blocks = [...css.matchAll(/(?:\/\* ([a-z-]+) \*\/\s*)?(@font-face \{[^}]+\})/g)];
   const faces = [];
   for (const [i, [, named, block]] of blocks.entries()) {
@@ -72,6 +75,16 @@ for (const family of FAMILIES) {
     }
     const file = `${family.slug}-${style}-${weight}-${subset}.woff2`;
     const font = await get(parsedFontUrl.href);
+    const isWoff2 =
+      font.length >= 4 &&
+      font.length <= 30 * 1024 * 1024 &&
+      font[0] === 0x77 &&
+      font[1] === 0x4f &&
+      font[2] === 0x46 &&
+      font[3] === 0x32;
+    if (!isWoff2) {
+      throw new Error(`unexpected WOFF2 payload for ${file}`);
+    }
     bytes += font.length;
     await writeFile(join(out, file), font);
     faces.push(block.replace(url, `./${file}`));
@@ -83,10 +96,12 @@ for (const family of FAMILIES) {
   const text = `/* ${family.query.split(':')[0].replace(/\+/g, ' ')}, SIL Open Font License 1.1 (licenses/${family.slug}-OFL.txt) */\n${faces.join('\n')}\n`;
   await writeFile(join(out, `${family.slug}.css`), text);
   if (family.ui) uiCss.push(text);
-  await writeFile(
-    join(out, 'licenses', `${family.slug}-OFL.txt`),
-    await get(`https://raw.githubusercontent.com/google/fonts/main/ofl/${family.license}/OFL.txt`),
-  );
+  const licenseBuf = await get(`https://raw.githubusercontent.com/google/fonts/main/ofl/${family.license}/OFL.txt`);
+  const licenseText = licenseBuf.toString('utf8');
+  if (licenseBuf.length > 100 * 1024 || !/SIL OPEN FONT LICENSE/i.test(licenseText)) {
+    throw new Error(`unexpected license payload for ${family.slug}`);
+  }
+  await writeFile(join(out, 'licenses', `${family.slug}-OFL.txt`), licenseBuf);
   console.log(`${family.slug}: ${faces.length} faces`);
 }
 await writeFile(join(out, 'ui.css'), `/* The app's own fonts, served from the app (scripts/vendor-fonts.mjs). */\n${uiCss.join('\n')}`);
