@@ -10,6 +10,7 @@ import {
   DumbbellIcon,
   FileDocIcon,
   FlashcardsIcon,
+  FolderIcon,
   HashFeedIcon,
   KanbanIcon,
   ListChecksIcon,
@@ -35,6 +36,8 @@ export function PageTypeIcon({ type, size = 14 }: PageTypeIconProps) {
       return <CalendarGridIcon size={size} />;
     case 'finances':
       return <CreditCardIcon size={size} />;
+    case 'library':
+      return <FolderIcon size={size} />;
     case 'kanban':
       return <KanbanIcon size={size} />;
     case 'matrix':

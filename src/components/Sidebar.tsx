@@ -45,7 +45,9 @@ import {
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GraphNetworkIcon,
   HashFeedIcon,
+  ImageIcon,
   LayersIcon,
   LockIcon,
   MoreHorizontalIcon,
@@ -94,10 +96,16 @@ interface SidebarProps {
   onOpenCalendar: () => void;
   onOpenFinances?: () => void;
   onOpenBooks?: () => void;
+  onOpenGallery?: () => void;
+  onOpenFiles?: () => void;
+  onOpenGraph?: () => void;
   calendarActive: boolean;
   financesActive?: boolean;
   financesPendingCount?: number;
   booksActive?: boolean;
+  galleryActive?: boolean;
+  filesActive?: boolean;
+  graphActive?: boolean;
   onOpenTemplates?: () => void;
   onOpenAppSettings: () => void;
   onLockAll: () => void;
@@ -212,10 +220,16 @@ export function Sidebar({
   onOpenCalendar,
   onOpenFinances,
   onOpenBooks,
+  onOpenGallery,
+  onOpenFiles,
+  onOpenGraph,
   calendarActive,
   financesActive = false,
   financesPendingCount = 0,
   booksActive = false,
+  galleryActive = false,
+  filesActive = false,
+  graphActive = false,
   onOpenTemplates,
   onOpenAppSettings,
   onLockAll,
@@ -1787,7 +1801,7 @@ export function Sidebar({
             )}
             <button
               type="button"
-              className={`sidebar-nav-item${myDayOpen && !booksActive ? ' is-active' : ''}`}
+              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive ? ' is-active' : ''}`}
               data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
@@ -1798,30 +1812,6 @@ export function Sidebar({
               {myDayPendingCount > 0 && (
                 <span className="sidebar-nav-badge">{myDayPendingCount}</span>
               )}
-            </button>
-            {onOpenBooks && (
-              <button
-                type="button"
-                className={`sidebar-nav-item${booksActive ? ' is-active' : ''}`}
-                data-opens="screen:books"
-                onClick={onOpenBooks}
-                title="Estante de livros e capas"
-                tabIndex={open ? 0 : -1}
-              >
-                <BookOpenIcon size={14} />
-                <span className="sidebar-nav-label">Livros</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}
-              data-opens="*calendar"
-              onClick={onOpenCalendar}
-              title="Calendário: eventos, tarefas e rotinas (Alt+C)"
-              tabIndex={open ? 0 : -1}
-            >
-              <CalendarGridIcon size={14} />
-              <span className="sidebar-nav-label">Calendário</span>
             </button>
             {onOpenFinances && (
               <button
@@ -1837,6 +1827,68 @@ export function Sidebar({
                 {financesPendingCount > 0 && (
                   <span className="sidebar-nav-badge">{financesPendingCount}</span>
                 )}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`sidebar-nav-item${calendarActive ? ' is-active' : ''}`}
+              data-opens="*calendar"
+              onClick={onOpenCalendar}
+              title="Calendário: eventos, tarefas e rotinas (Alt+C)"
+              tabIndex={open ? 0 : -1}
+            >
+              <CalendarGridIcon size={14} />
+              <span className="sidebar-nav-label">Calendário</span>
+            </button>
+            {onOpenBooks && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${booksActive ? ' is-active' : ''}`}
+                data-opens="screen:books"
+                onClick={onOpenBooks}
+                title="Estante de livros e capas"
+                tabIndex={open ? 0 : -1}
+              >
+                <BookOpenIcon size={14} />
+                <span className="sidebar-nav-label">Livros</span>
+              </button>
+            )}
+            {onOpenGallery && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${galleryActive ? ' is-active' : ''}`}
+                data-opens="screen:gallery"
+                onClick={onOpenGallery}
+                title="Galeria de imagens"
+                tabIndex={open ? 0 : -1}
+              >
+                <ImageIcon size={14} />
+                <span className="sidebar-nav-label">Galeria</span>
+              </button>
+            )}
+            {onOpenFiles && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${filesActive ? ' is-active' : ''}`}
+                data-opens="screen:files"
+                onClick={onOpenFiles}
+                title="Arquivos anexados"
+                tabIndex={open ? 0 : -1}
+              >
+                <FolderIcon size={14} />
+                <span className="sidebar-nav-label">Arquivos</span>
+              </button>
+            )}
+            {onOpenGraph && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${graphActive ? ' is-active' : ''}`}
+                onClick={onOpenGraph}
+                title="Galáxia de notas (Ctrl+Shift+G)"
+                tabIndex={open ? 0 : -1}
+              >
+                <GraphNetworkIcon size={14} />
+                <span className="sidebar-nav-label">Galáxia</span>
               </button>
             )}
           </nav>

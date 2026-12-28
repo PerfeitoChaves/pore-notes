@@ -27,7 +27,8 @@ export type PageType =
   | 'routine'
   | 'calendar'
   | 'book'
-  | 'finances';
+  | 'finances'
+  | 'library';
 
 export type PageWidth = 'normal' | 'wide' | 'full';
 
@@ -179,8 +180,8 @@ export type StartupView = 'last' | 'myday' | 'new';
 /** Rail destinations that can be hidden from the desktop icon rail. */
 export type RailItem = 'books' | 'gallery' | 'files' | 'cofre' | 'myday' | 'calendar' | 'finances' | 'graph' | 'theme';
 
-/** Full-page screens that are not a page of anyone's. */
-export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre';
+/** Full-page system screens that are not user pages. */
+export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre' | 'finances';
 
 /** What the side panel shows next to the icon rail, as in an editor's activity bar. */
 export type SideView = 'pages' | 'search' | 'books';

@@ -75,17 +75,20 @@ import {
   EditIcon,
   EyeIcon,
   EyeOffIcon,
-  FilePlusIcon,
   ListChecksIcon,
+  LockIcon,
   MoreHorizontalIcon,
   PauseIcon,
   PieChartIcon,
   PlayIcon,
   PlusIcon,
   TargetIcon,
+  TrashIcon,
   TrendingUpIcon,
+  UnlockIcon,
   UploadIcon,
 } from '../Icons';
+import type { PinModalMode } from '../PinModal';
 import { FinancesAccountsTab } from './FinancesAccountsTab';
 import { formatDisplayMoney } from './FinancesCharts';
 import { FinancesGoalsTab } from './FinancesGoalsTab';
@@ -103,18 +106,20 @@ import {
 } from './FinancesModals';
 import { FinancesOverviewTab } from './FinancesOverviewTab';
 import { FinancesPlanningTab } from './FinancesPlanningTab';
-import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
+import { useNoteJsonState } from './useNoteJsonState';
 
 interface FinancesPageProps {
   note: Note;
-  childSubpages: Note[];
   allFinanceNotes?: readonly Note[];
   readOnly?: boolean;
+  isProtected?: boolean;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
-  onCreateSubpage: () => void;
   onCreateFinancePage?: () => void;
-  onSelectNote: (id: string) => void;
+  onDeleteFinancePage?: (noteId: string) => void;
+  onSelectFinanceBook?: (id: string) => void;
+  onLockNow?: () => void;
+  onOpenPinModal?: (mode: PinModalMode) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -217,14 +222,16 @@ function buildMonthCells(year: number, monthIndex0: number): CalendarCell[] {
 
 export function FinancesPage({
   note,
-  childSubpages,
   allFinanceNotes,
   readOnly = false,
+  isProtected = false,
   onUpdateTitle,
   onUpdateContent,
-  onCreateSubpage,
   onCreateFinancePage,
-  onSelectNote,
+  onDeleteFinancePage,
+  onSelectFinanceBook,
+  onLockNow,
+  onOpenPinModal,
   onNotify,
 }: FinancesPageProps) {
   const [data, commit] = useNoteJsonState(
@@ -235,6 +242,46 @@ export function FinancesPage({
   );
   const todayIso = useTodayIso();
   const todayParts = useMemo(() => parseIsoDateParts(todayIso), [todayIso]);
+
+  const financeBookStats = useMemo(() => {
+    if (!allFinanceNotes || allFinanceNotes.length === 0) return [];
+    return allFinanceNotes.map((fn) => {
+      if (fn.id === note.id) {
+        const count = data.items.length + (data.accounts?.length ?? 0) + (data.goals?.length ?? 0);
+        return { note: fn, count };
+      }
+      if (fn.lock) return { note: fn, count: null as number | null };
+      const parsed = parseFinancesData(fn.content);
+      const count =
+        parsed.items.length + (parsed.accounts?.length ?? 0) + (parsed.goals?.length ?? 0);
+      return { note: fn, count };
+    });
+  }, [allFinanceNotes, note.id, data.items.length, data.accounts?.length, data.goals?.length]);
+
+  const currentBookStat = financeBookStats.find((s) => s.note.id === note.id);
+  const currentBookCount = currentBookStat?.count ?? null;
+  const populatedSibling = financeBookStats.find(
+    (s) => s.note.id !== note.id && (s.count ?? 0) > 0,
+  );
+
+  const handleRemoveFinanceBook = (target: Note, count: number | null) => {
+    if (!onDeleteFinancePage || readOnly || !allFinanceNotes || allFinanceNotes.length <= 1) {
+      return;
+    }
+    const label = target.title.trim() || 'Finanças';
+    if (count === null || count > 0) {
+      const confirmed = window.confirm(
+        `Excluir o caderno "${label}" permanentemente? Esta ação não pode ser desfeita.`,
+      );
+      if (!confirmed) return;
+    }
+    if (target.id === note.id) {
+      const fallback = allFinanceNotes.find((n) => n.id !== target.id);
+      if (fallback) onSelectFinanceBook?.(fallback.id);
+    }
+    onDeleteFinancePage(target.id);
+    onNotify?.(`Caderno "${label}" excluído`);
+  };
 
   const [activeTab, setActiveTab] = useState<HubTab>('overview');
   const [viewYear, setViewYear] = useState(todayParts.year);
@@ -803,18 +850,37 @@ export function FinancesPage({
         {/* Optional switcher when user keeps multiple finance books (Pessoal / Empresa) */}
         {allFinanceNotes && allFinanceNotes.length > 1 && (
           <div className="fin-books-bar" role="tablist" aria-label="Cadernos financeiros">
-            {allFinanceNotes.map((fn) => (
-              <button
-                key={fn.id}
-                type="button"
-                role="tab"
-                aria-selected={fn.id === note.id}
-                className={`fin-book-pill${fn.id === note.id ? ' is-active' : ''}`}
-                onClick={() => onSelectNote(fn.id)}
-              >
-                {fn.title.trim() || 'Finanças'}
-              </button>
-            ))}
+            {financeBookStats.map(({ note: fn, count }) => {
+              const isCur = fn.id === note.id;
+              const label = fn.title.trim() || 'Finanças';
+              return (
+                <span key={fn.id} className={`fin-book-pill-wrap${isCur ? ' is-active' : ''}`}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isCur}
+                    className={`fin-book-pill${isCur ? ' is-active' : ''}`}
+                    onClick={() => onSelectFinanceBook?.(fn.id)}
+                  >
+                    <span>{label}</span>
+                    <span className="fin-book-pill-meta">
+                      {count === null ? '🔒' : count === 0 ? 'vazio' : count}
+                    </span>
+                  </button>
+                  {!readOnly && onDeleteFinancePage && count === 0 && (
+                    <button
+                      type="button"
+                      className="fin-book-pill-del"
+                      aria-label={`Remover caderno vazio ${label}`}
+                      title="Excluir caderno vazio"
+                      onClick={() => handleRemoveFinanceBook(fn, count)}
+                    >
+                      <CloseIcon size={12} />
+                    </button>
+                  )}
+                </span>
+              );
+            })}
             {!readOnly && onCreateFinancePage && (
               <button
                 type="button"
@@ -828,19 +894,53 @@ export function FinancesPage({
           </div>
         )}
 
+        {currentBookCount === 0 && populatedSibling && (
+          <div className="fin-empty-dup-banner" role="status">
+            <span>
+              Este caderno (<strong>{note.title.trim() || 'Finanças'}</strong>) está vazio. Seus
+              dados estão em{' '}
+              <strong>{populatedSibling.note.title.trim() || 'Finanças'}</strong> (
+              {populatedSibling.count} registro(s)).
+            </span>
+            <div className="fin-empty-dup-actions">
+              <button
+                type="button"
+                className="spec-primary-btn"
+                onClick={() => onSelectFinanceBook?.(populatedSibling.note.id)}
+              >
+                Abrir &ldquo;{populatedSibling.note.title.trim() || 'Finanças'}&rdquo;
+              </button>
+              {!readOnly && onDeleteFinancePage && (
+                <button
+                  type="button"
+                  className="spec-ghost-btn"
+                  onClick={() => handleRemoveFinanceBook(note, 0)}
+                >
+                  <TrashIcon size={12} />
+                  <span>Remover este vazio</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Executive Hub Header */}
         <header className="fin-hub-header">
           <div className="fin-hub-title-group">
-            <input
-              type="text"
-              className="fin-title-input"
-              size={Math.max(8, Math.min(24, (note.title || 'Finanças').length + 1))}
-              value={note.title}
-              readOnly={readOnly}
-              placeholder="Finanças"
-              aria-label="Título da página"
-              onChange={(e) => onUpdateTitle(e.target.value)}
-            />
+            {allFinanceNotes && allFinanceNotes.length > 1 ? (
+              <input
+                type="text"
+                className="fin-title-input"
+                size={Math.max(8, Math.min(24, (note.title || 'Finanças').length + 1))}
+                value={note.title}
+                readOnly={readOnly}
+                placeholder="Finanças"
+                aria-label="Nome do caderno financeiro"
+                onChange={(e) => onUpdateTitle(e.target.value)}
+              />
+            ) : (
+              <h1 className="fin-hub-heading">Finanças</h1>
+            )}
 
             <div className="fin-month-nav" role="group" aria-label="Navegação de mês">
               <button
@@ -934,7 +1034,7 @@ export function FinancesPage({
                 <div
                   className="cascade-menu cascade-menu--right"
                   role="menu"
-                  aria-label="Opções da página"
+                  aria-label="Opções de Finanças"
                   style={{ width: 264 }}
                 >
                   {!readOnly && (
@@ -1016,19 +1116,82 @@ export function FinancesPage({
                     </button>
                   )}
 
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="cascade-item"
-                      onClick={() => {
-                        setPageMenuOpen(false);
-                        onCreateSubpage();
-                      }}
-                    >
-                      <FilePlusIcon size={14} />
-                      <span>Criar subpágina</span>
-                    </button>
+                  {!readOnly && onOpenPinModal && (
+                    <>
+                      <div className="fin-menu-divider" />
+                      {isProtected ? (
+                        <>
+                          {onLockNow && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="cascade-item"
+                              onClick={() => {
+                                setPageMenuOpen(false);
+                                onLockNow();
+                              }}
+                            >
+                              <LockIcon size={14} />
+                              <span>Trancar agora</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cascade-item"
+                            onClick={() => {
+                              setPageMenuOpen(false);
+                              onOpenPinModal('change');
+                            }}
+                          >
+                            <UnlockIcon size={14} />
+                            <span>Alterar PIN</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cascade-item"
+                            onClick={() => {
+                              setPageMenuOpen(false);
+                              onOpenPinModal('remove');
+                            }}
+                          >
+                            <span>Remover PIN</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cascade-item"
+                          onClick={() => {
+                            setPageMenuOpen(false);
+                            onOpenPinModal('set');
+                          }}
+                        >
+                          <LockIcon size={14} />
+                          <span>Proteger Finanças com PIN…</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+
+                  {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
+                    <>
+                      <div className="fin-menu-divider" />
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item cascade-item--danger"
+                        onClick={() => {
+                          setPageMenuOpen(false);
+                          handleRemoveFinanceBook(note, currentBookCount);
+                        }}
+                      >
+                        <TrashIcon size={14} />
+                        <span>Excluir este caderno</span>
+                      </button>
+                    </>
                   )}
                 </div>
               )}
@@ -1664,12 +1827,6 @@ export function FinancesPage({
             onDeleteGoalEntry={handleDeleteGoalEntry}
           />
         )}
-
-        <SubpageFooterStrip
-          subpages={childSubpages}
-          onSelectNote={onSelectNote}
-          onCreateSubpage={onCreateSubpage}
-        />
 
         {editorDraft && (
           <FinanceItemModal

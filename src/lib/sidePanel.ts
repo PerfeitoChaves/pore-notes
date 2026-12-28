@@ -29,12 +29,12 @@ export function rankSearchResults<T extends { updatedAt: number }>(
 
 type MediaLike = Pick<
   MediaDiagnosticItem,
-  'id' | 'name' | 'mime' | 'kind' | 'size' | 'createdAt' | 'encrypted' | 'referencedByNotes'
+  'id' | 'name' | 'mime' | 'kind' | 'size' | 'createdAt' | 'encrypted' | 'referencedByNotes' | 'inLibrary'
 >;
 
-/** Media a page in view still uses; orphans and history-only blobs stay out. */
+/** Media a page in view still uses or stored directly in the system library. */
 function isInUse(item: MediaLike): boolean {
-  return item.referencedByNotes.length > 0;
+  return item.referencedByNotes.length > 0 || Boolean(item.inLibrary);
 }
 
 /** Images used by at least one visible page, newest first. */
@@ -155,7 +155,11 @@ export function filterMedia<T extends MediaLike>(
 ): T[] {
   const q = query.trim();
   return items.filter((item) => {
-    if (pageId && !item.referencedByNotes.some((n) => n.id === pageId)) return false;
+    if (pageId === '__library__') {
+      if (!item.inLibrary || item.referencedByNotes.length > 0) return false;
+    } else if (pageId && !item.referencedByNotes.some((n) => n.id === pageId)) {
+      return false;
+    }
     if (!q) return true;
     return matchesSearch(`${item.name} ${item.referencedByNotes.map((n) => n.title).join(' ')}`, q);
   });

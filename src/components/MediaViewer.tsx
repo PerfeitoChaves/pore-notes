@@ -29,7 +29,7 @@ import { mediaDayLabel } from '../lib/sidePanel';
 import { thumbOf } from '../lib/thumbs';
 import { syncWindowFrame } from '../lib/windowFrame';
 import { FilePreview, storedFile } from './FilePreview';
-import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from './Icons';
+import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon, TrashIcon } from './Icons';
 
 /** A file to look at: one that the app keeps with the pages, or one of the Cofre, which says how it is read. */
 export interface ViewedFile extends MediaDiagnosticItem {
@@ -162,6 +162,7 @@ export function MediaViewer({
   onIndex,
   onClose,
   onOpenPage,
+  onDelete,
   onNotify,
 }: {
   items: ViewedFile[];
@@ -170,6 +171,8 @@ export function MediaViewer({
   onClose: () => void;
   /** Files that are on no page lead to none. */
   onOpenPage?: (noteId: string, src: string) => void;
+  /** Deletes a standalone library item (or removes it from the system library). */
+  onDelete?: (item: ViewedFile) => void | Promise<void>;
   onNotify?: (msg: string) => void;
 }) {
   const item = items[index];
@@ -600,6 +603,17 @@ export function MediaViewer({
             {mediaDayLabel(item.createdAt)} · {formatFileSize(item.size)}
           </span>
         </div>
+        {onDelete && item.inLibrary && !item.encrypted && (
+          <button
+            type="button"
+            className="viewer-btn viewer-btn--danger"
+            title={item.referencedByNotes.length > 0 ? 'Remover da biblioteca' : 'Excluir'}
+            aria-label={item.referencedByNotes.length > 0 ? `Remover ${item.name} da biblioteca` : `Excluir ${item.name}`}
+            onClick={() => void onDelete(item)}
+          >
+            <TrashIcon size={20} />
+          </button>
+        )}
         <button
           type="button"
           className="viewer-btn"

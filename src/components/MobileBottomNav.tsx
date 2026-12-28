@@ -5,17 +5,21 @@ import {
   SearchIcon,
   SidebarIcon,
   TodayIcon,
+  WalletIcon,
 } from './Icons';
 
 interface MobileBottomNavProps {
   sidebarOpen: boolean;
   myDayOpen: boolean;
   myDayPendingCount: number;
+  financesActive?: boolean;
+  financesPendingCount?: number;
   studyActive: boolean;
   readOnly?: boolean;
   onToggleSidebar: () => void;
   onOpenMyDay: () => void;
   onOpenCreateModal: () => void;
+  onOpenFinances?: () => void;
   onOpenStudyDeck: () => void;
   onOpenSearch: () => void;
 }
@@ -24,11 +28,14 @@ export function MobileBottomNav({
   sidebarOpen,
   myDayOpen,
   myDayPendingCount,
+  financesActive = false,
+  financesPendingCount = 0,
   studyActive,
   readOnly = false,
   onToggleSidebar,
   onOpenMyDay,
   onOpenCreateModal,
+  onOpenFinances,
   onOpenStudyDeck,
   onOpenSearch,
 }: MobileBottomNavProps) {
@@ -60,7 +67,10 @@ export function MobileBottomNav({
   if (keyboardOpen) return null;
 
   return (
-    <nav className="mobile-bottom-nav" aria-label="Navegação principal mobile">
+    <nav
+      className={`mobile-bottom-nav${readOnly ? ' is-readonly' : ''}`}
+      aria-label="Navegação principal mobile"
+    >
       <button
         type="button"
         className={`mobile-nav-item${sidebarOpen ? ' is-active' : ''}`}
@@ -100,6 +110,26 @@ export function MobileBottomNav({
             <PlusIcon size={20} />
           </span>
           <span>Criar</span>
+        </button>
+      )}
+
+      {onOpenFinances && (
+        <button
+          type="button"
+          className={`mobile-nav-item${!sidebarOpen && !myDayOpen && financesActive ? ' is-active' : ''}`}
+          data-opens="*finances"
+          onClick={onOpenFinances}
+          aria-label="Abrir Finanças"
+        >
+          <span className="mobile-nav-icon-wrap">
+            <WalletIcon size={20} />
+            {financesPendingCount > 0 && (
+              <span className="mobile-nav-badge">
+                {financesPendingCount > 99 ? '99+' : financesPendingCount}
+              </span>
+            )}
+          </span>
+          <span>Finanças</span>
         </button>
       )}
 

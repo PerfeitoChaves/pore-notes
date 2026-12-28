@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dayPageTitle, findDayPage } from '../src/lib/dayPage.ts';
+import {
+  addLibraryMediaIds,
+  parseMediaLibraryIds,
+  removeLibraryMediaIds,
+  serializeMediaLibraryIds,
+} from '../src/lib/mediaLibrary.ts';
 import {
   fileBadgeOf,
   fileGroupOf,
+  filterMedia,
   groupWorkspaceFiles,
   listGalleryImages,
+  listWorkspaceFiles,
   mediaDayLabel,
   rankSearchResults,
   tileRatio,
@@ -164,16 +171,35 @@ describe('gallery tiles and dates', () => {
   });
 });
 
-describe('the page that receives added files', () => {
-  const title = dayPageTitle('images', new Date(2026, 11, 22, 12).getTime());
-  const page = (over: object) => ({ id: 'p', title, content: '', ...over }) as Parameters<typeof findDayPage>[0][number];
+describe('system media library manifest', () => {
+  it('stores deduplicated media:<id> refs and supports add/remove', () => {
+    const serialized = serializeMediaLibraryIds(['m1', 'm2', 'm1', '']);
+    assert.ok(serialized.includes('media:m1'));
+    assert.deepEqual(parseMediaLibraryIds(serialized), ['m1', 'm2']);
 
-  it('is one a day, and is reused', () => {
-    assert.equal(title, 'Imagens de 22 de dezembro de 2026');
-    assert.equal(findDayPage([page({ id: 'x', title: 'Outra' }), page({ id: 'y' })], title)?.id, 'y');
+    const added = addLibraryMediaIds(serialized, ['m3', 'm2']);
+    assert.deepEqual(parseMediaLibraryIds(added), ['m1', 'm2', 'm3']);
+
+    const removed = removeLibraryMediaIds(added, ['m1', 'missing']);
+    assert.deepEqual(parseMediaLibraryIds(removed), ['m2', 'm3']);
+    assert.deepEqual(parseMediaLibraryIds(''), []);
+    assert.deepEqual(parseMediaLibraryIds('{not json'), []);
   });
 
-  it('is never a protected page or another kind of page', () => {
-    assert.equal(findDayPage([page({ lock: {} }), page({ lockedEdit: true }), page({ pageType: 'kanban' })], title), undefined);
+  it('keeps standalone library items while excluding true orphans and system-only assets', () => {
+    type ExtendedItem = Item & { inSystem?: boolean };
+    const items: ExtendedItem[] = [
+      media({ id: 'img-lib', name: 'lib.png', mime: 'image/png', kind: 'image', createdAt: 10, referencedByNotes: [], inLibrary: true }),
+      media({ id: 'img-page', name: 'page.png', mime: 'image/png', kind: 'image', createdAt: 5 }),
+      media({ id: 'img-orphan', name: 'orphan.png', mime: 'image/png', kind: 'image', createdAt: 8, referencedByNotes: [] }),
+      media({ id: 'img-sys', name: 'logo.png', mime: 'image/png', kind: 'image', createdAt: 9, referencedByNotes: [], inSystem: true }),
+      media({ id: 'doc-lib', name: 'avulso.pdf', mime: 'application/pdf', kind: 'document', referencedByNotes: [], inLibrary: true }),
+      media({ id: 'doc-orphan', name: 'solto.pdf', mime: 'application/pdf', kind: 'document', referencedByNotes: [] }),
+    ];
+
+    assert.deepEqual(listGalleryImages(items).map((i) => i.id), ['img-lib', 'img-page']);
+    assert.deepEqual(listWorkspaceFiles(items).map((i) => i.id), ['doc-lib']);
+    assert.deepEqual(groupWorkspaceFiles(items).flatMap((g) => g.items.map((i) => i.id)), ['doc-lib']);
+    assert.deepEqual(filterMedia(items, '', '__library__').map((i) => i.id), ['img-lib', 'doc-lib']);
   });
 });

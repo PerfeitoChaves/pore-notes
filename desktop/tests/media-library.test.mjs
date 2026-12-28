@@ -264,8 +264,45 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
 
     await options.filter({ hasText: 'leituras.csv' }).dblclick();
     await page.locator('.viewer-sheet td', { hasText: '22' }).waitFor();
+    assert.equal(await page.locator('.viewer-page').count(), 0, 'standalone library files should not belong to a fake page');
+    await close();
 
-    // Its page opens at the block that shows it.
+    // Direct deletion removes a standalone library file from Arquivos.
+    page.once('dialog', (dialog) => dialog.accept());
+    await options.filter({ hasText: 'firmware.bin' }).dblclick();
+    await page.locator('.viewer').getByRole('button', { name: 'Excluir firmware.bin' }).click();
+    await page.locator('.viewer').waitFor({ state: 'detached' });
+    await page.waitForFunction(
+      () => ![...document.querySelectorAll('[role="option"]')].some((el) => el.textContent?.includes('firmware.bin')),
+    );
+
+    // No fake "Imagens de ..." or "Arquivos de ..." pages exist in the Sidebar pages tree.
+    const pagesSection = page.locator('section.sidebar-section[aria-label="Páginas"]');
+    if (!(await pagesSection.isVisible().catch(() => false))) {
+      await page.locator('.app-rail button[aria-label*="barra lateral"], .topbar button[aria-label*="barra lateral"]').first().click();
+      await pagesSection.waitFor({ state: 'visible' });
+    }
+    assert.doesNotMatch(await pagesSection.innerText(), /(Imagens|Arquivos) de \d/);
+
+    // Attaching a PDF to a real user note lets Arquivos jump back to its block.
+    await page.keyboard.press('Alt+n');
+    await page.waitForFunction(() => {
+      const el = document.activeElement;
+      return !!el && el.classList.contains('title-input') && el.value === '';
+    });
+    await page.keyboard.type('Relatório Técnico');
+    await page.keyboard.press('Control+k');
+    const palette = page.locator('.palette-dialog');
+    await palette.locator('input').fill('Anexar PDF');
+    await palette.getByText('Anexar PDF (.pdf)').first().click();
+    await palette.waitFor({ state: 'detached' });
+    const insertDialog = page.locator('[role="dialog"]').filter({ has: page.locator('input[type="file"]') });
+    await insertDialog.waitFor({ state: 'visible' });
+    await insertDialog.locator('input[type="file"]').setInputFiles(pdf('anexo.pdf', ['Resumo do projeto']));
+    await insertDialog.waitFor({ state: 'detached' });
+
+    await page.locator('.app-rail [aria-label^="Arquivos"]').first().click();
+    await options.filter({ hasText: 'anexo.pdf' }).dblclick();
     await page.locator('.viewer-page').first().click();
     const flashed = page.locator('.pore-media-flash');
     await flashed.waitFor();

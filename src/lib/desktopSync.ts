@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { createMirrorWriter, type MirrorManifest } from './mirrorWriter';
 import type { Note, UserPrefs, WorkspaceStructure } from '../types/note';
-import { exportPageToMarkdown, getNotePageType } from './pageTypes';
+import { exportPageToMarkdown, getNotePageType, isMediaLibraryNote } from './pageTypes';
 import { redactLockedNotesForExport } from './storage';
 
 const DESKTOP_DB_NAME = 'pore.desktop.v1';
@@ -266,7 +266,7 @@ async function runMirror(params: {
     let writtenCount = 0;
 
     for (const note of safeNotes) {
-      if (note.trashedAt) continue;
+      if (note.trashedAt || isMediaLibraryNote(note)) continue;
       const baseTitle = note.lock?.hideTitle
         ? `pagina-privada-${note.id.slice(0, 6)}`
         : sanitizeFileBaseName(note.title);
