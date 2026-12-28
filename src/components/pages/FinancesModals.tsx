@@ -5,6 +5,7 @@ import {
   FINANCE_ACCOUNT_TYPES,
   FINANCE_BANK_BRANDS,
   FINANCE_BRAND_GROUPS,
+  FINANCE_CARD_PRESETS,
   FINANCE_CATEGORIES,
   FINANCE_CURRENCIES,
   FINANCE_CYCLES,
@@ -16,11 +17,14 @@ import {
   getCategoryMeta,
   getDefaultNatureForCategory,
   getFinanceBrand,
+  getFinanceCardsForBank,
   makeFinanceAccountId,
   makeFinanceGoalId,
+  matchFinanceBankBrand,
   matchFinanceBrandByName,
   parseMoneyInputToCents,
   parseSignedMoneyInputToCents,
+  resolveFinanceCardArt,
   searchFinanceBrands,
   type AccountType,
   type BillingCycle,
@@ -41,7 +45,7 @@ import {
   type ImportedStatementRow,
 } from '../../lib/financesAnalytics';
 import { saveRasterImageFile, type SafeRasterImageMime } from '../../lib/mediaStore';
-import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
+import { FinanceBadge, FinanceBankBadge, FinanceCardArt } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
@@ -94,11 +98,12 @@ export const ACCOUNT_TEMPLATES: readonly {
   type: AccountType;
   institution?: string;
   icon?: string;
+  cardArt?: string;
   color: string;
   creditLimitCents?: number;
 }[] = [
   { name: 'Conta Principal', type: 'checking', color: '#2563EB' },
-  { name: 'Cartão Nubank', type: 'credit', institution: 'Nubank', icon: 'nubank', color: '#820AD1', creditLimitCents: 5000_00 },
+  { name: 'Cartão Nubank', type: 'credit', institution: 'Nubank', icon: 'nubank', cardArt: 'nubank', color: '#820AD1', creditLimitCents: 5000_00 },
   { name: 'Conta Nubank', type: 'checking', institution: 'Nubank', icon: 'nubank', color: '#820AD1' },
   { name: 'Conta Inter', type: 'savings', institution: 'Inter', icon: 'inter', color: '#FF7A00' },
   { name: 'Conta Itaú', type: 'checking', institution: 'Itaú', icon: 'itau', color: '#EC7000' },
@@ -1170,6 +1175,7 @@ export interface AccountDraft {
   name: string;
   institution: string;
   icon: string;
+  cardArt: string;
   type: AccountType;
   color: string;
   balanceText: string;
@@ -1189,6 +1195,7 @@ export function createAccountDraft(
       name: account.name,
       institution: account.institution ?? '',
       icon: account.icon ?? '',
+      cardArt: account.cardArt ?? '',
       type: account.type,
       color: account.color ?? getAccountTypeMeta(account.type).color,
       balanceText: formatSignedCentsForInput(account.balanceCents, currency),
@@ -1205,6 +1212,7 @@ export function createAccountDraft(
       name: preset.name,
       institution: preset.institution ?? '',
       icon: preset.icon ?? '',
+      cardArt: preset.cardArt ?? '',
       type: preset.type,
       color: preset.color,
       balanceText: '',
@@ -1220,6 +1228,7 @@ export function createAccountDraft(
     name: '',
     institution: '',
     icon: '',
+    cardArt: '',
     type: 'checking',
     color: '#2563EB',
     balanceText: '',
@@ -1244,8 +1253,12 @@ export function FinanceAccountModal({
 }) {
   const [draft, setDraft] = useState<AccountDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [showAllCards, setShowAllCards] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
+  const cardFileRef = useRef<HTMLInputElement>(null);
+  const bankLogoFileRef = useRef<HTMLInputElement>(null);
   useFocusTrap(dialogRef, true);
 
   useEffect(() => {
@@ -1264,6 +1277,57 @@ export function FinanceAccountModal({
   }, [onClose]);
 
   const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
+
+  const matchedBankBrand = useMemo(() => {
+    const explicit = draft.icon.trim() ? getFinanceBrand(draft.icon) : undefined;
+    if (explicit?.isBank) return explicit;
+    return matchFinanceBankBrand(draft.institution, draft.name);
+  }, [draft.icon, draft.institution, draft.name]);
+
+  const bankCardOptions = useMemo(() => {
+    if (showAllCards || !matchedBankBrand) return FINANCE_CARD_PRESETS;
+    const forBank = getFinanceCardsForBank(matchedBankBrand.id);
+    return forBank.length > 0 ? forBank : FINANCE_CARD_PRESETS;
+  }, [showAllCards, matchedBankBrand]);
+
+  const activeCardPreset = useMemo(
+    () =>
+      draft.type === 'credit'
+        ? resolveFinanceCardArt({
+            name: draft.name || 'Cartão',
+            institution: draft.institution || undefined,
+            icon: draft.icon || undefined,
+            cardArt: draft.cardArt || undefined,
+          })
+        : undefined,
+    [draft.type, draft.name, draft.institution, draft.icon, draft.cardArt],
+  );
+
+  const handleAccountMediaUpload = async (
+    e: ChangeEvent<HTMLInputElement>,
+    target: 'cardArt' | 'icon',
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const spec = ALLOWED_ICON_IMAGE_SPECS[file.type];
+    if (!spec) {
+      setMediaError('Use uma imagem PNG, JPG, WebP ou GIF.');
+      return;
+    }
+    if (file.size > MAX_CUSTOM_ICON_BYTES) {
+      setMediaError('Imagem muito grande (máx. 2 MB).');
+      return;
+    }
+    try {
+      const prefix = target === 'cardArt' ? 'finance-card' : 'finance-bank-logo';
+      const stored = await saveRasterImageFile(file, spec.mime, `${prefix}.${spec.ext}`);
+      setDraft((prev) => ({ ...prev, [target]: `media:${stored.id}` }));
+      setMediaError(null);
+    } catch {
+      setMediaError('Não foi possível salvar a imagem localmente.');
+    }
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -1286,6 +1350,7 @@ export function FinanceAccountModal({
     const dueDay = draft.type === 'credit' ? parseDay(draft.dueDayText) : undefined;
     const institution = draft.institution.trim().slice(0, 40) || undefined;
     const icon = draft.icon.trim().slice(0, 64) || undefined;
+    const cardArt = draft.type === 'credit' ? draft.cardArt.trim().slice(0, 64) || undefined : undefined;
 
     onSave({
       id: draft.editingId ?? makeFinanceAccountId(),
@@ -1293,6 +1358,7 @@ export function FinanceAccountModal({
       type: draft.type,
       ...(institution ? { institution } : {}),
       ...(icon ? { icon } : {}),
+      ...(cardArt ? { cardArt } : {}),
       color: draft.color,
       balanceCents,
       ...(creditLimitCents > 0 ? { creditLimitCents } : {}),
@@ -1329,15 +1395,17 @@ export function FinanceAccountModal({
                   key={bank.id}
                   type="button"
                   className={`fin-preset-pill${draft.icon === bank.id ? ' is-selected' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
                     setDraft((p) => ({
                       ...p,
                       icon: bank.id,
                       institution: bank.name,
                       color: bank.color,
+                      cardArt: '',
                       name: p.name.trim() ? p.name : bank.name,
-                    }))
-                  }
+                    }));
+                    setMediaError(null);
+                  }}
                 >
                   <FinanceBadge
                     item={{
@@ -1423,6 +1491,106 @@ export function FinanceAccountModal({
 
           {draft.type === 'credit' ? (
             <>
+              <div className="fin-form-field fin-card-picker">
+                <div className="fin-field-head-row">
+                  <label>Visual do cartão</label>
+                  <button
+                    type="button"
+                    className="fin-link-btn"
+                    onClick={() => setShowAllCards((v) => !v)}
+                  >
+                    {showAllCards || !matchedBankBrand
+                      ? matchedBankBrand
+                        ? `Só ${matchedBankBrand.name}`
+                        : `${FINANCE_CARD_PRESETS.length} cartões`
+                      : `Ver todos (${FINANCE_CARD_PRESETS.length})`}
+                  </button>
+                </div>
+
+                <div className="fin-card-picker-layout">
+                  <div className="fin-card-picker-preview">
+                    <FinanceCardArt
+                      account={{
+                        name: draft.name || 'Cartão de crédito',
+                        institution: draft.institution || undefined,
+                        icon: draft.icon || undefined,
+                        color: draft.color,
+                        cardArt: draft.cardArt || undefined,
+                      }}
+                      variant="full"
+                    />
+                  </div>
+                  <div className="fin-card-picker-side">
+                    <div className="fin-card-picker-strip" role="group" aria-label="Modelos de cartão">
+                      {bankCardOptions.map((card) => {
+                        const isSel =
+                          draft.cardArt === card.id ||
+                          (!draft.cardArt && activeCardPreset?.id === card.id);
+                        return (
+                          <button
+                            key={card.id}
+                            type="button"
+                            className={`fin-card-picker-btn${isSel ? ' is-selected' : ''}`}
+                            title={`${card.name} · ${card.tierLabel}`}
+                            aria-label={`${card.name} (${card.tierLabel})`}
+                            aria-pressed={isSel}
+                            onClick={() => {
+                              setDraft((p) => ({
+                                ...p,
+                                cardArt: card.id,
+                                color: card.accent,
+                                ...(p.icon.startsWith('media:') ? {} : { icon: card.bankId }),
+                              }));
+                              setMediaError(null);
+                            }}
+                          >
+                            <img
+                              src={card.imagePath}
+                              alt=""
+                              className="fin-card-art-img"
+                              loading="lazy"
+                              decoding="async"
+                              draggable={false}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="fin-brand-picker-foot">
+                      <input
+                        ref={cardFileRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        style={{ display: 'none' }}
+                        onChange={(e) => void handleAccountMediaUpload(e, 'cardArt')}
+                      />
+                      <button
+                        type="button"
+                        className="spec-ghost-btn"
+                        onClick={() => cardFileRef.current?.click()}
+                      >
+                        <ImageIcon size={14} />
+                        <span>Enviar foto do cartão</span>
+                      </button>
+                      {draft.cardArt && (
+                        <button
+                          type="button"
+                          className="spec-ghost-btn"
+                          onClick={() => {
+                            setDraft((p) => ({ ...p, cardArt: '' }));
+                            setMediaError(null);
+                          }}
+                        >
+                          Automático
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                {mediaError && <span className="fin-picker-err">{mediaError}</span>}
+              </div>
+
               <div className="fin-form-row">
                 <div className="fin-form-field">
                   <label htmlFor="fin-acc-limit">Limite do cartão ({currencySymbol})</label>
@@ -1480,18 +1648,54 @@ export function FinanceAccountModal({
               </div>
             </>
           ) : (
-            <div className="fin-form-field">
-              <label htmlFor="fin-acc-bal">Saldo inicial / base ({currencySymbol})</label>
-              <input
-                id="fin-acc-bal"
-                type="text"
-                inputMode="decimal"
-                className="fin-input"
-                placeholder="Ex.: 2500,00"
-                value={draft.balanceText}
-                onChange={(e) => setDraft((p) => ({ ...p, balanceText: e.target.value }))}
-              />
-            </div>
+            <>
+              <div className="fin-form-field">
+                <label>Logo do banco (personalizado)</label>
+                <div className="fin-brand-picker-foot">
+                  <input
+                    ref={bankLogoFileRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handleAccountMediaUpload(e, 'icon')}
+                  />
+                  <button
+                    type="button"
+                    className="spec-ghost-btn"
+                    onClick={() => bankLogoFileRef.current?.click()}
+                  >
+                    <ImageIcon size={14} />
+                    <span>Enviar logo</span>
+                  </button>
+                  {draft.icon && (
+                    <button
+                      type="button"
+                      className="spec-ghost-btn"
+                      onClick={() => {
+                        setDraft((p) => ({ ...p, icon: '' }));
+                        setMediaError(null);
+                      }}
+                    >
+                      Automático
+                    </button>
+                  )}
+                  {mediaError && <span className="fin-picker-err">{mediaError}</span>}
+                </div>
+              </div>
+
+              <div className="fin-form-field">
+                <label htmlFor="fin-acc-bal">Saldo inicial / base ({currencySymbol})</label>
+                <input
+                  id="fin-acc-bal"
+                  type="text"
+                  inputMode="decimal"
+                  className="fin-input"
+                  placeholder="Ex.: 2500,00"
+                  value={draft.balanceText}
+                  onChange={(e) => setDraft((p) => ({ ...p, balanceText: e.target.value }))}
+                />
+              </div>
+            </>
           )}
 
           <div className="fin-form-field">

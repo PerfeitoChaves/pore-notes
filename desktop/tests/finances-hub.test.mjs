@@ -134,6 +134,13 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   assert.match(kpiText, /Despesas/);
   assert.match(kpiText, /Livre para gastar/);
   assert.match(await live('section[aria-label="Cartões de crédito e faturas"]').innerText(), /59,90/);
+  const miniCardImg = live('.fin-mini-card img.fin-card-art-img').first();
+  await miniCardImg.waitFor({ state: 'visible' });
+  assert.equal(
+    await miniCardImg.evaluate((img) => img.complete && img.naturalWidth > 0),
+    true,
+    'Overview mini card real image should load cleanly',
+  );
   await maybeShot(page, 'fin-v2-overview-desktop.png');
 
   // 7. Extrato filters (income & transfer) + single-month amount override
@@ -158,18 +165,34 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
-  // Quick-add appleTV directly in Extrato and verify real SVG icon renders (no monogram)
+  // Quick-add appleTV directly in Extrato and verify real offline brand image renders
   await live('input[aria-label="Descrição do lançamento rápido"]').fill('appleTV');
   await live('input[aria-label="Valor do lançamento rápido"]').fill('21,90');
   await live('.fin-quick-add-submit').click();
   const appleRow = live('.fin-row', { hasText: 'appleTV' }).first();
   await appleRow.waitFor({ state: 'visible' });
-  assert.equal(await appleRow.locator('.fin-badge svg.fin-brand-svg').count(), 1);
+  const appleBrandImg = appleRow.locator('.fin-badge img.fin-brand-img');
+  await appleBrandImg.waitFor({ state: 'visible' });
+  assert.match(await appleBrandImg.getAttribute('src') ?? '', /\/finance\/brands\/appletv\.webp$/);
+  await page.waitForFunction(() => {
+    const img = document.querySelector('img.fin-brand-img[src$="/finance/brands/appletv.webp"]');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
   assert.equal(await appleRow.locator('.fin-badge-mono').count(), 0);
 
-  // 8. Contas & Cartões with virtual card + invoice detail + Pagar fatura
+  // 8. Contas & Cartões with real virtual card image + invoice detail + Pagar fatura
   await clickTab('Contas & Cartões');
   await live('.fin-detail-panel').waitFor({ state: 'visible' });
+  const vcardImg = live('.fin-vcard img.fin-card-art-img').first();
+  await vcardImg.waitFor({ state: 'visible' });
+  assert.match(
+    await vcardImg.getAttribute('src') ?? '',
+    /\/finance\/cards\/nubank-ultravioleta\.webp$/,
+  );
+  await page.waitForFunction(() => {
+    const img = document.querySelector('.fin-vcard img.fin-card-art-img');
+    return Boolean(img && img.complete && img.naturalWidth > 0);
+  });
   await page.waitForTimeout(300);
   assert.match(await live('.fin-detail-panel').innerText(), /59,90/);
   const payBtn = live('.fin-detail-panel button', { hasText: 'Pagar fatura' });
@@ -181,11 +204,17 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   }
   await maybeShot(page, 'fin-v2-accounts-desktop.png');
 
-  // 9. Assinaturas & Calendário spiral view + Cut Simulator
+  // 9. Assinaturas & Calendário spiral view + real icons + Cut Simulator
   await clickTab('Assinaturas');
   await live('.fin-cal-sheet').waitFor({ state: 'visible' });
   const appleSubCard = live('.fin-sub-card', { hasText: 'appleTV' });
   await appleSubCard.waitFor({ state: 'visible' });
+  const subIconsLoaded = await live('.fin-subs-quickbar img.fin-brand-img, .fin-sub-card img.fin-brand-img').evaluateAll(
+    (imgs) => imgs.length >= 10 && imgs.every((img) => img.complete && img.naturalWidth > 0),
+  );
+  assert.equal(subIconsLoaded, true, 'All visible subscription brand images should finish loading');
+  await page.waitForTimeout(200);
+  await maybeShot(page, 'fin-v2-subscriptions-desktop.png');
   await appleSubCard.locator('.fin-sub-cut-btn').click();
   const simBanner = live('.fin-sim-banner');
   await simBanner.waitFor({ state: 'visible' });

@@ -4,6 +4,7 @@ import {
   FINANCE_BRANDS,
   FINANCE_BRAND_GROUPS,
   getFinanceBrand,
+  getFinanceBrandImagePath,
   matchFinanceBankBrand,
   matchFinanceBrandByName,
   resolveFinanceBrand,
@@ -11,19 +12,32 @@ import {
   type FinanceBrandGroup,
   type FinanceBrandPreset,
 } from '../data/financeBrands.ts';
+import {
+  FINANCE_CARD_PRESETS,
+  getFinanceCardPreset,
+  getFinanceCardsForBank,
+  resolveFinanceCardArt,
+  type FinanceCardPreset,
+} from '../data/financeCards.ts';
 import type { Note } from '../types/note.ts';
 
 export {
   FINANCE_BANK_BRANDS,
   FINANCE_BRANDS,
   FINANCE_BRAND_GROUPS,
+  FINANCE_CARD_PRESETS,
   getFinanceBrand,
+  getFinanceBrandImagePath,
+  getFinanceCardPreset,
+  getFinanceCardsForBank,
   matchFinanceBankBrand,
   matchFinanceBrandByName,
   resolveFinanceBrand,
+  resolveFinanceCardArt,
   searchFinanceBrands,
   type FinanceBrandGroup,
   type FinanceBrandPreset,
+  type FinanceCardPreset,
 };
 
 /* ───────────────────────────── Types ───────────────────────────── */
@@ -64,6 +78,8 @@ export interface FinanceAccount {
   institution?: string;
   /** Optional bank brand preset ID (e.g. 'nubank', 'inter') or media:<id> image. */
   icon?: string;
+  /** Optional credit card visual preset ID (e.g. 'nubank-ultravioleta') or media:<id> image. */
+  cardArt?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
   /** Base/opening balance in integer cents (can be negative). */
@@ -863,6 +879,7 @@ export function parseFinancesData(raw: string): FinancesData {
         typeof rec.type === 'string' && VALID_ACCOUNT_TYPES.has(rec.type as AccountType)
           ? (rec.type as AccountType)
           : 'checking';
+      const cardArt = type === 'credit' ? sanitizeShortText(rec.cardArt, 64) : undefined;
       const balanceCents =
         typeof rec.balanceCents === 'number' && Number.isFinite(rec.balanceCents)
           ? Math.max(-MAX_AMOUNT_CENTS, Math.min(MAX_AMOUNT_CENTS, Math.round(rec.balanceCents)))
@@ -885,6 +902,7 @@ export function parseFinancesData(raw: string): FinancesData {
         type,
         ...(institution ? { institution } : {}),
         ...(icon ? { icon } : {}),
+        ...(cardArt ? { cardArt } : {}),
         ...(color ? { color } : {}),
         balanceCents,
         ...(creditLimitCents ? { creditLimitCents } : {}),

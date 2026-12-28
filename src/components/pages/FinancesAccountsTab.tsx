@@ -16,7 +16,7 @@ import {
   getCreditCardInvoice,
   type CreditCardInvoice,
 } from '../../lib/financesAnalytics';
-import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
+import { FinanceBadge, FinanceBankBadge, FinanceCardArt } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
@@ -256,17 +256,9 @@ export function FinancesAccountsTab({
                         }
                       }}
                     >
-                      <div className="fin-vcard-top">
-                        <div className="fin-vcard-id">
-                          <FinanceBankBadge account={entry.account} size="sm" />
-                          <div>
-                            <div className="fin-vcard-inst">
-                              {entry.account.institution || 'Cartão de crédito'}
-                            </div>
-                            <div className="fin-vcard-name">{entry.account.name}</div>
-                          </div>
-                        </div>
-                        <div className="fin-vcard-top-right">
+                      <div className="fin-vcard-media">
+                        <FinanceCardArt account={entry.account} variant="full" />
+                        <div className="fin-vcard-overlay-actions">
                           <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>
                             {statusLabel(inv.status)}
                           </span>
@@ -286,33 +278,46 @@ export function FinancesAccountsTab({
                         </div>
                       </div>
 
-                      <div className="fin-vcard-amount">
-                        <span className="fin-vcard-label">
-                          Fatura de {getMonthNamePt(invMonth0).toLowerCase()}
-                        </span>
-                        <strong>{formatDisplayMoney(inv.remainingCents, cur, hide)}</strong>
-                      </div>
-
-                      {pct !== null && (
-                        <div className="fin-vcard-meter">
-                          <div className="fin-vcard-track">
-                            <div
-                              className="fin-vcard-fill"
-                              style={{ width: `${Math.min(100, pct)}%` }}
-                            />
+                      <div className="fin-vcard-body">
+                        <div className="fin-vcard-top">
+                          <div className="fin-vcard-id">
+                            <FinanceBankBadge account={entry.account} size="sm" />
+                            <div className="fin-vcard-id-copy">
+                              <div className="fin-vcard-inst">
+                                {entry.account.institution || 'Cartão de crédito'}
+                              </div>
+                              <div className="fin-vcard-name">{entry.account.name}</div>
+                            </div>
                           </div>
-                          <div className="fin-vcard-meta">
-                            <span>{pct}% usado</span>
-                            <span>
-                              Disp.: {formatDisplayMoney(Math.max(0, limit - inv.remainingCents), cur, hide)}
+                          <div className="fin-vcard-amount">
+                            <span className="fin-vcard-label">
+                              Fatura · {getMonthNamePt(invMonth0).toLowerCase()}
                             </span>
+                            <strong>{formatDisplayMoney(inv.remainingCents, cur, hide)}</strong>
                           </div>
                         </div>
-                      )}
 
-                      <div className="fin-vcard-dates">
-                        <span>Fecha dia {entry.account.closingDay ?? '—'}</span>
-                        <span>Vence dia {entry.account.dueDay ?? '—'}</span>
+                        {pct !== null && (
+                          <div className="fin-vcard-meter">
+                            <div className="fin-vcard-track">
+                              <div
+                                className={`fin-vcard-fill${pct >= 95 ? ' is-over' : pct >= 75 ? ' is-warn' : ''}`}
+                                style={{ width: `${Math.min(100, pct)}%` }}
+                              />
+                            </div>
+                            <div className="fin-vcard-meta">
+                              <span>{pct}% usado</span>
+                              <span>
+                                Disp.: {formatDisplayMoney(Math.max(0, limit - inv.remainingCents), cur, hide)}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="fin-vcard-dates">
+                          <span>Fecha dia {entry.account.closingDay ?? '—'}</span>
+                          <span>Vence dia {entry.account.dueDay ?? '—'}</span>
+                        </div>
                       </div>
                     </article>
                   );
@@ -356,6 +361,7 @@ export function FinancesAccountsTab({
                     <article
                       key={account.id}
                       className={`fin-account-card fin-account-card--interactive${isSel ? ' is-selected' : ''}`}
+                      style={{ '--fin-acc-accent': account.color || '#2563EB' } as React.CSSProperties}
                       onClick={() => setSelectedId(account.id)}
                       role="button"
                       tabIndex={0}
@@ -368,7 +374,7 @@ export function FinancesAccountsTab({
                     >
                       <div className="fin-account-head">
                         <div className="fin-account-id">
-                          <FinanceBankBadge account={account} size="md" />
+                          <FinanceBankBadge account={account} size="lg" />
                           <div>
                             <div className="fin-account-name">{account.name}</div>
                             <div className="fin-account-type">
@@ -455,7 +461,7 @@ export function FinancesAccountsTab({
               <div className="fin-card-head">
                 <div>
                   <div className="fin-detail-title-line">
-                    <FinanceBankBadge account={selectedInvoice.account} size="sm" />
+                    <FinanceCardArt account={selectedInvoice.account} variant="mini" />
                     <h3 className="fin-card-title">
                       Fatura · {selectedInvoice.account.name}
                     </h3>

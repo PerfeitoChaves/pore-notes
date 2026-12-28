@@ -1596,3 +1596,102 @@ export function searchFinanceBrands(
     return Boolean(qCompact && hayCompact.includes(qCompact));
   });
 }
+
+/**
+ * Compile-time literal paths to offline-vendored real brand and bank icons under public/finance/brands/.
+ * Returning literal values from a static Map keeps <img src> free of user-input taint.
+ */
+export const FINANCE_BRAND_IMAGE_MAP: ReadonlyMap<string, string> = new Map<string, string>([
+  // Streaming & Mídia (18)
+  ['appletv', '/finance/brands/appletv.webp'],
+  ['netflix', '/finance/brands/netflix.webp'],
+  ['spotify', '/finance/brands/spotify.webp'],
+  ['youtube', '/finance/brands/youtube.webp'],
+  ['youtubemusic', '/finance/brands/youtubemusic.webp'],
+  ['applemusic', '/finance/brands/applemusic.webp'],
+  ['apple', '/finance/brands/apple.webp'],
+  ['prime', '/finance/brands/prime.webp'],
+  ['disney', '/finance/brands/disney.webp'],
+  ['max', '/finance/brands/max.webp'],
+  ['globoplay', '/finance/brands/globoplay.webp'],
+  ['paramount', '/finance/brands/paramount.webp'],
+  ['crunchyroll', '/finance/brands/crunchyroll.webp'],
+  ['deezer', '/finance/brands/deezer.webp'],
+  ['tidal', '/finance/brands/tidal.webp'],
+  ['twitch', '/finance/brands/twitch.webp'],
+  ['audible', '/finance/brands/audible.webp'],
+  ['kindle', '/finance/brands/kindle.webp'],
+  // IA & Apps (27)
+  ['chatgpt', '/finance/brands/chatgpt.webp'],
+  ['claude', '/finance/brands/claude.webp'],
+  ['gemini', '/finance/brands/gemini.webp'],
+  ['icloud', '/finance/brands/icloud.webp'],
+  ['google', '/finance/brands/google.webp'],
+  ['notion', '/finance/brands/notion.webp'],
+  ['figma', '/finance/brands/figma.webp'],
+  ['github', '/finance/brands/github.webp'],
+  ['cursor', '/finance/brands/cursor.webp'],
+  ['dropbox', '/finance/brands/dropbox.webp'],
+  ['canva', '/finance/brands/canva.webp'],
+  ['adobe', '/finance/brands/adobe.webp'],
+  ['microsoft', '/finance/brands/microsoft.webp'],
+  ['onepassword', '/finance/brands/onepassword.webp'],
+  ['bitwarden', '/finance/brands/bitwarden.webp'],
+  ['proton', '/finance/brands/proton.webp'],
+  ['nordvpn', '/finance/brands/nordvpn.webp'],
+  ['vercel', '/finance/brands/vercel.webp'],
+  ['supabase', '/finance/brands/supabase.webp'],
+  ['aws', '/finance/brands/aws.webp'],
+  ['cloudflare', '/finance/brands/cloudflare.webp'],
+  ['linear', '/finance/brands/linear.webp'],
+  ['slack', '/finance/brands/slack.webp'],
+  ['zoom', '/finance/brands/zoom.webp'],
+  ['linkedin', '/finance/brands/linkedin.webp'],
+  ['x', '/finance/brands/x.webp'],
+  ['duolingo', '/finance/brands/duolingo.webp'],
+  // Games (5)
+  ['playstation', '/finance/brands/playstation.webp'],
+  ['xbox', '/finance/brands/xbox.webp'],
+  ['nintendo', '/finance/brands/nintendo.webp'],
+  ['steam', '/finance/brands/steam.webp'],
+  ['discord', '/finance/brands/discord.webp'],
+  // Delivery, Transporte & Compras (9)
+  ['ifood', '/finance/brands/ifood.webp'],
+  ['uber', '/finance/brands/uber.webp'],
+  ['rappi', '/finance/brands/rappi.webp'],
+  ['ninety9', '/finance/brands/ninety9.webp'],
+  ['mercadolivre', '/finance/brands/mercadolivre.webp'],
+  ['amazon', '/finance/brands/amazon.webp'],
+  ['shopee', '/finance/brands/shopee.webp'],
+  ['airbnb', '/finance/brands/airbnb.webp'],
+  ['semparar', '/finance/brands/semparar.webp'],
+  // Bancos (15)
+  ['nubank', '/finance/brands/nubank.webp'],
+  ['inter', '/finance/brands/inter.webp'],
+  ['itau', '/finance/brands/itau.webp'],
+  ['bradesco', '/finance/brands/bradesco.webp'],
+  ['santander', '/finance/brands/santander.webp'],
+  ['bb', '/finance/brands/bb.webp'],
+  ['caixa', '/finance/brands/caixa.webp'],
+  ['btg', '/finance/brands/btg.webp'],
+  ['c6', '/finance/brands/c6.webp'],
+  ['picpay', '/finance/brands/picpay.webp'],
+  ['mercadopago', '/finance/brands/mercadopago.webp'],
+  ['xp', '/finance/brands/xp.webp'],
+  ['wise', '/finance/brands/wise.webp'],
+  ['nomad', '/finance/brands/nomad.webp'],
+  ['sicredi', '/finance/brands/sicredi.webp'],
+  // Telecom & Fitness (6)
+  ['vivo', '/finance/brands/vivo.webp'],
+  ['claro', '/finance/brands/claro.webp'],
+  ['tim', '/finance/brands/tim.webp'],
+  ['smartfit', '/finance/brands/smartfit.webp'],
+  ['wellhub', '/finance/brands/wellhub.webp'],
+  ['strava', '/finance/brands/strava.webp'],
+]);
+
+export function getFinanceBrandImagePath(brandId: string | undefined): string | null {
+  if (!brandId) return null;
+  return FINANCE_BRAND_IMAGE_MAP.get(brandId.trim().toLowerCase()) ?? null;
+}
+

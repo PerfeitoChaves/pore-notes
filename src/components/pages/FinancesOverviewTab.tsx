@@ -21,7 +21,7 @@ import type {
   FinanceInsightTarget,
   MonthComparison,
 } from '../../lib/financesAnalytics';
-import { FinanceBadge, FinanceBankBadge } from '../FinanceBadge';
+import { FinanceBadge, FinanceCardArt } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
   CheckIcon,
@@ -590,7 +590,7 @@ export function FinancesOverviewTab({
                     >
                       <div className="fin-mini-card-head">
                         <span className="fin-mini-card-name">
-                          <FinanceBankBadge account={inv.account} size="xs" />
+                          <FinanceCardArt account={inv.account} variant="mini" />
                           {inv.account.name}
                         </span>
                         <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>

@@ -2,8 +2,10 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import {
   getCategoryMeta,
   getFinanceBrand,
+  getFinanceBrandImagePath,
   matchFinanceBankBrand,
   resolveFinanceBrand,
+  resolveFinanceCardArt,
   type FinanceAccount,
   type FinanceItem,
 } from '../lib/finances';
@@ -105,6 +107,45 @@ function CustomLogoCanvas({ bitmap }: { bitmap: ImageBitmap }) {
   );
 }
 
+function CustomCardCanvas({ bitmap }: { bitmap: ImageBitmap }) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = bitmap.width;
+    const h = bitmap.height;
+    if (w <= 0 || h <= 0) return;
+    const targetRatio = canvas.width / canvas.height;
+    const srcRatio = w / h;
+    let sx = 0;
+    let sy = 0;
+    let sw = w;
+    let sh = h;
+    if (srcRatio > targetRatio) {
+      sw = h * targetRatio;
+      sx = (w - sw) / 2;
+    } else if (srcRatio < targetRatio) {
+      sh = w / targetRatio;
+      sy = (h - sh) / 2;
+    }
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  }, [bitmap]);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      width={480}
+      height={304}
+      className="fin-card-art-img"
+      aria-hidden="true"
+    />
+  );
+}
+
 function isLightHex(hex: string): boolean {
   const clean = hex.replace('#', '').trim();
   if (clean.length !== 6) return false;
@@ -123,19 +164,23 @@ export function FinanceBadge({
 }: FinanceBadgeProps) {
   const rawUid = useId();
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const [failedBrandId, setFailedBrandId] = useState<string | null>(null);
 
   const rawIcon = item.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
   const customBitmap = useLocalLogoBitmap(rawIcon);
 
   const brand = !isCustomMedia ? resolveFinanceBrand(rawIcon || undefined, item.name) : undefined;
-  const brandSvg = brand ? renderFinanceBrandSvg(brand.id, uid) : null;
+  const brandImgSrc = brand ? getFinanceBrandImagePath(brand.id) : null;
+  const showBrandImg = Boolean(brand && brandImgSrc && failedBrandId !== brand.id);
+  const brandSvg = brand && !showBrandImg ? renderFinanceBrandSvg(brand.id, uid) : null;
 
   const fallbackColor = item.color || getCategoryMeta(item.category).color;
   const tileBg = brand ? brand.tileBg : isCustomMedia ? '#18181B' : fallbackColor;
   const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
   const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
-  const isLightTile = Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
+  const isLightTile =
+    !showBrandImg && (Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg)));
 
   const customGlyph = !isCustomMedia && !brand && rawIcon ? rawIcon : null;
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
@@ -151,12 +196,22 @@ export function FinanceBadge({
     <span
       className={`fin-badge fin-badge--${size}${isLightTile ? ' is-light-tile' : ''}${
         showCustomImg ? ' has-custom-img' : ''
-      }${className ? ` ${className}` : ''}`}
+      }${showBrandImg ? ' has-brand-img' : ''}${className ? ` ${className}` : ''}`}
       style={style}
       aria-hidden="true"
     >
       {showCustomImg && customBitmap ? (
         <CustomLogoCanvas bitmap={customBitmap} />
+      ) : showBrandImg && brandImgSrc && brand ? (
+        <img
+          src={brandImgSrc}
+          alt=""
+          className="fin-brand-img"
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailedBrandId(brand.id)}
+        />
       ) : brandSvg ? (
         brandSvg
       ) : customGlyph ? (
@@ -181,6 +236,7 @@ export function FinanceBankBadge({
 }: FinanceBankBadgeProps) {
   const rawUid = useId();
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
+  const [failedBrandId, setFailedBrandId] = useState<string | null>(null);
 
   const rawIcon = account.icon?.trim() ?? '';
   const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
@@ -190,13 +246,16 @@ export function FinanceBankBadge({
   const brand =
     explicitBrand ??
     (!isCustomMedia ? matchFinanceBankBrand(account.institution, account.name) : undefined);
-  const brandSvg = brand ? renderFinanceBrandSvg(brand.id, uid) : null;
+  const brandImgSrc = brand ? getFinanceBrandImagePath(brand.id) : null;
+  const showBrandImg = Boolean(brand && brandImgSrc && failedBrandId !== brand.id);
+  const brandSvg = brand && !showBrandImg ? renderFinanceBrandSvg(brand.id, uid) : null;
 
   const fallbackColor = account.color || '#2563EB';
   const tileBg = brand ? brand.tileBg : isCustomMedia ? '#18181B' : fallbackColor;
   const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
   const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
-  const isLightTile = Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
+  const isLightTile =
+    !showBrandImg && (Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg)));
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const style: CSSProperties = {
@@ -209,16 +268,111 @@ export function FinanceBankBadge({
     <span
       className={`fin-badge fin-badge--${size}${isLightTile ? ' is-light-tile' : ''}${
         showCustomImg ? ' has-custom-img' : ''
-      }${className ? ` ${className}` : ''}`}
+      }${showBrandImg ? ' has-brand-img' : ''}${className ? ` ${className}` : ''}`}
       style={style}
       aria-hidden="true"
     >
       {showCustomImg && customBitmap ? (
         <CustomLogoCanvas bitmap={customBitmap} />
+      ) : showBrandImg && brandImgSrc && brand ? (
+        <img
+          src={brandImgSrc}
+          alt=""
+          className="fin-brand-img"
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailedBrandId(brand.id)}
+        />
       ) : brandSvg ? (
         brandSvg
       ) : (
         renderFinanceAccountTypeSvg(account.type)
+      )}
+    </span>
+  );
+}
+
+interface FinanceCardArtProps {
+  account: Pick<FinanceAccount, 'name' | 'institution' | 'icon' | 'color' | 'cardArt'>;
+  variant?: 'full' | 'mini';
+  className?: string;
+}
+
+export function FinanceCardArt({
+  account,
+  variant = 'full',
+  className,
+}: FinanceCardArtProps) {
+  const [failedCardId, setFailedCardId] = useState<string | null>(null);
+
+  const rawArt = account.cardArt?.trim() ?? '';
+  const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawArt);
+  const customBitmap = useLocalLogoBitmap(rawArt);
+
+  const cardPreset = !isCustomMedia ? resolveFinanceCardArt(account) : undefined;
+  const showCardImg = Boolean(cardPreset && failedCardId !== cardPreset.id);
+  const showCustomImg = isCustomMedia && Boolean(customBitmap);
+
+  const accent = account.color || cardPreset?.accent || '#334155';
+  const style: CSSProperties = {
+    '--fin-card-accent': accent,
+  } as CSSProperties;
+
+  if (showCustomImg && customBitmap) {
+    return (
+      <span
+        className={`fin-card-art fin-card-art--${variant}${className ? ` ${className}` : ''}`}
+        style={style}
+        aria-hidden="true"
+      >
+        <CustomCardCanvas bitmap={customBitmap} />
+      </span>
+    );
+  }
+
+  if (showCardImg && cardPreset) {
+    return (
+      <span
+        className={`fin-card-art fin-card-art--${variant}${className ? ` ${className}` : ''}`}
+        style={style}
+        aria-hidden="true"
+      >
+        <img
+          src={cardPreset.imagePath}
+          alt=""
+          className="fin-card-art-img"
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={() => setFailedCardId(cardPreset.id)}
+        />
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className={`fin-card-art fin-card-art--${variant} fin-card-art--fallback${
+        className ? ` ${className}` : ''
+      }`}
+      style={style}
+      aria-hidden="true"
+    >
+      <span className="fin-card-fallback-glare" />
+      <span className="fin-card-fallback-chip-row">
+        <span className="fin-card-fallback-chip" />
+        <svg viewBox="0 0 24 24" className="fin-card-fallback-nfc" aria-hidden="true">
+          <path d="M8.5 8.5a5 5 0 0 1 0 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M12 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M15.5 3.5a12 12 0 0 1 0 17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" opacity="0.7" />
+        </svg>
+      </span>
+      {variant === 'full' && (
+        <span className="fin-card-fallback-meta">
+          <span className="fin-card-fallback-inst">{account.institution || 'Cartão de crédito'}</span>
+          <span className="fin-card-fallback-name">{account.name}</span>
+        </span>
       )}
     </span>
   );

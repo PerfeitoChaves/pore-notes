@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
+  FINANCE_BANK_BRANDS,
   FINANCE_BRANDS,
+  FINANCE_CARD_PRESETS,
   collectUpcomingFinances,
   contributeToGoal,
   countTodayUnpaidFinances,
@@ -13,6 +15,7 @@ import {
   formatMoney,
   formatMoneyParts,
   getBreakdownByKind,
+  getFinanceBrandImagePath,
   getFinancesExcerpt,
   getFinancesSearchText,
   getGoalProgress,
@@ -26,6 +29,7 @@ import {
   parseMoneyInputToCents,
   parseSignedMoneyInputToCents,
   resolveFinanceBrand,
+  resolveFinanceCardArt,
   serializeFinancesData,
   setCategoryBudget,
   summarizeAccounts,
@@ -770,6 +774,101 @@ describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => 
         `Missing SVG case for brand '${brand.id}' in FinanceBrandIcons.tsx`,
       );
     }
+  });
+
+  it('ships valid offline WebP files for all real brand icons and all bank credit cards', () => {
+    const publicDir = new URL('../public/', import.meta.url);
+
+    // Every bank must have both a real brand icon and at least one real credit card image
+    for (const bank of FINANCE_BANK_BRANDS) {
+      const iconPath = getFinanceBrandImagePath(bank.id);
+      assert.ok(iconPath, `Missing real brand image mapping for bank '${bank.id}'`);
+      const iconUrl = new URL(`.${iconPath}`, publicDir);
+      assert.equal(existsSync(iconUrl), true, `Missing bank icon file: ${iconPath}`);
+      assert.ok(statSync(iconUrl).size > 200, `Bank icon file too small: ${iconPath}`);
+
+      assert.equal(
+        FINANCE_CARD_PRESETS.some((card) => card.bankId === bank.id),
+        true,
+        `Missing credit card preset for bank '${bank.id}'`,
+      );
+    }
+
+    // Check every mapped brand icon exists on disk
+    let mappedBrandCount = 0;
+    for (const brand of FINANCE_BRANDS) {
+      const imgPath = getFinanceBrandImagePath(brand.id);
+      if (!imgPath) continue;
+      mappedBrandCount += 1;
+      assert.match(imgPath, /^\/finance\/brands\/[a-z0-9-]+\.webp$/);
+      const fileUrl = new URL(`.${imgPath}`, publicDir);
+      assert.equal(existsSync(fileUrl), true, `Missing brand image file: ${imgPath}`);
+      assert.ok(statSync(fileUrl).size > 200, `Brand image file too small: ${imgPath}`);
+    }
+    assert.equal(mappedBrandCount, 80);
+
+    // Check every credit card preset exists on disk and has unique IDs
+    const seenCardIds = new Set<string>();
+    for (const card of FINANCE_CARD_PRESETS) {
+      assert.equal(seenCardIds.has(card.id), false, `Duplicate card id: ${card.id}`);
+      seenCardIds.add(card.id);
+      assert.match(card.imagePath, /^\/finance\/cards\/[a-z0-9-]+\.webp$/);
+      const fileUrl = new URL(`.${card.imagePath}`, publicDir);
+      assert.equal(existsSync(fileUrl), true, `Missing card image file: ${card.imagePath}`);
+      assert.ok(statSync(fileUrl).size > 1000, `Card image file too small: ${card.imagePath}`);
+    }
+    assert.equal(FINANCE_CARD_PRESETS.length, 28);
+  });
+
+  it('resolves credit card presets by tier keyword, bank default, explicit override, and respects media: uploads', () => {
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Nubank Black', institution: 'Nubank' })?.id,
+      'nubank-ultravioleta',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Nubank Ultravioleta', institution: 'Nubank' })?.id,
+      'nubank-ultravioleta',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Cartão Nubank', institution: 'Nubank' })?.id,
+      'nubank',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'C6 Carbon', institution: 'C6 Bank' })?.id,
+      'c6-carbon',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Inter Black', institution: 'Inter' })?.id,
+      'inter-black',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Itaú Personnalité', institution: 'Itaú' })?.id,
+      'itau-personnalite',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Meu Cartão', institution: 'Nubank', cardArt: 'wise' })?.id,
+      'wise',
+    );
+    assert.equal(
+      resolveFinanceCardArt({ name: 'Nubank Black', institution: 'Nubank', cardArt: 'media:card_123' }),
+      undefined,
+    );
+  });
+
+  it('preserves cardArt on credit accounts and strips it from non-credit accounts in parseFinancesData', () => {
+    const customCard = 'media:custom_card_1234567890_abcdef';
+    const raw = JSON.stringify({
+      version: 1,
+      currency: 'BRL',
+      accounts: [
+        { id: 'c1', name: 'Nubank UV', type: 'credit', balanceCents: 0, cardArt: customCard },
+        { id: 'b1', name: 'Conta Itaú', type: 'checking', balanceCents: 1000, cardArt: 'itau' },
+      ],
+      items: [],
+    });
+    const parsed = parseFinancesData(raw);
+    assert.equal(parsed.accounts?.[0]?.cardArt, customCard);
+    assert.equal(parsed.accounts?.[1]?.cardArt, undefined);
   });
 });
 
