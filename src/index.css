@@ -16497,17 +16497,21 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   /* 2. Native Thumb-Zone Bottom Navigation Bar */
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     align-items: center;
     flex-shrink: 0;
     width: 100%;
     min-height: calc(62px + env(safe-area-inset-bottom, 0px));
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
     border-top: 1px solid var(--border-hairline);
     background: var(--surface-glass-elevated);
     backdrop-filter: var(--blur-glass);
     -webkit-backdrop-filter: var(--blur-glass);
     z-index: 26;
+  }
+
+  .mobile-bottom-nav.is-readonly {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 
   .workspace:has(.mobile-bottom-nav) .mobile-bottom-nav {
@@ -16521,12 +16525,15 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     align-items: center;
     justify-content: center;
     gap: 3px;
+    min-width: 0;
     min-height: 50px;
-    padding: 2px 4px;
+    padding: 2px 2px;
     border-radius: 12px;
     color: var(--ink-secondary);
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 550;
+    white-space: nowrap;
+    overflow: hidden;
     user-select: none;
   }
 
@@ -16567,8 +16574,8 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   }
 
   .mobile-nav-create-pill {
-    width: 42px;
-    height: 30px;
+    width: 38px;
+    height: 28px;
     border-radius: 999px;
     --fill: var(--accent-fill);
     display: inline-flex;
@@ -16656,6 +16663,46 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     width: 32px;
     height: 32px;
     border-radius: 8px;
+  }
+
+  .sidebar-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+    padding: 0 14px 12px;
+  }
+
+  .sidebar-nav-item {
+    height: 40px;
+    padding: 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border-hairline);
+    background: var(--bg-canvas);
+    font-size: 13.5px;
+    font-weight: 550;
+    gap: 8px;
+    user-select: none;
+  }
+
+  .sidebar-nav-item:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .sidebar-nav-item.is-active {
+    border-color: color-mix(in srgb, var(--accent-solid) 35%, var(--border-hairline));
+    background: var(--bg-active);
+    color: var(--ink-primary);
+    font-weight: 600;
+  }
+
+  .sidebar-nav-item .kbd-hint {
+    display: none;
+  }
+
+  .sidebar-nav-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .tag-chip {

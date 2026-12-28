@@ -114,7 +114,7 @@ import {
   type WeekdayIndex,
 } from './lib/pageTypes';
 import { collectCalendarPageItems } from './lib/calendar';
-import { countTodayUnpaidFinances } from './lib/finances';
+import { countTodayUnpaidFinances, parseFinancesData } from './lib/finances';
 import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
@@ -1700,28 +1700,50 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     else handleCreatePageOfType('calendar');
   }, [notes, handleSelectNote, handleCreatePageOfType]);
 
-  const allFinanceNotes = useMemo(
-    () => notes.filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances'),
-    [notes],
-  );
+  const allFinanceNotes = useMemo(() => {
+    const richness = (n: Note): number => {
+      if (n.lock && !unlockedIds.has(n.id)) return 1;
+      const parsed = parseFinancesData(n.content);
+      return parsed.items.length + (parsed.accounts?.length ?? 0) + (parsed.goals?.length ?? 0);
+    };
+    return notes
+      .filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances')
+      .sort((a, b) => richness(b) - richness(a) || b.updatedAt - a.updatedAt);
+  }, [notes, unlockedIds]);
 
   const financesPendingCount = useMemo(
     () => countTodayUnpaidFinances(notes, unlockedIds, todayIso),
     [notes, unlockedIds, todayIso],
   );
 
-  /** Opens the finances hub (preferring an existing finance book, or creating one). */
+  /** Opens the finances hub (preferring the most populated finance book, or creating one). */
   const handleOpenFinances = useCallback(() => {
-    const existing =
-      (activeNote &&
+    const alreadyViewingFinance =
+      !myDayOpen &&
+      !activeFolderId &&
+      activeNote &&
       !activeNote.trashedAt &&
       !activeNote.archived &&
-      getNotePageType(activeNote) === 'finances'
-        ? activeNote
-        : null) ?? allFinanceNotes[0];
+      getNotePageType(activeNote) === 'finances';
+    if (alreadyViewingFinance) {
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        setSidebarOpen(false);
+      }
+      return;
+    }
+    const existing = allFinanceNotes[0];
     if (existing) handleSelectNote(existing.id);
     else if (!readOnly) handleCreatePageOfType('finances');
-  }, [activeNote, allFinanceNotes, readOnly, handleSelectNote, handleCreatePageOfType]);
+  }, [
+    myDayOpen,
+    activeFolderId,
+    activeNote,
+    allFinanceNotes,
+    readOnly,
+    handleSelectNote,
+    handleCreatePageOfType,
+    setSidebarOpen,
+  ]);
 
   /** Opens an existing Flashcards deck (preferring active folder), or creates one. */
   const handleOpenOrCreateStudyDeck = useCallback(() => {
@@ -3397,14 +3419,23 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         selectedTag={showRail ? null : selectedTag}
         allTags={allTags}
         createPromptTrigger={sidebarCreatePrompt}
-        onOpenMyDay={handleOpenMyDay}
-        onOpenCalendar={handleOpenCalendar}
-        onOpenFinances={handleOpenFinances}
-        onOpenBooks={() => handleOpenLibrary('books')}
-        calendarActive={calendarActive}
-        financesActive={financesActive}
+        onOpenMyDay={leaveGalaxy(handleOpenMyDay)}
+        onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
+        onOpenFinances={leaveGalaxy(handleOpenFinances)}
+        onOpenBooks={leaveGalaxy(() => handleOpenLibrary('books'))}
+        onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
+        onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
+        onOpenGraph={() => {
+          if (isMobileScreen) setSidebarOpen(false);
+          setGraphOpen(true);
+        }}
+        calendarActive={calendarActive && !graphOpen}
+        financesActive={financesActive && !graphOpen}
         financesPendingCount={financesPendingCount}
-        booksActive={myDayOpen && libraryScreen === 'books'}
+        booksActive={myDayOpen && libraryScreen === 'books' && !graphOpen}
+        galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
+        filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
+        graphActive={graphOpen}
         cloudPhase={cloudPhase}
         cloudTitle={driveCloudTitle}
         onOpenSync={() => {
@@ -3979,6 +4010,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
                 onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
                 onCreateFinancePage={() => !isEditLocked && handleCreatePageOfType('finances')}
+                onDeleteFinancePage={(id) => !isEditLocked && deleteNote(id)}
                 onSelectNote={handleSelectNote}
                 onNotify={showFeedback}
               />
@@ -4291,6 +4323,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             sidebarOpen={effectiveSidebarOpen}
             myDayOpen={myDayShown}
             myDayPendingCount={myDayPendingCount}
+            financesActive={financesActive && !graphOpen}
+            financesPendingCount={financesPendingCount}
             studyActive={activePageType === 'flashcards' || studyRecallMode}
             readOnly={readOnly}
             onToggleSidebar={handleToggleSidebar}
@@ -4302,6 +4336,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               setPageCreateTarget(
                 targetFolderId ? { kind: 'folder', folderId: targetFolderId } : { kind: 'root' },
               );
+            }}
+            onOpenFinances={() => {
+              setSidebarOpen(false);
+              setGraphOpen(false);
+              handleOpenFinances();
             }}
             onOpenStudyDeck={() => {
               setSidebarOpen(false);
