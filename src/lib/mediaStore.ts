@@ -2,6 +2,8 @@ import type { AttachmentKind, Note } from '../types/note';
 import { readerOf } from './fileKinds';
 import { isNativeAndroid, saveNativeFile } from './poreNative';
 import { hasPdfMagic, isSafeLinkUrl, isSvgMedia, normalizeMimeType } from './mediaSafety';
+import { randomToken } from './randomId';
+import { sanitizeSvgText } from './svgSanitizer';
 import { extractAllMediaIdsFromText, mediaInUse } from './mediaRefs.ts';
 import { readMediaHistory } from './versionHistory';
 export { extractAllMediaIdsFromText, hasPdfMagic, isSvgMedia, normalizeMimeType };
@@ -130,87 +132,12 @@ export function inferMimeFromFilename(filename: string): string {
   return 'application/octet-stream';
 }
 
-const ALLOWED_SVG_TAGS = new Set([
-  'svg', 'g', 'defs', 'symbol', 'use', 'title', 'desc', 'metadata',
-  'path', 'circle', 'ellipse', 'rect', 'line', 'polyline', 'polygon',
-  'text', 'tspan', 'textPath', 'textpath',
-  'lineargradient', 'radialgradient', 'stop', 'pattern', 'clippath', 'mask', 'marker',
-  'filter', 'fegaussianblur', 'feoffset', 'feblend', 'fecolormatrix', 'fecomponenttransfer',
-  'fefuncr', 'fefuncg', 'fefuncb', 'fefunca', 'fecomposite', 'feflood', 'femerge', 'femergenode',
-  'fedropshadow', 'femorphology', 'feturbulence', 'fedisplacementmap', 'image', 'a', 'switch',
-]);
-
-const SAFE_SVG_DATA_IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif|avif|bmp);base64,[a-z0-9+/=\s]+$/i;
-
-function isSafeSvgHref(raw: string, tag: string): boolean {
-  const cleaned = raw.replace(/[\u0000-\u0020]+/g, '');
-  if (!cleaned) return false;
-  if (cleaned.startsWith('#')) return /^#[a-zA-Z0-9_.:-]+$/.test(cleaned);
-  if (tag === 'image' && SAFE_SVG_DATA_IMAGE_RE.test(cleaned)) return true;
-  return false;
-}
-
 /**
- * Sanitizes an SVG file using an explicit static element allowlist and safe attribute checks
- * (stripping scripts, SMIL animations, foreignObject, styles, event handlers, and unsafe URIs).
+ * Sanitizes an SVG file using our pure-TS linear-time scanner (no DOMParser)
+ * with an explicit element allowlist and safe attribute checks.
  */
 export async function sanitizeSvgBlob(file: Blob): Promise<Blob> {
-  const svgText = await file.text();
-  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
-    throw new Error('Não foi possível validar o arquivo SVG.');
-  }
-  const doc = new DOMParser().parseFromString(svgText, 'image/svg+xml');
-  if (doc.getElementsByTagName('parsererror').length > 0 || !doc.documentElement) {
-    throw new Error('Arquivo SVG inválido ou malformado.');
-  }
-  if (doc.documentElement.localName.toLowerCase() !== 'svg') {
-    throw new Error('Arquivo SVG inválido.');
-  }
-
-  const toRemove: Element[] = [];
-  const walk = (el: Element) => {
-    const tag = el.localName.toLowerCase();
-    if (!ALLOWED_SVG_TAGS.has(tag)) {
-      toRemove.push(el);
-      return;
-    }
-
-    for (const attr of Array.from(el.attributes)) {
-      const local = attr.localName.toLowerCase();
-      const full = attr.name.toLowerCase();
-      const isXlinkNs = attr.namespaceURI === 'http://www.w3.org/1999/xlink';
-
-      if (local.startsWith('on') || full.startsWith('on') || local === 'style' || local === 'src' || local === 'srcdoc') {
-        el.removeAttributeNode(attr);
-        continue;
-      }
-      if (local === 'href' || isXlinkNs || full.endsWith(':href')) {
-        if (!isSafeSvgHref(attr.value ?? '', tag)) {
-          el.removeAttributeNode(attr);
-        }
-        continue;
-      }
-      // Block any attribute attempting url(...) external/script fetches (e.g., fill/filter/clip-path with external URL)
-      const val = attr.value ?? '';
-      if (/url\s*\(/i.test(val)) {
-        const cleaned = val.trim();
-        if (!/^url\(\s*['"]?#[a-zA-Z0-9_.:-]+['"]?\s*\)$/i.test(cleaned)) {
-          el.removeAttributeNode(attr);
-        }
-      }
-    }
-
-    for (let i = 0; i < el.children.length; i += 1) {
-      walk(el.children[i]);
-    }
-  };
-
-  walk(doc.documentElement);
-  for (const el of toRemove) {
-    el.parentNode?.removeChild(el);
-  }
-
-  const cleanSvg = new XMLSerializer().serializeToString(doc.documentElement);
+  const cleanSvg = sanitizeSvgText(await file.text());
   return new Blob([cleanSvg], { type: 'image/svg+xml' });
 }
 
@@ -297,7 +224,7 @@ async function persistMediaBlob(
   ownerNoteId?: string,
 ): Promise<StoredMediaMeta> {
   const db = await openMediaDb();
-  const id = `media_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = `media_${Date.now().toString(36)}_${randomToken(6)}`;
   const createdAt = Date.now();
   const sessionKey = ownerNoteId ? getActiveSessionKey(ownerNoteId) : undefined;
   let record: StoredMediaRecord;

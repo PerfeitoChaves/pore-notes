@@ -100,10 +100,18 @@ console.log('  Cole o Pacote Android e o SHA-1 acima.');
 
 if (printSecrets) {
   const b64 = fs.readFileSync(meta.keystorePath).toString('base64');
+  const secretsPath = path.join(KEYSTORE_DIR, 'github-secrets.env');
+  const lines = [
+    `PORE_KEY_ALIAS=${meta.alias}`,
+    `PORE_KEYSTORE_PASSWORD=${meta.password}`,
+    `PORE_KEYSTORE_BASE64=${b64}`,
+    '',
+  ].join('\n');
+  fs.writeFileSync(secretsPath, lines, { encoding: 'utf8', mode: 0o600 });
+  chmodStrict(secretsPath);
   console.log('\n=== Secrets opcionais para GitHub Actions (Settings → Secrets → Actions) ===');
-  console.log(`PORE_KEY_ALIAS=${meta.alias}`);
-  console.log(`PORE_KEYSTORE_PASSWORD=${meta.password}`);
-  console.log(`PORE_KEYSTORE_BASE64=${b64}`);
+  console.log(`Arquivo salvo fora do Git (permissão 600): ${secretsPath}`);
+  console.log('Copie os valores para os Secrets do GitHub Actions e apague esse arquivo temporário em seguida.');
 } else {
-  console.log('\nDica: rode "npm run android:keystore -- --github-secrets" para gerar os valores de Secrets do GitHub Actions (mantém sempre o mesmo SHA-1 em todas as builds da nuvem).');
+  console.log('\nDica: rode "npm run android:keystore -- --github-secrets" para gerar o arquivo temporário de Secrets do GitHub Actions (mantém sempre o mesmo SHA-1 em todas as builds da nuvem).');
 }

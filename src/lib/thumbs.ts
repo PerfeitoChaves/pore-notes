@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import type { ImageSize } from './imageSize';
+import { sanitizeDisplayMediaUrl } from './mediaSafety';
 import { getMediaRecord, registerMediaCacheCleaner } from './mediaStore';
 import { OnDemand, useOnDemand } from './onDemand';
 
@@ -64,7 +65,7 @@ async function shrink({ id, width, height }: ImageSize & { id: string }): Promis
       height: Math.max(1, Math.round(height * scale)),
     });
   });
-  return thumb && URL.createObjectURL(thumb);
+  return thumb ? sanitizeDisplayMediaUrl(URL.createObjectURL(thumb)) : null;
 }
 
 /** Each one being made holds the whole photo decoded, so only a few at a time. */

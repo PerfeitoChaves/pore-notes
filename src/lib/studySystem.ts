@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import type { Note, WorkspaceFolder } from '../types/note';
 import {
   currentRetrievability,
@@ -492,7 +493,7 @@ export function recordStudySession(entry: Omit<StudySessionLog, 'id' | 'date'>):
   const full: StudySessionLog = {
     ...entry,
     durationMin: cleanMin,
-    id: `ss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `ss_${Date.now()}_${randomToken(4)}`,
     date: getLocalIsoDate(entry.startedAt || Date.now()),
   };
   const prev = readStudySessions();

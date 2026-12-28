@@ -12,7 +12,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import { Readable } from 'node:stream';
-import { isPrivateOrReservedIp } from './web-bridge.mjs';
+import { canonicalizeIpLiteral, isPrivateOrReservedIp } from './web-bridge.mjs';
 
 const DEFAULT_OLLAMA_BASE = 'http://127.0.0.1:11434';
 const DEFAULT_LMSTUDIO_BASE = 'http://127.0.0.1:1234/v1';
@@ -121,81 +121,89 @@ function makeBlockedAiError() {
   return err;
 }
 
-function makeAiSafeLookup(allowLocalHttp) {
-  return (hostname, options, callback) => {
-    if (typeof options === 'function') {
-      callback = options;
-      options = {};
+async function resolveAiPinnedEndpoint(parsed, allowLocalHttp) {
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw makeBlockedAiError();
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const port = parsed.port ? Number(parsed.port) : isHttps ? 443 : 80;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw makeBlockedAiError();
+  }
+  const host = normalizeHost(parsed.hostname);
+  if (
+    !host ||
+    BLOCKED_HOSTS.has(host) ||
+    host.endsWith('.metadata.google.internal') ||
+    isAlwaysBlockedIp(host) ||
+    isPoreSelfPort(parsed, host)
+  ) {
+    throw makeBlockedAiError();
+  }
+
+  let pinned;
+  const isLiteral = net.isIP(host) !== 0;
+  if (isLiteral) {
+    if (!allowLocalHttp && isPrivateOrReservedIp(host)) {
+      throw makeBlockedAiError();
     }
-    const opts = typeof options === 'number' ? { family: options } : options || {};
-    const host = normalizeHost(hostname);
-    if (!host || BLOCKED_HOSTS.has(host) || host.endsWith('.metadata.google.internal') || isAlwaysBlockedIp(host)) {
-      callback(makeBlockedAiError());
-      return;
+    pinned = canonicalizeIpLiteral(host);
+  } else {
+    const records = await dns.promises.lookup(host, { all: true });
+    const list = Array.isArray(records) ? records : [];
+    if (list.length === 0) {
+      const notFound = new Error('Endereço de IA não encontrado.');
+      notFound.code = 'ENOTFOUND';
+      throw notFound;
     }
-    dns.lookup(hostname, { ...opts, all: true }, (err, records) => {
-      if (err) {
-        callback(err);
-        return;
+    for (const rec of list) {
+      const resolvedHost = normalizeHost(rec.address);
+      if (
+        isAlwaysBlockedIp(rec.address) ||
+        (!allowLocalHttp && isPrivateOrReservedIp(rec.address)) ||
+        isPoreSelfPort(parsed, resolvedHost)
+      ) {
+        throw makeBlockedAiError();
       }
-      const list = Array.isArray(records) ? records : [];
-      if (list.length === 0) {
-        const notFound = new Error('Endereço de IA não encontrado.');
-        notFound.code = 'ENOTFOUND';
-        callback(notFound);
-        return;
-      }
-      for (const rec of list) {
-        if (isAlwaysBlockedIp(rec.address) || (!allowLocalHttp && isPrivateOrReservedIp(rec.address))) {
-          callback(makeBlockedAiError());
-          return;
-        }
-      }
-      if (opts.all) callback(null, list);
-      else callback(null, list[0].address, list[0].family);
-    });
+    }
+    pinned = canonicalizeIpLiteral(list[0].address);
+  }
+  if (!pinned) throw makeBlockedAiError();
+
+  return {
+    isHttps,
+    ip: pinned.ip,
+    family: pinned.family,
+    port,
+    servername: isLiteral ? undefined : host,
+    hostHeader: parsed.host,
+    path: `${parsed.pathname}${parsed.search}`,
   };
 }
 
 /**
- * Single outbound HTTP/HTTPS helper for AI providers with connect-time DNS validation
+ * Single outbound HTTP/HTTPS helper for AI providers with DNS-pinned IP validation
  * (closes DNS-rebinding TOCTOU) and strict redirect refusal.
  */
-function safeAiRequest(endpoint, { method = 'GET', headers = {}, body, signal, allowLocalHttp }) {
-  return new Promise((resolve, reject) => {
-    let parsed;
-    try {
-      parsed = new URL(endpoint);
-    } catch {
-      reject(makeBlockedAiError());
-      return;
-    }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      reject(makeBlockedAiError());
-      return;
-    }
-    const host = normalizeHost(parsed.hostname);
-    if (
-      !host ||
-      BLOCKED_HOSTS.has(host) ||
-      host.endsWith('.metadata.google.internal') ||
-      isAlwaysBlockedIp(host) ||
-      isPoreSelfPort(parsed, host)
-    ) {
-      reject(makeBlockedAiError());
-      return;
-    }
-    if (net.isIP(host) !== 0 && !allowLocalHttp && isPrivateOrReservedIp(host)) {
-      reject(makeBlockedAiError());
-      return;
-    }
+async function safeAiRequest(endpoint, { method = 'GET', headers = {}, body, signal, allowLocalHttp }) {
+  let parsed;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    throw makeBlockedAiError();
+  }
+  const target = await resolveAiPinnedEndpoint(parsed, allowLocalHttp);
+  if (signal?.aborted) {
+    throw signal.reason ?? Object.assign(new Error('Aborted'), { name: 'AbortError' });
+  }
 
-    const reqHeaders = { ...headers };
+  return new Promise((resolve, reject) => {
+    const reqHeaders = { ...headers, Host: target.hostHeader };
     if (typeof body === 'string') {
       reqHeaders['Content-Length'] = String(Buffer.byteLength(body));
     }
 
-    const client = parsed.protocol === 'https:' ? https : http;
+    const client = target.isHttps ? https : http;
     let settled = false;
     const finish = (fn, value) => {
       if (settled) return;
@@ -204,11 +212,14 @@ function safeAiRequest(endpoint, { method = 'GET', headers = {}, body, signal, a
     };
 
     const req = client.request(
-      parsed,
       {
+        host: target.ip,
+        port: target.port,
+        family: target.family,
+        path: target.path,
         method,
         agent: false,
-        lookup: makeAiSafeLookup(allowLocalHttp),
+        ...(target.isHttps && target.servername ? { servername: target.servername } : {}),
         headers: reqHeaders,
         signal,
       },

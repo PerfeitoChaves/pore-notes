@@ -500,7 +500,7 @@ async function handleRequest(req, res) {
       const existing = readJsonSafe(QUICK_CAPTURE_PATH);
       const queue = Array.isArray(existing) ? existing : [];
       const item = {
-        id: `qc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `qc-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`,
         title: title || 'Captura rápida',
         content,
         createdAt: Date.now(),

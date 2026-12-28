@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 import {
   FINANCE_BANK_BRANDS,
   FINANCE_BRANDS,
@@ -698,28 +699,28 @@ export function makeFinanceItemId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `fin_${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `fin_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `fin_${Date.now().toString(36)}_${randomToken(4)}`;
 }
 
 export function makeFinanceAccountId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `acc_${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `acc_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `acc_${Date.now().toString(36)}_${randomToken(4)}`;
 }
 
 export function makeFinanceGoalId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `goal_${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `goal_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `goal_${Date.now().toString(36)}_${randomToken(4)}`;
 }
 
 export function makeGoalEntryId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `ge_${crypto.randomUUID().slice(0, 8)}`;
   }
-  return `ge_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  return `ge_${Date.now().toString(36)}_${randomToken(4)}`;
 }
 
 export function isValidYearMonth(val: unknown): val is string {

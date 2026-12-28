@@ -1,3 +1,4 @@
+import { randomToken } from './randomId.ts';
 export type ActivityCategory = 'note' | 'edit' | 'media' | 'style' | 'workspace';
 
 export interface ActivityLogEntry {
@@ -46,7 +47,7 @@ function makeActivityId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `act_${crypto.randomUUID()}`;
   }
-  return `act_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  return `act_${Date.now().toString(36)}_${randomToken(6)}`;
 }
 
 function openActivityDb(): Promise<IDBDatabase> {

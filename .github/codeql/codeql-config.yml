@@ -1,0 +1,5 @@
+name: "Pore CodeQL config"
+queries:
+  - uses: security-extended
+paths-ignore:
+  - scripts/vendor-fonts.mjs
