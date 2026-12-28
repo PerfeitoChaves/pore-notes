@@ -209,10 +209,15 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await live('.fin-cal-sheet').waitFor({ state: 'visible' });
   const appleSubCard = live('.fin-sub-card', { hasText: 'appleTV' });
   await appleSubCard.waitFor({ state: 'visible' });
-  const subIconsLoaded = await live('.fin-subs-quickbar img.fin-brand-img, .fin-sub-card img.fin-brand-img').evaluateAll(
-    (imgs) => imgs.length >= 10 && imgs.every((img) => img.complete && img.naturalWidth > 0),
+  await page.waitForFunction(
+    () => {
+      const imgs = [...document.querySelectorAll('.fin-subs-quickbar img.fin-brand-img, .fin-sub-card img.fin-brand-img')]
+        .filter((img) => !img.closest('.stage-ghost'));
+      return imgs.length >= 10 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+    },
+    undefined,
+    { timeout: 10_000 },
   );
-  assert.equal(subIconsLoaded, true, 'All visible subscription brand images should finish loading');
   await page.waitForTimeout(200);
   await maybeShot(page, 'fin-v2-subscriptions-desktop.png');
   await appleSubCard.locator('.fin-sub-cut-btn').click();

@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { isManagedDesktopServerSession } from '../lib/desktopSync';
 import {
   getCategoryMeta,
   getFinanceBrand,
@@ -27,6 +29,56 @@ interface FinanceBadgeProps {
 }
 
 const CUSTOM_MEDIA_ICON_RE = /^media:([a-zA-Z0-9_-]+)$/;
+const loadedFinanceAssets = new Set<string>();
+
+function markFinanceAssetLoaded(src: string): void {
+  loadedFinanceAssets.add(src);
+}
+
+function hasLocalBundledAssets(): boolean {
+  return Capacitor.isNativePlatform() || isManagedDesktopServerSession();
+}
+
+function subscribeOnline(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener('online', onStoreChange);
+  window.addEventListener('offline', onStoreChange);
+  return () => {
+    window.removeEventListener('online', onStoreChange);
+    window.removeEventListener('offline', onStoreChange);
+  };
+}
+
+function getOnlineSnapshot(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+}
+
+function useFinanceAssetAvailable(src: string | null): boolean {
+  const isOnline = useSyncExternalStore(subscribeOnline, getOnlineSnapshot, () => true);
+  const [cachedSrc, setCachedSrc] = useState<string | null>(null);
+
+  const readyImmediately = Boolean(
+    src && (isOnline || hasLocalBundledAssets() || loadedFinanceAssets.has(src) || cachedSrc === src),
+  );
+
+  useEffect(() => {
+    if (!src || readyImmediately || typeof caches === 'undefined') return;
+    let cancelled = false;
+    void caches
+      .match(src)
+      .then((hit) => {
+        if (!hit || cancelled) return;
+        loadedFinanceAssets.add(src);
+        setCachedSrc(src);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [src, readyImmediately]);
+
+  return readyImmediately;
+}
 
 function useLocalLogoBitmap(rawIcon: string): ImageBitmap | null {
   const match = CUSTOM_MEDIA_ICON_RE.exec(rawIcon);
@@ -172,7 +224,8 @@ export function FinanceBadge({
 
   const brand = !isCustomMedia ? resolveFinanceBrand(rawIcon || undefined, item.name) : undefined;
   const brandImgSrc = brand ? getFinanceBrandImagePath(brand.id) : null;
-  const showBrandImg = Boolean(brand && brandImgSrc && failedBrandId !== brand.id);
+  const brandImgAvailable = useFinanceAssetAvailable(brandImgSrc);
+  const showBrandImg = Boolean(brand && brandImgSrc && brandImgAvailable && failedBrandId !== brand.id);
   const brandSvg = brand && !showBrandImg ? renderFinanceBrandSvg(brand.id, uid) : null;
 
   const fallbackColor = item.color || getCategoryMeta(item.category).color;
@@ -207,9 +260,9 @@ export function FinanceBadge({
           src={brandImgSrc}
           alt=""
           className="fin-brand-img"
-          loading="lazy"
           decoding="async"
           draggable={false}
+          onLoad={() => markFinanceAssetLoaded(brandImgSrc)}
           onError={() => setFailedBrandId(brand.id)}
         />
       ) : brandSvg ? (
@@ -247,7 +300,8 @@ export function FinanceBankBadge({
     explicitBrand ??
     (!isCustomMedia ? matchFinanceBankBrand(account.institution, account.name) : undefined);
   const brandImgSrc = brand ? getFinanceBrandImagePath(brand.id) : null;
-  const showBrandImg = Boolean(brand && brandImgSrc && failedBrandId !== brand.id);
+  const brandImgAvailable = useFinanceAssetAvailable(brandImgSrc);
+  const showBrandImg = Boolean(brand && brandImgSrc && brandImgAvailable && failedBrandId !== brand.id);
   const brandSvg = brand && !showBrandImg ? renderFinanceBrandSvg(brand.id, uid) : null;
 
   const fallbackColor = account.color || '#2563EB';
@@ -279,9 +333,9 @@ export function FinanceBankBadge({
           src={brandImgSrc}
           alt=""
           className="fin-brand-img"
-          loading="lazy"
           decoding="async"
           draggable={false}
+          onLoad={() => markFinanceAssetLoaded(brandImgSrc)}
           onError={() => setFailedBrandId(brand.id)}
         />
       ) : brandSvg ? (
@@ -311,7 +365,9 @@ export function FinanceCardArt({
   const customBitmap = useLocalLogoBitmap(rawArt);
 
   const cardPreset = !isCustomMedia ? resolveFinanceCardArt(account) : undefined;
-  const showCardImg = Boolean(cardPreset && failedCardId !== cardPreset.id);
+  const cardImgSrc = cardPreset ? cardPreset.imagePath : null;
+  const cardImgAvailable = useFinanceAssetAvailable(cardImgSrc);
+  const showCardImg = Boolean(cardPreset && cardImgSrc && cardImgAvailable && failedCardId !== cardPreset.id);
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const accent = account.color || cardPreset?.accent || '#334155';
@@ -331,7 +387,7 @@ export function FinanceCardArt({
     );
   }
 
-  if (showCardImg && cardPreset) {
+  if (showCardImg && cardPreset && cardImgSrc) {
     return (
       <span
         className={`fin-card-art fin-card-art--${variant}${className ? ` ${className}` : ''}`}
@@ -339,12 +395,12 @@ export function FinanceCardArt({
         aria-hidden="true"
       >
         <img
-          src={cardPreset.imagePath}
+          src={cardImgSrc}
           alt=""
           className="fin-card-art-img"
-          loading="lazy"
           decoding="async"
           draggable={false}
+          onLoad={() => markFinanceAssetLoaded(cardImgSrc)}
           onError={() => setFailedCardId(cardPreset.id)}
         />
       </span>

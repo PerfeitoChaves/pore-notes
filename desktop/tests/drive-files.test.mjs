@@ -231,8 +231,11 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       const { page: pc } = await drive.openDevice('pc');
       await newPage(pc);
       await pc.keyboard.type('Clipes');
+      const TINY_WEBM_BASE64 =
+        'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQRChYECGFOAZwEAAAAAAAFeEU2bdLlNu4tTq4QVSalmU6yBbk27i1OrhBZUrmtTrIGTTbuLU6uEH0O2dVOsgdRNu4xTq4QcU7trU6yCAUzsrgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBEiYQ/gAAATYCGQ2hyb21lV0GGQ2hyb21lFlSua7yuuteBAXPFh3PhBDR5W3GDgQFV7oEBhoVWX1ZQOOCdsIEQuoEQU8CBAVWwkFWxgQFVuYECVbqBDVW7gQEfQ7Z1AQAAAAAAAGzngQCg56G8gQAAAPACAJ0BKhAAEAAABwiFhYiZhIgBJBATrVAfwB/QEGpvcP7prf/+2f+FIMX/20D/+xk1BwDL/sR4daGmpqTugQGlnxACAJ0BKhAAEAAABwiFhYiZhIgBJBAAYGsA/v+6gwAcU7trjbuLs4EAt4b3gQHxgdQ=';
+      const webmBytes = Array.from(Buffer.from(TINY_WEBM_BASE64, 'base64'));
       const mediaId = 'media_mobile_clip_1';
-      await pc.evaluate(async (id) => {
+      await pc.evaluate(async ({ id, bytes }) => {
         const db = await new Promise((resolve, reject) => {
           const open = indexedDB.open('pore.media.v1', 1);
           open.onupgradeneeded = () => {
@@ -243,16 +246,13 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
           open.onsuccess = () => resolve(open.result);
           open.onerror = () => reject(open.error);
         });
-        const blob = new Blob(
-          [new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50])],
-          { type: 'video/mp4' },
-        );
+        const blob = new Blob([new Uint8Array(bytes)], { type: 'video/webm' });
         await new Promise((resolve, reject) => {
           const tx = db.transaction('files', 'readwrite');
           tx.objectStore('files').put({
             id,
-            name: 'clipe.mp4',
-            mime: 'video/mp4',
+            name: 'clipe.webm',
+            mime: 'video/webm',
             size: blob.size,
             createdAt: Date.now(),
             blob,
@@ -262,7 +262,7 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
           tx.onabort = () => reject(tx.error);
         });
         db.close();
-      }, mediaId);
+      }, { id: mediaId, bytes: webmBytes });
       await pc.getByRole('tab', { name: 'Markdown' }).click();
       await pc.locator('textarea.body-textarea').fill(`:::video[clipe](media:${mediaId})`);
       await until('the video did not get to Drive', async () => (await filesOn(drive)).length);
@@ -279,6 +279,17 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       await video.waitFor({ timeout: 20000 });
       const src = await video.getAttribute('src');
       assert.ok(src && src.startsWith('blob:'), `expected blob: video src, got ${src}`);
+      const videoWidth = await video.evaluate(async (el) => {
+        if (el.readyState < 1) {
+          await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('timed out waiting for loadedmetadata')), 10_000);
+            el.addEventListener('loadedmetadata', () => { clearTimeout(timer); resolve(); }, { once: true });
+            el.addEventListener('error', () => { clearTimeout(timer); reject(new Error(`video decode error: ${el.error?.code}`)); }, { once: true });
+          });
+        }
+        return el.videoWidth;
+      });
+      assert.ok(videoWidth > 0, `expected decodable video width > 0, got ${videoWidth}`);
       assert.deepEqual(drive.errors, []);
     }),
 

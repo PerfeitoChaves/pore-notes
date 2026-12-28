@@ -1043,6 +1043,15 @@
   background: var(--bg-canvas);
 }
 
+@media (max-width: 640px) {
+  .sb-panel {
+    padding: 12px 14px;
+  }
+  .sb-panel .drive-form {
+    gap: 7px;
+  }
+}
+
 .sb-mode-row {
   display: grid;
   grid-template-columns: 1fr 1fr;

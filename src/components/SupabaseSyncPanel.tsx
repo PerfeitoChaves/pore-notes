@@ -134,7 +134,7 @@ export function SupabaseSyncPanel({
           <p className="drive-text">
             {status.phase === 'needs-auth'
               ? status.lastError || 'A sessão do Supabase expirou. Entre novamente para continuar.'
-              : 'Sincroniza notas, pastas, finanças e estudos em tempo real. Imagens, vídeos, PDFs e áudios seguem no Google Drive.'}
+              : 'Textos em tempo real entre aparelhos. Fotos, vídeos, PDFs e áudios seguem no Google Drive.'}
           </p>
 
           <div className="sb-mode-row" role="tablist" aria-label="Modo de acesso Supabase">
