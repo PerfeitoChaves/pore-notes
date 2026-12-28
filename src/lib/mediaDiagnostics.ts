@@ -2,6 +2,7 @@ import { deleteMediaRecordsByIds, listAllRawMediaRecords } from './mediaStore';
 import { mediaInUse } from './mediaRefs.ts';
 import { readMediaHistory } from './versionHistory';
 import { getSafeActivityNoteLabel } from './activityLog';
+import { isMediaLibraryNote, isSystemNote } from './pageTypes';
 import type { Note } from '../types/note';
 
 export type MediaDiagKind = 'image' | 'audio' | 'video' | 'document';
@@ -17,6 +18,8 @@ export interface MediaDiagnosticItem {
   encrypted: boolean;
   referencedByNotes: { id: string; title: string }[];
   referencedInSnapshots: boolean;
+  inLibrary?: boolean;
+  inSystem?: boolean;
   isOrphan: boolean;
 }
 
@@ -60,6 +63,8 @@ export async function inspectWorkspaceMedia(
   ]);
 
   const noteRefsByMedia = new Map<string, { id: string; title: string }[]>();
+  const libraryMediaIds = new Set<string>();
+  const systemMediaIds = new Set<string>();
   const canRead = (n: Note) => !n.lock || unlockedIds.has(n.id);
   const hasLockedNotes = !notes.every(canRead);
   let unsaid = history.protectedOwners.size > 0;
@@ -67,8 +72,17 @@ export async function inspectWorkspaceMedia(
   for (const n of notes) {
     const { open, locked, silent } = mediaInUse([n], canRead);
     if (silent.size) unsaid = true;
+    const allIds = [...open, ...locked];
+    if (isMediaLibraryNote(n)) {
+      for (const mediaId of allIds) libraryMediaIds.add(mediaId);
+      continue;
+    }
+    if (isSystemNote(n)) {
+      for (const mediaId of allIds) systemMediaIds.add(mediaId);
+      continue;
+    }
     const label = getSafeActivityNoteLabel(n, unlockedIds);
-    for (const mediaId of [...open, ...locked]) {
+    for (const mediaId of allIds) {
       const arr = noteRefsByMedia.get(mediaId) ?? [];
       arr.push({ id: n.id, title: label });
       noteRefsByMedia.set(mediaId, arr);
@@ -86,9 +100,11 @@ export async function inspectWorkspaceMedia(
     .map((rec) => {
       const kind = classifyMime(rec.mime, rec.name);
       const refs = noteRefsByMedia.get(rec.id) ?? [];
+      const inLibrary = libraryMediaIds.has(rec.id);
+      const inSystem = systemMediaIds.has(rec.id);
       const inSnap = history.references.has(rec.id);
       const ownerId = rec.ownerNoteId ?? rec.encrypted?.noteId;
-      const isOrphan = refs.length === 0 && !inSnap && !rec.encrypted && !unsaid;
+      const isOrphan = refs.length === 0 && !inLibrary && !inSystem && !inSnap && !rec.encrypted && !unsaid;
       const hidden = Boolean(rec.encrypted && (!ownerId || !unlockedIds.has(ownerId)));
 
       totalBytes += rec.size;
@@ -112,6 +128,8 @@ export async function inspectWorkspaceMedia(
         encrypted: Boolean(rec.encrypted),
         referencedByNotes: refs,
         referencedInSnapshots: inSnap,
+        inLibrary,
+        inSystem,
         isOrphan,
       };
     })

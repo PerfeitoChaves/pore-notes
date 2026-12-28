@@ -52,11 +52,15 @@ import {
   recordFailedPinAttempt,
   setActiveSessionKey,
 } from '../lib/noteLock';
+import { MEDIA_LIBRARY_TITLE } from '../lib/mediaLibrary';
 import {
+  SYSTEM_MEDIA_LIBRARY_NOTE_ID,
   createDefaultPageContent,
   exportPageToMarkdown,
   getNotePageType,
   getNoteSearchableText,
+  isMediaLibraryNote,
+  isSystemNote,
 } from '../lib/pageTypes';
 import { matchesSearch } from '../lib/search';
 import {
@@ -110,14 +114,14 @@ function sortNotes(list: Note[]): Note[] {
 function loadInitialActiveId(initialNotes: Note[]): string | null {
   try {
     const saved = localStorage.getItem(ACTIVE_NOTE_STORAGE_KEY);
-    if (saved && initialNotes.some((n) => n.id === saved && !n.trashedAt)) {
+    if (saved && initialNotes.some((n) => n.id === saved && !n.trashedAt && !isSystemNote(n))) {
       return saved;
     }
   } catch {
     // Ignore storage errors
   }
-  const activeOnly = sortNotes(initialNotes.filter((n) => !n.archived && !n.trashedAt));
-  return activeOnly[0]?.id ?? sortNotes(initialNotes.filter((n) => !n.trashedAt))[0]?.id ?? null;
+  const activeOnly = sortNotes(initialNotes.filter((n) => !n.archived && !n.trashedAt && !isSystemNote(n)));
+  return activeOnly[0]?.id ?? sortNotes(initialNotes.filter((n) => !n.trashedAt && !isSystemNote(n)))[0]?.id ?? null;
 }
 
 export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
@@ -268,7 +272,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
           void cleanupAfterSave(list);
           const now = Date.now();
           for (const note of list) {
-            if (note.trashedAt) continue;
+            if (note.trashedAt || isMediaLibraryNote(note)) continue;
             if (note.lock && (!unlockedIdsRef.current.has(note.id) || !hasActiveSessionKey(note.id))) {
               continue;
             }
@@ -427,6 +431,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         backup.notes.filter(
           (n) =>
             !n.trashedAt &&
+            !isSystemNote(n) &&
             !isNoteEffectivelyArchived(
               n,
               backup.structure.folders,
@@ -820,6 +825,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
       sortedNotes.filter(
         (n) =>
           !n.trashedAt &&
+          !isSystemNote(n) &&
           !isNoteEffectivelyArchived(n, folders, categories, archivedFolderIdSet),
       ),
     [sortedNotes, folders, categories, archivedFolderIdSet],
@@ -827,11 +833,11 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
   const archivedNotes = useMemo(() => {
     const directlyArchivedIds = new Set(
-      sortedNotes.filter((n) => Boolean(n.archived) && !n.trashedAt).map((n) => n.id),
+      sortedNotes.filter((n) => Boolean(n.archived) && !n.trashedAt && !isSystemNote(n)).map((n) => n.id),
     );
     const catFolderMap = new Map(categories.map((c) => [c.id, c.folderId]));
     return sortedNotes.filter((n) => {
-      if (n.trashedAt || !n.archived) return false;
+      if (n.trashedAt || !n.archived || isSystemNote(n)) return false;
       if (n.parentId && directlyArchivedIds.has(n.parentId)) return false;
       const effectiveFolderId =
         n.categoryId && catFolderMap.has(n.categoryId)
@@ -846,10 +852,10 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
 
   const trashedNotes = useMemo(() => {
     const trashedIdSet = new Set(
-      notes.filter((n) => Boolean(n.trashedAt)).map((n) => n.id),
+      notes.filter((n) => Boolean(n.trashedAt) && !isSystemNote(n)).map((n) => n.id),
     );
     return notes
-      .filter((n) => Boolean(n.trashedAt) && (!n.parentId || !trashedIdSet.has(n.parentId)))
+      .filter((n) => Boolean(n.trashedAt) && !isSystemNote(n) && (!n.parentId || !trashedIdSet.has(n.parentId)))
       .sort((a, b) => (b.trashedAt ?? 0) - (a.trashedAt ?? 0));
   }, [notes]);
 
@@ -907,6 +913,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         >
       >,
       captureId?: string,
+      options?: { activate?: boolean },
     ) => {
       if (readOnly) return null;
       let resolvedFolderId = initial?.folderId;
@@ -916,20 +923,83 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         resolvedFolderId = cat?.folderId ?? null;
       }
 
-      const created = createNote({
+      const rawCreated = createNote({
         ...initial,
         folderId: resolvedFolderId ?? null,
         categoryId: resolvedCategoryId,
       });
-      if (captureId) created.id = captureId;
-      if (created.title.trim()) {
+      if (captureId) rawCreated.id = captureId;
+      const system = isSystemNote(rawCreated);
+      const created: Note = system
+        ? {
+            ...rawCreated,
+            folderId: null,
+            categoryId: null,
+            parentId: null,
+            pinned: false,
+          }
+        : rawCreated;
+      if (!system && created.title.trim()) {
         committedTitlesRef.current.set(created.id, created.title.trim());
       }
-      setNotes((prev) => captureId && prev.some(n => n.id === captureId) ? [...prev] : [created, ...prev]);
-      setActiveNoteId(created.id);
-      setSearchQuery('');
-      setSelectedTag(null);
+      setNotes((prev) => (captureId && prev.some((n) => n.id === captureId) ? [...prev] : [created, ...prev]));
+      const shouldActivate = options?.activate ?? !system;
+      if (shouldActivate) {
+        setActiveNoteId(created.id);
+        setSearchQuery('');
+        setSelectedTag(null);
+      }
       return created;
+    },
+    [readOnly],
+  );
+
+  const updateSystemMediaLibrary = useCallback(
+    (transform: (prevContent: string) => string) => {
+      if (readOnly) return;
+      const now = Date.now();
+      setNotes((prev) => {
+        const existingIdx = prev.findIndex((n) => isMediaLibraryNote(n));
+        if (existingIdx >= 0) {
+          const existing = prev[existingIdx];
+          const nextContent = transform(existing.content);
+          if (nextContent === existing.content && !existing.trashedAt && !existing.archived) {
+            return prev;
+          }
+          const updated: Note = {
+            ...existing,
+            content: nextContent,
+            pageType: 'library',
+            title: MEDIA_LIBRARY_TITLE,
+            pinned: false,
+            parentId: null,
+            folderId: null,
+            categoryId: null,
+            archived: false,
+            trashedAt: undefined,
+            updatedAt: Math.max(now, existing.updatedAt + 1),
+          };
+          const next = [...prev];
+          next[existingIdx] = updated;
+          return next;
+        }
+        const nextContent = transform(JSON.stringify({ version: 1, refs: [] }));
+        const created: Note = {
+          ...createNote({
+            pageType: 'library',
+            title: MEDIA_LIBRARY_TITLE,
+            content: nextContent,
+            pinned: false,
+            parentId: null,
+            folderId: null,
+            categoryId: null,
+          }),
+          id: SYSTEM_MEDIA_LIBRARY_NOTE_ID,
+          createdAt: now,
+          updatedAt: now,
+        };
+        return [created, ...prev];
+      });
     },
     [readOnly],
   );
@@ -1612,6 +1682,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         remainingList.filter(
           (n) =>
             !n.trashedAt &&
+            !isSystemNote(n) &&
             !isNoteEffectivelyArchived(n, latestFoldersRef.current, latestCategoriesRef.current),
         ),
       );
@@ -2444,6 +2515,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     createNewNote,
     createSubpage,
     updateNote,
+    updateSystemMediaLibrary,
     unlockNote,
     lockNote,
     lockAllNotes,

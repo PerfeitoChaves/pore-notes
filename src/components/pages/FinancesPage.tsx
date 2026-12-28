@@ -75,8 +75,8 @@ import {
   EditIcon,
   EyeIcon,
   EyeOffIcon,
-  FilePlusIcon,
   ListChecksIcon,
+  LockIcon,
   MoreHorizontalIcon,
   PauseIcon,
   PieChartIcon,
@@ -85,8 +85,10 @@ import {
   TargetIcon,
   TrashIcon,
   TrendingUpIcon,
+  UnlockIcon,
   UploadIcon,
 } from '../Icons';
+import type { PinModalMode } from '../PinModal';
 import { FinancesAccountsTab } from './FinancesAccountsTab';
 import { formatDisplayMoney } from './FinancesCharts';
 import { FinancesGoalsTab } from './FinancesGoalsTab';
@@ -104,19 +106,20 @@ import {
 } from './FinancesModals';
 import { FinancesOverviewTab } from './FinancesOverviewTab';
 import { FinancesPlanningTab } from './FinancesPlanningTab';
-import { SubpageFooterStrip, useNoteJsonState } from './useNoteJsonState';
+import { useNoteJsonState } from './useNoteJsonState';
 
 interface FinancesPageProps {
   note: Note;
-  childSubpages: Note[];
   allFinanceNotes?: readonly Note[];
   readOnly?: boolean;
+  isProtected?: boolean;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
-  onCreateSubpage: () => void;
   onCreateFinancePage?: () => void;
   onDeleteFinancePage?: (noteId: string) => void;
-  onSelectNote: (id: string) => void;
+  onSelectFinanceBook?: (id: string) => void;
+  onLockNow?: () => void;
+  onOpenPinModal?: (mode: PinModalMode) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -219,15 +222,16 @@ function buildMonthCells(year: number, monthIndex0: number): CalendarCell[] {
 
 export function FinancesPage({
   note,
-  childSubpages,
   allFinanceNotes,
   readOnly = false,
+  isProtected = false,
   onUpdateTitle,
   onUpdateContent,
-  onCreateSubpage,
   onCreateFinancePage,
   onDeleteFinancePage,
-  onSelectNote,
+  onSelectFinanceBook,
+  onLockNow,
+  onOpenPinModal,
   onNotify,
 }: FinancesPageProps) {
   const [data, commit] = useNoteJsonState(
@@ -267,16 +271,16 @@ export function FinancesPage({
     const label = target.title.trim() || 'Finanças';
     if (count === null || count > 0) {
       const confirmed = window.confirm(
-        `Mover o caderno "${label}" para a Lixeira? Você poderá restaurá-lo por 30 dias.`,
+        `Excluir o caderno "${label}" permanentemente? Esta ação não pode ser desfeita.`,
       );
       if (!confirmed) return;
     }
     if (target.id === note.id) {
       const fallback = allFinanceNotes.find((n) => n.id !== target.id);
-      if (fallback) onSelectNote(fallback.id);
+      if (fallback) onSelectFinanceBook?.(fallback.id);
     }
     onDeleteFinancePage(target.id);
-    onNotify?.(`Caderno "${label}" movido para a Lixeira`);
+    onNotify?.(`Caderno "${label}" excluído`);
   };
 
   const [activeTab, setActiveTab] = useState<HubTab>('overview');
@@ -856,7 +860,7 @@ export function FinancesPage({
                     role="tab"
                     aria-selected={isCur}
                     className={`fin-book-pill${isCur ? ' is-active' : ''}`}
-                    onClick={() => onSelectNote(fn.id)}
+                    onClick={() => onSelectFinanceBook?.(fn.id)}
                   >
                     <span>{label}</span>
                     <span className="fin-book-pill-meta">
@@ -868,7 +872,7 @@ export function FinancesPage({
                       type="button"
                       className="fin-book-pill-del"
                       aria-label={`Remover caderno vazio ${label}`}
-                      title="Remover caderno vazio (mover para Lixeira)"
+                      title="Excluir caderno vazio"
                       onClick={() => handleRemoveFinanceBook(fn, count)}
                     >
                       <CloseIcon size={12} />
@@ -902,7 +906,7 @@ export function FinancesPage({
               <button
                 type="button"
                 className="spec-primary-btn"
-                onClick={() => onSelectNote(populatedSibling.note.id)}
+                onClick={() => onSelectFinanceBook?.(populatedSibling.note.id)}
               >
                 Abrir &ldquo;{populatedSibling.note.title.trim() || 'Finanças'}&rdquo;
               </button>
@@ -923,16 +927,20 @@ export function FinancesPage({
         {/* Executive Hub Header */}
         <header className="fin-hub-header">
           <div className="fin-hub-title-group">
-            <input
-              type="text"
-              className="fin-title-input"
-              size={Math.max(8, Math.min(24, (note.title || 'Finanças').length + 1))}
-              value={note.title}
-              readOnly={readOnly}
-              placeholder="Finanças"
-              aria-label="Título da página"
-              onChange={(e) => onUpdateTitle(e.target.value)}
-            />
+            {allFinanceNotes && allFinanceNotes.length > 1 ? (
+              <input
+                type="text"
+                className="fin-title-input"
+                size={Math.max(8, Math.min(24, (note.title || 'Finanças').length + 1))}
+                value={note.title}
+                readOnly={readOnly}
+                placeholder="Finanças"
+                aria-label="Nome do caderno financeiro"
+                onChange={(e) => onUpdateTitle(e.target.value)}
+              />
+            ) : (
+              <h1 className="fin-hub-heading">Finanças</h1>
+            )}
 
             <div className="fin-month-nav" role="group" aria-label="Navegação de mês">
               <button
@@ -1026,7 +1034,7 @@ export function FinancesPage({
                 <div
                   className="cascade-menu cascade-menu--right"
                   role="menu"
-                  aria-label="Opções da página"
+                  aria-label="Opções de Finanças"
                   style={{ width: 264 }}
                 >
                   {!readOnly && (
@@ -1108,19 +1116,64 @@ export function FinancesPage({
                     </button>
                   )}
 
-                  {!readOnly && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="cascade-item"
-                      onClick={() => {
-                        setPageMenuOpen(false);
-                        onCreateSubpage();
-                      }}
-                    >
-                      <FilePlusIcon size={14} />
-                      <span>Criar subpágina</span>
-                    </button>
+                  {!readOnly && onOpenPinModal && (
+                    <>
+                      <div className="fin-menu-divider" />
+                      {isProtected ? (
+                        <>
+                          {onLockNow && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="cascade-item"
+                              onClick={() => {
+                                setPageMenuOpen(false);
+                                onLockNow();
+                              }}
+                            >
+                              <LockIcon size={14} />
+                              <span>Trancar agora</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cascade-item"
+                            onClick={() => {
+                              setPageMenuOpen(false);
+                              onOpenPinModal('change');
+                            }}
+                          >
+                            <UnlockIcon size={14} />
+                            <span>Alterar PIN</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="cascade-item"
+                            onClick={() => {
+                              setPageMenuOpen(false);
+                              onOpenPinModal('remove');
+                            }}
+                          >
+                            <span>Remover PIN</span>
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="cascade-item"
+                          onClick={() => {
+                            setPageMenuOpen(false);
+                            onOpenPinModal('set');
+                          }}
+                        >
+                          <LockIcon size={14} />
+                          <span>Proteger Finanças com PIN…</span>
+                        </button>
+                      )}
+                    </>
                   )}
 
                   {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
@@ -1136,7 +1189,7 @@ export function FinancesPage({
                         }}
                       >
                         <TrashIcon size={14} />
-                        <span>Mover este caderno para a Lixeira</span>
+                        <span>Excluir este caderno</span>
                       </button>
                     </>
                   )}
@@ -1774,12 +1827,6 @@ export function FinancesPage({
             onDeleteGoalEntry={handleDeleteGoalEntry}
           />
         )}
-
-        <SubpageFooterStrip
-          subpages={childSubpages}
-          onSelectNote={onSelectNote}
-          onCreateSubpage={onCreateSubpage}
-        />
 
         {editorDraft && (
           <FinanceItemModal

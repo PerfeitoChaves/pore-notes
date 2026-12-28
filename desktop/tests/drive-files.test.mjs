@@ -71,10 +71,8 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       await until('the picture did not get to the PC', async () => (await filesHere(pc)).length);
 
       await phone.getByRole('button', { name: 'Ver praia.png' }).click();
-      await phone.locator('.viewer-page').first().click();
-      await phone.locator('.viewer-page').waitFor({ state: 'detached' });
-      await command(phone, 'lixeira', /Mover .*lixeira/i);
-      await command(phone, 'esvaziar lixeira', /Esvaziar lixeira/i);
+      await phone.locator('.viewer').getByRole('button', { name: 'Excluir praia.png' }).click();
+      await phone.locator('.viewer').waitFor({ state: 'detached' });
       await until('the picture is still on the phone', async () => !(await filesHere(phone)).length);
       await until('the picture is still on Drive', async () => !(await filesOn(drive)).length);
       await syncNow(pc);

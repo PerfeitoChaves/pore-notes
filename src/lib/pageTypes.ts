@@ -30,6 +30,9 @@ import {
   getFinancesSearchText,
   serializeFinancesData,
 } from './finances';
+import { SYSTEM_MEDIA_LIBRARY_NOTE_ID } from './mediaLibrary';
+
+export { SYSTEM_MEDIA_LIBRARY_NOTE_ID };
 
 export interface PageTypeMeta {
   type: PageType;
@@ -74,13 +77,6 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
     shortLabel: 'Calendário',
     description: 'Dia, semana, mês e ano com eventos, tarefas e rotinas de todas as agendas',
     defaultTitle: 'Calendário',
-  },
-  {
-    type: 'finances',
-    label: 'Finanças',
-    shortLabel: 'Finanças',
-    description: 'Controle financeiro: assinaturas em espiral, receitas, contas, cartões, orçamento e metas',
-    defaultTitle: 'Finanças',
   },
   {
     type: 'agenda',
@@ -133,12 +129,34 @@ export const PAGE_TYPE_LIST: PageTypeMeta[] = [
   },
 ];
 
+export const SYSTEM_PAGE_TYPE_META: PageTypeMeta[] = [
+  {
+    type: 'finances',
+    label: 'Finanças',
+    shortLabel: 'Finanças',
+    description: 'Controle financeiro: assinaturas em espiral, receitas, contas, cartões, orçamento e metas',
+    defaultTitle: 'Finanças',
+  },
+  {
+    type: 'library',
+    label: 'Biblioteca de mídia',
+    shortLabel: 'Mídia',
+    description: 'Manifesto interno de imagens e arquivos do sistema',
+    defaultTitle: 'Biblioteca de mídia',
+  },
+];
+
+const ALL_PAGE_TYPE_META: PageTypeMeta[] = [
+  ...PAGE_TYPE_LIST,
+  ...SYSTEM_PAGE_TYPE_META,
+];
+
 export const VALID_PAGE_TYPES = new Set<PageType>(
-  PAGE_TYPE_LIST.map((entry) => entry.type),
+  ALL_PAGE_TYPE_META.map((entry) => entry.type),
 );
 
 const PAGE_META_MAP = new Map<PageType, PageTypeMeta>(
-  PAGE_TYPE_LIST.map((entry) => [entry.type, entry]),
+  ALL_PAGE_TYPE_META.map((entry) => [entry.type, entry]),
 );
 
 export function getPageTypeMeta(pageType: PageType): PageTypeMeta {
@@ -152,6 +170,20 @@ export function getNotePageType(
     return note.pageType;
   }
   return 'note';
+}
+
+export function isMediaLibraryNote(
+  note: Pick<Note, 'id' | 'pageType'> | null | undefined,
+): boolean {
+  if (!note) return false;
+  return getNotePageType(note) === 'library' || note.id === SYSTEM_MEDIA_LIBRARY_NOTE_ID;
+}
+
+export function isSystemNote(
+  note: Pick<Note, 'id' | 'pageType'> | null | undefined,
+): boolean {
+  if (!note) return false;
+  return getNotePageType(note) === 'finances' || isMediaLibraryNote(note);
 }
 
 export function makePageItemId(prefix = 'id'): string {
@@ -1824,6 +1856,8 @@ export function createDefaultPageContent(pageType: PageType): string {
       return serializeCalendarData(createDefaultCalendarData());
     case 'finances':
       return serializeFinancesData(createDefaultFinancesData());
+    case 'library':
+      return JSON.stringify({ version: 1, refs: [] });
     case 'stream':
       return JSON.stringify(createDefaultStreamData());
     case 'canvas':
@@ -1865,6 +1899,10 @@ export function getNoteExcerpt(note: Note, maxLen = 88): string {
 
   if (pageType === 'finances') {
     return getFinancesExcerpt(note.content);
+  }
+
+  if (pageType === 'library') {
+    return '';
   }
 
   if (pageType === 'agenda') {
@@ -1981,6 +2019,7 @@ export function getNoteSearchableText(note: Note): string {
   if (pageType === 'book') return getBookSearchText(parseBookData(note.content));
   if (pageType === 'calendar') return getCalendarSearchText(note.content);
   if (pageType === 'finances') return getFinancesSearchText(note.content);
+  if (pageType === 'library') return '';
 
   if (pageType === 'agenda') {
     const data = parseAgendaData(note.content);
@@ -2096,6 +2135,10 @@ export function exportPageToMarkdown(note: Note): string {
 
   if (pageType === 'finances') {
     return exportFinancesToMarkdown(note.content);
+  }
+
+  if (pageType === 'library') {
+    return '';
   }
 
   if (pageType === 'agenda') {

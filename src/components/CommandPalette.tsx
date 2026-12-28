@@ -247,6 +247,7 @@ interface PaletteEntry {
     | 'routine'
     | 'calendar'
     | 'finances'
+    | 'library'
     | 'book'
     | 'stream'
     | 'canvas'
@@ -1710,6 +1711,8 @@ export function CommandPalette({
         return <CalendarGridIcon size={14} />;
       case 'finances':
         return <CreditCardIcon size={14} />;
+      case 'library':
+        return <FolderIcon size={14} />;
       case 'myday':
         return <TodayIcon size={14} />;
       case 'smartphone':

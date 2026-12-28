@@ -36,6 +36,7 @@ import {
   MediaColumns,
   MediaRow,
   SORTS,
+  deleteLibraryEntry,
   downloadEntry,
   pageEntries,
   plural,
@@ -77,6 +78,8 @@ function pictureEntries(
   item: MediaDiagnosticItem,
   onOpen: () => void,
   onOpenPage: LibraryScreenProps['onOpenPage'],
+  readOnly: boolean,
+  onDelete?: LibraryScreenProps['onDeleteLibraryMedia'],
   onNotify?: (msg: string) => void,
 ): (MenuEntry | false | null)[] {
   return [
@@ -95,14 +98,17 @@ function pictureEntries(
         },
       },
     downloadEntry(item, onNotify),
+    deleteLibraryEntry(item, readOnly, onDelete),
   ];
 }
 
 interface PictureProps {
   item: MediaDiagnosticItem;
   size: ImageSize | undefined;
+  readOnly: boolean;
   onOpen: () => void;
   onOpenPage: LibraryScreenProps['onOpenPage'];
+  onDelete?: LibraryScreenProps['onDeleteLibraryMedia'];
   onNotify?: (msg: string) => void;
   onSize: (id: string, size: ImageSize) => void;
 }
@@ -111,7 +117,7 @@ interface PictureProps {
 const cropOf = (size: ImageSize | undefined) =>
   !size ? undefined : Math.max(size.width, size.height) < SMALL_SIDE ? 'none' : size.width / size.height < 0.5 ? 'top' : undefined;
 
-function PictureRow({ item, size, onOpen, onOpenPage, onNotify, onSize }: PictureProps) {
+function PictureRow({ item, size, readOnly, onOpen, onOpenPage, onDelete, onNotify, onSize }: PictureProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const url = useListImage(ref, item, size);
   const first = item.referencedByNotes[0];
@@ -138,8 +144,9 @@ function PictureRow({ item, size, onOpen, onOpenPage, onNotify, onSize }: Pictur
       }
       badge={size ? `${kind} · ${size.width} × ${size.height}` : kind}
       verb={item.encrypted ? 'Abrir a página de' : 'Ver'}
+      originLabel="Galeria"
       onOpen={item.encrypted && first ? () => onOpenPage(first.id, item.src) : onOpen}
-      entries={() => pictureEntries(item, onOpen, onOpenPage, onNotify)}
+      entries={() => pictureEntries(item, onOpen, onOpenPage, readOnly, onDelete, onNotify)}
       onOpenPage={onOpenPage}
     />
   );
@@ -148,8 +155,10 @@ function PictureRow({ item, size, onOpen, onOpenPage, onNotify, onSize }: Pictur
 function GalleryTile({
   item,
   size,
+  readOnly,
   onOpen,
   onOpenPage,
+  onDelete,
   onNotify,
   onSize,
 }: PictureProps) {
@@ -163,7 +172,7 @@ function GalleryTile({
       className="gallery-tile"
       style={{ '--ratio': tileRatio(size) } as CSSProperties}
       data-tile={item.id}
-      onContextMenu={menu(() => pictureEntries(item, onOpen, onOpenPage, onNotify))}
+      onContextMenu={menu(() => pictureEntries(item, onOpen, onOpenPage, readOnly, onDelete, onNotify))}
     >
       <button
         type="button"
@@ -366,7 +375,15 @@ function useTileMoves(
 }
 
 /** Every picture the visible pages use, each in its own shape. */
-export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddFiles, onNotify }: LibraryScreenProps) {
+export function GalleryScreen({
+  notes,
+  unlockedIds,
+  readOnly,
+  onOpenPage,
+  onAddFiles,
+  onDeleteLibraryMedia,
+  onNotify,
+}: LibraryScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { items, error } = useWorkspaceMedia(notes, unlockedIds);
   const [query, setQuery] = useState('');
@@ -393,6 +410,10 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
   const all = useMemo(() => (items ? listGalleryImages(items) : null), [items]);
   const { ready, sizeOf, learn } = useImageSizes(all);
   const pages = useMemo(() => pagesUsingMedia(all ?? []), [all]);
+  const standaloneCount = useMemo(
+    () => (all ?? []).filter((item) => item.inLibrary && item.referencedByNotes.length === 0).length,
+    [all],
+  );
   const covers = useMemo(() => {
     const byPage = new Map<string, MediaDiagnosticItem>();
     for (const item of all ?? []) {
@@ -400,11 +421,13 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
     }
     return byPage;
   }, [all]);
-  // A page can lose its last picture while it is the filter.
-  const page = pages.find((p) => p.id === pageId) ?? null;
+  // A page or standalone filter can lose its last picture while selected.
+  const activeLibraryFilter = pageId === '__library__' && standaloneCount > 0;
+  const page = activeLibraryFilter ? null : pages.find((p) => p.id === pageId) ?? null;
+  const activeFilterId = activeLibraryFilter ? '__library__' : page?.id ?? null;
   const visible = useMemo(
-    () => sortMedia(filterMedia(all ?? [], query, page?.id ?? null), sort),
-    [all, query, page?.id, sort],
+    () => sortMedia(filterMedia(all ?? [], query, activeFilterId), sort),
+    [all, query, activeFilterId, sort],
   );
   const groups = useMemo(
     () =>
@@ -414,6 +437,7 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
   const viewable = useMemo(() => visible.filter((item) => !item.encrypted), [visible]);
   const openIndex = openId ? viewable.findIndex((item) => item.id === openId) : -1;
 
+  const showChips = (pages.length > 1 || (pages.length >= 1 && standaloneCount > 0)) && Boolean(all) && ready;
   const chips = pages.slice(0, MAX_CHIPS);
   if (page && !chips.includes(page)) chips[chips.length - 1] = page;
   const more = pages.filter((p) => !chips.includes(p));
@@ -421,9 +445,11 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
   const pictureProps = (item: MediaDiagnosticItem): PictureProps => ({
     item,
     size: sizeOf(item.id),
+    readOnly,
     onSize: learn,
     onOpen: () => setOpenId(item.id),
     onOpenPage,
+    onDelete: onDeleteLibraryMedia,
     onNotify,
   });
 
@@ -434,11 +460,13 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
         !all
           ? 'Lendo imagens…'
           : all.length === 0
-            ? 'As imagens das suas páginas'
+            ? 'Suas imagens e mídias das páginas'
             : `${plural(all.length, 'imagem', 'imagens')} · ${formatFileSize(total)}`
       }
       query={query}
       onQuery={setQuery}
+      searchLabel="Buscar por nome ou origem"
+      searchHint="Buscar imagem…"
       view={view}
       views={VIEWS}
       onView={changeView}
@@ -464,16 +492,24 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
       ]}
       accept="image/*"
       addLabel="Adicionar imagens"
-      dropHint="As imagens vão para a página de hoje."
+      dropHint="As imagens ficam salvas na sua Galeria."
       readOnly={readOnly}
       onAddFiles={onAddFiles}
       scrollRef={scrollRef}
     >
       {(openPicker) => (
         <>
-          {pages.length > 1 && all && ready && (
-            <div className="media-chips" role="group" aria-label="Filtrar por página">
-              <PageChip label="Todas" count={all.length} active={!page} onClick={() => setPageId(null)} />
+          {showChips && all && (
+            <div className="media-chips" role="group" aria-label="Filtrar por origem">
+              <PageChip label="Todas" count={all.length} active={!activeFilterId} onClick={() => setPageId(null)} />
+              {standaloneCount > 0 && (
+                <PageChip
+                  label="Galeria"
+                  count={standaloneCount}
+                  active={activeLibraryFilter}
+                  onClick={() => setPageId(activeLibraryFilter ? null : '__library__')}
+                />
+              )}
               {chips.map((p) => (
                 <PageChip
                   key={p.id}
@@ -506,14 +542,20 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
             <EmptyLibrary
               art="blank-page"
               title="Nenhuma imagem ainda"
-              hint="Toda imagem que você colocar numa página aparece aqui."
+              hint="Adicione imagens aqui ou insira em qualquer página para vê-las na Galeria."
               action={readOnly ? undefined : 'Adicionar imagens'}
               onAction={readOnly ? undefined : openPicker}
             />
           ) : visible.length === 0 ? (
             <EmptyLibrary
               title="Nada com essa busca"
-              hint={page ? `Só a página “${page.title}” foi procurada.` : 'Tente outra parte do nome ou da página.'}
+              hint={
+                activeLibraryFilter
+                  ? 'Só foram procuradas imagens salvas direto na Galeria.'
+                  : page
+                    ? `Só a página “${page.title}” foi procurada.`
+                    : 'Tente outra parte do nome ou da origem.'
+              }
               action="Limpar filtros"
               onAction={() => {
                 setQuery('');
@@ -558,6 +600,7 @@ export function GalleryScreen({ notes, unlockedIds, readOnly, onOpenPage, onAddF
               onIndex={(i) => setOpenId(viewable[i].id)}
               onClose={() => setOpenId(null)}
               onOpenPage={onOpenPage}
+              onDelete={onDeleteLibraryMedia}
               onNotify={onNotify}
             />
           )}

@@ -36,6 +36,7 @@ import {
   type FinanceItem,
   type FinancesData,
 } from '../src/lib/finances.ts';
+import { SYSTEM_MEDIA_LIBRARY_NOTE_ID } from '../src/lib/mediaLibrary.ts';
 import type { Note } from '../src/types/note.ts';
 
 function makeItem(overrides: Partial<FinanceItem> = {}): FinanceItem {
@@ -768,6 +769,44 @@ describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => 
         true,
         `Missing SVG case for brand '${brand.id}' in FinanceBrandIcons.tsx`,
       );
+    }
+  });
+});
+
+describe('system modules classification', () => {
+  it('treats finances and media library as system records outside user page lists', async () => {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      configFile: false,
+      logLevel: 'error',
+      appType: 'custom',
+      server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+      optimizeDeps: { noDiscovery: true },
+    });
+    try {
+      const { PAGE_TYPE_LIST, VALID_PAGE_TYPES, isMediaLibraryNote, isSystemNote } =
+        (await vite.ssrLoadModule('/src/lib/pageTypes.ts')) as typeof import('../src/lib/pageTypes.ts');
+
+      assert.equal(isSystemNote(makeNote({ pageType: 'finances' })), true);
+      assert.equal(isSystemNote(makeNote({ pageType: 'library' })), true);
+      assert.equal(isSystemNote(makeNote({ id: SYSTEM_MEDIA_LIBRARY_NOTE_ID, pageType: 'note' })), true);
+
+      for (const pageType of ['note', 'kanban', 'book', 'calendar'] as const) {
+        assert.equal(isSystemNote(makeNote({ id: `user_${pageType}`, pageType })), false);
+      }
+
+      assert.equal(isMediaLibraryNote(makeNote({ pageType: 'library' })), true);
+      assert.equal(isMediaLibraryNote(makeNote({ id: SYSTEM_MEDIA_LIBRARY_NOTE_ID, pageType: 'note' })), true);
+      assert.equal(isMediaLibraryNote(makeNote({ pageType: 'finances' })), false);
+      assert.equal(isMediaLibraryNote(makeNote({ id: 'user_note', pageType: 'note' })), false);
+
+      const creatableTypes = PAGE_TYPE_LIST.map((m) => m.type);
+      assert.equal(creatableTypes.includes('finances'), false);
+      assert.equal(creatableTypes.includes('library'), false);
+      assert.equal(VALID_PAGE_TYPES.has('finances'), true);
+      assert.equal(VALID_PAGE_TYPES.has('library'), true);
+    } finally {
+      await vite.close();
     }
   });
 });

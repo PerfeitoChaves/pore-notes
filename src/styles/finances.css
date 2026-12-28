@@ -2424,6 +2424,16 @@
   background: var(--bg-hover);
 }
 
+.fin-hub-heading {
+  margin: 0;
+  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  font-size: clamp(1.32rem, 2vw, 1.65rem);
+  font-weight: 760;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
 .fin-month-nav {
   display: inline-flex;
   align-items: center;

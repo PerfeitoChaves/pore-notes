@@ -92,13 +92,17 @@ import {
   createVideoBlock,
   parseContentToBlocks,
   serializeBlocksToContent,
-  type EditorBlock,
 } from './lib/blocks';
 import { getSafeActivityNoteLabel, recordActivity } from './lib/activityLog';
 import { toggleChecklistLine } from './lib/markdown';
-import { saveMediaFile } from './lib/mediaStore';
-import { dayPageTitle, findDayPage } from './lib/dayPage';
-import { fileToEditorBlock } from './lib/fileBlocks';
+import { deleteMediaRecordsByIds, saveMediaFile } from './lib/mediaStore';
+import { mediaInUse } from './lib/mediaRefs';
+import {
+  SYSTEM_MEDIA_LIBRARY_NOTE_ID,
+  addLibraryMediaIds,
+  removeLibraryMediaIds,
+} from './lib/mediaLibrary';
+import type { MediaDiagnosticItem } from './lib/mediaDiagnostics';
 import { revealMedia } from './lib/revealMedia';
 import {
   countMyDayPendingItems,
@@ -106,6 +110,8 @@ import {
   exportPageToMarkdown,
   getNotePageType,
   getPageTypeMeta,
+  isMediaLibraryNote,
+  isSystemNote,
   PAGE_TYPE_LIST,
   parseAgendaData,
   parseChecklistData,
@@ -147,6 +153,7 @@ import {
 } from './lib/storage';
 import { onWorkspaceUpdated } from './lib/tabLock';
 import {
+  readMediaHistory,
   saveNoteVersionSnapshot,
   type DecodedVersionSnapshot,
 } from './lib/versionHistory';
@@ -356,6 +363,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     createNewNote,
     createSubpage,
     updateNote,
+    updateSystemMediaLibrary,
     unlockNote,
     lockNote,
     lockAllNotes,
@@ -545,9 +553,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ? `screen:${libraryScreen ?? 'myday'}`
     : activeNote && getNotePageType(activeNote) === 'calendar'
       ? `calendar:${activeNote.id}`
-      : activeNote && getNotePageType(activeNote) === 'finances'
-        ? `finances:${activeNote.id}`
-        : null;
+      : null;
   const [panelPeekKey, setPanelPeekKey] = useState<string | null>(null);
   const panelPeeking = fullScreenKey !== null && panelPeekKey === fullScreenKey;
   const panelAutoHidden = !isMobileScreen && fullScreenKey !== null && !panelPeeking;
@@ -761,6 +767,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   /** The pages as they are now, for work that spans several steps. */
   const notesRef = useRef(activeNotes);
   notesRef.current = activeNotes;
+  const allNotesRef = useRef(notes);
+  allNotesRef.current = notes;
 
   const showFeedback = useCallback((message: string, durationMs = 2600) => {
     if (feedbackTimerRef.current !== null) {
@@ -1006,10 +1014,51 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   // Recompute "today"-based counts when the date rolls over, not only on edits.
   const todayIso = useTodayIso();
+
+  const allFinanceNotes = useMemo(() => {
+    const richness = (n: Note): number => {
+      if (n.lock && !unlockedIds.has(n.id)) return 1;
+      const parsed = parseFinancesData(n.content);
+      return parsed.items.length + (parsed.accounts?.length ?? 0) + (parsed.goals?.length ?? 0);
+    };
+    return notes
+      .filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances')
+      .sort((a, b) => richness(b) - richness(a) || b.updatedAt - a.updatedAt);
+  }, [notes, unlockedIds]);
+
+  const [activeFinanceNoteId, setActiveFinanceNoteId] = useState<string | null>(null);
+  const activeFinanceNote = useMemo(
+    () =>
+      (activeFinanceNoteId ? allFinanceNotes.find((n) => n.id === activeFinanceNoteId) : null) ??
+      allFinanceNotes[0] ??
+      null,
+    [activeFinanceNoteId, allFinanceNotes],
+  );
+
+  // Never keep a system record (Finanças / media library) selected as activeNoteId.
+  useEffect(() => {
+    if (activeNote && isSystemNote(activeNote)) {
+      setActiveNoteId(activeNotes[0]?.id ?? null);
+    }
+  }, [activeNote, activeNotes, setActiveNoteId]);
+
+  const userNotes = useMemo(() => notes.filter((n) => !isSystemNote(n)), [notes]);
+  const myDaySourceNotes = useMemo(
+    () => [...activeNotes, ...allFinanceNotes],
+    [activeNotes, allFinanceNotes],
+  );
+  const mediaSourceNotes = useMemo(
+    () => [
+      ...activeNotes,
+      ...notes.filter((n) => !n.trashedAt && !n.archived && isMediaLibraryNote(n)),
+    ],
+    [activeNotes, notes],
+  );
+
   const myDayPendingCount = useMemo(
-    () => countMyDayPendingItems(activeNotes, unlockedIds),
+    () => countMyDayPendingItems(myDaySourceNotes, unlockedIds),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- todayIso re-runs the count at midnight
-    [activeNotes, unlockedIds, todayIso],
+    [myDaySourceNotes, unlockedIds, todayIso],
   );
 
   const handleOpenMyDay = useCallback(() => {
@@ -1191,9 +1240,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   /**
-   * Files added from the gallery or from the files screen. They have to live on
-   * a page (that is how pore. knows they are in use), so they go to one page a
-   * day; books go to the shelf.
+   * Files added from the gallery or from the files screen are stored directly
+   * in the system media library (tracked inside a hidden internal manifest for
+   * Drive sync, backups, and orphan detection); books go to the shelf.
    */
   const handleAddFiles = useCallback(
     async (files: File[]) => {
@@ -1204,31 +1253,31 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (books.length > 0) await handleImportEpubFiles(books, true);
       if (rest.length === 0) return;
 
-      const title = dayPageTitle(rest.every((f) => f.type.startsWith('image/')) ? 'images' : 'files');
-      const existing = findDayPage(notesRef.current, title);
-      const noteId = existing?.id ?? crypto.randomUUID();
-      const blocks: EditorBlock[] = [];
+      const addedIds: string[] = [];
       const refused: string[] = [];
       for (const file of rest) {
-        const block = await fileToEditorBlock(file, noteId).catch(() => null);
-        if (block) blocks.push(block);
-        else refused.push(file.name);
-      }
-      if (blocks.length > 0) {
-        const added = serializeBlocksToContent(blocks);
-        // Read again: the page may have been written to while the files were being saved.
-        const page = findDayPage(notesRef.current, title);
-        if (page) updateNote(page.id, { content: `${page.content.trimEnd()}\n\n${added}`.trimStart() });
-        else {
-          createNewNote({ pageType: 'note', title, content: added }, noteId);
-          // A new page becomes the open one; nobody asked to leave theirs.
-          setActiveNoteId(activeNoteId);
+        try {
+          const saved = await saveMediaFile(file, file.name, SYSTEM_MEDIA_LIBRARY_NOTE_ID);
+          addedIds.push(saved.id);
+        } catch {
+          refused.push(file.name);
         }
       }
+      if (addedIds.length > 0) {
+        updateSystemMediaLibrary((prev) => addLibraryMediaIds(prev, addedIds));
+        window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: addedIds } }));
+      }
+      const allImages = rest.every((f) => f.type.startsWith('image/'));
       const done =
-        blocks.length === 0
+        addedIds.length === 0
           ? ''
-          : `${blocks.length === 1 ? 'Adicionado' : `${blocks.length} adicionados`} em “${title}”`;
+          : allImages
+            ? addedIds.length === 1
+              ? 'Imagem adicionada à Galeria'
+              : `${addedIds.length} imagens adicionadas à Galeria`
+            : addedIds.length === 1
+              ? 'Arquivo adicionado em Arquivos'
+              : `${addedIds.length} arquivos adicionados em Arquivos`;
       const failed =
         refused.length === 0
           ? ''
@@ -1237,7 +1286,40 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             : `${refused.length} não entraram: não foi possível salvar`;
       showFeedback([done, failed].filter(Boolean).join('. '), failed ? 5200 : 3200);
     },
-    [activeNoteId, createNewNote, handleImportEpubFiles, readOnly, setActiveNoteId, showFeedback, updateNote],
+    [handleImportEpubFiles, readOnly, showFeedback, updateSystemMediaLibrary],
+  );
+
+  const handleDeleteLibraryMedia = useCallback(
+    async (item: MediaDiagnosticItem) => {
+      if (readOnly || !item.inLibrary) return;
+      const usedInPages = item.referencedByNotes.length > 0;
+      if (!usedInPages) {
+        const ok = window.confirm(`Excluir "${item.name}" permanentemente?`);
+        if (!ok) return;
+      }
+      updateSystemMediaLibrary((prev) => removeLibraryMediaIds(prev, [item.id]));
+      if (!usedInPages) {
+        const otherNotes = allNotesRef.current.filter((n) => !isMediaLibraryNote(n));
+        const inUse = mediaInUse(otherNotes, (n) => !n.lock || unlockedIds.has(n.id));
+        const history = await readMediaHistory(new Set(otherNotes.map((n) => n.id))).catch(() => null);
+        const stillReferenced =
+          inUse.open.has(item.id) ||
+          inUse.locked.has(item.id) ||
+          Boolean(history?.references.has(item.id)) ||
+          inUse.silent.size > 0 ||
+          Boolean(history && history.protectedOwners.size > 0);
+        if (!stillReferenced) {
+          await deleteMediaRecordsByIds([item.id]);
+        }
+      }
+      window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: [item.id] } }));
+      showFeedback(
+        usedInPages
+          ? `"${item.name}" removido da biblioteca`
+          : `"${item.name}" excluído`,
+      );
+    },
+    [readOnly, showFeedback, unlockedIds, updateSystemMediaLibrary],
   );
 
   // A file dropped where nothing takes it would replace the whole app with the file.
@@ -1700,50 +1782,72 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     else handleCreatePageOfType('calendar');
   }, [notes, handleSelectNote, handleCreatePageOfType]);
 
-  const allFinanceNotes = useMemo(() => {
-    const richness = (n: Note): number => {
-      if (n.lock && !unlockedIds.has(n.id)) return 1;
-      const parsed = parseFinancesData(n.content);
-      return parsed.items.length + (parsed.accounts?.length ?? 0) + (parsed.goals?.length ?? 0);
-    };
-    return notes
-      .filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances')
-      .sort((a, b) => richness(b) - richness(a) || b.updatedAt - a.updatedAt);
-  }, [notes, unlockedIds]);
-
   const financesPendingCount = useMemo(
-    () => countTodayUnpaidFinances(notes, unlockedIds, todayIso),
-    [notes, unlockedIds, todayIso],
+    () => countTodayUnpaidFinances(allFinanceNotes, unlockedIds, todayIso),
+    [allFinanceNotes, unlockedIds, todayIso],
   );
 
-  /** Opens the finances hub (preferring the most populated finance book, or creating one). */
-  const handleOpenFinances = useCallback(() => {
-    const alreadyViewingFinance =
-      !myDayOpen &&
-      !activeFolderId &&
-      activeNote &&
-      !activeNote.trashedAt &&
-      !activeNote.archived &&
-      getNotePageType(activeNote) === 'finances';
-    if (alreadyViewingFinance) {
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
-        setSidebarOpen(false);
+  /** Opens the system Finanças screen (preferring the target or most populated book, creating one if none exists). */
+  const handleOpenFinances = useCallback(
+    (targetNoteId?: string) => {
+      const requestedId = typeof targetNoteId === 'string' ? targetNoteId : undefined;
+      if (requestedId && allFinanceNotes.some((n) => n.id === requestedId)) {
+        setActiveFinanceNoteId(requestedId);
+      } else if (allFinanceNotes.length === 0) {
+        if (!readOnly) {
+          const created = createNewNote(
+            {
+              pageType: 'finances',
+              title: 'Finanças',
+              content: createDefaultPageContent('finances'),
+            },
+            undefined,
+            { activate: false },
+          );
+          if (created) setActiveFinanceNoteId(created.id);
+        }
+      } else if (!activeFinanceNoteId || !allFinanceNotes.some((n) => n.id === activeFinanceNoteId)) {
+        setActiveFinanceNoteId(allFinanceNotes[0].id);
       }
-      return;
+      handleOpenLibrary('finances');
+    },
+    [
+      activeFinanceNoteId,
+      allFinanceNotes,
+      createNewNote,
+      handleOpenLibrary,
+      readOnly,
+    ],
+  );
+
+  const handleCreateFinanceBook = useCallback(() => {
+    if (readOnly) return;
+    const created = createNewNote(
+      {
+        pageType: 'finances',
+        title: 'Finanças',
+        content: createDefaultPageContent('finances'),
+      },
+      undefined,
+      { activate: false },
+    );
+    if (created) {
+      setActiveFinanceNoteId(created.id);
+      handleOpenLibrary('finances');
     }
-    const existing = allFinanceNotes[0];
-    if (existing) handleSelectNote(existing.id);
-    else if (!readOnly) handleCreatePageOfType('finances');
-  }, [
-    myDayOpen,
-    activeFolderId,
-    activeNote,
-    allFinanceNotes,
-    readOnly,
-    handleSelectNote,
-    handleCreatePageOfType,
-    setSidebarOpen,
-  ]);
+  }, [createNewNote, handleOpenLibrary, readOnly]);
+
+  const handleDeleteFinanceBook = useCallback(
+    (id: string) => {
+      if (readOnly) return;
+      if (activeFinanceNoteId === id) {
+        const fallback = allFinanceNotes.find((n) => n.id !== id);
+        setActiveFinanceNoteId(fallback?.id ?? null);
+      }
+      permanentlyDeleteNote(id);
+    },
+    [activeFinanceNoteId, allFinanceNotes, permanentlyDeleteNote, readOnly],
+  );
 
   /** Opens an existing Flashcards deck (preferring active folder), or creates one. */
   const handleOpenOrCreateStudyDeck = useCallback(() => {
@@ -3304,7 +3408,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   });
 
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
-  const financesActive = !myDayOpen && getNotePageType(activeNote) === 'finances';
+  const financesActive = myDayOpen && libraryScreen === 'finances';
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
@@ -3568,7 +3672,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                     ? 'Arquivos'
                     : libraryScreen === 'cofre'
                       ? 'Cofre'
-                      : undefined
+                      : libraryScreen === 'finances'
+                        ? 'Finanças'
+                        : undefined
             }
             unlockedProtectedCount={unlockedProtectedCount}
             isPinned={Boolean(activeNote?.pinned)}
@@ -3839,34 +3945,89 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               />
             ) : libraryScreen === 'gallery' ? (
               <GalleryScreen
-                notes={activeNotes}
+                notes={mediaSourceNotes}
                 unlockedIds={unlockedIds}
                 readOnly={readOnly}
                 onSelectNote={handleSelectNote}
                 onOpenPage={handleOpenMediaPage}
                 onAddFiles={(files) => void handleAddFiles(files)}
+                onDeleteLibraryMedia={readOnly ? undefined : handleDeleteLibraryMedia}
                 onNotify={showFeedback}
               />
             ) : libraryScreen === 'files' ? (
               <FilesScreen
-                notes={activeNotes}
+                notes={mediaSourceNotes}
                 unlockedIds={unlockedIds}
                 readOnly={readOnly}
                 onSelectNote={handleSelectNote}
                 onOpenPage={handleOpenMediaPage}
                 onAddFiles={(files) => void handleAddFiles(files)}
+                onDeleteLibraryMedia={readOnly ? undefined : handleDeleteLibraryMedia}
                 onNotify={showFeedback}
               />
+            ) : libraryScreen === 'finances' ? (
+              !activeFinanceNote ? (
+                <section className="empty-state">
+                  <EmptyStateArt kind="blank-page" size={118} />
+                  <p className="empty-state-title">Finanças ainda não iniciado.</p>
+                  <p className="empty-state-sub">
+                    Controle assinaturas, receitas, contas, cartões, orçamento e metas em um módulo do sistema.
+                  </p>
+                  {!readOnly && (
+                    <button
+                      type="button"
+                      className="primary-mono-btn"
+                      onClick={handleCreateFinanceBook}
+                    >
+                      <PlusIcon size={16} />
+                      <span>Iniciar Finanças</span>
+                    </button>
+                  )}
+                </section>
+              ) : isNoteLocked(activeFinanceNote) ? (
+                <PinLockView
+                  noteId={activeFinanceNote.id}
+                  noteTitle={activeFinanceNote.title || 'Finanças'}
+                  noteIcon={activeFinanceNote.icon}
+                  lockMode={activeFinanceNote.lock?.mode}
+                  hideTitle={Boolean(activeFinanceNote.lock?.hideTitle)}
+                  onUnlock={(pin) => unlockNote(activeFinanceNote.id, pin)}
+                />
+              ) : (
+                <FinancesPage
+                  note={activeFinanceNote}
+                  allFinanceNotes={allFinanceNotes}
+                  readOnly={readOnly || Boolean(activeFinanceNote.lockedEdit)}
+                  isProtected={Boolean(activeFinanceNote.lock)}
+                  onUpdateTitle={(title) =>
+                    !readOnly &&
+                    !activeFinanceNote.lockedEdit &&
+                    updateNote(activeFinanceNote.id, { title })
+                  }
+                  onUpdateContent={(content) =>
+                    !readOnly &&
+                    !activeFinanceNote.lockedEdit &&
+                    updateNote(activeFinanceNote.id, { content })
+                  }
+                  onCreateFinancePage={readOnly ? undefined : handleCreateFinanceBook}
+                  onDeleteFinancePage={readOnly ? undefined : handleDeleteFinanceBook}
+                  onSelectFinanceBook={(id) => setActiveFinanceNoteId(id)}
+                  onLockNow={() => handleLockNoteWithFeedback(activeFinanceNote.id)}
+                  onOpenPinModal={(mode) => setPinModal({ noteId: activeFinanceNote.id, mode })}
+                  onNotify={showFeedback}
+                />
+              )
             ) : libraryScreen === 'cofre' ? (
               <CofreScreen onNotify={showFeedback} />
             ) : (
               <MyDayView
-                notes={activeNotes}
+                notes={myDaySourceNotes}
                 unlockedIds={unlockedIds}
                 onSelectNote={handleSelectNote}
                 onUpdateNoteContent={(id, content) => updateNote(id, { content })}
                 onCreateQuickNote={handleCreateNote}
                 onOpenCalendar={handleOpenCalendar}
+                onOpenFinances={handleOpenFinances}
                 onOpenBooks={() => handleOpenLibrary('books')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
@@ -3943,7 +4104,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : activePageType === 'flashcards' ? (
               <FlashcardsPage
                 note={activeNote}
-                allNotes={notes}
+                allNotes={userNotes}
                 allFolders={activeFolders}
                 unlockedIds={unlockedIds}
                 childSubpages={childSubpages}
@@ -3978,7 +4139,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : activePageType === 'database' ? (
               <DatabasePage
                 note={activeNote}
-                allNotes={notes}
+                allNotes={userNotes}
                 childSubpages={childSubpages}
                 readOnly={isEditLocked}
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
@@ -3991,7 +4152,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : activePageType === 'calendar' ? (
               <CalendarPage
                 note={activeNote}
-                allNotes={notes}
+                allNotes={userNotes}
                 unlockedIds={unlockedIds}
                 readOnly={isEditLocked}
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
@@ -3999,20 +4160,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onUpdateNoteContent={(id, content) => !isEditLocked && updateNote(id, { content })}
                 onSelectNote={handleSelectNote}
                 focusRequest={calendarFocus?.noteId === activeNote.id ? calendarFocus : null}
-              />
-            ) : activePageType === 'finances' ? (
-              <FinancesPage
-                note={activeNote}
-                childSubpages={childSubpages}
-                allFinanceNotes={allFinanceNotes}
-                readOnly={isEditLocked}
-                onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
-                onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
-                onCreateSubpage={() => !isEditLocked && handleCreateSubpage(activeNote.id)}
-                onCreateFinancePage={() => !isEditLocked && handleCreatePageOfType('finances')}
-                onDeleteFinancePage={(id) => !isEditLocked && deleteNote(id)}
-                onSelectNote={handleSelectNote}
-                onNotify={showFeedback}
               />
             ) : activePageType === 'agenda' ? (
               <AgendaPage
@@ -4026,7 +4173,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : activePageType === 'kanban' ? (
               <KanbanPage
                 note={activeNote}
-                allNotes={notes}
+                allNotes={userNotes}
                 childSubpages={childSubpages}
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
@@ -4046,7 +4193,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : activePageType === 'checklist' ? (
               <ChecklistPage
                 note={activeNote}
-                allNotes={notes}
+                allNotes={userNotes}
                 childSubpages={childSubpages}
                 onUpdateTitle={(title) => !isEditLocked && updateNote(activeNote.id, { title })}
                 onUpdateContent={(content) => !isEditLocked && updateNote(activeNote.id, { content })}
@@ -4083,7 +4230,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   {studyRecallMode ? (
                     <ActiveRecallNoteView
                       note={activeNote}
-                      allNotes={notes}
+                      allNotes={userNotes}
                       unlockedIds={unlockedIds}
                       font={effectiveNoteFont}
                       fontSize={prefs.fontSize}
@@ -4098,7 +4245,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                     <div className="editor-stage">
                       <MarkdownPreview
                         note={activeNote}
-                        allNotes={notes}
+                        allNotes={userNotes}
                         unlockedIds={unlockedIds}
                         font={effectiveNoteFont}
                         fontSize={prefs.fontSize}
@@ -4131,7 +4278,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                       <BlockEditor
                         ref={editorHandleRef}
                         note={activeNote}
-                        allNotes={notes}
+                        allNotes={userNotes}
                         unlockedIds={unlockedIds}
                         font={effectiveNoteFont}
                         fontSize={prefs.fontSize}
@@ -4261,7 +4408,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               <Suspense fallback={null}>
                 <SecondaryNotePane
                   note={secondaryNote}
-                  allNotes={notes}
+                  allNotes={userNotes}
                   unlockedIds={unlockedIds}
                   font={secondaryNote.pageFont ?? prefs.font}
                   fontSize={prefs.fontSize}
@@ -4756,7 +4903,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 activeNote;
               return target && !isNoteLocked(target) ? target : null;
             })()}
-            allNotes={notes}
+            allNotes={userNotes}
             unlockedIds={unlockedIds}
             readOnly={readOnly}
             onUndo={handleGlobalUndo}
@@ -4817,7 +4964,14 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onUnlockEdit={unlockEdit}
             onJumpToNote={(noteId) => {
               closeConflictResolver();
-              handleSelectNote(noteId);
+              const target = notes.find((n) => n.id === noteId);
+              if (target && getNotePageType(target) === 'finances') {
+                handleOpenFinances(noteId);
+              } else if (target && isMediaLibraryNote(target)) {
+                handleOpenLibrary('gallery');
+              } else {
+                handleSelectNote(noteId);
+              }
             }}
             onClose={closeConflictResolver}
           />
@@ -4876,7 +5030,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           <PageSettingsPopover
             anchor={pageSettingsAnchor}
         note={pageSettingsNote}
-        allNotes={notes}
+        allNotes={userNotes}
         folders={activeFolders}
         categories={categories}
         unlockedIds={unlockedIds}
@@ -4952,7 +5106,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         <Suspense fallback={null}>
           <WorkspaceSearchModal
             open={workspaceSearchOpen}
-            notes={notes}
+            notes={userNotes}
             folders={activeFolders}
             allTags={allTags}
             unlockedIds={unlockedIds}

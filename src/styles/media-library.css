@@ -676,6 +676,14 @@ button.files-column:hover,
   text-underline-offset: 3px;
 }
 
+.file-row-origin {
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .file-row-date,
 .file-row-size {
   white-space: nowrap;
@@ -759,6 +767,11 @@ button.files-column:hover,
 :is(.viewer-btn, .viewer-arrow):hover {
   background-color: rgb(255 255 255 / 0.12);
   color: #fff;
+}
+
+.viewer-btn--danger:hover {
+  background-color: rgb(220 38 38 / 0.28);
+  color: #fecaca;
 }
 
 .viewer :is(.viewer-btn, .viewer-arrow, .viewer-page):focus-visible {

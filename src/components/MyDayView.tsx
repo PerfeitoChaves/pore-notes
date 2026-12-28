@@ -51,6 +51,7 @@ interface MyDayViewProps {
   onUpdateNoteContent: (id: string, content: string) => void;
   onCreateQuickNote: () => void;
   onOpenCalendar?: () => void;
+  onOpenFinances?: (noteId?: string) => void;
   onOpenBooks?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
@@ -171,6 +172,7 @@ export function MyDayView({
   onUpdateNoteContent,
   onCreateQuickNote,
   onOpenCalendar,
+  onOpenFinances,
   onOpenBooks,
   onOpenStudyDeck,
   onNotify,
@@ -835,8 +837,12 @@ export function MyDayView({
                       <button
                         type="button"
                         className="day-row-source"
-                        data-opens={`note:${financesOverview.primaryNoteId}`}
-                        onClick={() => onSelectNote(financesOverview.primaryNoteId!)}
+                        data-opens="*finances"
+                        onClick={() =>
+                          onOpenFinances
+                            ? onOpenFinances(financesOverview.primaryNoteId!)
+                            : onSelectNote(financesOverview.primaryNoteId!)
+                        }
                       >
                         Abrir
                       </button>
@@ -867,7 +873,7 @@ export function MyDayView({
                           <li
                             key={entry.key}
                             className={`day-fin-item${occ.paid ? ' is-paid' : ''}`}
-                            data-opens={`note:${entry.noteId}`}
+                            data-opens="*finances"
                           >
                             <button
                               type="button"
@@ -894,7 +900,11 @@ export function MyDayView({
                             <button
                               type="button"
                               className="day-fin-item-main"
-                              onClick={() => onSelectNote(entry.noteId)}
+                              onClick={() =>
+                                onOpenFinances
+                                  ? onOpenFinances(entry.noteId)
+                                  : onSelectNote(entry.noteId)
+                              }
                             >
                               <span className="day-fin-item-name">{occ.item.name}</span>
                               <span className={`day-fin-item-meta${isOverdue ? ' is-overdue' : ''}`}>

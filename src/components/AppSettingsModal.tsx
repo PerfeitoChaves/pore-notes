@@ -2009,9 +2009,13 @@ export function AppSettingsModal({
                                   {formatFileSize(item.size)} ·{' '}
                                   {firstNote
                                     ? `Usado em: ${firstNote.title}`
-                                    : item.encrypted
-                                      ? 'Protegida em nota trancada'
-                                      : 'Sem referência em notas'}
+                                    : item.inLibrary
+                                      ? 'Biblioteca (Galeria / Arquivos)'
+                                      : item.inSystem
+                                        ? 'Sistema (Finanças)'
+                                        : item.encrypted
+                                          ? 'Protegida em nota trancada'
+                                          : 'Sem referência em notas'}
                                 </div>
                               </div>
                               <div className="media-diag-actions">

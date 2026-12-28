@@ -25,6 +25,7 @@ import {
   PlusIcon,
   SearchIcon,
   SortIcon,
+  TrashIcon,
   UploadIcon,
 } from './Icons';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
@@ -37,6 +38,7 @@ export interface LibraryScreenProps {
   /** Opens the page at the place where it uses this file. */
   onOpenPage: (noteId: string, src: string) => void;
   onAddFiles: (files: File[]) => void;
+  onDeleteLibraryMedia?: (item: MediaDiagnosticItem) => void | Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -101,6 +103,26 @@ export function downloadEntry(item: MediaDiagnosticItem, onNotify?: (msg: string
   );
 }
 
+export function deleteLibraryEntry(
+  item: MediaDiagnosticItem,
+  readOnly: boolean,
+  onDelete?: LibraryScreenProps['onDeleteLibraryMedia'],
+): MenuEntry | false {
+  return (
+    !readOnly &&
+    Boolean(onDelete) &&
+    Boolean(item.inLibrary) &&
+    !item.encrypted && {
+      label: item.referencedByNotes.length > 0 ? 'Remover da biblioteca' : 'Excluir',
+      icon: <TrashIcon size={14} />,
+      danger: true,
+      onSelect: () => {
+        void onDelete?.(item);
+      },
+    }
+  );
+}
+
 /* ───────────────────────────── Shared frame ───────────────────────────── */
 
 /** Title, search, ways of looking and adding: the same on both screens. */
@@ -122,8 +144,8 @@ export function LibraryFrame<View extends string>({
   onAddFiles,
   onDropData,
   onPick,
-  searchLabel = 'Buscar por nome ou página',
-  searchHint = 'Buscar nome ou página',
+  searchLabel = 'Buscar por nome ou origem',
+  searchHint = 'Buscar nome ou origem',
   tools,
   className = '',
   children,
@@ -300,6 +322,7 @@ export function MediaRow({
   title = item.name,
   badge,
   verb,
+  originLabel,
   opensNote,
   onOpen,
   entries,
@@ -310,6 +333,7 @@ export function MediaRow({
   title?: string;
   badge: string;
   verb: string;
+  originLabel?: string;
   /** Set when opening it goes to a page, so the page can grow out of the line. */
   opensNote?: string;
   onOpen: () => void;
@@ -339,15 +363,17 @@ export function MediaRow({
           {badge}
           <span className="file-row-meta-phone">
             {' · '}
-            {formatFileSize(item.size)} · {first ? first.title : mediaDayLabel(item.createdAt)}
+            {formatFileSize(item.size)} · {first ? first.title : originLabel && item.inLibrary ? originLabel : mediaDayLabel(item.createdAt)}
           </span>
         </span>
       </span>
       <span className="file-row-page">
-        {first && (
+        {first ? (
           <button type="button" data-no-press="" title={`Ir para “${first.title}”`} onClick={() => onOpenPage(first.id, item.src)}>
             {first.title}
           </button>
+        ) : (
+          originLabel && item.inLibrary && <span className="file-row-origin">{originLabel}</span>
         )}
         {others.length > 0 && <span title={others.map((ref) => ref.title).join(', ')}>+{others.length}</span>}
       </span>
@@ -367,7 +393,7 @@ export function MediaRow({
 }
 
 /** Column titles that sort. The date turns around when pressed again. */
-export function MediaColumns({ sort, onSort, place = 'Página' }: { sort: MediaSort; onSort: (sort: MediaSort) => void; place?: string }) {
+export function MediaColumns({ sort, onSort, place = 'Origem' }: { sort: MediaSort; onSort: (sort: MediaSort) => void; place?: string }) {
   const column = (label: string, active: boolean, next: MediaSort, up: boolean, className: string) => (
     <button
       type="button"

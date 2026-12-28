@@ -1801,7 +1801,7 @@ export function Sidebar({
             )}
             <button
               type="button"
-              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive ? ' is-active' : ''}`}
+              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive ? ' is-active' : ''}`}
               data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"

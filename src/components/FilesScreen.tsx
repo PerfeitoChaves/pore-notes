@@ -46,6 +46,7 @@ import {
   PlayIcon,
   QuadrantIcon,
   RowsIcon,
+  TrashIcon,
 } from './Icons';
 import {
   EmptyLibrary,
@@ -53,6 +54,7 @@ import {
   MediaColumns,
   MediaRow,
   SORTS,
+  deleteLibraryEntry,
   downloadEntry,
   pageEntries,
   plural,
@@ -75,14 +77,16 @@ const PANEL_ROOM = 760;
 interface FileProps {
   item: MediaDiagnosticItem;
   book: BookNoteSummary | null;
+  readOnly: boolean;
   onOpen: () => void;
   onSelectNote: (id: string) => void;
   onOpenPage: LibraryScreenProps['onOpenPage'];
+  onDelete?: LibraryScreenProps['onDeleteLibraryMedia'];
   onNotify?: (msg: string) => void;
 }
 
 /** What a file is called and what opening it does, the same in every view. */
-function factsOf({ item, book, onOpen, onSelectNote, onOpenPage, onNotify }: FileProps) {
+function factsOf({ item, book, readOnly, onOpen, onSelectNote, onOpenPage, onDelete, onNotify }: FileProps) {
   const group = fileGroupOf(item);
   const first = item.referencedByNotes[0];
   const isBook = group === 'books' || Boolean(book);
@@ -101,6 +105,7 @@ function factsOf({ item, book, onOpen, onSelectNote, onOpenPage, onNotify }: Fil
       { label: verb, icon: <EyeIcon size={14} />, onSelect: open },
       !note && pageEntries(item, onOpenPage),
       downloadEntry(item, onNotify),
+      deleteLibraryEntry(item, readOnly, onDelete),
     ],
   };
 }
@@ -134,6 +139,7 @@ function FileRow(props: FileProps) {
       title={title}
       badge={fileBadgeOf(item)}
       verb={item.encrypted ? 'Abrir a página de' : verb}
+      originLabel="Arquivos"
       opensNote={note}
       onOpen={open}
       entries={entries}
@@ -281,7 +287,7 @@ function PanelOption({ picked, onPick, ...props }: FileProps & { picked: boolean
 }
 
 function PanelPreview(props: FileProps) {
-  const { item, book, onOpenPage, onNotify } = props;
+  const { item, book, readOnly, onOpenPage, onDelete, onNotify } = props;
   const { group, note, open, title } = factsOf(props);
   const [first, ...others] = item.referencedByNotes;
   return (
@@ -291,7 +297,7 @@ function PanelPreview(props: FileProps) {
           <strong title={item.name}>{title}</strong>
           <span>
             {mediaDayLabel(item.createdAt)}
-            {first && (
+            {first ? (
               <>
                 {' · '}
                 <button type="button" title={`Ir para “${first.title}”`} onClick={() => onOpenPage(first.id, item.src)}>
@@ -299,9 +305,22 @@ function PanelPreview(props: FileProps) {
                 </button>
                 {others.length > 0 && ` +${others.length}`}
               </>
+            ) : (
+              item.inLibrary && ' · Arquivos'
             )}
           </span>
         </div>
+        {!readOnly && onDelete && item.inLibrary && !item.encrypted && (
+          <button
+            type="button"
+            className="reader-btn"
+            title={item.referencedByNotes.length > 0 ? 'Remover da biblioteca' : 'Excluir'}
+            aria-label={item.referencedByNotes.length > 0 ? `Remover ${item.name} da biblioteca` : `Excluir ${item.name}`}
+            onClick={() => void onDelete(item)}
+          >
+            <TrashIcon size={16} />
+          </button>
+        )}
         {!item.encrypted && (
           <button
             type="button"
@@ -362,7 +381,16 @@ function useRoomFor(ref: RefObject<HTMLElement | null>, width: number): boolean 
 }
 
 /** Every attachment of the visible pages: books, PDFs, documents, sound and video. */
-export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpenPage, onAddFiles, onNotify }: LibraryScreenProps) {
+export function FilesScreen({
+  notes,
+  unlockedIds,
+  readOnly,
+  onSelectNote,
+  onOpenPage,
+  onAddFiles,
+  onDeleteLibraryMedia,
+  onNotify,
+}: LibraryScreenProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { items, error } = useWorkspaceMedia(notes, unlockedIds);
   const [query, setQuery] = useState('');
@@ -415,13 +443,15 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
       return {
         item,
         book: owner ? books.get(owner.id) ?? null : null,
+        readOnly,
         onOpen: () => setOpenId(item.id),
         onSelectNote,
         onOpenPage,
+        onDelete: onDeleteLibraryMedia,
         onNotify,
       };
     },
-    [books, onNotify, onOpenPage, onSelectNote],
+    [books, onDeleteLibraryMedia, onNotify, onOpenPage, onSelectNote, readOnly],
   );
 
   return (
@@ -431,11 +461,13 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
         !all
           ? 'Lendo arquivos…'
           : all.length === 0
-            ? 'Os anexos das suas páginas'
+            ? 'Seus arquivos e anexos do sistema'
             : `${plural(all.length, 'arquivo', 'arquivos')} · ${formatFileSize(total)}`
       }
       query={query}
       onQuery={setQuery}
+      searchLabel="Buscar por nome ou origem"
+      searchHint="Buscar arquivo…"
       view={view}
       views={views}
       onView={(next) => {
@@ -454,7 +486,7 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
         })),
       ]}
       addLabel="Adicionar arquivos"
-      dropHint="Os arquivos vão para a página de hoje; livros, para a estante."
+      dropHint="Os arquivos ficam salvos na sua biblioteca; livros vão para a estante."
       readOnly={readOnly}
       onAddFiles={onAddFiles}
       scrollRef={scrollRef}
@@ -513,7 +545,7 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
             <EmptyLibrary
               art="blank-page"
               title="Nenhum arquivo ainda"
-              hint="Tudo que você anexar numa página aparece aqui: livros, PDFs, planilhas, slides, áudios, vídeos, código."
+              hint="Adicione arquivos direto aqui ou anexe em qualquer página: livros, PDFs, planilhas, slides, áudios, vídeos e código."
               action={readOnly ? undefined : 'Adicionar arquivos'}
               onAction={readOnly ? undefined : openPicker}
             />
@@ -523,7 +555,7 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
               hint={
                 active
                   ? `Só foram procurados arquivos do tipo ${FILE_GROUP_LABELS[active]}.`
-                  : 'Tente outra parte do nome ou da página.'
+                  : 'Tente outra parte do nome ou da origem.'
               }
               action="Limpar filtros"
               onAction={() => {
@@ -561,6 +593,7 @@ export function FilesScreen({ notes, unlockedIds, readOnly, onSelectNote, onOpen
               onIndex={(i) => setOpenId(viewable[i].id)}
               onClose={() => setOpenId(null)}
               onOpenPage={onOpenPage}
+              onDelete={onDeleteLibraryMedia}
               onNotify={onNotify}
             />
           )}

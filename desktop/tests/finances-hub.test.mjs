@@ -31,6 +31,17 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await finRailBtn.click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('.fin-welcome-card').waitFor({ state: 'visible' });
+  await page.locator('.topbar').getByText('Finanças').first().waitFor({ state: 'visible' });
+  assert.equal(await page.locator('.topbar [data-page-dots-trigger]').count(), 0);
+  assert.equal(await live('.fin-page .subpage-footer-strip').count(), 0);
+  const pagesTree = page.locator('section.sidebar-section[aria-label="Páginas"]');
+  if (await pagesTree.isVisible().catch(() => false)) {
+    assert.doesNotMatch(await pagesTree.innerText(), /\bFinanças\b/);
+  }
+  await live('button[aria-label="Opções de Finanças"]').click();
+  await page.locator('[role="menuitem"]', { hasText: 'Proteger Finanças com PIN…' }).waitFor({ state: 'visible' });
+  assert.equal(await page.locator('[role="menuitem"]', { hasText: 'Criar subpágina' }).count(), 0);
+  await page.keyboard.press('Escape');
 
   // 2. Add a checking account, savings account + credit card inside Contas & Cartões
   await clickTab('Contas & Cartões');
