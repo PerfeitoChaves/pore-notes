@@ -6,6 +6,7 @@ import {
   type EventColorSwatch,
   type EventCoverTheme,
   type EventData,
+  type EventModulesConfig,
   type EventMusicCue,
   type EventMusicSection,
   type EventPackingCategory,
@@ -30,6 +31,7 @@ import {
   MapPinIcon,
   PaletteIcon,
   PlusIcon,
+  SparklesIcon,
   TrashIcon,
   WalletIcon,
 } from '../Icons';
@@ -39,11 +41,13 @@ import { EventSubIcon } from './EventIcons';
 export function EventsStudioTab({
   title,
   data,
+  modules,
   readOnly,
   onChangeCoverStyle,
   onAddSwatch,
   onRemoveSwatch,
   onOpenSettings,
+  onOpenInviteCard,
   onAddMusicCue,
   onToggleMusicConfirmed,
   onDeleteMusicCue,
@@ -57,11 +61,13 @@ export function EventsStudioTab({
 }: {
   title: string;
   data: EventData;
+  modules: EventModulesConfig;
   readOnly: boolean;
   onChangeCoverStyle: (theme: EventCoverTheme) => void;
   onAddSwatch: (swatch: EventColorSwatch) => void;
   onRemoveSwatch: (id: string) => void;
   onOpenSettings: () => void;
+  onOpenInviteCard: () => void;
   onAddMusicCue: (cue: EventMusicCue) => void;
   onToggleMusicConfirmed: (id: string) => void;
   onDeleteMusicCue: (id: string) => void;
@@ -190,25 +196,27 @@ export function EventsStudioTab({
           })}
         </div>
 
-        <div className="ev-two-col ev-two-col--even">
-          <div className="ev-venue-box">
-            <span className="ev-kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-              <EventSubIcon kind="ceremony_venue" size={14} />
-              <span>Cerimônia</span>
-            </span>
-            <strong>{data.ceremonyVenueName || 'Ainda não definida'}</strong>
-            <span className="ev-kpi-sub">
-              {[data.ceremonyTime ? `Às ${data.ceremonyTime}` : '', data.ceremonyVenueAddress]
-                .filter(Boolean)
-                .join(' · ') || 'Clique em “Editar locais & traje” para cadastrar.'}
-            </span>
-            {ceremonyMaps && (
-              <a className="ev-link-pill" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
-                <MapPinIcon size={12} />
-                <span>Abrir no Maps</span>
-              </a>
-            )}
-          </div>
+        <div className={modules.ceremony ? 'ev-two-col ev-two-col--even' : 'ev-one-col'}>
+          {modules.ceremony && (
+            <div className="ev-venue-box">
+              <span className="ev-kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                <EventSubIcon kind="ceremony_venue" size={14} />
+                <span>Cerimônia</span>
+              </span>
+              <strong>{data.ceremonyVenueName || 'Ainda não definida'}</strong>
+              <span className="ev-kpi-sub">
+                {[data.ceremonyTime ? `Às ${data.ceremonyTime}` : '', data.ceremonyVenueAddress]
+                  .filter(Boolean)
+                  .join(' · ') || 'Clique em “Editar locais & traje” para cadastrar.'}
+              </span>
+              {ceremonyMaps && (
+                <a className="ev-link-pill" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
+                  <MapPinIcon size={12} />
+                  <span>Abrir no Maps</span>
+                </a>
+              )}
+            </div>
+          )}
 
           <div className="ev-venue-box">
             <span className="ev-kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -285,7 +293,7 @@ export function EventsStudioTab({
       </section>
 
       {/* Músicas & Momentos */}
-      <section className="ev-card">
+      {modules.music && <section className="ev-card">
         <div className="ev-card-head">
           <div>
             <h2 className="ev-card-title">Trilha Sonora & Músicas ({musicCues.length})</h2>
@@ -404,10 +412,10 @@ export function EventsStudioTab({
             </button>
           </form>
         )}
-      </section>
+      </section>}
 
       {/* Documentos, Compras & Kit do Dia */}
-      <section className="ev-card">
+      {modules.packing && <section className="ev-card">
         <div className="ev-card-head">
           <div>
             <h2 className="ev-card-title">Documentos, Compras & Kit do Dia ({packingDone}/{packingItems.length})</h2>
@@ -534,7 +542,7 @@ export function EventsStudioTab({
             </button>
           </form>
         )}
-      </section>
+      </section>}
 
       {/* Central de Dossiê & Exportação */}
       <section className="ev-card">
@@ -542,6 +550,11 @@ export function EventsStudioTab({
           <h2 className="ev-card-title">Central de Dossiê & Exportação</h2>
         </div>
         <div className="ev-dossier-grid">
+          <button type="button" className="ev-dossier-card ev-dossier-card--featured" onClick={onOpenInviteCard}>
+            <SparklesIcon size={16} />
+            <strong>Cartão Save the Date (.png)</strong>
+            <span>Gerar convite visual em Story, Quadrado ou 4:3</span>
+          </button>
           <button type="button" className="ev-dossier-card" onClick={onExportDossier}>
             <DownloadIcon size={16} />
             <strong>Dossiê Completo (.md)</strong>

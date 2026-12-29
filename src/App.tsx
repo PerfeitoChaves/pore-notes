@@ -131,11 +131,18 @@ import {
 import {
   countUrgentEventItems,
   createDefaultEventsData,
+  parseEventsData,
   serializeEventsData,
+  updateCategoryBudgetsForTotal,
   type EventPresetKind,
   type EventVendor,
   type EventVendorPayment,
 } from './lib/events';
+import {
+  duplicateEventData,
+  type DuplicateEventOptions,
+} from './lib/eventsAnalytics';
+import type { CreateEventFormValues } from './components/pages/EventStudioModal';
 import {
   OPEN_STUDY_PDF_EVENT,
   type StudyPdfTarget,
@@ -1910,35 +1917,56 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeEventNoteId, allEventNotes, handleOpenLibrary],
   );
 
+  const eventIconForPreset = (preset: EventPresetKind): string => {
+    const map: Record<EventPresetKind, string> = {
+      wedding: ':icon:wedding-rings:',
+      party: ':icon:party-confetti:',
+      corporate: ':icon:briefcase:',
+      trip: ':icon:honeymoon:',
+      custom: ':icon:champagne:',
+    };
+    return map[preset];
+  };
+
   const handleCreateEventBook = useCallback(
-    (opts?: {
-      preset?: EventPresetKind;
-      title?: string;
-      subtitle?: string;
-      eventDate?: string;
-      expectedGuests?: number;
-      totalBudgetCents?: number;
-    }) => {
+    (opts?: Partial<CreateEventFormValues>) => {
       if (readOnly) return;
       const preset = opts?.preset ?? 'wedding';
-      const data = createDefaultEventsData(preset, opts?.eventDate, todayIso);
+      const useStarter = opts?.includeStarterPlan !== false;
+      const data = useStarter
+        ? createDefaultEventsData(preset, opts?.eventDate, todayIso)
+        : {
+            ...createDefaultEventsData('custom', opts?.eventDate, todayIso),
+            preset,
+            categoryBudgets: {},
+          };
       if (opts?.subtitle !== undefined) data.subtitle = opts.subtitle;
+      if (opts?.monogram !== undefined) data.monogram = opts.monogram;
+      if (opts?.eventTime !== undefined) data.eventTime = opts.eventTime;
+      if (opts?.coverStyle !== undefined) data.coverStyle = opts.coverStyle;
+      if (opts?.coverImage !== undefined) data.coverImage = opts.coverImage;
+      if (opts?.coverFocusY !== undefined) data.coverFocusY = opts.coverFocusY;
+      if (opts?.fontStyle !== undefined) data.fontStyle = opts.fontStyle;
+      if (opts?.accentColor !== undefined) data.accentColor = opts.accentColor;
+      if (opts?.palette !== undefined) data.palette = opts.palette;
+      if (opts?.venueName !== undefined) data.venueName = opts.venueName;
+      if (opts?.venueAddress !== undefined) data.venueAddress = opts.venueAddress;
+      if (opts?.ceremonyVenueName !== undefined) data.ceremonyVenueName = opts.ceremonyVenueName;
+      if (opts?.ceremonyVenueAddress !== undefined) data.ceremonyVenueAddress = opts.ceremonyVenueAddress;
+      if (opts?.ceremonyTime !== undefined) data.ceremonyTime = opts.ceremonyTime;
+      if (opts?.dressCode !== undefined) data.dressCode = opts.dressCode;
+      if (opts?.eventStyle !== undefined) data.eventStyle = opts.eventStyle;
+      if (opts?.modules !== undefined) data.modules = opts.modules;
       if (opts?.expectedGuests !== undefined) data.expectedGuests = opts.expectedGuests;
       if (opts?.totalBudgetCents !== undefined && opts.totalBudgetCents > 0) {
         data.totalBudgetCents = opts.totalBudgetCents;
+        data.categoryBudgets = updateCategoryBudgetsForTotal(data, opts.totalBudgetCents);
       }
-      const defaultIconByPreset: Record<EventPresetKind, string> = {
-        wedding: ':icon:wedding-rings:',
-        party: ':icon:party-confetti:',
-        corporate: ':icon:briefcase:',
-        trip: ':icon:honeymoon:',
-        custom: ':icon:champagne:',
-      };
       const created = createNewNote(
         {
           pageType: 'events',
           title: opts?.title?.trim() || (preset === 'wedding' ? 'Nosso Casamento' : 'Novo Evento'),
-          icon: defaultIconByPreset[preset],
+          icon: eventIconForPreset(preset),
           content: serializeEventsData(data),
         },
         undefined,
@@ -1950,6 +1978,42 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
     },
     [createNewNote, handleOpenLibrary, readOnly, todayIso],
+  );
+
+  const handleDuplicateEventBook = useCallback(
+    (sourceNoteId: string, newTitle: string, opts?: DuplicateEventOptions) => {
+      if (readOnly) return;
+      const source = allEventNotes.find((n) => n.id === sourceNoteId);
+      if (!source || isNoteLocked(source)) return;
+      const parsed = parseEventsData(source.content);
+      const cloned = duplicateEventData(parsed, opts);
+      const created = createNewNote(
+        {
+          pageType: 'events',
+          title: newTitle.trim() || `${source.title.trim() || 'Evento'} (Cópia)`,
+          icon: source.icon || eventIconForPreset(cloned.preset),
+          content: serializeEventsData(cloned),
+        },
+        undefined,
+        { activate: false },
+      );
+      if (created) {
+        setActiveEventNoteId(created.id);
+        handleOpenLibrary('events');
+        showFeedback(`Evento "${created.title}" duplicado!`);
+      }
+    },
+    [allEventNotes, createNewNote, handleOpenLibrary, isNoteLocked, readOnly, showFeedback],
+  );
+
+  const handleUpdateEventContentById = useCallback(
+    (noteId: string, content: string) => {
+      if (readOnly) return;
+      const target = allEventNotes.find((n) => n.id === noteId);
+      if (!target || target.lockedEdit || isNoteLocked(target)) return;
+      updateNote(noteId, { content });
+    },
+    [allEventNotes, isNoteLocked, readOnly, updateNote],
   );
 
   const handleDeleteEventBook = useCallback(
@@ -4248,34 +4312,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 />
               )
             ) : libraryScreen === 'events' ? (
-              !activeEventNote ? (
-                <section className="empty-state">
-                  <EmptyStateArt kind="blank-page" size={118} />
-                  <p className="empty-state-title">Eventos ainda não iniciado.</p>
-                  <p className="empty-state-sub">
-                    Organize casamentos, festas e viagens: datas, cronograma, fornecedores, orçamento e convidados.
-                  </p>
-                  {!readOnly && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
-                      <button
-                        type="button"
-                        className="primary-mono-btn"
-                        onClick={() => handleCreateEventBook({ preset: 'wedding', title: 'Nosso Casamento' })}
-                      >
-                        <PlusIcon size={16} />
-                        <span>Planejar Casamento</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="ghost-btn"
-                        onClick={() => handleCreateEventBook({ preset: 'custom', title: 'Novo Evento' })}
-                      >
-                        <span>Evento em branco</span>
-                      </button>
-                    </div>
-                  )}
-                </section>
-              ) : isNoteLocked(activeEventNote) ? (
+              activeEventNote && isNoteLocked(activeEventNote) ? (
                 <PinLockView
                   noteId={activeEventNote.id}
                   noteTitle={activeEventNote.title || 'Eventos'}
@@ -4286,26 +4323,33 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 />
               ) : (
                 <EventsPage
-                  note={activeEventNote}
+                  note={activeEventNote ?? null}
                   allEventNotes={allEventNotes}
-                  readOnly={readOnly || Boolean(activeEventNote.lockedEdit)}
-                  isProtected={Boolean(activeEventNote.lock)}
+                  lockedNoteIds={unlockedIds}
+                  readOnly={readOnly || Boolean(activeEventNote?.lockedEdit)}
+                  isProtected={Boolean(activeEventNote?.lock)}
                   onUpdateTitle={(title) =>
+                    activeEventNote &&
                     !readOnly &&
                     !activeEventNote.lockedEdit &&
                     updateNote(activeEventNote.id, { title })
                   }
                   onUpdateContent={(content) =>
+                    activeEventNote &&
                     !readOnly &&
                     !activeEventNote.lockedEdit &&
                     updateNote(activeEventNote.id, { content })
                   }
+                  onUpdateEventContentById={readOnly ? undefined : handleUpdateEventContentById}
                   onCreateEventPage={readOnly ? undefined : handleCreateEventBook}
+                  onDuplicateEventPage={readOnly ? undefined : handleDuplicateEventBook}
                   onDeleteEventPage={readOnly ? undefined : handleDeleteEventBook}
                   onSelectEventBook={(id) => setActiveEventNoteId(id)}
                   onSyncPaymentsToFinances={readOnly ? undefined : handleSyncEventPaymentsToFinances}
-                  onLockNow={() => handleLockNoteWithFeedback(activeEventNote.id)}
-                  onOpenPinModal={(mode) => setPinModal({ noteId: activeEventNote.id, mode })}
+                  onLockNow={activeEventNote ? () => handleLockNoteWithFeedback(activeEventNote.id) : undefined}
+                  onOpenPinModal={
+                    activeEventNote ? (mode) => setPinModal({ noteId: activeEventNote.id, mode }) : undefined
+                  }
                   onNotify={showFeedback}
                 />
               )

@@ -2,10 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import {
   EVENT_CATEGORIES,
   EVENT_PHASES,
-  EVENT_PRESETS,
   GUEST_GROUPS,
   VENDOR_STATUS_LIST,
-  addMonthsIso,
   generateInstallmentPlan,
   getLocalTodayIso,
   makeEventItemId,
@@ -13,13 +11,10 @@ import {
   type EventAttachment,
   type EventCategoryId,
   type EventContribution,
-  type EventCoverTheme,
-  type EventData,
   type EventDateItem,
   type EventGuest,
   type EventMilestone,
   type EventMilestonePhase,
-  type EventPresetKind,
   type EventPriority,
   type EventScheduleBlock,
   type EventTableConfig,
@@ -34,31 +29,30 @@ import {
   type VendorStatus,
 } from '../../lib/events';
 import {
-  EVENT_COVER_THEMES,
   SCHEDULE_TRACK_META,
   parseBulkGuestsText,
 } from '../../lib/eventsAnalytics';
 import {
-  FINANCE_CURRENCIES,
   formatCentsForInput,
   formatMoney,
   parseMoneyInputToCents,
   type CurrencyCode,
 } from '../../lib/finances';
 import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
-import { EventPresetBadge } from './EventIcons';
 import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
 
-function EventModalShell({
+export function EventModalShell({
   title,
   wide = false,
+  className,
   onClose,
   children,
 }: {
   title: string;
   wide?: boolean;
+  className?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -82,7 +76,7 @@ function EventModalShell({
       }}
     >
       <div
-        className={`ev-modal${wide ? ' ev-modal--wide' : ''}`}
+        className={`ev-modal${wide ? ' ev-modal--wide' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
@@ -101,400 +95,6 @@ function EventModalShell({
         {children}
       </div>
     </div>
-  );
-}
-
-/* ─────────────────────── Create Event Modal ─────────────────────── */
-
-export interface CreateEventFormValues {
-  preset: EventPresetKind;
-  title: string;
-  subtitle?: string;
-  eventDate: string;
-  expectedGuests: number;
-  totalBudgetCents: number;
-}
-
-export function CreateEventModal({
-  onCreate,
-  onClose,
-}: {
-  onCreate: (values: CreateEventFormValues) => void;
-  onClose: () => void;
-}) {
-  const [preset, setPreset] = useState<EventPresetKind>('wedding');
-  const [title, setTitle] = useState('Nosso Casamento');
-  const [subtitle, setSubtitle] = useState('');
-  const [eventDate, setEventDate] = useState(() => addMonthsIso(getLocalTodayIso(), 12));
-  const [guests, setGuests] = useState('120');
-  const [budget, setBudget] = useState('60000,00');
-
-  const handleSelectPreset = (next: EventPresetKind) => {
-    setPreset(next);
-    const meta = EVENT_PRESETS.find((p) => p.id === next);
-    if (meta) setTitle(meta.defaultTitle);
-    if (next === 'wedding') {
-      setGuests('120');
-      setBudget('60000,00');
-      setEventDate(addMonthsIso(getLocalTodayIso(), 12));
-    } else if (next === 'party') {
-      setGuests('50');
-      setBudget('15000,00');
-      setEventDate(addMonthsIso(getLocalTodayIso(), 2));
-    } else if (next === 'corporate') {
-      setGuests('80');
-      setBudget('30000,00');
-      setEventDate(addMonthsIso(getLocalTodayIso(), 3));
-    } else if (next === 'trip') {
-      setGuests('2');
-      setBudget('12000,00');
-      setEventDate(addMonthsIso(getLocalTodayIso(), 2));
-    } else {
-      setGuests('0');
-      setBudget('');
-    }
-  };
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const trimmed = title.trim() || EVENT_PRESETS.find((p) => p.id === preset)?.defaultTitle || 'Evento';
-    onCreate({
-      preset,
-      title: trimmed,
-      subtitle: subtitle.trim() || undefined,
-      eventDate: eventDate || addMonthsIso(getLocalTodayIso(), 6),
-      expectedGuests: Math.max(0, Math.round(Number(guests) || 0)),
-      totalBudgetCents: parseMoneyInputToCents(budget),
-    });
-  };
-
-  return (
-    <EventModalShell title="Novo evento" onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div className="ev-preset-grid" role="radiogroup" aria-label="Modelo de evento">
-          {EVENT_PRESETS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="radio"
-              aria-checked={preset === p.id}
-              className={`ev-preset-card${preset === p.id ? ' is-selected' : ''}`}
-              onClick={() => handleSelectPreset(p.id)}
-            >
-              <span className="ev-preset-card-head">
-                <EventPresetBadge preset={p.id} size="sm" />
-                <strong>{p.label}</strong>
-              </span>
-              <span>{p.description}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="ev-form-grid">
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-create-title">Nome do evento</label>
-            <input
-              id="ev-create-title"
-              className="ev-input"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Ex.: Nosso Casamento"
-              autoFocus
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-create-sub">Subtítulo / casal (opcional)</label>
-            <input
-              id="ev-create-sub"
-              className="ev-input"
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="Ex.: Ana & Gustavo"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-create-date">Data do evento</label>
-            <input
-              id="ev-create-date"
-              type="date"
-              className="ev-input"
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-create-guests">Previsão de convidados</label>
-            <input
-              id="ev-create-guests"
-              type="number"
-              min="0"
-              className="ev-input"
-              value={guests}
-              onChange={(e) => setGuests(e.target.value)}
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-create-budget">Orçamento total estimado (R$)</label>
-            <input
-              id="ev-create-budget"
-              className="ev-input"
-              value={budget}
-              onChange={(e) => setBudget(e.target.value)}
-              placeholder="60000,00"
-            />
-          </div>
-        </div>
-
-        <div className="ev-modal-foot">
-          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>
-            Cancelar
-          </button>
-          <button type="submit" className="ev-btn ev-btn--primary">
-            Criar evento
-          </button>
-        </div>
-      </form>
-    </EventModalShell>
-  );
-}
-
-/* ────────────────────── Event Settings Modal ────────────────────── */
-
-export function EventSettingsModal({
-  data,
-  onSave,
-  onClose,
-}: {
-  data: EventData;
-  onSave: (patch: Partial<EventData>) => void;
-  onClose: () => void;
-}) {
-  const [coverStyle, setCoverStyle] = useState<EventCoverTheme>(data.coverStyle ?? 'champagne');
-  const [subtitle, setSubtitle] = useState(data.subtitle ?? '');
-  const [eventDate, setEventDate] = useState(data.eventDate);
-  const [eventTime, setEventTime] = useState(data.eventTime ?? '');
-  const [ceremonyVenueName, setCeremonyVenueName] = useState(data.ceremonyVenueName ?? '');
-  const [ceremonyVenueAddress, setCeremonyVenueAddress] = useState(data.ceremonyVenueAddress ?? '');
-  const [ceremonyTime, setCeremonyTime] = useState(data.ceremonyTime ?? '');
-  const [venueName, setVenueName] = useState(data.venueName ?? '');
-  const [venueAddress, setVenueAddress] = useState(data.venueAddress ?? '');
-  const [dressCode, setDressCode] = useState(data.dressCode ?? '');
-  const [eventStyle, setEventStyle] = useState(data.eventStyle ?? '');
-  const [currency, setCurrency] = useState<CurrencyCode>(data.currency);
-  const [expectedGuests, setExpectedGuests] = useState(String(data.expectedGuests));
-  const [contingencyPct, setContingencyPct] = useState(String(data.contingencyPct ?? 10));
-  const [totalBudget, setTotalBudget] = useState(
-    data.totalBudgetCents > 0 ? formatCentsForInput(data.totalBudgetCents, data.currency) : '',
-  );
-  const [notes, setNotes] = useState(data.notes ?? '');
-
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    onSave({
-      coverStyle,
-      subtitle: subtitle.trim() || undefined,
-      eventDate: eventDate || data.eventDate,
-      eventTime: eventTime.trim() || undefined,
-      ceremonyVenueName: ceremonyVenueName.trim() || undefined,
-      ceremonyVenueAddress: ceremonyVenueAddress.trim() || undefined,
-      ceremonyTime: ceremonyTime.trim() || undefined,
-      venueName: venueName.trim() || undefined,
-      venueAddress: venueAddress.trim() || undefined,
-      dressCode: dressCode.trim() || undefined,
-      eventStyle: eventStyle.trim() || undefined,
-      currency,
-      expectedGuests: Math.max(0, Math.round(Number(expectedGuests) || 0)),
-      contingencyPct: Math.max(0, Math.min(50, Math.round(Number(contingencyPct) || 0))),
-      totalBudgetCents: parseMoneyInputToCents(totalBudget),
-      notes: notes.trim() || undefined,
-    });
-  };
-
-  return (
-    <EventModalShell title="Detalhes do evento" wide onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div className="ev-form-grid">
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-sub">Subtítulo / casal</label>
-            <input
-              id="ev-set-sub"
-              className="ev-input"
-              value={subtitle}
-              onChange={(e) => setSubtitle(e.target.value)}
-              placeholder="Ex.: Ana & Gustavo"
-              autoFocus
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-cover">Tema visual</label>
-            <select
-              id="ev-set-cover"
-              className="ev-select"
-              value={coverStyle}
-              onChange={(e) => setCoverStyle(e.target.value as EventCoverTheme)}
-            >
-              {EVENT_COVER_THEMES.map((t) => (
-                <option key={t.id} value={t.id}>{t.label} — {t.description}</option>
-              ))}
-            </select>
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-style">Estilo</label>
-            <input
-              id="ev-set-style"
-              className="ev-input"
-              value={eventStyle}
-              onChange={(e) => setEventStyle(e.target.value)}
-              placeholder="Ex.: Clássico, Boho, Jardim"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-date">Data do evento</label>
-            <input
-              id="ev-set-date"
-              type="date"
-              className="ev-input"
-              value={eventDate}
-              onChange={(e) => setEventDate(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-time">Horário da recepção</label>
-            <input
-              id="ev-set-time"
-              type="time"
-              className="ev-input"
-              value={eventTime}
-              onChange={(e) => setEventTime(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-cvenue">Local da cerimônia (opcional)</label>
-            <input
-              id="ev-set-cvenue"
-              className="ev-input"
-              value={ceremonyVenueName}
-              onChange={(e) => setCeremonyVenueName(e.target.value)}
-              placeholder="Ex.: Capela São Pedro"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-ctime">Horário da cerimônia</label>
-            <input
-              id="ev-set-ctime"
-              type="time"
-              className="ev-input"
-              value={ceremonyTime}
-              onChange={(e) => setCeremonyTime(e.target.value)}
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-caddr">Endereço da cerimônia</label>
-            <input
-              id="ev-set-caddr"
-              className="ev-input"
-              value={ceremonyVenueAddress}
-              onChange={(e) => setCeremonyVenueAddress(e.target.value)}
-              placeholder="Rua, número, cidade"
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-venue">Local principal / recepção</label>
-            <input
-              id="ev-set-venue"
-              className="ev-input"
-              value={venueName}
-              onChange={(e) => setVenueName(e.target.value)}
-              placeholder="Ex.: Fazenda Vista Alegre"
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-addr">Endereço da recepção</label>
-            <input
-              id="ev-set-addr"
-              className="ev-input"
-              value={venueAddress}
-              onChange={(e) => setVenueAddress(e.target.value)}
-              placeholder="Rua, número, cidade"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-dress">Dress code / traje</label>
-            <input
-              id="ev-set-dress"
-              className="ev-input"
-              value={dressCode}
-              onChange={(e) => setDressCode(e.target.value)}
-              placeholder="Ex.: Passeio Completo, Esporte Fino"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-budget">Orçamento total</label>
-            <input
-              id="ev-set-budget"
-              className="ev-input"
-              value={totalBudget}
-              onChange={(e) => setTotalBudget(e.target.value)}
-              placeholder="60000,00"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-guests">Convidados previstos</label>
-            <input
-              id="ev-set-guests"
-              type="number"
-              min="0"
-              className="ev-input"
-              value={expectedGuests}
-              onChange={(e) => setExpectedGuests(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-cont">Reserva de contingência (%)</label>
-            <input
-              id="ev-set-cont"
-              type="number"
-              min="0"
-              max="50"
-              className="ev-input"
-              value={contingencyPct}
-              onChange={(e) => setContingencyPct(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-set-currency">Moeda</label>
-            <select
-              id="ev-set-currency"
-              className="ev-select"
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
-            >
-              {FINANCE_CURRENCIES.map((c) => (
-                <option key={c.code} value={c.code}>{c.label}</option>
-              ))}
-            </select>
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-set-notes">Observações gerais</label>
-            <textarea
-              id="ev-set-notes"
-              className="ev-textarea"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Estilo, regras do local, horários de montagem..."
-            />
-          </div>
-        </div>
-        <div className="ev-modal-foot">
-          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>
-            Cancelar
-          </button>
-          <button type="submit" className="ev-btn ev-btn--primary">
-            Salvar detalhes
-          </button>
-        </div>
-      </form>
-    </EventModalShell>
   );
 }
 

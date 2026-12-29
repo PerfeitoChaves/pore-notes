@@ -19,9 +19,12 @@ import {
   getEventsSearchText,
   normalizeInstagramUrl,
   parseEventsData,
+  resolveEventModules,
   sanitizeEventUrl,
   serializeEventsData,
+  suggestEventMonogram,
   summarizeEvent,
+  updateCategoryBudgetsForTotal,
 } from '../src/lib/events.ts';
 import type { Note } from '../src/types/note.ts';
 
@@ -477,3 +480,184 @@ test('poreIconCatalog includes Eventos & Casamento category with 12 bespoke icon
     );
   }
 });
+
+test('Eventos v3 parser strictly sanitizes coverImage, focus, status, font, accent, monogram, themes, and modules', () => {
+  const validRaw = JSON.stringify({
+    preset: 'wedding',
+    status: 'confirmado',
+    coverStyle: 'rose',
+    coverImage: 'media:img_01-abc',
+    coverFocusY: 140.4,
+    monogram: '  A & L  ',
+    fontStyle: 'classic',
+    accentColor: '#A55268',
+    modules: { guests: true, tables: false, ceremony: 'yes', music: true, packing: false },
+  });
+  const valid = parseEventsData(validRaw);
+  assert.equal(valid.status, 'confirmado');
+  assert.equal(valid.coverStyle, 'rose');
+  assert.equal(valid.coverImage, 'media:img_01-abc');
+  assert.equal(valid.coverFocusY, 100);
+  assert.equal(valid.monogram, 'A & L');
+  assert.equal(valid.fontStyle, 'classic');
+  assert.equal(valid.accentColor, '#a55268');
+  const resolved = resolveEventModules(valid);
+  assert.deepEqual(resolved, {
+    guests: true,
+    tables: false,
+    ceremony: true, // invalid 'yes' falls back to wedding default
+    music: true,
+    packing: false,
+  });
+
+  const lavRaw = JSON.stringify({
+    preset: 'party',
+    status: 'hacked',
+    coverStyle: 'lavender',
+    coverImage: 'https://evil.com/photo.jpg',
+    coverFocusY: -25,
+    monogram: 'ABCDEFGHIJKLMNOPQRSTUV',
+    fontStyle: 'comic',
+    accentColor: 'red',
+  });
+  const lav = parseEventsData(lavRaw);
+  assert.equal(lav.status, undefined);
+  assert.equal(lav.coverStyle, 'lavender');
+  assert.equal(lav.coverImage, undefined);
+  assert.equal(lav.coverFocusY, 0);
+  assert.equal(lav.monogram?.length, 16);
+  assert.equal(lav.fontStyle, undefined);
+  assert.equal(lav.accentColor, undefined);
+
+  const dataUri = parseEventsData(JSON.stringify({ coverImage: 'data:image/png;base64,AAAA' }));
+  assert.equal(dataUri.coverImage, undefined);
+});
+
+test('suggestEventMonogram, resolveEventModules defaults, and updateCategoryBudgetsForTotal behave accurately', () => {
+  assert.equal(suggestEventMonogram('Ana & Pedro'), 'A & P');
+  assert.equal(suggestEventMonogram('Maria e João'), 'M & J');
+  assert.equal(suggestEventMonogram('Nosso Casamento', 'Clara & Luca'), 'C & L');
+  assert.equal(suggestEventMonogram('Festa de Equipe Pore'), 'EP');
+  assert.equal(suggestEventMonogram('Encontro de Equipe Pore'), 'EEP');
+  assert.equal(suggestEventMonogram('Summit'), 'SU');
+  assert.equal(suggestEventMonogram(''), 'E');
+
+  const corp = createDefaultEventsData('corporate', '2027-03-01', '2026-12-01');
+  assert.equal(corp.coverStyle, 'midnight');
+  assert.deepEqual(resolveEventModules(corp), {
+    guests: true,
+    tables: false,
+    ceremony: false,
+    music: false,
+    packing: true,
+  });
+
+  const scaled = updateCategoryBudgetsForTotal(
+    { categoryBudgets: { local: 500_000, buffet: 300_000, foto_video: 200_000 } },
+    1_000_003,
+  );
+  const totalScaled = Object.values(scaled).reduce((acc, v) => acc + (v ?? 0), 0);
+  assert.equal(totalScaled, 1_000_003);
+  assert.equal(scaled.buffet, 300_001);
+  assert.equal(scaled.foto_video, 200_001);
+  assert.equal(scaled.local, 500_001);
+
+  const fallback = updateCategoryBudgetsForTotal({ categoryBudgets: {} }, 5_000_000);
+  assert.equal(Object.values(fallback).reduce((acc, v) => acc + (v ?? 0), 0), 5_000_000);
+  assert.deepEqual(updateCategoryBudgetsForTotal({ categoryBudgets: { local: 100 } }, 0), {});
+});
+
+test('rescheduleEventDates, duplicateEventData, and buildEventInviteText handle v3 workflows cleanly', async () => {
+  const analytics = await import('../src/lib/eventsAnalytics.ts');
+  const source = createDefaultEventsData('wedding', '2027-06-12', '2026-12-28');
+  source.subtitle = 'Ana & Pedro';
+  source.ceremonyVenueName = 'Capela São José';
+  source.ceremonyTime = '16:00';
+  source.venueName = 'Fazenda Imperial';
+  source.dressCode = 'Passeio Completo';
+  source.dates = [
+    { id: 'd_done', title: 'Sinal local', date: '2026-12-01', done: true },
+    { id: 'd_open', title: 'Degustação', date: '2027-01-12', done: false, vendorId: 'v1' },
+  ];
+  source.milestones = [
+    { id: 'm_done', phase: '12m+', title: 'Definir orçamento', dueDate: '2026-06-12', done: true },
+    { id: 'm_open', phase: '1-3m', title: 'Fechar RSVP', dueDate: '2027-04-12', done: false },
+  ];
+  source.vendors = [
+    {
+      id: 'v1',
+      itemName: 'Buffet',
+      category: 'buffet',
+      vendorName: 'Sabor Real',
+      status: 'contratado',
+      contractSigned: true,
+      contractDate: '2026-11-01',
+      quotedCents: 1_000_000,
+      contractedCents: 1_000_000,
+      deliverables: [{ id: 'dlv1', text: 'Menu degustação', done: true }],
+      payments: [
+        {
+          id: 'p1',
+          label: 'Entrada',
+          dueDate: '2026-11-05',
+          amountCents: 200_000,
+          paid: true,
+          paidDate: '2026-11-05',
+          linkedFinanceNoteId: 'fin-note-1',
+          linkedFinanceItemId: 'fin-item-1',
+        },
+      ],
+    },
+  ];
+  source.guests = [
+    { id: 'g1', name: 'Carlos', group: 'amigos', rsvp: 'confirmado', adults: 2, children: 0, inviteSent: true },
+  ];
+  source.tables = [{ id: 't1', name: 'Mesa 1', capacity: 8, shape: 'round' }];
+  source.packingItems = [{ id: 'pk1', category: 'kit_dia', title: 'Alianças', quantity: 1, done: true, vendorId: 'v1' }];
+
+  const shifted = analytics.rescheduleEventDates(source, '2027-07-12');
+  assert.equal(shifted.eventDate, '2027-07-12');
+  assert.equal(shifted.dates.find((d) => d.id === 'd_done')?.date, '2026-12-01');
+  assert.equal(shifted.dates.find((d) => d.id === 'd_open')?.date, '2027-02-11'); // +30 days
+  assert.equal(shifted.milestones.find((m) => m.id === 'm_done')?.dueDate, '2026-06-12');
+  assert.equal(shifted.milestones.find((m) => m.id === 'm_open')?.dueDate, '2027-05-12');
+
+  const dup = analytics.duplicateEventData(source, {
+    newDate: '2028-06-12',
+    recalculateDates: true,
+    resetProgress: true,
+    keepVendors: true,
+    keepGuests: true,
+  });
+  assert.equal(dup.status, 'planejando');
+  assert.equal(dup.eventDate, '2028-06-12');
+  assert.notEqual(dup.vendors[0].id, 'v1');
+  assert.equal(dup.vendors[0].status, 'orcado');
+  assert.equal(dup.vendors[0].contractSigned, undefined);
+  assert.equal(dup.vendors[0].deliverables?.[0].done, false);
+  assert.equal(dup.vendors[0].payments[0].paid, false);
+  assert.equal(dup.vendors[0].payments[0].linkedFinanceNoteId, undefined);
+  assert.equal(dup.vendors[0].payments[0].linkedFinanceItemId, undefined);
+  assert.equal(dup.dates[1].vendorId, dup.vendors[0].id);
+  assert.equal(dup.packingItems?.[0].vendorId, dup.vendors[0].id);
+  assert.equal(dup.packingItems?.[0].done, false);
+  assert.equal(dup.guests[0].rsvp, 'pendente');
+  assert.equal(dup.guests[0].inviteSent, false);
+  assert.notEqual(dup.tables?.[0].id, 't1');
+
+  const leanDup = analytics.duplicateEventData(source, { keepVendors: false, keepGuests: false, resetProgress: false });
+  assert.equal(leanDup.vendors.length, 0);
+  assert.equal(leanDup.guests.length, 0);
+  assert.equal(leanDup.tables, undefined);
+  assert.equal(leanDup.milestones.find((m) => m.title === 'Definir orçamento')?.done, true);
+
+  const inviteText = analytics.buildEventInviteText(source, 'Nosso Casamento', 'Nos vemos lá!', '2027-05-12');
+  assert.ok(inviteText.includes('Save the Date — Nosso Casamento'));
+  assert.ok(inviteText.includes('Ana & Pedro'));
+  assert.ok(inviteText.includes('Faltam 31 dias'));
+  assert.ok(inviteText.includes('Cerimônia: Capela São José (16:00)'));
+  assert.ok(inviteText.includes('Recepção: Fazenda Imperial'));
+  assert.ok(inviteText.includes('Traje: Passeio Completo'));
+  assert.ok(inviteText.includes('Nos vemos lá!'));
+});
+

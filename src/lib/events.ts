@@ -50,7 +50,26 @@ export type GuestGroup =
 
 export type EventPriority = 'baixa' | 'media' | 'alta';
 
-export type EventCoverTheme = 'champagne' | 'botanical' | 'terracotta' | 'midnight' | 'pearl';
+export type EventCoverTheme =
+  | 'champagne'
+  | 'botanical'
+  | 'terracotta'
+  | 'midnight'
+  | 'pearl'
+  | 'rose'
+  | 'lavender';
+
+export type EventStatus = 'planejando' | 'confirmado' | 'reta_final' | 'concluido' | 'arquivado';
+
+export type EventFontStyle = 'editorial' | 'modern' | 'classic';
+
+export interface EventModulesConfig {
+  guests: boolean;
+  tables: boolean;
+  ceremony: boolean;
+  music: boolean;
+  packing: boolean;
+}
 
 export interface EventColorSwatch {
   id: string;
@@ -222,7 +241,14 @@ export interface EventGuest {
 export interface EventData {
   version: 1;
   preset: EventPresetKind;
+  status?: EventStatus;
   coverStyle?: EventCoverTheme;
+  coverImage?: string; // media:<id>
+  coverFocusY?: number; // 0..100
+  monogram?: string;
+  fontStyle?: EventFontStyle;
+  accentColor?: string; // #rrggbb
+  modules?: Partial<EventModulesConfig>;
   subtitle?: string;
   eventDate: string; // YYYY-MM-DD
   eventTime?: string; // HH:mm
@@ -416,6 +442,159 @@ export const GUEST_RSVP_META: Record<GuestRsvpStatus, { label: string; next: Gue
   recusado: { label: 'Recusado', next: 'pendente' },
 };
 
+export const EVENT_STATUS_LIST: readonly {
+  id: EventStatus;
+  label: string;
+  shortLabel: string;
+  tone: 'info' | 'ok' | 'warn' | 'muted';
+  next: EventStatus;
+}[] = [
+  { id: 'planejando', label: 'Planejando', shortLabel: 'Planejando', tone: 'info', next: 'confirmado' },
+  { id: 'confirmado', label: 'Confirmado', shortLabel: 'Confirmado', tone: 'ok', next: 'reta_final' },
+  { id: 'reta_final', label: 'Reta final', shortLabel: 'Reta final', tone: 'warn', next: 'concluido' },
+  { id: 'concluido', label: 'Concluído', shortLabel: 'Concluído', tone: 'ok', next: 'arquivado' },
+  { id: 'arquivado', label: 'Arquivado', shortLabel: 'Arquivado', tone: 'muted', next: 'planejando' },
+];
+
+export const EVENT_STATUS_META: Record<
+  EventStatus,
+  { label: string; shortLabel: string; tone: 'info' | 'ok' | 'warn' | 'muted'; next: EventStatus }
+> = Object.fromEntries(
+  EVENT_STATUS_LIST.map((s) => [s.id, { label: s.label, shortLabel: s.shortLabel, tone: s.tone, next: s.next }]),
+) as Record<
+  EventStatus,
+  { label: string; shortLabel: string; tone: 'info' | 'ok' | 'warn' | 'muted'; next: EventStatus }
+>;
+
+export function getEffectiveEventStatus(data: Pick<EventData, 'status'>): EventStatus {
+  return data.status && VALID_EVENT_STATUSES.has(data.status) ? data.status : 'planejando';
+}
+
+export const EVENT_FONT_STYLES: readonly {
+  id: EventFontStyle;
+  label: string;
+  description: string;
+  cssFamily: string;
+}[] = [
+  {
+    id: 'editorial',
+    label: 'Editorial Serif',
+    description: 'Serifa refinada (Newsreader) estilo convite clássico',
+    cssFamily: 'var(--font-serif)',
+  },
+  {
+    id: 'modern',
+    label: 'Moderna Sans',
+    description: 'Sans-serif limpa e contemporânea (Figtree)',
+    cssFamily: 'var(--font-sans)',
+  },
+  {
+    id: 'classic',
+    label: 'Clássica',
+    description: 'Serifa literária quente e atemporal (Lora)',
+    cssFamily: 'var(--font-lora)',
+  },
+];
+
+export function getDefaultModulesForPreset(preset: EventPresetKind): EventModulesConfig {
+  if (preset === 'wedding') {
+    return { guests: true, tables: true, ceremony: true, music: true, packing: true };
+  }
+  if (preset === 'party') {
+    return { guests: true, tables: true, ceremony: false, music: true, packing: true };
+  }
+  if (preset === 'corporate' || preset === 'trip') {
+    return { guests: true, tables: false, ceremony: false, music: false, packing: true };
+  }
+  return { guests: true, tables: true, ceremony: false, music: true, packing: true };
+}
+
+export function resolveEventModules(
+  data: Pick<EventData, 'preset' | 'modules'>,
+): EventModulesConfig {
+  const defaults = getDefaultModulesForPreset(data.preset);
+  if (!data.modules) return defaults;
+  return {
+    guests: typeof data.modules.guests === 'boolean' ? data.modules.guests : defaults.guests,
+    tables: typeof data.modules.tables === 'boolean' ? data.modules.tables : defaults.tables,
+    ceremony: typeof data.modules.ceremony === 'boolean' ? data.modules.ceremony : defaults.ceremony,
+    music: typeof data.modules.music === 'boolean' ? data.modules.music : defaults.music,
+    packing: typeof data.modules.packing === 'boolean' ? data.modules.packing : defaults.packing,
+  };
+}
+
+const MONOGRAM_STOPWORDS = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'e', 'o', 'a', 'os', 'as', 'nosso', 'nossa',
+  'evento', 'festa', 'viagem', 'planejamento', 'casamento', 'completo', 'retiro',
+  'corporativo', 'em', 'para', 'com',
+]);
+
+export function suggestEventMonogram(title: string, subtitle?: string): string {
+  const checkCouple = (raw: string | undefined): string | null => {
+    if (!raw) return null;
+    const cleaned = raw.trim();
+    if (!cleaned) return null;
+    const sepMatch = cleaned.split(/\s*(?:&|\+|\be\b)\s*/i).map((s) => s.trim()).filter(Boolean);
+    if (sepMatch.length === 2 && (cleaned.includes('&') || cleaned.includes('+') || /\s+e\s+/i.test(cleaned))) {
+      const a = sepMatch[0].match(/[\p{L}\p{N}]/u)?.[0];
+      const b = sepMatch[1].match(/[\p{L}\p{N}]/u)?.[0];
+      if (a && b) return `${a.toUpperCase()} & ${b.toUpperCase()}`;
+    }
+    return null;
+  };
+  const couple = checkCouple(subtitle) ?? checkCouple(title);
+  if (couple) return couple;
+  const words = (title || subtitle || 'E')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.replace(/[^\p{L}\p{N}]/gu, ''))
+    .filter(Boolean);
+  const significant = words.filter((w) => !MONOGRAM_STOPWORDS.has(w.toLocaleLowerCase('pt-BR')));
+  const chosen = significant.length > 0 ? significant : words;
+  if (chosen.length >= 2) {
+    return chosen.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+  }
+  if (chosen.length === 1) {
+    return chosen[0].slice(0, 2).toUpperCase();
+  }
+  return 'EV';
+}
+
+export function updateCategoryBudgetsForTotal(
+  prev: Pick<EventData, 'categoryBudgets'>,
+  nextTotalCents: number,
+): Partial<Record<EventCategoryId, number>> {
+  const target = Math.max(0, Math.round(nextTotalCents));
+  if (target <= 0) return {};
+  const entries = Object.entries(prev.categoryBudgets).filter(
+    ([, val]) => typeof val === 'number' && val > 0,
+  ) as [EventCategoryId, number][];
+  if (entries.length === 0) {
+    return weddingCategoryBudgets(target);
+  }
+  const prevSum = entries.reduce((sum, [, val]) => sum + val, 0);
+  if (prevSum <= 0) return weddingCategoryBudgets(target);
+
+  const scaled: Partial<Record<EventCategoryId, number>> = {};
+  let assigned = 0;
+  let largestKey = entries[0][0];
+  let largestVal = entries[0][1];
+  for (const [id, val] of entries) {
+    if (val > largestVal) {
+      largestVal = val;
+      largestKey = id;
+    }
+    const nextVal = Math.round((val / prevSum) * target);
+    scaled[id] = nextVal;
+    assigned += nextVal;
+  }
+  const diff = target - assigned;
+  if (diff !== 0) {
+    scaled[largestKey] = Math.max(0, (scaled[largestKey] ?? 0) + diff);
+  }
+  return scaled;
+}
+
 export const EVENT_PRESETS: readonly {
   id: EventPresetKind;
   label: string;
@@ -462,7 +641,24 @@ const VALID_GUEST_GROUPS = new Set<GuestGroup>(GUEST_GROUPS.map((g) => g.id));
 const VALID_RSVP = new Set<GuestRsvpStatus>(['pendente', 'confirmado', 'recusado']);
 const VALID_PRIORITIES = new Set<EventPriority>(['baixa', 'media', 'alta']);
 const VALID_CURRENCIES = new Set<CurrencyCode>(['BRL', 'USD', 'EUR']);
-const VALID_COVER_THEMES = new Set<EventCoverTheme>(['champagne', 'botanical', 'terracotta', 'midnight', 'pearl']);
+const VALID_COVER_THEMES = new Set<EventCoverTheme>([
+  'champagne',
+  'botanical',
+  'terracotta',
+  'midnight',
+  'pearl',
+  'rose',
+  'lavender',
+]);
+const VALID_EVENT_STATUSES = new Set<EventStatus>([
+  'planejando',
+  'confirmado',
+  'reta_final',
+  'concluido',
+  'arquivado',
+]);
+const VALID_FONT_STYLES = new Set<EventFontStyle>(['editorial', 'modern', 'classic']);
+const COVER_MEDIA_URI_RE = /^media:[a-zA-Z0-9_-]+$/;
 const VALID_TABLE_SHAPES = new Set<EventTableShape>(['round', 'rect', 'imperial']);
 const VALID_MUSIC_SECTIONS = new Set<EventMusicSection>(['cerimonia', 'recepcao', 'festa', 'proibidas']);
 const VALID_PACKING_CATS = new Set<EventPackingCategory>(['documentos', 'kit_dia', 'diy_compras', 'enxoval', 'logistica']);
@@ -1086,6 +1282,36 @@ export function parseEventsData(raw: string): EventData {
       typeof parsed.coverStyle === 'string' && VALID_COVER_THEMES.has(parsed.coverStyle as EventCoverTheme)
         ? (parsed.coverStyle as EventCoverTheme)
         : undefined;
+    const status: EventStatus | undefined =
+      typeof parsed.status === 'string' && VALID_EVENT_STATUSES.has(parsed.status as EventStatus)
+        ? (parsed.status as EventStatus)
+        : undefined;
+    const fontStyle: EventFontStyle | undefined =
+      typeof parsed.fontStyle === 'string' && VALID_FONT_STYLES.has(parsed.fontStyle as EventFontStyle)
+        ? (parsed.fontStyle as EventFontStyle)
+        : undefined;
+    const coverImage =
+      typeof parsed.coverImage === 'string' && COVER_MEDIA_URI_RE.test(parsed.coverImage.trim())
+        ? parsed.coverImage.trim()
+        : undefined;
+    const coverFocusY =
+      typeof parsed.coverFocusY === 'number' && Number.isFinite(parsed.coverFocusY)
+        ? Math.max(0, Math.min(100, Math.round(parsed.coverFocusY)))
+        : undefined;
+    const accentColor =
+      typeof parsed.accentColor === 'string' && HEX_COLOR_RE.test(parsed.accentColor.trim())
+        ? parsed.accentColor.trim().toLowerCase()
+        : undefined;
+    const monogram = cleanStr(parsed.monogram, 16);
+    let modules: Partial<EventModulesConfig> | undefined;
+    if (parsed.modules && typeof parsed.modules === 'object') {
+      const mRaw = parsed.modules as Record<string, unknown>;
+      const cleaned: Partial<EventModulesConfig> = {};
+      for (const key of ['guests', 'tables', 'ceremony', 'music', 'packing'] as const) {
+        if (typeof mRaw[key] === 'boolean') cleaned[key] = mRaw[key];
+      }
+      if (Object.keys(cleaned).length > 0) modules = cleaned;
+    }
     const contingencyPct =
       typeof parsed.contingencyPct === 'number' && Number.isFinite(parsed.contingencyPct)
         ? Math.max(0, Math.min(50, Math.round(parsed.contingencyPct)))
@@ -1094,7 +1320,14 @@ export function parseEventsData(raw: string): EventData {
     return {
       version: 1,
       preset,
+      status,
       coverStyle,
+      coverImage,
+      coverFocusY,
+      monogram,
+      fontStyle,
+      accentColor,
+      modules,
       subtitle: cleanStr(parsed.subtitle, 160),
       eventDate,
       eventTime: cleanTime(parsed.eventTime),
@@ -1213,7 +1446,10 @@ export function createDefaultEventsData(
     return {
       version: 1,
       preset: 'wedding',
+      status: 'planejando',
       coverStyle: 'champagne',
+      fontStyle: 'editorial',
+      modules: getDefaultModulesForPreset('wedding'),
       subtitle: 'Planejamento do casamento',
       eventDate: defaultDate,
       eventTime: '16:30',
@@ -1329,6 +1565,10 @@ export function createDefaultEventsData(
     return {
       version: 1,
       preset: 'party',
+      status: 'planejando',
+      coverStyle: 'rose',
+      fontStyle: 'modern',
+      modules: getDefaultModulesForPreset('party'),
       subtitle: 'Celebração',
       eventDate: defaultDate,
       eventTime: '19:00',
@@ -1362,6 +1602,10 @@ export function createDefaultEventsData(
     return {
       version: 1,
       preset: 'corporate',
+      status: 'planejando',
+      coverStyle: 'midnight',
+      fontStyle: 'modern',
+      modules: getDefaultModulesForPreset('corporate'),
       subtitle: 'Evento corporativo',
       eventDate: defaultDate,
       eventTime: '09:00',
@@ -1394,6 +1638,10 @@ export function createDefaultEventsData(
     return {
       version: 1,
       preset: 'trip',
+      status: 'planejando',
+      coverStyle: 'botanical',
+      fontStyle: 'modern',
+      modules: getDefaultModulesForPreset('trip'),
       subtitle: 'Roteiro e reservas',
       eventDate: defaultDate,
       eventTime: '08:00',
@@ -1420,6 +1668,10 @@ export function createDefaultEventsData(
   return {
     version: 1,
     preset: 'custom',
+    status: 'planejando',
+    coverStyle: 'pearl',
+    fontStyle: 'modern',
+    modules: getDefaultModulesForPreset('custom'),
     eventDate: defaultDate,
     currency: 'BRL',
     expectedGuests: 0,

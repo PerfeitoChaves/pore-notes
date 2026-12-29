@@ -61,11 +61,23 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(url, { waitUntil: 'networkidle' });
 
-  // Open Eventos via rail button
+  // Open Eventos via rail button (empty Central de Eventos gallery)
   await page.locator('.app-rail [aria-label^="Eventos"]').click();
-  await page.getByRole('button', { name: 'Planejar Casamento' }).waitFor({ timeout: 10000 });
+  await page.locator('.ev-hub-empty-hero').waitFor({ timeout: 10000 });
   await page.getByRole('button', { name: 'Planejar Casamento' }).click();
+  await page.locator('.ev-banner').waitFor({ timeout: 10000 });
   await page.locator('.ev-hero').waitFor({ timeout: 10000 });
+
+  // Inline banner status switcher & date popover
+  await page.locator('.ev-banner .ev-status-pill').click();
+  await page.getByRole('menuitem', { name: 'Confirmado' }).click();
+  await page.locator('.ev-banner .ev-status-pill', { hasText: 'Confirmado' }).waitFor();
+
+  await page.locator('.ev-banner-chip').first().click();
+  await page.locator('#ev-pop-date').fill('2028-06-15');
+  await page.getByText('Recalcular prazos das tarefas pendentes').waitFor();
+  await page.getByRole('button', { name: 'Aplicar' }).click();
+  await page.locator('#ev-pop-date').waitFor({ state: 'detached' });
 
   // Add 2 competing vendors for "Fotógrafo"
   await page.getByRole('tab', { name: /Fornecedores/ }).click();
@@ -145,7 +157,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await gstDlg.getByRole('button', { name: 'Salvar' }).click();
   await gstDlg.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Pendente', exact: true }).click();
-  await page.getByRole('button', { name: 'Confirmado', exact: true }).waitFor();
+  await page.locator('button[title="Clique para alternar RSVP"]', { hasText: 'Confirmado' }).waitFor();
   await page.locator('.ev-subtabs [role="tab"]', { hasText: 'Por mesas' }).click();
   await page.locator('.ev-page').getByText('Mesa 1').waitFor();
   await page.locator('.ev-page').getByText('2 lugares').waitFor();
@@ -183,19 +195,95 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.ev-page[data-cover="botanical"]').waitFor();
   await page.getByRole('button', { name: /Dossiê Completo/ }).waitFor();
 
-  // Mobile layout check across all 6 tabs at 412x915
+  // Personalizar modal (4 tabs + smart actions + module toggle)
+  await page.getByRole('button', { name: 'Personalizar', exact: true }).click();
+  const cusDlg = page.getByRole('dialog');
+  await cusDlg.locator('#ev-set-sub').fill('Ana & Pedro');
+  await cusDlg.getByRole('button', { name: 'Sugerir' }).click();
+  assert.equal(await cusDlg.locator('#ev-set-mono').inputValue(), 'A & P');
+  await cusDlg.getByRole('tab', { name: 'Data & Locais' }).click();
+  await cusDlg.locator('#ev-set-venue').fill('Fazenda Imperial');
+  await cusDlg.locator('#ev-set-date').fill('2028-09-20');
+  await cusDlg.getByText(/Recalcular/).waitFor();
+  await cusDlg.getByRole('tab', { name: 'Orçamento & Escala' }).click();
+  await cusDlg.locator('#ev-set-budget').fill('80000,00');
+  await cusDlg.getByText(/Redistribuir/).waitFor();
+  await cusDlg.getByRole('tab', { name: 'Módulos & Controle' }).click();
+  await cusDlg.getByLabel(/Convidados & RSVP/).uncheck();
+  await cusDlg.getByRole('button', { name: 'Salvar personalização' }).click();
+  await cusDlg.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.ev-tabs [role="tab"]', { hasText: /Convidados/ }).count(), 0);
+
+  // Re-enable Convidados & RSVP
+  await page.getByRole('button', { name: 'Personalizar', exact: true }).click();
+  const cusDlg2 = page.getByRole('dialog');
+  await cusDlg2.getByRole('tab', { name: 'Módulos & Controle' }).click();
+  await cusDlg2.getByLabel(/Convidados & RSVP/).check();
+  await cusDlg2.getByRole('button', { name: 'Salvar personalização' }).click();
+  await cusDlg2.waitFor({ state: 'detached' });
+  await page.locator('.ev-tabs [role="tab"]', { hasText: /Convidados/ }).waitFor();
+
+  // Save the Date PNG studio modal
+  await page.getByRole('button', { name: 'Convite', exact: true }).click();
+  const invDlg = page.getByRole('dialog');
+  await invDlg.getByRole('tab', { name: 'Quadrado 1:1' }).click();
+  await invDlg.getByRole('tab', { name: 'Noturno' }).click();
+  await invDlg.locator('.ev-invite-preview--square.is-dark').waitFor();
+  await page.keyboard.press('Escape');
+  await invDlg.waitFor({ state: 'detached' });
+
+  // Gallery ("Todos os eventos"), 3-step Creation Studio, Duplicate & Archive/Restore
+  await page.getByRole('button', { name: /Todos os eventos/ }).click();
+  await page.locator('.ev-hub-page-title', { hasText: 'Meus Eventos' }).waitFor();
+  assert.equal(await page.locator('.ev-hub-card').count(), 1);
+
+  await page.getByRole('button', { name: 'Novo evento', exact: true }).click();
+  const wizDlg = page.getByRole('dialog');
+  await wizDlg.locator('.ev-studio-preview-card').waitFor();
+  await wizDlg.getByRole('radio', { name: /Festa/ }).click();
+  await wizDlg.locator('#ev-create-title').fill('Aniversário 30 Anos');
+  await wizDlg.getByRole('button', { name: 'Continuar' }).click();
+  await wizDlg.getByRole('radio', { name: /Lavanda/ }).click();
+  await wizDlg.getByRole('button', { name: 'Continuar' }).click();
+  await wizDlg.getByRole('button', { name: 'Criar evento' }).click();
+  await wizDlg.waitFor({ state: 'detached' });
+  await page.locator('.ev-banner[data-cover="lavender"]').waitFor();
+
+  await page.getByRole('button', { name: /Todos os eventos/ }).click();
+  assert.equal(await page.locator('.ev-hub-card').count(), 2);
+  await page.getByRole('button', { name: 'Duplicar Aniversário 30 Anos' }).click();
+  const dupDlg = page.getByRole('dialog');
+  await dupDlg.getByRole('button', { name: 'Duplicar evento' }).click();
+  await dupDlg.waitFor({ state: 'detached' });
+  await page.locator('.ev-banner').waitFor();
+
+  await page.getByRole('button', { name: /Todos os eventos/ }).click();
+  assert.equal(await page.locator('.ev-hub-card').count(), 3);
+  await page.getByRole('button', { name: 'Arquivar Aniversário 30 Anos (Cópia)' }).click();
+  assert.equal(await page.locator('.ev-hub-card').count(), 2);
+  await page.getByRole('tab', { name: 'Arquivados' }).click();
+  assert.equal(await page.locator('.ev-hub-card').count(), 1);
+  await page.getByRole('button', { name: 'Restaurar Aniversário 30 Anos (Cópia)' }).click();
+  await page.getByRole('tab', { name: 'Ativos' }).click();
+  assert.equal(await page.locator('.ev-hub-card').count(), 3);
+
+  // Mobile layout check on populated gallery + all 6 tabs of the wedding event at 412x915
   await page.setViewportSize({ width: 412, height: 915 });
   await page.waitForTimeout(300);
-  const drawerOpen = await page.locator('.sidebar[aria-hidden="false"]').isVisible().catch(() => false);
-  if (!drawerOpen) {
-    await page.getByRole('button', { name: 'Abrir páginas e pastas' }).click();
+  const drawerVisible = await page.locator('.sidebar[aria-hidden="false"]').isVisible().catch(() => false);
+  if (drawerVisible) {
+    await page.locator('.sidebar-mobile-close-btn').click();
+    await page.locator('.sidebar[aria-hidden="true"]').waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(250);
   }
-  await page.locator('.sidebar .sidebar-nav-item', { hasText: 'Eventos' }).click();
-  await page.locator('.sidebar[aria-hidden="true"]').waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
-  await page.waitForTimeout(350);
-  const tabs = ['Visão Geral', 'Cronograma', 'Fornecedores', 'Orçamento', 'Convidados', 'Dossiê'];
   const problems = [];
+  for (const line of await page.evaluate(findOverflow)) problems.push(`Galeria: ${line}`);
+  for (const line of await page.evaluate(findLabelsToSelect)) problems.push(`Galeria: ${line}`);
+
+  await page.locator('.ev-hub-card', { hasText: 'Nosso Casamento' }).getByRole('button', { name: 'Abrir' }).click();
+  await page.locator('.ev-tabs [role="tab"]').first().waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  const tabs = ['Visão Geral', 'Cronograma', 'Fornecedores', 'Orçamento', 'Convidados', 'Dossiê'];
   for (const name of tabs) {
     await page.locator('.ev-tabs [role="tab"]', { hasText: name }).click();
     await page.waitForTimeout(250);

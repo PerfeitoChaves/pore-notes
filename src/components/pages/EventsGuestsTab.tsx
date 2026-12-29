@@ -48,6 +48,7 @@ export function EventsGuestsTab({
   onEditTable,
   onDeleteTable,
   onExportGuestsCsv,
+  showTables = true,
   onNotify,
 }: {
   title: string;
@@ -68,6 +69,7 @@ export function EventsGuestsTab({
   onEditTable: (table: EventTableConfig) => void;
   onDeleteTable: (id: string) => void;
   onExportGuestsCsv: () => void;
+  showTables?: boolean;
   onNotify?: (msg: string) => void;
 }) {
   const summary = summarizeEvent(data, todayIso);
@@ -79,6 +81,12 @@ export function EventsGuestsTab({
   const [viewMode, setViewMode] = useState<GuestViewMode>('list');
   const [genTableCount, setGenTableCount] = useState('10');
   const [genTableCap, setGenTableCap] = useState('8');
+
+  const viewOptions = useMemo(
+    () => (showTables ? GUEST_VIEW_OPTIONS : GUEST_VIEW_OPTIONS.filter((o) => o.value !== 'tables')),
+    [showTables],
+  );
+  const activeViewMode: GuestViewMode = !showTables && viewMode === 'tables' ? 'list' : viewMode;
 
   const tableConfigs = useMemo(() => data.tables ?? [], [data.tables]);
   const tableConfigByName = useMemo(
@@ -211,7 +219,7 @@ export function EventsGuestsTab({
             placeholder="Buscar convidado, mesa, presente ou restrição..."
             aria-label="Buscar convidados"
           />
-          {viewMode === 'list' && (
+          {activeViewMode === 'list' && (
             <>
               <select
                 className="ev-select"
@@ -251,8 +259,8 @@ export function EventsGuestsTab({
         </div>
         <div className="ev-toolbar-actions">
           <SegmentedControl
-            options={GUEST_VIEW_OPTIONS}
-            value={viewMode}
+            options={viewOptions}
+            value={activeViewMode}
             onChange={setViewMode}
             ariaLabel="Visualização de convidados"
             className="ev-subtabs"
@@ -276,7 +284,7 @@ export function EventsGuestsTab({
         </div>
       </div>
 
-      {viewMode === 'catering' ? (
+      {activeViewMode === 'catering' ? (
         <div className="ev-stack">
           <section className="ev-card">
             <div className="ev-card-head">
@@ -332,7 +340,7 @@ export function EventsGuestsTab({
             )}
           </section>
         </div>
-      ) : viewMode === 'tables' ? (
+      ) : activeViewMode === 'tables' ? (
         <div className="ev-stack">
           {!readOnly && (
             <div className="ev-toolbar">

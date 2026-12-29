@@ -3,7 +3,9 @@ import {
   VENDOR_STATUS_META,
   addDaysIso,
   addMonthsIso,
+  diffDaysIso,
   exportEventScheduleMarkdown,
+  formatCountdownLabel,
   formatEventDatePt,
   formatEventShortDatePt,
   getEventCategorySummary,
@@ -59,12 +61,100 @@ export const EVENT_COVER_THEMES: readonly {
   label: string;
   description: string;
   swatch: string;
+  previewGradient: string;
+  defaultPalette: readonly { name: string; hex: string }[];
 }[] = [
-  { id: 'champagne', label: 'Champagne', description: 'Clássico quente e dourado', swatch: '#8b5e3c' },
-  { id: 'botanical', label: 'Botânico', description: 'Verde oliva e jardim', swatch: '#4a6b52' },
-  { id: 'terracotta', label: 'Terracota', description: 'Solar, rústico e mediterrâneo', swatch: '#a84d32' },
-  { id: 'midnight', label: 'Meia-noite', description: 'Azul profundo e gala', swatch: '#2e4a73' },
-  { id: 'pearl', label: 'Pérola', description: 'Minimalista e editorial', swatch: '#5e5c64' },
+  {
+    id: 'champagne',
+    label: 'Champagne',
+    description: 'Clássico quente e dourado',
+    swatch: '#8b5e3c',
+    previewGradient: 'linear-gradient(135deg, #f7f1e6 0%, #ede0cb 58%, #e1ccb0 100%)',
+    defaultPalette: [
+      { name: 'Champagne', hex: '#d9c5a3' },
+      { name: 'Oliva', hex: '#6b7d5c' },
+      { name: 'Terracota', hex: '#b56e4d' },
+      { name: 'Marfim', hex: '#f4efe6' },
+    ],
+  },
+  {
+    id: 'botanical',
+    label: 'Botânico',
+    description: 'Verde oliva e jardim',
+    swatch: '#4a6b52',
+    previewGradient: 'linear-gradient(135deg, #eef3ee 0%, #d8e5d8 58%, #c0d4c2 100%)',
+    defaultPalette: [
+      { name: 'Sálvia', hex: '#7a9a7e' },
+      { name: 'Eucalipto', hex: '#4a6b52' },
+      { name: 'Linho', hex: '#f2efe9' },
+      { name: 'Ouro velho', hex: '#b0915c' },
+    ],
+  },
+  {
+    id: 'terracotta',
+    label: 'Terracota',
+    description: 'Solar, rústico e mediterrâneo',
+    swatch: '#a84d32',
+    previewGradient: 'linear-gradient(135deg, #f8efe9 0%, #efd5c6 58%, #e3b9a2 100%)',
+    defaultPalette: [
+      { name: 'Terracota', hex: '#a84d32' },
+      { name: 'Âmbar', hex: '#c87d4b' },
+      { name: 'Areia', hex: '#e6d3bd' },
+      { name: 'Oliva seca', hex: '#6e7251' },
+    ],
+  },
+  {
+    id: 'midnight',
+    label: 'Meia-noite',
+    description: 'Azul profundo e gala',
+    swatch: '#2e4a73',
+    previewGradient: 'linear-gradient(135deg, #edf1f8 0%, #d3dfef 58%, #b7cae4 100%)',
+    defaultPalette: [
+      { name: 'Azul noite', hex: '#233857' },
+      { name: 'Ardósia', hex: '#54739a' },
+      { name: 'Prata', hex: '#c7cfd9' },
+      { name: 'Champagne', hex: '#d8be8f' },
+    ],
+  },
+  {
+    id: 'pearl',
+    label: 'Pérola',
+    description: 'Minimalista e editorial',
+    swatch: '#5e5c64',
+    previewGradient: 'linear-gradient(135deg, #f5f4f6 0%, #e7e5ea 58%, #d7d4dc 100%)',
+    defaultPalette: [
+      { name: 'Grafite', hex: '#3d3b42' },
+      { name: 'Cinza seda', hex: '#96939d' },
+      { name: 'Pérola', hex: '#efedf1' },
+      { name: 'Blush suave', hex: '#cbb6b8' },
+    ],
+  },
+  {
+    id: 'rose',
+    label: 'Rosé',
+    description: 'Romântico, delicado e floral',
+    swatch: '#a55268',
+    previewGradient: 'linear-gradient(135deg, #faf0f3 0%, #f0d7df 58%, #e4bcc9 100%)',
+    defaultPalette: [
+      { name: 'Rosé antigo', hex: '#b56576' },
+      { name: 'Petal', hex: '#e7c6cf' },
+      { name: 'Marsala', hex: '#6d3b47' },
+      { name: 'Creme', hex: '#f7f1ec' },
+    ],
+  },
+  {
+    id: 'lavender',
+    label: 'Lavanda',
+    description: 'Suave, poético e entardecer',
+    swatch: '#6b5b95',
+    previewGradient: 'linear-gradient(135deg, #f4f1f9 0%, #e2daf0 58%, #ccc0e4 100%)',
+    defaultPalette: [
+      { name: 'Lavanda', hex: '#7b6aa3' },
+      { name: 'Lilás névoa', hex: '#cbbfe0' },
+      { name: 'Ameixa', hex: '#4c3e6b' },
+      { name: 'Gelo', hex: '#f2f0f5' },
+    ],
+  },
 ];
 
 export const SCHEDULE_TRACK_META: Record<ScheduleTrack, { label: string; color: string }> = {
@@ -1056,5 +1146,184 @@ export function exportEventDossierMarkdown(data: EventData, title: string): stri
     lines.push('## Observações Gerais', '', data.notes, '');
   }
 
+  return lines.join('\n').trim();
+}
+
+/* ──────────────── Smart Reschedule, Duplicate & Invite ─────────── */
+
+export function rescheduleEventDates(data: EventData, nextEventDate: string): EventData {
+  if (!nextEventDate || nextEventDate === data.eventDate) return data;
+  const deltaDays = diffDaysIso(data.eventDate, nextEventDate);
+  const nextDates = data.dates.map((d) =>
+    d.done ? d : { ...d, date: addDaysIso(d.date, deltaDays) },
+  );
+  const nextMilestones = recalculateWeddingMilestoneDates(data.milestones, nextEventDate);
+  return {
+    ...data,
+    eventDate: nextEventDate,
+    dates: nextDates,
+    milestones: nextMilestones,
+  };
+}
+
+export interface DuplicateEventOptions {
+  newDate?: string;
+  recalculateDates?: boolean;
+  resetProgress?: boolean;
+  keepVendors?: boolean;
+  keepGuests?: boolean;
+}
+
+export function duplicateEventData(
+  source: EventData,
+  opts: DuplicateEventOptions = {},
+): EventData {
+  const {
+    newDate,
+    recalculateDates = Boolean(newDate && newDate !== source.eventDate),
+    resetProgress = true,
+    keepVendors = true,
+    keepGuests = true,
+  } = opts;
+
+  const cloned: EventData = JSON.parse(JSON.stringify(source)) as EventData;
+  const vendorIdMap = new Map<string, string>();
+
+  cloned.status = 'planejando';
+  cloned.palette = source.palette?.map((sw) => ({ ...sw, id: makeEventItemId('clr') }));
+  cloned.contributions = keepVendors
+    ? source.contributions?.map((c) => ({
+        ...c,
+        id: makeEventItemId('ctr'),
+        received: resetProgress ? false : c.received,
+      }))
+    : undefined;
+
+  if (keepVendors) {
+    cloned.vendors = source.vendors.map((v) => {
+      const nextVendorId = makeEventItemId('vnd');
+      vendorIdMap.set(v.id, nextVendorId);
+      const nextStatus =
+        resetProgress && (v.status === 'contratado' || v.status === 'pago')
+          ? 'orcado'
+          : v.status;
+      return {
+        ...v,
+        id: nextVendorId,
+        status: nextStatus,
+        contractSigned: resetProgress ? undefined : v.contractSigned,
+        contractDate: resetProgress ? undefined : v.contractDate,
+        deliverables: v.deliverables?.map((dlv) => ({
+          ...dlv,
+          id: makeEventItemId('dlv'),
+          done: resetProgress ? false : dlv.done,
+        })),
+        payments: v.payments.map((p) => ({
+          ...p,
+          id: makeEventItemId('pay'),
+          paid: resetProgress ? false : p.paid,
+          paidDate: resetProgress ? undefined : p.paidDate,
+          // Always unlink from Finanças so duplicates never collide with existing ledger items
+          linkedFinanceNoteId: undefined,
+          linkedFinanceItemId: undefined,
+        })),
+      };
+    });
+  } else {
+    cloned.vendors = [];
+  }
+
+  cloned.milestones = source.milestones.map((m) => ({
+    ...m,
+    id: makeEventItemId('ms'),
+    done: resetProgress ? false : m.done,
+  }));
+
+  cloned.dates = source.dates.map((d) => ({
+    ...d,
+    id: makeEventItemId('dt'),
+    vendorId: d.vendorId ? vendorIdMap.get(d.vendorId) : undefined,
+    done: resetProgress ? false : d.done,
+  }));
+
+  cloned.schedule = source.schedule.map((s) => ({
+    ...s,
+    id: makeEventItemId('sch'),
+    vendorId: s.vendorId ? vendorIdMap.get(s.vendorId) : undefined,
+    done: resetProgress ? false : s.done,
+  }));
+
+  if (keepGuests) {
+    cloned.tables = source.tables?.map((t) => ({ ...t, id: makeEventItemId('tbl') }));
+    cloned.guests = source.guests.map((g) => ({
+      ...g,
+      id: makeEventItemId('gst'),
+      rsvp: resetProgress ? 'pendente' : g.rsvp,
+      saveTheDateSent: resetProgress ? false : g.saveTheDateSent,
+      inviteSent: resetProgress ? false : g.inviteSent,
+      giftReceived: resetProgress ? undefined : g.giftReceived,
+      thankYouSent: resetProgress ? undefined : g.thankYouSent,
+    }));
+  } else {
+    cloned.tables = undefined;
+    cloned.guests = [];
+  }
+
+  cloned.musicCues = source.musicCues?.map((mc) => ({
+    ...mc,
+    id: makeEventItemId('mus'),
+    confirmed: resetProgress ? false : mc.confirmed,
+  }));
+
+  cloned.packingItems = source.packingItems?.map((pk) => ({
+    ...pk,
+    id: makeEventItemId('pak'),
+    vendorId: pk.vendorId ? vendorIdMap.get(pk.vendorId) : undefined,
+    done: resetProgress ? false : pk.done,
+  }));
+
+  if (newDate && newDate !== source.eventDate) {
+    if (recalculateDates) {
+      return rescheduleEventDates(cloned, newDate);
+    }
+    cloned.eventDate = newDate;
+  }
+  return cloned;
+}
+
+export function buildEventInviteText(
+  data: EventData,
+  title: string,
+  customNote?: string,
+  todayIso: string = getLocalTodayIso(),
+): string {
+  const sum = summarizeEvent(data, todayIso);
+  const lines: string[] = [];
+  lines.push(`Save the Date — ${title.trim() || 'Nosso Evento'}`);
+  if (data.subtitle) lines.push(data.subtitle);
+  lines.push('');
+  lines.push(
+    `Data: ${formatEventDatePt(data.eventDate)}${data.eventTime ? ` às ${data.eventTime}` : ''}`,
+  );
+  if (sum.countdownDays !== null && sum.countdownDays >= 0) {
+    lines.push(`Contagem: ${formatCountdownLabel(sum.countdownDays)}`);
+  }
+  if (data.ceremonyVenueName) {
+    lines.push(
+      `Cerimônia: ${data.ceremonyVenueName}${data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}${data.ceremonyVenueAddress ? ` — ${data.ceremonyVenueAddress}` : ''}`,
+    );
+  }
+  if (data.venueName) {
+    lines.push(
+      `${data.ceremonyVenueName ? 'Recepção' : 'Local'}: ${data.venueName}${data.venueAddress ? ` — ${data.venueAddress}` : ''}`,
+    );
+  }
+  if (data.dressCode) {
+    lines.push(`Traje: ${data.dressCode}`);
+  }
+  if (customNote?.trim()) {
+    lines.push('');
+    lines.push(customNote.trim());
+  }
   return lines.join('\n').trim();
 }

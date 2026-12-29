@@ -7,11 +7,14 @@ import {
   exportEventGuestsCsv,
   exportEventToMarkdown,
   formatCountdownLabel,
-  formatEventDatePt,
+  getEffectiveEventStatus,
   isVendorContracted,
   makeEventItemId,
   parseEventsData,
+  resolveEventModules,
+  serializeEventsData,
   summarizeEvent,
+  updateCategoryBudgetsForTotal,
   weddingCategoryBudgets,
   type EventCategoryId,
   type EventColorSwatch,
@@ -25,6 +28,7 @@ import {
   type EventPackingItem,
   type EventPresetKind,
   type EventScheduleBlock,
+  type EventStatus,
   type EventTableConfig,
   type EventVendor,
   type EventVendorPayment,
@@ -33,35 +37,32 @@ import {
 import {
   exportEventDossierMarkdown,
   recalculateWeddingMilestoneDates,
+  rescheduleEventDates,
+  type DuplicateEventOptions,
 } from '../../lib/eventsAnalytics';
 import type { Note } from '../../types/note';
-import {
-  DownloadIcon,
-  EditIcon,
-  ListChecksIcon,
-  LockIcon,
-  MoreHorizontalIcon,
-  PlusIcon,
-  TrashIcon,
-  UnlockIcon,
-  WalletIcon,
-} from '../Icons';
 import type { PinModalMode } from '../PinModal';
-import { EventPresetBadge, EventPresetIcon } from './EventIcons';
+import { EventHeroBanner, type CustomizeSectionId, type EventSwitcherItem } from './EventHeroBanner';
+import { EventInviteCardModal } from './EventInviteCardModal';
+import {
+  DuplicateEventModal,
+  EventCreationStudioModal,
+  EventCustomizeModal,
+  type CreateEventFormValues,
+  type CustomizeEventSavePayload,
+} from './EventStudioModal';
 import { EventsFinancesTab } from './EventsFinancesTab';
 import { EventsGuestsTab, PRIORITY_NEXT } from './EventsGuestsTab';
+import { EventsHubGallery } from './EventsHubGallery';
 import {
   BulkGuestsModal,
   ContributionModal,
-  CreateEventModal,
-  EventSettingsModal,
   GuestModal,
   ImportantDateModal,
   MilestoneModal,
   ScheduleBlockModal,
   TableConfigModal,
   VendorModal,
-  type CreateEventFormValues,
 } from './EventsModals';
 import { EventsOverviewTab, type EventsTabId } from './EventsOverviewTab';
 import { EventsScheduleTab } from './EventsScheduleTab';
@@ -70,20 +71,16 @@ import { EventsVendorsTab } from './EventsVendorsTab';
 import { useNoteJsonState } from './useNoteJsonState';
 
 export interface EventsPageProps {
-  note: Note;
+  note: Note | null;
   allEventNotes?: readonly Note[];
+  lockedNoteIds?: ReadonlySet<string>;
   readOnly?: boolean;
   isProtected?: boolean;
   onUpdateTitle: (title: string) => void;
   onUpdateContent: (content: string) => void;
-  onCreateEventPage?: (opts: {
-    preset: EventPresetKind;
-    title: string;
-    subtitle?: string;
-    eventDate?: string;
-    expectedGuests?: number;
-    totalBudgetCents?: number;
-  }) => void;
+  onUpdateEventContentById?: (noteId: string, content: string) => void;
+  onCreateEventPage?: (opts: CreateEventFormValues) => void;
+  onDuplicateEventPage?: (sourceNoteId: string, newTitle: string, opts?: DuplicateEventOptions) => void;
   onDeleteEventPage?: (noteId: string) => void;
   onSelectEventBook?: (noteId: string) => void;
   onSyncPaymentsToFinances?: (args: {
@@ -95,7 +92,7 @@ export interface EventsPageProps {
   onNotify?: (msg: string) => void;
 }
 
-const TABS: readonly { id: EventsTabId; label: string }[] = [
+const ALL_TABS: readonly { id: EventsTabId; label: string }[] = [
   { id: 'overview', label: 'Visão Geral' },
   { id: 'schedule', label: 'Cronograma' },
   { id: 'vendors', label: 'Fornecedores' },
@@ -129,11 +126,14 @@ function safeSlug(raw: string): string {
 export function EventsPage({
   note,
   allEventNotes,
+  lockedNoteIds,
   readOnly = false,
   isProtected = false,
   onUpdateTitle,
   onUpdateContent,
+  onUpdateEventContentById,
   onCreateEventPage,
+  onDuplicateEventPage,
   onDeleteEventPage,
   onSelectEventBook,
   onSyncPaymentsToFinances,
@@ -142,20 +142,45 @@ export function EventsPage({
   onNotify,
 }: EventsPageProps) {
   const [data, commit] = useNoteJsonState(
-    note.id,
-    note.content,
+    note?.id ?? '__events_empty__',
+    note?.content ?? '',
     parseEventsData,
     onUpdateContent,
   );
   const todayIso = useTodayIso();
+  const [viewMode, setViewMode] = useState<'gallery' | 'event'>(() => (note ? 'event' : 'gallery'));
+  const prevNoteIdRef = useRef<string | null>(note?.id ?? null);
+
+  useEffect(() => {
+    const nextId = note?.id ?? null;
+    if (!nextId) {
+      setViewMode('gallery');
+    } else if (nextId !== prevNoteIdRef.current) {
+      setViewMode('event');
+    }
+    prevNoteIdRef.current = nextId;
+  }, [note?.id]);
+
   const [activeTab, setActiveTab] = useState<EventsTabId>('overview');
   const [vendorInitialCat, setVendorInitialCat] = useState<EventCategoryId | 'all'>('all');
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
 
-  // Modals
-  const [createOpen, setCreateOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Studio & Action Modals
+  const [createModal, setCreateModal] = useState<{ open: boolean; preset: EventPresetKind }>({
+    open: false,
+    preset: 'wedding',
+  });
+  const [customizeModal, setCustomizeModal] = useState<{
+    open: boolean;
+    section: CustomizeSectionId;
+  }>({ open: false, section: 'identity' });
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [duplicateTarget, setDuplicateTarget] = useState<{
+    noteId: string;
+    title: string;
+    data: typeof data;
+  } | null>(null);
+
+  // Item Modals
   const [bulkGuestsOpen, setBulkGuestsOpen] = useState(false);
   const [contributionOpen, setContributionOpen] = useState(false);
   const [vendorModal, setVendorModal] = useState<{
@@ -186,16 +211,12 @@ export function EventsPage({
     item: null,
   });
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    window.addEventListener('mousedown', onOutside);
-    return () => window.removeEventListener('mousedown', onOutside);
-  }, [menuOpen]);
+  const modules = useMemo(() => resolveEventModules(data), [data]);
+  const visibleTabs = useMemo(
+    () => (modules.guests ? ALL_TABS : ALL_TABS.filter((t) => t.id !== 'guests')),
+    [modules.guests],
+  );
+  const effectiveTab: EventsTabId = !modules.guests && activeTab === 'guests' ? 'overview' : activeTab;
 
   const summary = useMemo(() => summarizeEvent(data, todayIso), [data, todayIso]);
 
@@ -207,19 +228,20 @@ export function EventsPage({
     return [...names].sort((a, b) => a.localeCompare(b, 'pt-BR', { numeric: true }));
   }, [data.tables, data.guests]);
 
-  const eventStats = useMemo(() => {
+  const eventSwitcherItems = useMemo<EventSwitcherItem[]>(() => {
     if (!allEventNotes || allEventNotes.length === 0) return [];
     return allEventNotes.map((en) => {
-      const parsed = en.id === note.id ? data : parseEventsData(en.content);
+      const parsed = en.id === note?.id ? data : parseEventsData(en.content);
       const sum = summarizeEvent(parsed, todayIso);
       return {
-        note: en,
+        id: en.id,
         preset: parsed.preset,
         label: en.title.trim() || 'Evento',
         countdown: formatCountdownLabel(sum.countdownDays),
+        status: getEffectiveEventStatus(parsed),
       };
     });
-  }, [allEventNotes, data, note.id, todayIso]);
+  }, [allEventNotes, data, note?.id, todayIso]);
 
   /* ────────── Mutations ────────── */
 
@@ -425,7 +447,7 @@ export function EventsPage({
   };
 
   const handleSyncSinglePayment = (vendor: EventVendor, payment: EventVendorPayment) => {
-    if (!onSyncPaymentsToFinances) return;
+    if (!onSyncPaymentsToFinances || !note) return;
     const links = onSyncPaymentsToFinances({
       eventTitle: note.title.trim() || 'Evento',
       entries: [{ vendor, payment }],
@@ -454,7 +476,7 @@ export function EventsPage({
   };
 
   const handleSyncAllPendingPayments = () => {
-    if (!onSyncPaymentsToFinances) return;
+    if (!onSyncPaymentsToFinances || !note) return;
     const entries: { vendor: EventVendor; payment: EventVendorPayment }[] = [];
     for (const v of data.vendors) {
       if (v.status === 'descartado') continue;
@@ -690,29 +712,112 @@ export function EventsPage({
 
   const handleCreateEvent = (values: CreateEventFormValues) => {
     onCreateEventPage?.(values);
-    setCreateOpen(false);
+    setCreateModal({ open: false, preset: 'wedding' });
+    setViewMode('event');
+    setActiveTab('overview');
   };
 
-  const handleDeleteCurrentEvent = () => {
-    setMenuOpen(false);
+  const handleQuickStartWedding = () => {
+    if (!onCreateEventPage) return;
+    onCreateEventPage({
+      preset: 'wedding',
+      title: 'Nosso Casamento',
+      eventDate: '',
+      coverStyle: 'champagne',
+      fontStyle: 'editorial',
+      palette: [
+        { id: makeEventItemId('clr'), name: 'Champagne', hex: '#d9c5a3' },
+        { id: makeEventItemId('clr'), name: 'Oliva', hex: '#6b7d5c' },
+        { id: makeEventItemId('clr'), name: 'Terracota', hex: '#b56e4d' },
+        { id: makeEventItemId('clr'), name: 'Marfim', hex: '#f4efe6' },
+      ],
+      expectedGuests: 120,
+      totalBudgetCents: 6_000_000,
+      modules: { guests: true, tables: true, ceremony: true, music: true, packing: true },
+      includeStarterPlan: true,
+    });
+    setViewMode('event');
+    setActiveTab('overview');
+  };
+
+  const handleSaveCustomize = (payload: CustomizeEventSavePayload) => {
+    if (!note) return;
+    if (payload.title !== note.title) {
+      onUpdateTitle(payload.title);
+    }
+    commit((prev) => {
+      let next: typeof prev = { ...prev, ...payload.patch };
+      if (payload.recalculateDates && payload.patch.eventDate && payload.patch.eventDate !== prev.eventDate) {
+        next = rescheduleEventDates({ ...prev, ...payload.patch, eventDate: prev.eventDate }, payload.patch.eventDate);
+      }
+      if (
+        payload.redistributeBudgets &&
+        payload.patch.totalBudgetCents !== undefined &&
+        payload.patch.totalBudgetCents > 0
+      ) {
+        next = {
+          ...next,
+          categoryBudgets: updateCategoryBudgetsForTotal(prev, payload.patch.totalBudgetCents),
+        };
+      }
+      return next;
+    });
+    setCustomizeModal({ open: false, section: 'identity' });
+    onNotify?.('Personalização salva.');
+  };
+
+  const handleInlineDateChange = (
+    nextDate: string,
+    nextTime: string | undefined,
+    recalculate: boolean,
+  ) => {
+    commit((prev) => {
+      const withTime = { ...prev, eventTime: nextTime };
+      if (recalculate && nextDate !== prev.eventDate) {
+        return rescheduleEventDates(withTime, nextDate);
+      }
+      return { ...withTime, eventDate: nextDate };
+    });
+    onNotify?.(recalculate ? 'Data atualizada e prazos recalculados.' : 'Data e horário atualizados.');
+  };
+
+  const handleChangeStatus = (status: EventStatus) => {
+    commit((prev) => ({ ...prev, status }));
+  };
+
+  const handleToggleArchiveFromGallery = (noteId: string, nextStatus: EventStatus) => {
+    const target = allEventNotes?.find((n) => n.id === noteId);
+    if (!target) return;
+    const parsed = parseEventsData(target.content);
+    const serialized = serializeEventsData({ ...parsed, status: nextStatus });
+    if (onUpdateEventContentById) {
+      onUpdateEventContentById(noteId, serialized);
+    } else if (note && noteId === note.id) {
+      onUpdateContent(serialized);
+    }
+    onNotify?.(nextStatus === 'arquivado' ? 'Evento arquivado.' : 'Evento restaurado.');
+  };
+
+  const handleDeleteEventById = (noteId: string, eventName: string) => {
     if (!onDeleteEventPage) return;
-    const confirmed = window.confirm(
-      `Excluir o evento "${note.title.trim() || 'Evento'}" permanentemente?`,
-    );
-    if (confirmed) onDeleteEventPage(note.id);
+    const confirmed = window.confirm(`Excluir o evento "${eventName}" permanentemente?`);
+    if (confirmed) onDeleteEventPage(noteId);
   };
 
-  const slug = safeSlug(note.title);
-  const eventTitle = note.title.trim() || 'Evento';
+  const eventTitle = note?.title.trim() || 'Evento';
+  const slug = safeSlug(note?.title ?? 'evento');
 
   const tabCount = (id: EventsTabId): number | undefined => {
     if (id === 'schedule') {
-      return data.milestones.filter((m) => !m.done).length + data.dates.filter((d) => !d.done).length || undefined;
+      return (
+        data.milestones.filter((m) => !m.done).length +
+          data.dates.filter((d) => !d.done).length || undefined
+      );
     }
     if (id === 'vendors') return summary.vendorsTotal || undefined;
     if (id === 'guests') return summary.guestsTotalPeople || undefined;
     if (id === 'studio') {
-      const count = (data.packingItems ?? []).filter((p) => !p.done).length;
+      const count = modules.packing ? (data.packingItems ?? []).filter((p) => !p.done).length : 0;
       return count > 0 ? count : undefined;
     }
     return undefined;
@@ -725,235 +830,132 @@ export function EventsPage({
       'text/markdown;charset=utf-8',
     );
 
+  const exportSummary = () =>
+    triggerDownload(
+      `${slug}.md`,
+      exportEventToMarkdown(data, eventTitle),
+      'text/markdown;charset=utf-8',
+    );
+
+  const exportBudget = () =>
+    triggerDownload(`${slug}-orcamento.csv`, exportEventBudgetCsv(data), 'text/csv;charset=utf-8');
+
+  const exportGuests = () =>
+    triggerDownload(`${slug}-convidados.csv`, exportEventGuestsCsv(data), 'text/csv;charset=utf-8');
+
+  const openDuplicateForNote = (targetId: string) => {
+    const target = allEventNotes?.find((n) => n.id === targetId);
+    if (!target) return;
+    setDuplicateTarget({
+      noteId: target.id,
+      title: target.title.trim() || 'Evento',
+      data: target.id === note?.id ? data : parseEventsData(target.content),
+    });
+  };
+
+  /* ────────── Gallery View (0 events or "Todos os eventos") ────────── */
+
+  if (!note || viewMode === 'gallery') {
+    return (
+      <>
+        <EventsHubGallery
+          eventNotes={allEventNotes ?? (note ? [note] : [])}
+          lockedNoteIds={lockedNoteIds}
+          todayIso={todayIso}
+          readOnly={readOnly}
+          onSelectEvent={(id) => {
+            onSelectEventBook?.(id);
+            setViewMode('event');
+          }}
+          onQuickStartWedding={handleQuickStartWedding}
+          onOpenCreateStudio={(preset = 'wedding') => setCreateModal({ open: true, preset })}
+          onCustomizeEvent={(id) => {
+            onSelectEventBook?.(id);
+            setViewMode('event');
+            setCustomizeModal({ open: true, section: 'identity' });
+          }}
+          onDuplicateEvent={openDuplicateForNote}
+          onToggleArchiveEvent={handleToggleArchiveFromGallery}
+          onDeleteEvent={handleDeleteEventById}
+        />
+
+        {createModal.open && (
+          <EventCreationStudioModal
+            initialPreset={createModal.preset}
+            onCreate={handleCreateEvent}
+            onNotify={onNotify}
+            onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
+          />
+        )}
+        {duplicateTarget && onDuplicateEventPage && (
+          <DuplicateEventModal
+            sourceTitle={duplicateTarget.title}
+            sourceData={duplicateTarget.data}
+            onDuplicate={(newTitle, opts) => {
+              onDuplicateEventPage(duplicateTarget.noteId, newTitle, opts);
+              setDuplicateTarget(null);
+              setViewMode('event');
+            }}
+            onClose={() => setDuplicateTarget(null)}
+          />
+        )}
+      </>
+    );
+  }
+
+  /* ────────── Active Event View ────────── */
+
   return (
     <div className="spec-page-scroll">
-      <div className="spec-page-container ev-page" data-cover={data.coverStyle ?? 'champagne'}>
-        {/* Multi-event switcher */}
-        {allEventNotes && allEventNotes.length > 1 && (
-          <div className="ev-books-bar" role="tablist" aria-label="Eventos">
-            {eventStats.map(({ note: en, preset, label, countdown }) => {
-              const active = en.id === note.id;
-              return (
-                <span key={en.id} className={`ev-book-pill-wrap${active ? ' is-active' : ''}`}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className={`ev-book-pill${active ? ' is-active' : ''}`}
-                    onClick={() => onSelectEventBook?.(en.id)}
-                  >
-                    <EventPresetIcon preset={preset} size={14} />
-                    <span>{label}</span>
-                    <span className="ev-book-pill-meta">{countdown}</span>
-                  </button>
-                </span>
-              );
-            })}
-            {!readOnly && onCreateEventPage && (
-              <button
-                type="button"
-                className="ev-book-pill ev-book-pill--add"
-                onClick={() => setCreateOpen(true)}
-              >
-                <PlusIcon size={12} />
-                <span>Novo evento</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Header */}
-        <header className="ev-header">
-          <div className="ev-title-group">
-            <div className="ev-title-row">
-              <EventPresetBadge preset={data.preset} size="md" />
-              <input
-                type="text"
-                className="ev-title-input"
-                value={note.title}
-                readOnly={readOnly}
-                placeholder="Nome do evento"
-                aria-label="Nome do evento"
-                onChange={(e) => onUpdateTitle(e.target.value)}
-              />
-            </div>
-            <div className="ev-subtitle">
-              {data.subtitle && <span>{data.subtitle} ·</span>}
-              <span>
-                {formatEventDatePt(data.eventDate)}
-                {data.eventTime ? ` às ${data.eventTime}` : ''}
-              </span>
-              <span>· {formatCountdownLabel(summary.countdownDays)}</span>
-              {data.venueName && <span>· {data.venueName}</span>}
-            </div>
-          </div>
-
-          <div className="ev-header-actions">
-            {!readOnly && (
-              <button type="button" className="ev-btn" onClick={() => setSettingsOpen(true)}>
-                <EditIcon size={14} />
-                <span>Detalhes</span>
-              </button>
-            )}
-
-            <div className="ev-menu-wrap" ref={menuRef}>
-              <button
-                type="button"
-                className="ev-icon-btn"
-                aria-label="Mais ações do evento"
-                onClick={() => setMenuOpen((prev) => !prev)}
-              >
-                <MoreHorizontalIcon size={16} />
-              </button>
-              {menuOpen && (
-                <div className="ev-menu" role="menu">
-                  {!readOnly && onCreateEventPage && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="ev-menu-item"
-                      onClick={() => {
-                        setMenuOpen(false);
-                        setCreateOpen(true);
-                      }}
-                    >
-                      <PlusIcon size={14} />
-                      <span>Novo evento</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ev-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      exportDossier();
-                    }}
-                  >
-                    <DownloadIcon size={14} />
-                    <span>Exportar dossiê completo (Markdown)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ev-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      triggerDownload(
-                        `${slug}.md`,
-                        exportEventToMarkdown(data, eventTitle),
-                        'text/markdown;charset=utf-8',
-                      );
-                    }}
-                  >
-                    <DownloadIcon size={14} />
-                    <span>Exportar resumo (Markdown)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ev-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      triggerDownload(
-                        `${slug}-orcamento.csv`,
-                        exportEventBudgetCsv(data),
-                        'text/csv;charset=utf-8',
-                      );
-                    }}
-                  >
-                    <WalletIcon size={14} />
-                    <span>Exportar orçamento (CSV)</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ev-menu-item"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      triggerDownload(
-                        `${slug}-convidados.csv`,
-                        exportEventGuestsCsv(data),
-                        'text/csv;charset=utf-8',
-                      );
-                    }}
-                  >
-                    <ListChecksIcon size={14} />
-                    <span>Exportar convidados (CSV)</span>
-                  </button>
-                  {onOpenPinModal && (
-                    <>
-                      <div className="ev-menu-sep" />
-                      {isProtected ? (
-                        <>
-                          {onLockNow && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="ev-menu-item"
-                              onClick={() => {
-                                setMenuOpen(false);
-                                onLockNow();
-                              }}
-                            >
-                              <LockIcon size={14} />
-                              <span>Trancar agora</span>
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="ev-menu-item"
-                            onClick={() => {
-                              setMenuOpen(false);
-                              onOpenPinModal('remove');
-                            }}
-                          >
-                            <UnlockIcon size={14} />
-                            <span>Remover PIN</span>
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="ev-menu-item"
-                          onClick={() => {
-                            setMenuOpen(false);
-                            onOpenPinModal('set');
-                          }}
-                        >
-                          <LockIcon size={14} />
-                          <span>Proteger com PIN</span>
-                        </button>
-                      )}
-                    </>
-                  )}
-                  {!readOnly && onDeleteEventPage && (
-                    <>
-                      <div className="ev-menu-sep" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="ev-menu-item ev-menu-item--danger"
-                        onClick={handleDeleteCurrentEvent}
-                      >
-                        <TrashIcon size={14} />
-                        <span>Excluir evento</span>
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        </header>
+      <div
+        className="spec-page-container ev-page"
+        data-cover={data.coverStyle ?? 'champagne'}
+        data-font={data.fontStyle ?? 'editorial'}
+      >
+        <EventHeroBanner
+          noteId={note.id}
+          title={note.title}
+          data={data}
+          countdownDays={summary.countdownDays}
+          eventSwitcherItems={eventSwitcherItems}
+          readOnly={readOnly}
+          isProtected={isProtected}
+          onUpdateTitle={onUpdateTitle}
+          onChangeStatus={handleChangeStatus}
+          onChangeDate={handleInlineDateChange}
+          onUploadCover={(mediaUri) => commit((prev) => ({ ...prev, coverImage: mediaUri }))}
+          onOpenGallery={() => setViewMode('gallery')}
+          onSelectEventBook={(id) => {
+            onSelectEventBook?.(id);
+            setViewMode('event');
+          }}
+          onOpenCreate={
+            onCreateEventPage ? () => setCreateModal({ open: true, preset: 'wedding' }) : undefined
+          }
+          onOpenCustomize={(section) => setCustomizeModal({ open: true, section })}
+          onOpenInviteCard={() => setInviteOpen(true)}
+          onOpenDuplicate={
+            onDuplicateEventPage
+              ? () => setDuplicateTarget({ noteId: note.id, title: eventTitle, data })
+              : undefined
+          }
+          onExportDossier={exportDossier}
+          onExportSummary={exportSummary}
+          onExportBudgetCsv={exportBudget}
+          onExportGuestsCsv={exportGuests}
+          onLockNow={onLockNow}
+          onOpenPinModal={onOpenPinModal}
+          onDeleteEvent={
+            onDeleteEventPage ? () => handleDeleteEventById(note.id, eventTitle) : undefined
+          }
+          onNotify={onNotify}
+        />
 
         {/* Main Navigation Tabs */}
         <nav className="ev-tabs" role="tablist" aria-label="Seções do evento">
-          {TABS.map((tab) => {
+          {visibleTabs.map((tab) => {
             const count = tabCount(tab.id);
-            const active = activeTab === tab.id;
+            const active = effectiveTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -971,7 +973,7 @@ export function EventsPage({
         </nav>
 
         {/* Active Tab */}
-        {activeTab === 'overview' && (
+        {effectiveTab === 'overview' && (
           <EventsOverviewTab
             data={data}
             todayIso={todayIso}
@@ -979,7 +981,9 @@ export function EventsPage({
             onNavigateTab={setActiveTab}
             onQuickAddVendor={() => setVendorModal({ open: true, item: null })}
             onQuickAddDate={() => setDateModal({ open: true, item: null })}
-            onQuickAddMilestone={() => setMilestoneModal({ open: true, item: null, defaultPhase: '6-9m' })}
+            onQuickAddMilestone={() =>
+              setMilestoneModal({ open: true, item: null, defaultPhase: '6-9m' })
+            }
             onQuickAddGuest={() => setGuestModal({ open: true, item: null })}
             onToggleDate={handleToggleDate}
             onToggleMilestone={handleToggleMilestone}
@@ -989,12 +993,17 @@ export function EventsPage({
               setActiveTab('vendors');
             }}
             onQuoteEssentialSlot={(category, itemName) =>
-              setVendorModal({ open: true, item: null, defaultCategory: category, defaultItemName: itemName })
+              setVendorModal({
+                open: true,
+                item: null,
+                defaultCategory: category,
+                defaultItemName: itemName,
+              })
             }
           />
         )}
 
-        {activeTab === 'schedule' && (
+        {effectiveTab === 'schedule' && (
           <EventsScheduleTab
             title={eventTitle}
             data={data}
@@ -1006,7 +1015,9 @@ export function EventsPage({
             onDeleteDate={handleDeleteDate}
             onToggleMilestone={handleToggleMilestone}
             onQuickAddMilestone={handleQuickAddMilestone}
-            onAddMilestone={(phase) => setMilestoneModal({ open: true, item: null, defaultPhase: phase })}
+            onAddMilestone={(phase) =>
+              setMilestoneModal({ open: true, item: null, defaultPhase: phase })
+            }
             onEditMilestone={(item) => setMilestoneModal({ open: true, item })}
             onDeleteMilestone={handleDeleteMilestone}
             onRecalculateMilestones={handleRecalculateMilestones}
@@ -1018,7 +1029,7 @@ export function EventsPage({
           />
         )}
 
-        {activeTab === 'vendors' && (
+        {effectiveTab === 'vendors' && (
           <EventsVendorsTab
             data={data}
             todayIso={todayIso}
@@ -1040,14 +1051,18 @@ export function EventsPage({
           />
         )}
 
-        {activeTab === 'finances' && (
+        {effectiveTab === 'finances' && (
           <EventsFinancesTab
             data={data}
             todayIso={todayIso}
             readOnly={readOnly}
-            onUpdateTotalBudget={(totalBudgetCents) => commit((prev) => ({ ...prev, totalBudgetCents }))}
+            onUpdateTotalBudget={(totalBudgetCents) =>
+              commit((prev) => ({ ...prev, totalBudgetCents }))
+            }
             onRedistributeBudgets={handleRedistributeBudgets}
-            onUpdateContingencyPct={(contingencyPct) => commit((prev) => ({ ...prev, contingencyPct }))}
+            onUpdateContingencyPct={(contingencyPct) =>
+              commit((prev) => ({ ...prev, contingencyPct }))
+            }
             onUpdateCategoryBudget={(category, cents) =>
               commit((prev) => {
                 const next = { ...prev.categoryBudgets };
@@ -1064,22 +1079,17 @@ export function EventsPage({
             onTogglePaymentPaid={handleTogglePaymentPaid}
             onSyncPaymentToFinances={handleSyncSinglePayment}
             onSyncAllPendingToFinances={handleSyncAllPendingPayments}
-            onExportBudgetCsv={() =>
-              triggerDownload(
-                `${slug}-orcamento.csv`,
-                exportEventBudgetCsv(data),
-                'text/csv;charset=utf-8',
-              )
-            }
+            onExportBudgetCsv={exportBudget}
           />
         )}
 
-        {activeTab === 'guests' && (
+        {effectiveTab === 'guests' && modules.guests && (
           <EventsGuestsTab
             title={eventTitle}
             data={data}
             todayIso={todayIso}
             readOnly={readOnly}
+            showTables={modules.tables}
             onAddGuest={() => setGuestModal({ open: true, item: null })}
             onOpenBulkImport={() => setBulkGuestsOpen(true)}
             onEditGuest={(item) => setGuestModal({ open: true, item })}
@@ -1093,26 +1103,22 @@ export function EventsPage({
             onGenerateTables={handleGenerateTables}
             onEditTable={(item) => setTableModal({ open: true, item })}
             onDeleteTable={handleDeleteTable}
-            onExportGuestsCsv={() =>
-              triggerDownload(
-                `${slug}-convidados.csv`,
-                exportEventGuestsCsv(data),
-                'text/csv;charset=utf-8',
-              )
-            }
+            onExportGuestsCsv={exportGuests}
             onNotify={onNotify}
           />
         )}
 
-        {activeTab === 'studio' && (
+        {effectiveTab === 'studio' && (
           <EventsStudioTab
             title={eventTitle}
             data={data}
+            modules={modules}
             readOnly={readOnly}
             onChangeCoverStyle={handleChangeCoverStyle}
             onAddSwatch={handleAddSwatch}
             onRemoveSwatch={handleRemoveSwatch}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={() => setCustomizeModal({ open: true, section: 'schedule_venue' })}
+            onOpenInviteCard={() => setInviteOpen(true)}
             onAddMusicCue={handleAddMusicCue}
             onToggleMusicConfirmed={handleToggleMusicConfirmed}
             onDeleteMusicCue={handleDeleteMusicCue}
@@ -1120,42 +1126,65 @@ export function EventsPage({
             onTogglePackingDone={handleTogglePackingDone}
             onDeletePackingItem={handleDeletePackingItem}
             onExportDossier={exportDossier}
-            onExportBudgetCsv={() =>
-              triggerDownload(
-                `${slug}-orcamento.csv`,
-                exportEventBudgetCsv(data),
-                'text/csv;charset=utf-8',
-              )
-            }
-            onExportGuestsCsv={() =>
-              triggerDownload(
-                `${slug}-convidados.csv`,
-                exportEventGuestsCsv(data),
-                'text/csv;charset=utf-8',
-              )
-            }
+            onExportBudgetCsv={exportBudget}
+            onExportGuestsCsv={exportGuests}
             onNotify={onNotify}
           />
         )}
       </div>
 
-      {/* Modals */}
-      {createOpen && (
-        <CreateEventModal
+      {/* Studio & Export Modals */}
+      {createModal.open && (
+        <EventCreationStudioModal
+          initialPreset={createModal.preset}
           onCreate={handleCreateEvent}
-          onClose={() => setCreateOpen(false)}
+          onNotify={onNotify}
+          onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
         />
       )}
-      {settingsOpen && (
-        <EventSettingsModal
+      {customizeModal.open && (
+        <EventCustomizeModal
+          noteId={note.id}
+          title={note.title}
           data={data}
-          onSave={(patch) => {
-            commit((prev) => ({ ...prev, ...patch }));
-            setSettingsOpen(false);
-          }}
-          onClose={() => setSettingsOpen(false)}
+          initialSection={customizeModal.section}
+          onSave={handleSaveCustomize}
+          onOpenInviteCard={() => setInviteOpen(true)}
+          onOpenDuplicate={
+            onDuplicateEventPage
+              ? () => setDuplicateTarget({ noteId: note.id, title: eventTitle, data })
+              : undefined
+          }
+          onDeleteEvent={
+            onDeleteEventPage ? () => handleDeleteEventById(note.id, eventTitle) : undefined
+          }
+          onNotify={onNotify}
+          onClose={() => setCustomizeModal({ open: false, section: 'identity' })}
         />
       )}
+      {inviteOpen && (
+        <EventInviteCardModal
+          title={eventTitle}
+          data={data}
+          todayIso={todayIso}
+          onNotify={onNotify}
+          onClose={() => setInviteOpen(false)}
+        />
+      )}
+      {duplicateTarget && onDuplicateEventPage && (
+        <DuplicateEventModal
+          sourceTitle={duplicateTarget.title}
+          sourceData={duplicateTarget.data}
+          onDuplicate={(newTitle, opts) => {
+            onDuplicateEventPage(duplicateTarget.noteId, newTitle, opts);
+            setDuplicateTarget(null);
+            setViewMode('event');
+          }}
+          onClose={() => setDuplicateTarget(null)}
+        />
+      )}
+
+      {/* Item Modals */}
       {vendorModal.open && (
         <VendorModal
           noteId={note.id}

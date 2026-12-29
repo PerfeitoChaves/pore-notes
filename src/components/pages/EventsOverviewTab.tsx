@@ -8,6 +8,7 @@ import {
   getEventCategorySummary,
   getEventMonthlyCashflow,
   getEventPhaseMeta,
+  resolveEventModules,
   summarizeEvent,
   type EventCategoryId,
   type EventData,
@@ -65,6 +66,7 @@ export function EventsOverviewTab({
   const [chartView, setChartView] = useState<'donut' | 'cashflow'>('donut');
 
   const summary = summarizeEvent(data, todayIso);
+  const modules = resolveEventModules(data);
   const categories = getEventCategorySummary(data);
   const cashflow = getEventMonthlyCashflow(data, todayIso);
   const readiness = computeEventReadiness(data, todayIso);
@@ -154,6 +156,9 @@ export function EventsOverviewTab({
   }
   nextItems.sort((a, b) => a.date.localeCompare(b.date));
 
+  const vendorContractPct =
+    summary.vendorsTotal > 0 ? Math.round((summary.vendorsContracted / summary.vendorsTotal) * 100) : 0;
+
   return (
     <div className="ev-stack">
       {/* Structured Overview Summary Block */}
@@ -200,26 +205,44 @@ export function EventsOverviewTab({
             </span>
           </div>
 
-          <div className="ev-summary-cell">
-            <span className="ev-kpi-label">Convidados</span>
-            <strong className="ev-summary-val">
-              {summary.guestsConfirmedPeople}
-              {guestTarget > 0 ? ` / ${guestTarget}` : ''}
-            </strong>
-            <div className="ev-progress ev-progress--xs">
-              <div className="ev-progress-fill" style={{ width: `${guestPct}%` }} />
+          {modules.guests ? (
+            <div className="ev-summary-cell">
+              <span className="ev-kpi-label">Convidados</span>
+              <strong className="ev-summary-val">
+                {summary.guestsConfirmedPeople}
+                {guestTarget > 0 ? ` / ${guestTarget}` : ''}
+              </strong>
+              <div className="ev-progress ev-progress--xs">
+                <div className="ev-progress-fill" style={{ width: `${guestPct}%` }} />
+              </div>
+              <span className="ev-kpi-sub">
+                {summary.costPerGuestCents > 0
+                  ? `~${formatMoney(summary.costPerGuestCents, data.currency)}/pessoa`
+                  : `${summary.guestsTotalPeople} cadastrados`}
+              </span>
             </div>
-            <span className="ev-kpi-sub">
-              {summary.costPerGuestCents > 0
-                ? `~${formatMoney(summary.costPerGuestCents, data.currency)}/pessoa`
-                : `${summary.guestsTotalPeople} cadastrados`}
-            </span>
-          </div>
+          ) : (
+            <div className="ev-summary-cell">
+              <span className="ev-kpi-label">Fornecedores</span>
+              <strong className="ev-summary-val">
+                {summary.vendorsContracted}
+                {summary.vendorsTotal > 0 ? ` / ${summary.vendorsTotal}` : ''}
+              </strong>
+              <div className="ev-progress ev-progress--xs">
+                <div className="ev-progress-fill" style={{ width: `${vendorContractPct}%` }} />
+              </div>
+              <span className="ev-kpi-sub">
+                {summary.vendorsQuoting > 0
+                  ? `${summary.vendorsQuoting} em cotação`
+                  : 'Nenhum em cotação'}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="ev-hero-footer">
           <div className="ev-hero-meta-compact">
-            {data.ceremonyVenueName && (
+            {modules.ceremony && data.ceremonyVenueName && (
               <span className="ev-venue-inline">
                 Cerimônia: <strong>{data.ceremonyVenueName}</strong>
                 {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
@@ -233,7 +256,7 @@ export function EventsOverviewTab({
             <span className="ev-venue-inline">
               {data.venueName ? (
                 <>
-                  {data.ceremonyVenueName ? 'Recepção: ' : ''}
+                  {modules.ceremony && data.ceremonyVenueName ? 'Recepção: ' : ''}
                   <strong>{data.venueName}</strong>
                   {receptionMaps && (
                     <a className="ev-inline-link" href={receptionMaps} target="_blank" rel="noopener noreferrer">
@@ -242,7 +265,7 @@ export function EventsOverviewTab({
                   )}
                 </>
               ) : (
-                'Local não definido — ajuste em “Detalhes”.'
+                'Local não definido — ajuste em “Personalizar”.'
               )}
             </span>
             {((data.palette && data.palette.length > 0) || data.dressCode) && (
@@ -273,10 +296,12 @@ export function EventsOverviewTab({
                 <PlusIcon size={12} />
                 <span>Tarefa</span>
               </button>
-              <button type="button" className="ev-btn ev-btn--sm" onClick={onQuickAddGuest}>
-                <PlusIcon size={12} />
-                <span>Convidado</span>
-              </button>
+              {modules.guests && (
+                <button type="button" className="ev-btn ev-btn--sm" onClick={onQuickAddGuest}>
+                  <PlusIcon size={12} />
+                  <span>Convidado</span>
+                </button>
+              )}
             </div>
           )}
         </div>
