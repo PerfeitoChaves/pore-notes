@@ -8567,9 +8567,9 @@ html[data-theme='dark'] .kanban-card {
 .routine-new-btn,
 .routine-save-btn,
 .routine-finish-btn {
-  height: 28px;
-  padding: 0 11px;
-  font-size: 12px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
 }
 
 .routine-inline-panel {
@@ -15681,6 +15681,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .db-open-page-btn {
@@ -15707,6 +15708,7 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
 .db-cell-input {
   width: 100%;
+  min-width: 0;
   height: 28px;
   padding: 0 4px;
   border: none;
@@ -15724,6 +15726,9 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 
 .db-cell-input--title {
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .db-cell-input--num {

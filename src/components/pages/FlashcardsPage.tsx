@@ -774,7 +774,7 @@ export function FlashcardsPage({
 
   return (
     <div className="spec-page-scroll">
-      <div className="spec-page-container fc-page">
+      <div className="spec-page-container spec-page-container--wide fc-page">
         <header className="spec-page-header">
           <div className="spec-page-title-row">
             <input
