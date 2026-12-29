@@ -34,6 +34,7 @@ import type {
   SheetStyle,
   SurfaceTone,
   ThemeMode,
+  ViewMode,
   WorkspaceCategory,
   WorkspaceFolder,
 } from '../types/note';
@@ -78,6 +79,10 @@ interface PageSettingsPopoverProps {
   globalCustomAccent?: string;
   globalFont: EditorFont;
   readOnly?: boolean;
+  viewMode?: ViewMode;
+  onChangeViewMode?: (mode: ViewMode) => void;
+  studyRecallMode?: boolean;
+  onToggleStudyRecall?: () => void;
   onClose: () => void;
   onUpdateNote: (
     id: string,
@@ -158,6 +163,10 @@ export function PageSettingsPopover({
   globalCustomAccent,
   globalFont,
   readOnly = false,
+  viewMode = 'blocks',
+  onChangeViewMode,
+  studyRecallMode = false,
+  onToggleStudyRecall,
   onClose,
   onUpdateNote,
   onSelectNote,
@@ -724,6 +733,54 @@ export function PageSettingsPopover({
                     </div>
                   )}
                 </div>
+
+                {!readOnly && !isLocked && pageType === 'note' && onChangeViewMode && (
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Modo Markdown</span>
+                      <span className="page-settings-row-sub">
+                        Editar texto puro .md
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={viewMode === 'markdown'}
+                      aria-label="Modo Markdown"
+                      className={`pore-switch${viewMode === 'markdown' ? ' is-on' : ''}`}
+                      onClick={() => {
+                        onChangeViewMode(viewMode === 'markdown' ? 'blocks' : 'markdown');
+                        onClose();
+                      }}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                )}
+
+                {!readOnly && !isLocked && pageType === 'note' && onToggleStudyRecall && (
+                  <div className="page-settings-row">
+                    <div className="page-settings-row-info">
+                      <span className="page-settings-row-title">Revisão Ativa</span>
+                      <span className="page-settings-row-sub">
+                        Ocultar trechos para teste cego
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={studyRecallMode}
+                      aria-label="Modo Revisão Ativa"
+                      className={`pore-switch${studyRecallMode ? ' is-on' : ''}`}
+                      onClick={() => {
+                        onToggleStudyRecall();
+                        onClose();
+                      }}
+                    >
+                      <span className="pore-switch-thumb" />
+                    </button>
+                  </div>
+                )}
 
                 {!readOnly && !isLocked && (
                   <div className="page-settings-row">

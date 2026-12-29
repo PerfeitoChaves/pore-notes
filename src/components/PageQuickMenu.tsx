@@ -1,10 +1,12 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import type { Note } from '../types/note';
+import type { Note, ViewMode } from '../types/note';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  CodeIcon,
   CopyIcon,
   FilePlusIcon,
+  GraduationCapIcon,
   LockIcon,
   PinIcon,
   SettingsIcon,
@@ -29,6 +31,11 @@ interface PageQuickMenuProps {
   onOpenSettings: (noteId: string, tab?: 'general' | 'links' | 'share') => void;
   /** On a phone: the top bar has no room for the AI button it has on a PC. */
   onOpenAi?: (noteId: string, rect: PageQuickMenuState['rect']) => void;
+  /** On a phone: Markdown & Active Recall moved here so the top bar stays calm. */
+  viewMode?: ViewMode;
+  onChangeViewMode?: (mode: ViewMode) => void;
+  studyRecallMode?: boolean;
+  onToggleStudyRecall?: () => void;
   onOpenSideBySide?: (noteId: string) => void;
   isSideBySide?: boolean;
   onCreateSubpage: (noteId: string) => void;
@@ -54,6 +61,10 @@ export function PageQuickMenu({
   onClose,
   onOpenSettings,
   onOpenAi,
+  viewMode = 'blocks',
+  onChangeViewMode,
+  studyRecallMode = false,
+  onToggleStudyRecall,
   onOpenSideBySide,
   isSideBySide = false,
   onCreateSubpage,
@@ -177,6 +188,36 @@ export function PageQuickMenu({
         >
           <SparklesIcon size={14} />
           <span>Ações de IA…</span>
+        </button>
+      )}
+
+      {onChangeViewMode && !note.trashedAt && !isLocked && !readOnly && (
+        <button
+          type="button"
+          role="menuitem"
+          className="cascade-item"
+          onClick={() => {
+            onClose();
+            onChangeViewMode(viewMode === 'markdown' ? 'blocks' : 'markdown');
+          }}
+        >
+          <CodeIcon size={14} />
+          <span>{viewMode === 'markdown' ? 'Voltar para blocos' : 'Modo Markdown'}</span>
+        </button>
+      )}
+
+      {onToggleStudyRecall && !note.trashedAt && !isLocked && !readOnly && (
+        <button
+          type="button"
+          role="menuitem"
+          className="cascade-item"
+          onClick={() => {
+            onClose();
+            onToggleStudyRecall();
+          }}
+        >
+          <GraduationCapIcon size={14} />
+          <span>{studyRecallMode ? 'Sair da Revisão Ativa' : 'Revisão Ativa'}</span>
         </button>
       )}
 

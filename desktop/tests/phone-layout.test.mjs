@@ -122,7 +122,7 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
       return !r || r.right < 50 || r.left < -10;
     });
     if (closed) {
-      await bottomNav('Páginas');
+      await bottomNav('Menu');
       await settle();
     }
   };
@@ -166,30 +166,26 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
     await page.locator('.sidebar .note-item-title', { hasText: title }).first().click();
     await check(`Página "${title}"`);
   }
-  for (const entry of ['Livros', 'Calendário', 'Finanças', 'Eventos', 'Galeria', 'Arquivos']) {
+  for (const entry of ['Meu Dia', 'Livros', 'Calendário', 'Finanças', 'Eventos', 'Galeria', 'Arquivos']) {
     await openDrawer();
     await page.locator('.sidebar').getByText(entry, { exact: true }).first().click();
     await check(entry);
   }
 
-  await bottomNav('Meu Dia');
-  await check('Meu Dia');
-  await bottomNav('Finanças');
-  await check('Finanças (barra inferior)');
-  await bottomNav('Estudos');
-  await check('Estudos');
   await bottomNav('Criar');
   await check('Criar página');
   await closeOverlay();
-  await bottomNav('Buscar');
-  await check('Buscar');
+  await bottomNav('Pesquisar');
+  await check('Pesquisar');
   await closeOverlay();
 
-  await page.locator('.mobile-cloud').click();
+  await openDrawer();
+  await page.locator('.sidebar .sidebar-cloud').click();
   await check('Sincronização');
   await closeOverlay();
 
-  await bottomNav('Meu Dia');
+  await openDrawer();
+  await page.locator('.sidebar').getByText('Meu Dia', { exact: true }).first().click();
   await settle();
   await page.locator('.topbar--mobile').getByRole('button', { name: 'Configurações' }).click();
   await page.locator('.app-settings-nav-btn').first().waitFor();

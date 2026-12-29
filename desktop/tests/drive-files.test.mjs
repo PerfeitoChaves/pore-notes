@@ -270,7 +270,7 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       let release;
       drive.holds = new Promise((resolve) => { release = resolve; });
       const { page: phone } = await drive.openDevice('mobile-video', { viewport: { width: 390, height: 844 } });
-      await phone.getByRole('button', { name: 'Abrir páginas e pastas' }).click();
+      await phone.getByRole('button', { name: 'Abrir menu e páginas' }).click();
       await openNote(phone, 'Clipes');
       // Wait for Drive download status message (not silent "Vídeo indisponível.")
       await phone.getByText(/Baixando vídeo do Google Drive|O arquivo está no Drive/i).first().waitFor({ timeout: 20000 });
@@ -311,7 +311,8 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
       await newPage(page);
       const titleInput = page.locator('.title-input').first();
       await titleInput.fill('Arquivos híbridos');
-      await page.locator('.mobile-mode-pill').click();
+      await page.locator('.mobile-topbar-btn[data-page-dots-trigger]').click();
+      await page.getByRole('menuitem', { name: /Modo Markdown/i }).click();
       await page.locator('textarea.body-textarea').fill(':::video[12 encontros](media:media_remote_only_1)');
       await page.locator('.mobile-mode-pill').click();
 

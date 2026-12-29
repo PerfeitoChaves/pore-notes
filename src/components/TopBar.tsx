@@ -210,18 +210,16 @@ export function TopBar({
         : 'pore.';
 
   if (isMobile) {
+    const showMobilePomodoro =
+      !readOnly && (studyTimerActive || activePageType === 'flashcards');
+    const showMobileCloud =
+      Boolean(onOpenSync) &&
+      (cloudPhase === 'syncing' ||
+        cloudPhase === 'error' ||
+        (cloudPhase === 'idle' && cloudPending));
     return (
       <header className="topbar topbar--mobile chrome-fade">
         <div className="topbar-left">
-          <button
-            type="button"
-            className="icon-btn mobile-topbar-btn"
-            onClick={onToggleSidebar}
-            aria-label={sidebarOpen ? 'Fechar menu lateral' : 'Abrir menu lateral'}
-          >
-            <SidebarIcon size={20} />
-          </button>
-
           {!readOnly && saveState === 'error' ? (
             <button type="button" className="save-error-pill" onClick={onExportBackup}>
               <span role="alert">Falha ao salvar · Exportar</span>
@@ -250,31 +248,30 @@ export function TopBar({
         </div>
 
         <div className="topbar-right topbar-right--mobile">
-          {showNoteControls && activePageType === 'note' && (
-            <>
-              <button
-                type="button"
-                className={`mobile-mode-pill${viewMode === 'markdown' ? ' is-reading' : ''}`}
-                onClick={() => onChangeViewMode(viewMode === 'markdown' ? 'blocks' : 'markdown')}
-                title={viewMode === 'markdown' ? 'Voltar para Escrever' : 'Ver Markdown'}
-              >
-                {viewMode === 'markdown' ? 'Escrever' : 'MD'}
-              </button>
-              {onToggleStudyRecall && (
-                <button
-                  type="button"
-                  className={`icon-btn mobile-topbar-btn${studyRecallMode ? ' icon-btn--active' : ''}`}
-                  onClick={onToggleStudyRecall}
-                  aria-label="Modo Revisão Ativa"
-                  aria-pressed={studyRecallMode}
-                >
-                  <GraduationCapIcon size={20} />
-                </button>
-              )}
-            </>
+          {showNoteControls && activePageType === 'note' && viewMode === 'markdown' && (
+            <button
+              type="button"
+              className="mobile-mode-pill is-reading"
+              onClick={() => onChangeViewMode('blocks')}
+              title="Voltar para Escrever"
+            >
+              Escrever
+            </button>
           )}
 
-          {showStudyTimer && (
+          {showNoteControls && activePageType === 'note' && onToggleStudyRecall && studyRecallMode && (
+            <button
+              type="button"
+              className="icon-btn mobile-topbar-btn icon-btn--active"
+              onClick={onToggleStudyRecall}
+              aria-label="Sair da Revisão Ativa"
+              aria-pressed={true}
+            >
+              <GraduationCapIcon size={20} />
+            </button>
+          )}
+
+          {showMobilePomodoro && (
             <PomodoroPill
               defaultSubject={pomodoroDefaultSubject}
               folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
@@ -283,7 +280,7 @@ export function TopBar({
             />
           )}
 
-          {onOpenSync && cloudPhase !== 'off' && (
+          {showMobileCloud && onOpenSync && (
             <button
               type="button"
               className={`icon-btn mobile-topbar-btn mobile-cloud mobile-cloud--${cloudPhase}${
@@ -309,32 +306,16 @@ export function TopBar({
               <MoreHorizontalIcon size={20} />
             </button>
           ) : (
-            <>
+            onOpenAppSettings && (
               <button
                 type="button"
                 className="icon-btn mobile-topbar-btn"
-                onClick={(e) => {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  onToggleTheme({
-                    x: Math.round(rect.left + rect.width / 2),
-                    y: Math.round(rect.top + rect.height / 2),
-                  });
-                }}
-                aria-label={theme === 'light' ? 'Ativar modo escuro' : 'Ativar modo claro'}
+                onClick={onOpenAppSettings}
+                aria-label="Configurações"
               >
-                {theme === 'light' ? <MoonIcon size={20} /> : <SunIcon size={20} />}
+                <SettingsIcon size={20} />
               </button>
-              {onOpenAppSettings && (
-                <button
-                  type="button"
-                  className="icon-btn mobile-topbar-btn"
-                  onClick={onOpenAppSettings}
-                  aria-label="Configurações"
-                >
-                  <SettingsIcon size={20} />
-                </button>
-              )}
-            </>
+            )
           )}
         </div>
       </header>

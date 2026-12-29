@@ -1,42 +1,25 @@
 import { useEffect, useState } from 'react';
 import {
-  GraduationCapIcon,
   PlusIcon,
   SearchIcon,
   SidebarIcon,
-  TodayIcon,
-  WalletIcon,
 } from './Icons';
 
 interface MobileBottomNavProps {
   sidebarOpen: boolean;
-  myDayOpen: boolean;
   myDayPendingCount: number;
-  financesActive?: boolean;
-  financesPendingCount?: number;
-  studyActive: boolean;
   readOnly?: boolean;
   onToggleSidebar: () => void;
-  onOpenMyDay: () => void;
   onOpenCreateModal: () => void;
-  onOpenFinances?: () => void;
-  onOpenStudyDeck: () => void;
   onOpenSearch: () => void;
 }
 
 export function MobileBottomNav({
   sidebarOpen,
-  myDayOpen,
   myDayPendingCount,
-  financesActive = false,
-  financesPendingCount = 0,
-  studyActive,
   readOnly = false,
   onToggleSidebar,
-  onOpenMyDay,
   onOpenCreateModal,
-  onOpenFinances,
-  onOpenStudyDeck,
   onOpenSearch,
 }: MobileBottomNavProps) {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
@@ -75,28 +58,17 @@ export function MobileBottomNav({
         type="button"
         className={`mobile-nav-item${sidebarOpen ? ' is-active' : ''}`}
         onClick={onToggleSidebar}
-        aria-label="Abrir páginas e pastas"
-      >
-        <SidebarIcon size={20} />
-        <span>Páginas</span>
-      </button>
-
-      <button
-        type="button"
-        className={`mobile-nav-item${!sidebarOpen && myDayOpen ? ' is-active' : ''}`}
-        data-opens="screen:myday"
-        onClick={onOpenMyDay}
-        aria-label="Abrir Meu Dia"
+        aria-label="Abrir menu e páginas"
       >
         <span className="mobile-nav-icon-wrap">
-          <TodayIcon size={20} />
+          <SidebarIcon size={20} />
           {myDayPendingCount > 0 && (
             <span className="mobile-nav-badge">
               {myDayPendingCount > 99 ? '99+' : myDayPendingCount}
             </span>
           )}
         </span>
-        <span>Meu Dia</span>
+        <span>Menu</span>
       </button>
 
       {!readOnly && (
@@ -113,45 +85,14 @@ export function MobileBottomNav({
         </button>
       )}
 
-      {onOpenFinances && (
-        <button
-          type="button"
-          className={`mobile-nav-item${!sidebarOpen && !myDayOpen && financesActive ? ' is-active' : ''}`}
-          data-opens="screen:finances"
-          onClick={onOpenFinances}
-          aria-label="Abrir Finanças"
-        >
-          <span className="mobile-nav-icon-wrap">
-            <WalletIcon size={20} />
-            {financesPendingCount > 0 && (
-              <span className="mobile-nav-badge">
-                {financesPendingCount > 99 ? '99+' : financesPendingCount}
-              </span>
-            )}
-          </span>
-          <span>Finanças</span>
-        </button>
-      )}
-
-      <button
-        type="button"
-        className={`mobile-nav-item${!sidebarOpen && !myDayOpen && studyActive ? ' is-active' : ''}`}
-        data-opens="*study"
-        onClick={onOpenStudyDeck}
-        aria-label="Abrir Flashcards e Estudos"
-      >
-        <GraduationCapIcon size={20} />
-        <span>Estudos</span>
-      </button>
-
       <button
         type="button"
         className="mobile-nav-item"
         onClick={onOpenSearch}
-        aria-label="Buscar páginas e comandos"
+        aria-label="Pesquisar páginas e comandos"
       >
         <SearchIcon size={20} />
-        <span>Buscar</span>
+        <span>Pesquisar</span>
       </button>
     </nav>
   );

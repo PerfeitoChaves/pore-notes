@@ -4805,14 +4805,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         {isMobileScreen && !focusMode && !bookReading && (
           <MobileBottomNav
             sidebarOpen={effectiveSidebarOpen}
-            myDayOpen={myDayShown}
             myDayPendingCount={myDayPendingCount}
-            financesActive={financesActive && !graphOpen}
-            financesPendingCount={financesPendingCount}
-            studyActive={activePageType === 'flashcards' || studyRecallMode}
             readOnly={readOnly}
             onToggleSidebar={handleToggleSidebar}
-            onOpenMyDay={handleOpenMyDay}
             onOpenCreateModal={() => {
               setSidebarOpen(false);
               setPageCreateTab('types');
@@ -4820,15 +4815,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               setPageCreateTarget(
                 targetFolderId ? { kind: 'folder', folderId: targetFolderId } : { kind: 'root' },
               );
-            }}
-            onOpenFinances={() => {
-              setSidebarOpen(false);
-              setGraphOpen(false);
-              handleOpenFinances();
-            }}
-            onOpenStudyDeck={() => {
-              setSidebarOpen(false);
-              handleOpenOrCreateStudyDeck();
             }}
             onOpenSearch={() => {
               setSidebarOpen(false);
@@ -5330,6 +5316,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ? (noteId, rect) => setPageAiAnchor({ noteId, rect })
             : undefined
         }
+        viewMode={prefs.viewMode}
+        onChangeViewMode={
+          isMobileScreen &&
+          pageQuickMenu?.noteId === activeNote?.id &&
+          pageQuickMenuNote &&
+          getNotePageType(pageQuickMenuNote) === 'note'
+            ? setViewMode
+            : undefined
+        }
+        studyRecallMode={studyRecallMode}
+        onToggleStudyRecall={
+          isMobileScreen &&
+          pageQuickMenu?.noteId === activeNote?.id &&
+          pageQuickMenuNote &&
+          getNotePageType(pageQuickMenuNote) === 'note'
+            ? () => setStudyRecallMode((prev) => !prev)
+            : undefined
+        }
         onOpenSideBySide={handleToggleSideBySide}
         isSideBySide={Boolean(pageQuickMenuNote && secondaryNoteId === pageQuickMenuNote.id)}
         onCreateSubpage={(parentId) => handleCreateSubpage(parentId)}
@@ -5382,6 +5386,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         globalCustomAccent={prefs.customAccent}
         globalFont={prefs.font}
         readOnly={readOnly}
+        viewMode={prefs.viewMode}
+        onChangeViewMode={setViewMode}
+        studyRecallMode={studyRecallMode}
+        onToggleStudyRecall={() => setStudyRecallMode((prev) => !prev)}
         onClose={() => setPageSettingsAnchor(null)}
         onUpdateNote={(id, patch) => updateNote(id, patch)}
         onSelectNote={handleSelectNote}
