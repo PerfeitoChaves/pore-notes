@@ -7,7 +7,7 @@ import { openApp, skip } from './app.mjs';
 import { newPage } from './new-page.mjs';
 
 const readLines = (page) =>
-  page.locator('.block-row').evaluateAll((rows) =>
+  page.locator('.block-row:not(.stage-ghost *):not([data-ghost])').evaluateAll((rows) =>
     rows.map((row) => {
       const rich = row.querySelector('[data-rich-line="1"]');
       if (rich) return rich.textContent ?? '';
@@ -81,7 +81,7 @@ test('Desktop editor copy/paste and newline flows', { skip, timeout: 120000 }, a
 
     const lines = await readLines(page);
     assert.deepEqual(lines.slice(0, 2), ['•item', 'nota  fim']);
-    await page.locator('.block-row').nth(0).locator('.block-content').click();
+    await page.locator('.block-row:not(.stage-ghost *):not([data-ghost])').nth(0).locator('.block-content').click();
     await page.locator('[data-rich-line="1"]').first().waitFor();
     assert.equal((await readActiveLineState(page))?.value, '- item');
   });

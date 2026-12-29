@@ -68,8 +68,9 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     await page.locator('.file-row', { hasText: 'proposta.csv' }).waitFor();
 
     // 6. Rename file inline via Options menu, preserving .csv extension
+    const liveMenu = page.locator('[role="menu"]:not([data-ghost])');
     await page.locator('.file-row', { hasText: 'proposta.csv' }).getByRole('button', { name: 'Opções de proposta.csv' }).click();
-    await page.getByRole('menuitem', { name: 'Renomear' }).click();
+    await liveMenu.getByRole('menuitem', { name: 'Renomear' }).click();
     await folderInput.waitFor();
     assert.equal(await folderInput.inputValue(), 'proposta');
     await folderInput.fill('contrato_final');
@@ -91,8 +92,8 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
 
     // 9. Move note "Escopo 2026" to "Pessoal" via context menu submenu
     await page.locator('.explorer-row--note').getByRole('button', { name: 'Opções de Escopo 2026' }).click();
-    await page.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
-    await page.getByRole('menuitem', { name: 'Pessoal' }).click();
+    await liveMenu.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
+    await liveMenu.getByRole('menuitem', { name: 'Pessoal' }).click();
     await page.waitForFunction(
       () => !document.querySelector('.files-explorer-main .explorer-row--note')?.textContent?.includes('Escopo 2026'),
     );
