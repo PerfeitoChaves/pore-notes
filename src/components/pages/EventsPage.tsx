@@ -1,3 +1,4 @@
+import { useTabGlider } from '../../hooks/useTabGlider';
 import { ModalPresence } from '../ModalPresence';
 import '../../styles/events.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -218,6 +219,8 @@ export function EventsPage({
     [modules.guests],
   );
   const effectiveTab: EventsTabId = !modules.guests && activeTab === 'guests' ? 'overview' : activeTab;
+  const tabsRef = useRef<HTMLElement | null>(null);
+  const tabGlider = useTabGlider(tabsRef, effectiveTab, `${viewMode}:${note?.id ?? ''}:${visibleTabs.length}`);
 
   const summary = useMemo(() => summarizeEvent(data, todayIso), [data, todayIso]);
 
@@ -859,6 +862,7 @@ export function EventsPage({
   if (!note || viewMode === 'gallery') {
     return (
       <>
+        <div key="ev-hub-gallery" className="pore-view-enter">
         <EventsHubGallery
           eventNotes={allEventNotes ?? (note ? [note] : [])}
           lockedNoteIds={lockedNoteIds}
@@ -879,6 +883,7 @@ export function EventsPage({
           onToggleArchiveEvent={handleToggleArchiveFromGallery}
           onDeleteEvent={handleDeleteEventById}
         />
+        </div>
 
         <ModalPresence value={createModal.open ? createModal : null}>
           {(cm) => (
@@ -913,7 +918,8 @@ export function EventsPage({
   return (
     <div className="spec-page-scroll">
       <div
-        className="spec-page-container ev-page"
+        key={note.id}
+        className="spec-page-container ev-page pore-view-enter"
         data-cover={data.coverStyle ?? 'champagne'}
         data-font={data.fontStyle ?? 'editorial'}
       >
@@ -957,7 +963,12 @@ export function EventsPage({
         />
 
         {/* Main Navigation Tabs */}
-        <nav className="ev-tabs" role="tablist" aria-label="Seções do evento">
+        <nav
+          ref={tabsRef}
+          className={`ev-tabs${tabGlider.ready ? ' has-glider' : ''}`}
+          role="tablist"
+          aria-label="Seções do evento"
+        >
           {visibleTabs.map((tab) => {
             const count = tabCount(tab.id);
             const active = effectiveTab === tab.id;
@@ -975,9 +986,11 @@ export function EventsPage({
               </button>
             );
           })}
+          <span className="pore-tab-glider" aria-hidden="true" style={tabGlider.style} />
         </nav>
 
         {/* Active Tab */}
+        <div key={effectiveTab} className="pore-view-enter">
         {effectiveTab === 'overview' && (
           <EventsOverviewTab
             data={data}
@@ -1136,6 +1149,7 @@ export function EventsPage({
             onNotify={onNotify}
           />
         )}
+        </div>
       </div>
 
       {/* Studio & Export Modals */}

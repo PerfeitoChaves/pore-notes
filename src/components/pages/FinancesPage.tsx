@@ -1,3 +1,4 @@
+import { useTabGlider } from '../../hooks/useTabGlider';
 import { ModalPresence } from '../ModalPresence';
 import '../../styles/finances.css';
 import {
@@ -286,6 +287,8 @@ export function FinancesPage({
   };
 
   const [activeTab, setActiveTab] = useState<HubTab>('overview');
+  const tabsRef = useRef<HTMLElement | null>(null);
+  const tabGlider = useTabGlider(tabsRef, activeTab);
   const [walletSubTab, setWalletSubTab] = useState<WalletSubTab>('accounts');
   const [planSubTab, setPlanSubTab] = useState<PlanSubTab>('planning');
   const [viewYear, setViewYear] = useState(todayParts.year);
@@ -1214,7 +1217,8 @@ export function FinancesPage({
 
         {/* Primary Hub Tab Bar */}
         <nav
-          className="fin-tabs-bar"
+          ref={tabsRef}
+          className={`fin-tabs-bar${tabGlider.ready ? ' has-glider' : ''}`}
           role="tablist"
           aria-label="Visualização de Finanças"
         >
@@ -1236,8 +1240,10 @@ export function FinancesPage({
               </button>
             );
           })}
+          <span className="pore-tab-glider" aria-hidden="true" style={tabGlider.style} />
         </nav>
 
+        <div key={activeTab} className="pore-view-enter">
         {/* ══════════════ TAB 1: RESUMO ══════════════ */}
         {activeTab === 'overview' && (
           <FinancesOverviewTab
@@ -1859,6 +1865,7 @@ export function FinancesPage({
             )}
           </div>
         )}
+        </div>
 
         <ModalPresence value={editorDraft}>
           {(draft) => (

@@ -19596,6 +19596,42 @@ html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-
   position: relative;
 }
 
+.pore-tab-glider {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    width 200ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 120ms ease;
+}
+
+html[data-springs='on'] .pore-tab-glider {
+  transition:
+    transform var(--motion-move-dur) var(--motion-move),
+    width var(--motion-move-dur) var(--motion-move),
+    opacity 120ms ease;
+}
+
+@keyframes pore-view-rise {
+  from {
+    translate: 0 6px;
+    opacity: 0;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+html[data-springs='on'] .pore-view-enter {
+  animation: pore-view-rise var(--motion-move-dur) var(--motion-move);
+}
+
 @media (min-width: 768px) {
   html[data-springs='on'] .sidebar {
     transition: border-color var(--dur-fast) ease;
