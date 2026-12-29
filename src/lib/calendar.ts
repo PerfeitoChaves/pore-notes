@@ -225,7 +225,7 @@ export const CALENDAR_COLORS: { id: string; label: string; value: string }[] = [
   { id: 'banana', label: 'Banana', value: '#e8a800' },
   { id: 'salvia', label: 'Sálvia', value: '#33b679' },
   { id: 'manjericao', label: 'Manjericão', value: '#0b8043' },
-  { id: 'pavao', label: 'Pavão', value: '#039be5' },
+  { id: 'pavao', label: 'Pavão', value: '#2b6cb0' },
   { id: 'mirtilo', label: 'Mirtilo', value: '#3f51b5' },
   { id: 'lavanda', label: 'Lavanda', value: '#7986cb' },
   { id: 'uva', label: 'Uva', value: '#8e24aa' },
@@ -233,7 +233,7 @@ export const CALENDAR_COLORS: { id: string; label: string; value: string }[] = [
 ];
 
 const VALID_COLOR = /^#[0-9a-f]{6}$/i;
-const AGENDA_DEFAULT_COLOR = '#039be5';
+const AGENDA_DEFAULT_COLOR = '#2b6cb0';
 const ROUTINE_DEFAULT_COLOR = '#33b679';
 const HOLIDAY_DEFAULT_COLOR = '#616161';
 
