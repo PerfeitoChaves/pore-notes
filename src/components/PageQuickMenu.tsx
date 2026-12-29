@@ -157,6 +157,7 @@ export function PageQuickMenu({
         <div className="mobile-sheet-backdrop" onClick={onClose} aria-hidden="true" />
       )}
       <div
+        key={menu.noteId}
         ref={menuRef}
         className={`cascade-menu page-quick-menu${isMobileSheet ? ' is-mobile-sheet' : ''}`}
         style={posStyle}

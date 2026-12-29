@@ -47,7 +47,18 @@ const LISTS = [
 
 /** Menus that React unmounts at once, without a leaving stage of their own. */
 const MENUS =
-  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .page-quick-menu, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover';
+  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .page-quick-menu, .ai-page-popover, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover';
+
+/** Popovers that become full-width bottom sheets on phones (<= 767px). */
+const MOBILE_SHEET_MENUS =
+  '.is-mobile-sheet, .ws-row-popover, .fmt-popover, .pomodoro-popover, .page-cover-gallery-popover, .db-col-popover';
+
+function isMobileSheet(el: Element): boolean {
+  return (
+    el.classList.contains('is-mobile-sheet') ||
+    (typeof window !== 'undefined' && window.innerWidth <= 767 && el.matches(MOBILE_SHEET_MENUS))
+  );
+}
 
 /** Beyond this, moving everything costs more than it explains. */
 const MAX_ITEMS = 160;
@@ -198,21 +209,29 @@ function fall(el: HTMLElement): void {
   motion.addEventListener('cancel', () => el.remove());
 }
 
-/** Points a menu that just opened at what opened it, so it unrolls from there. */
+/** Points a menu that just opened at what opened it, so it rises from there. */
 function aim(menu: HTMLElement): void {
-  const tap = recentTap();
-  if (!tap) return;
   menu.style.animation = 'none';
   const box = menu.getBoundingClientRect();
+  if (box.width === 0 || box.height === 0) {
+    menu.style.animation = '';
+    return;
+  }
+  const tap = recentTap();
+  let fy = 0;
+  if (tap) {
+    const fx = Math.min(1, Math.max(0, (tap.x - box.left) / box.width));
+    fy = tap.y > box.top + box.height / 2 ? 1 : 0;
+    menu.style.transformOrigin = `${fx * 100}% ${fy * 100}%`;
+  } else {
+    const parts = getComputedStyle(menu).transformOrigin.split(/\s+/);
+    const oy = parseFloat(parts[1] ?? '0');
+    fy = Number.isFinite(oy) && oy > box.height / 2 ? 1 : 0;
+  }
+  menu.style.setProperty('--menu-dx', '0px');
+  menu.style.setProperty('--menu-dy', fy ? '6px' : '-6px');
+  // Apply origin & direction vars BEFORE restarting the entrance animation so frame 0 starts cleanly.
   menu.style.animation = '';
-  if (box.width === 0 || box.height === 0) return;
-  const fx = Math.min(1, Math.max(0, (tap.x - box.left) / box.width));
-  const fy = tap.y > box.top + box.height / 2 ? 1 : 0;
-  menu.style.transformOrigin = `${fx * 100}% ${fy * 100}%`;
-  menu.style.setProperty('--cut-top', fy ? '78%' : '0%');
-  menu.style.setProperty('--cut-bottom', fy ? '0%' : '78%');
-  menu.style.setProperty('--cut-left', `${30 * fx}%`);
-  menu.style.setProperty('--cut-right', `${30 * (1 - fx)}%`);
 }
 
 /** Identifies an item across lists: a card dragged to another column is a new element to React. */
@@ -268,7 +287,7 @@ function onChange(records: MutationRecord[]): void {
       adopt(node);
       if (on) {
         const menu = node.matches(MENUS) ? node : node.querySelector<HTMLElement>(':scope > .ctx-menu');
-        if (menu && !menu.matches('.is-mobile-sheet, .mobile-sheet-backdrop')) aim(menu);
+        if (menu && !isMobileSheet(menu) && !menu.classList.contains('mobile-sheet-backdrop')) aim(menu);
       }
     }
     for (const node of Array.from(record.removedNodes)) {
@@ -321,14 +340,14 @@ function onChange(records: MutationRecord[]): void {
     el.style.animation = 'none';
     el.style.pointerEvents = 'none';
     parent.insertBefore(el, next?.parentNode === parent ? next : null);
-    if (el.classList.contains('is-mobile-sheet')) fall(el);
+    if (isMobileSheet(el)) fall(el);
     else if (el.classList.contains('ctx-menu-layer')) {
       // The layer only holds the menus (one per open submenu): each shrinks on its own.
       for (const menu of Array.from(el.querySelectorAll<HTMLElement>('.ctx-menu'))) {
         menu.style.animation = 'none';
-        leave(menu, 0.7, () => el.remove());
+        leave(menu, 0.92, () => el.remove());
       }
-    } else leave(el, el.classList.contains('mobile-sheet-backdrop') ? 1 : 0.7);
+    } else leave(el, el.classList.contains('mobile-sheet-backdrop') ? 1 : 0.92);
   }
 }
 
