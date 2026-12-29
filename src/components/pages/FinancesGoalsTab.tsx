@@ -1,3 +1,4 @@
+import { ModalPresence } from '../ModalPresence';
 import { useState } from 'react';
 import {
   formatShortDateLabelPt,
@@ -274,37 +275,41 @@ export function FinancesGoalsTab({
         )}
       </section>
 
-      {goalDraft && (
-        <FinanceGoalModal
-          draft={goalDraft}
-          currency={cur}
-          onSave={(goal) => {
-            // Preserve existing history when editing goal metadata
-            const existing = goals.find((g) => g.id === goal.id);
-            onSaveGoal(existing?.history ? { ...goal, history: existing.history } : goal);
-            setGoalDraft(null);
-          }}
-          onDelete={(id) => {
-            onDeleteGoal(id);
-            setGoalDraft(null);
-          }}
-          onClose={() => setGoalDraft(null)}
-        />
-      )}
+      <ModalPresence value={goalDraft}>
+        {(draft) => (
+          <FinanceGoalModal
+            draft={draft}
+            currency={cur}
+            onSave={(goal) => {
+              // Preserve existing history when editing goal metadata
+              const existing = goals.find((g) => g.id === goal.id);
+              onSaveGoal(existing?.history ? { ...goal, history: existing.history } : goal);
+              setGoalDraft(null);
+            }}
+            onDelete={(id) => {
+              onDeleteGoal(id);
+              setGoalDraft(null);
+            }}
+            onClose={() => setGoalDraft(null)}
+          />
+        )}
+      </ModalPresence>
 
-      {contribGoal && (
-        <GoalContributionModal
-          goal={contribGoal}
-          accounts={accounts}
-          currency={cur}
-          todayIso={todayIso}
-          onSubmit={(delta, opts) => {
-            onContributeGoal(contribGoal.id, delta, opts);
-            setContribGoal(null);
-          }}
-          onClose={() => setContribGoal(null)}
-        />
-      )}
+      <ModalPresence value={contribGoal}>
+        {(goal) => (
+          <GoalContributionModal
+            goal={goal}
+            accounts={accounts}
+            currency={cur}
+            todayIso={todayIso}
+            onSubmit={(delta, opts) => {
+              onContributeGoal(goal.id, delta, opts);
+              setContribGoal(null);
+            }}
+            onClose={() => setContribGoal(null)}
+          />
+        )}
+      </ModalPresence>
     </div>
   );
 }

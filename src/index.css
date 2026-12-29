@@ -5173,25 +5173,6 @@ a:focus-visible {
   outline: 1px solid var(--ink-primary);
 }
 
-@keyframes pin-shake {
-  0%,
-  100% {
-    transform: translateX(0);
-  }
-  20%,
-  60% {
-    transform: translateX(-6px);
-  }
-  40%,
-  80% {
-    transform: translateX(6px);
-  }
-}
-
-.pin-shake {
-  animation: pin-shake var(--dur-sheet) ease;
-}
-
 .pin-error-msg {
   margin: 0;
   font-size: 12px;
@@ -19307,9 +19288,10 @@ html[data-springs='on'] {
 
 /* 1. Dialogs: grow out of the spot that opened them (runtime.ts sets the
    transform-origin at the tap) and shrink back to it when they close. */
-html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion] {
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion] {
   transform: none;
   filter: none;
+  animation: none;
   transition:
     scale var(--motion-pop-dur) var(--motion-pop),
     translate var(--motion-pop-dur) var(--motion-pop),
@@ -19317,16 +19299,17 @@ html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-mo
 }
 
 /* They open from 60px smaller (runtime.ts works out what that is for each). */
-html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='exit'] {
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion='exit'] {
   scale: var(--dialog-from, 0.9);
   opacity: 0;
+  pointer-events: none;
   transition:
     scale 200ms cubic-bezier(0.215, 0.61, 0.355, 1),
     translate 200ms cubic-bezier(0.215, 0.61, 0.355, 1),
     opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1);
 }
 
-html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar)[data-motion='enter'] {
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion='enter'] {
   scale: 1;
   translate: 0 0;
   opacity: 1;
@@ -19343,12 +19326,19 @@ html[data-springs='on'] .app-shell--rail .knowledge-graph-modal.galaxy-modal[dat
   translate: none;
 }
 
-html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion='enter'] {
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion] {
+  animation: none;
+}
+
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='enter'] {
+  opacity: 1;
   transition: opacity 300ms cubic-bezier(0.215, 0.61, 0.355, 1);
 }
 
 /* Dialogs unmount 180–210ms after closing starts, so the dim clears sooner. */
-html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion='exit'] {
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='exit'] {
+  opacity: 0;
+  pointer-events: none;
   transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -19356,45 +19346,45 @@ html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-b
 @media (max-width: 767px) {
   /* Opaque at once: the sheet starts below the screen, and a fade would
      make it look see-through as it rises. */
-  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion] {
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion] {
     scale: none;
     transition:
       translate var(--motion-move-dur) var(--motion-move),
       opacity 80ms linear;
   }
 
-  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion='exit'] {
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion='exit'] {
     translate: 0 100%;
     opacity: 1;
     transition: translate var(--motion-move-dur) var(--motion-move);
   }
 
-  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal)[data-motion='enter'] {
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion='enter'] {
     translate: 0 0;
   }
 
   /* The dim is a colour here, not an opacity: the sheet is inside it and has
      to stay solid while it falls. */
-  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion] {
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion] {
     opacity: 1;
     transition:
       background-color 250ms cubic-bezier(0.215, 0.61, 0.355, 1),
       backdrop-filter 250ms linear;
   }
 
-  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop)[data-motion='exit'] {
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='exit'] {
     background-color: transparent;
     backdrop-filter: none;
   }
 
   /* While a finger holds the sheet, the dim lifts with it (lib/motion/sheets.ts). */
-  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .mobile-sheet-backdrop)[data-pulled] {
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .mobile-sheet-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-pulled] {
     background-color: color-mix(in srgb, var(--bg-backdrop) calc((1 - var(--pulled, 0)) * 100%), transparent);
     transition: none;
   }
 
   /* The grip that says the sheet can be pulled. */
-  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .page-quick-menu.is-mobile-sheet)::after {
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .page-quick-menu.is-mobile-sheet, .fin-modal, .ev-modal, .cal-sheet)::after {
     content: '';
     position: absolute;
     top: 7px;
@@ -19443,14 +19433,18 @@ html[data-springs='on'] .toast[data-motion='enter'] {
 
 /* 3. Menus and popovers unroll from their anchor (and shrink back to it:
    lib/motion/lists.ts keeps them on screen for that). */
-html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card) {
+html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover) {
   animation:
     motion-unroll var(--motion-menu-dur) var(--motion-menu) backwards,
     motion-fade-in 120ms linear backwards;
 }
 
-html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .page-quick-menu) {
+html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .page-quick-menu, .ev-menu.ev-menu--left, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .db-col-popover, .page-cover-gallery-popover) {
   transform-origin: top left;
+}
+
+html[data-springs='on'] :is(.ev-menu:not(.ev-menu--left), .cal-cover-picker) {
+  transform-origin: top right;
 }
 
 /* The app has its own rubber band (lib/motion/touch.ts), so the WebView's
@@ -19598,7 +19592,7 @@ html[data-theme='dark'] .stage-dim {
 }
 
 /* Lists that flow (lib/motion/lists.ts) measure their items from themselves. */
-html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-board, .kanban-cards, .matrix-item-list, .agenda-event-list, .routine-rows, .routine-pillar-list, .day-list, .day-main, .sidebar-list, .sidebar-section, .ws-tree-children, .ws-note-branch, .workspace-tabs-scroll, .folder-card-grid, .folder-sub-grid, .books-grid, .books-reading-cards) {
+html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-board, .kanban-cards, .matrix-item-list, .agenda-event-list, .routine-rows, .routine-pillar-list, .day-list, .day-main, .sidebar-list, .sidebar-section, .ws-tree-children, .ws-note-branch, .workspace-tabs-scroll, .folder-card-grid, .folder-sub-grid, .books-grid, .books-reading-cards, .gallery-grid, .files-list, .ev-gallery-grid, .ev-row-list, .ev-flat-list, .ev-vendor-grid, .ev-table-grid, .fin-flat-list, .fin-subs-grid, .fin-cards-grid, .fin-vcards-grid) {
   position: relative;
 }
 

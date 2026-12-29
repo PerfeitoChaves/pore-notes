@@ -1,3 +1,4 @@
+import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -60,6 +61,8 @@ export function GoalEditor({
   onDelete?: () => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<CalGoal>(goal);
   const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => titleRef.current?.focus(), []);
@@ -106,9 +109,10 @@ export function GoalEditor({
   };
 
   return createPortal(
-    <div className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div data-motion={stage}
+      className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
-        className="cal-sheet cal-sheet--small cal-goal-sheet"
+        data-motion={stage} className="cal-sheet cal-sheet--small cal-goal-sheet"
         role="dialog"
         aria-label={isNew ? 'Nova meta' : 'Editar meta'}
         style={{ '--cal-color': draft.color } as React.CSSProperties}

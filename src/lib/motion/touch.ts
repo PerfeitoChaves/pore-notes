@@ -64,7 +64,7 @@ function scaleNow(el: HTMLElement): number {
 
 function sink(p: Press): void {
   p.downAt = performance.now();
-  const to = p.el.matches('.task-checkbox, .spec-check-box, .routine-check')
+  const to = p.el.matches('.task-checkbox, .spec-check-box, .routine-check, .ev-check, .fin-pay-toggle, .cal-check-dot')
     ? 0.85
     : pressScale(p.el.offsetWidth, p.el.offsetHeight);
   p.el.animate([{ scale: scaleNow(p.el) }, { scale: to }], {

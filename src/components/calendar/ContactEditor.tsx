@@ -1,3 +1,4 @@
+import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -21,6 +22,8 @@ export function ContactEditor({
   onDelete?: () => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<CalContact>(contact);
   const nameRef = useRef<HTMLInputElement>(null);
   useEffect(() => nameRef.current?.focus(), []);
@@ -48,8 +51,9 @@ export function ContactEditor({
   };
 
   return createPortal(
-    <div className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="cal-sheet cal-sheet--small" role="dialog" aria-label={isNew ? 'Novo contato' : 'Editar contato'} onSubmit={submit}>
+    <div data-motion={stage}
+      className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form data-motion={stage} className="cal-sheet cal-sheet--small" role="dialog" aria-label={isNew ? 'Novo contato' : 'Editar contato'} onSubmit={submit}>
         <div className="cal-sheet-top">
           <span className="cal-editor-source">{isNew ? 'Novo contato' : 'Contato'}</span>
           <span className="cal-editor-spacer" />

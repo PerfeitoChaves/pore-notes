@@ -1,3 +1,4 @@
+import { ModalPresence } from '../ModalPresence';
 import '../../styles/calendar.css';
 import {
   useCallback,
@@ -2368,106 +2369,118 @@ export function CalendarPage({
         </main>
       </div>
 
-      {contactEditor && (
-        <ContactEditor
-          key={contactEditor.contact.id}
-          contact={contactEditor.contact}
-          isNew={contactEditor.isNew}
-          eventCount={data.items.filter((i) => i.people?.includes(contactEditor.contact.id)).length}
-          onSave={saveContact}
-          onDelete={readOnly ? undefined : () => deleteContact(contactEditor.contact.id)}
-          onClose={() => setContactEditor(null)}
-        />
-      )}
+      <ModalPresence value={contactEditor}>
+        {(ce) => (
+          <ContactEditor
+            key={ce.contact.id}
+            contact={ce.contact}
+            isNew={ce.isNew}
+            eventCount={data.items.filter((i) => i.people?.includes(ce.contact.id)).length}
+            onSave={saveContact}
+            onDelete={readOnly ? undefined : () => deleteContact(ce.contact.id)}
+            onClose={() => setContactEditor(null)}
+          />
+        )}
+      </ModalPresence>
 
-      {editor && (
-        <EventEditor
-          key={editor.item.id}
-          item={editor.item}
-          isNew={editor.isNew}
-          calendars={editor.readOnly ? nativeCalendars : nativeCalendars.filter((c) => !c.subscription)}
-          contacts={data.contacts}
-          ownerNoteId={note.id}
-          limited={editor.source === 'agenda' ? 'agenda' : null}
-          readOnlyNote={editor.readOnly ? 'Agenda assinada: edite no app de origem (Google, Proton…).' : undefined}
-          onSave={saveEditor}
-          onDuplicate={
-            readOnly || editor.source !== 'native'
-              ? undefined
-              : (draft, newContacts) => {
-                  if (newContacts.length) {
-                    commit((prev) => ({ ...prev, contacts: [...prev.contacts, ...newContacts] }));
-                  }
-                  const now = Date.now();
-                  setEditor({
-                    isNew: true,
-                    source: 'native',
-                    item: {
-                      ...draft,
-                      id: makePageItemId('cal'),
-                      uid: undefined,
-                      calendarId: editor.readOnly ? DEFAULT_CALENDAR_ID : draft.calendarId,
-                      title: draft.title ? `${draft.title} (cópia)` : '',
-                      done: false,
-                      doneDates: undefined,
-                      exdates: undefined,
-                      overrides: undefined,
-                      createdAt: now,
-                      updatedAt: now,
-                    },
-                  });
-                }
-          }
-          onDelete={
-            readOnly
-              ? undefined
-              : () => {
-                  const series = editor.source === 'native' ? data.items.find((i) => i.id === editor.item.id) : undefined;
-                  if (series?.repeat && editor.seriesDate) {
-                    const seriesDate = editor.seriesDate;
-                    void askScope('Excluir evento recorrente', 'Excluir', true, true).then((scope) => {
-                      if (!scope) return;
-                      commit((prev) => ({ ...prev, items: deleteRecurring(prev.items, series.id, seriesDate, scope) }));
-                      setEditor(null);
+      <ModalPresence value={editor}>
+        {(ed) => (
+          <EventEditor
+            key={ed.item.id}
+            item={ed.item}
+            isNew={ed.isNew}
+            calendars={ed.readOnly ? nativeCalendars : nativeCalendars.filter((c) => !c.subscription)}
+            contacts={data.contacts}
+            ownerNoteId={note.id}
+            limited={ed.source === 'agenda' ? 'agenda' : null}
+            readOnlyNote={ed.readOnly ? 'Agenda assinada: edite no app de origem (Google, Proton…).' : undefined}
+            onSave={saveEditor}
+            onDuplicate={
+              readOnly || ed.source !== 'native'
+                ? undefined
+                : (draft, newContacts) => {
+                    if (newContacts.length) {
+                      commit((prev) => ({ ...prev, contacts: [...prev.contacts, ...newContacts] }));
+                    }
+                    const now = Date.now();
+                    setEditor({
+                      isNew: true,
+                      source: 'native',
+                      item: {
+                        ...draft,
+                        id: makePageItemId('cal'),
+                        uid: undefined,
+                        calendarId: ed.readOnly ? DEFAULT_CALENDAR_ID : draft.calendarId,
+                        title: draft.title ? `${draft.title} (cópia)` : '',
+                        done: false,
+                        doneDates: undefined,
+                        exdates: undefined,
+                        overrides: undefined,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
                     });
-                    return;
                   }
-                  const occ = occurrences.find((o) => o.itemId === editor.item.id);
-                  if (occ) deleteOccurrence(occ, 'all');
-                  else if (editor.source === 'native') {
-                    commit((prev) => ({ ...prev, items: prev.items.filter((i) => i.id !== editor.item.id) }));
-                    setEditor(null);
+            }
+            onDelete={
+              readOnly
+                ? undefined
+                : () => {
+                    const series = ed.source === 'native' ? data.items.find((i) => i.id === ed.item.id) : undefined;
+                    if (series?.repeat && ed.seriesDate) {
+                      const seriesDate = ed.seriesDate;
+                      void askScope('Excluir evento recorrente', 'Excluir', true, true).then((scope) => {
+                        if (!scope) return;
+                        commit((prev) => ({ ...prev, items: deleteRecurring(prev.items, series.id, seriesDate, scope) }));
+                        setEditor(null);
+                      });
+                      return;
+                    }
+                    const occ = occurrences.find((o) => o.itemId === ed.item.id);
+                    if (occ) deleteOccurrence(occ, 'all');
+                    else if (ed.source === 'native') {
+                      commit((prev) => ({ ...prev, items: prev.items.filter((i) => i.id !== ed.item.id) }));
+                      setEditor(null);
+                    }
                   }
-                }
-          }
-          onClose={() => setEditor(null)}
-        />
-      )}
-      {goalEditor && (
-        <GoalEditor
-          key={goalEditor.goal.id}
-          goal={goalEditor.goal}
-          isNew={goalEditor.isNew}
-          weekStartsOn={weekStartsOn}
-          trackOptions={trackOptions}
-          onSave={saveGoal}
-          onDelete={readOnly ? undefined : () => deleteGoal(goalEditor.goal.id)}
-          onClose={() => setGoalEditor(null)}
-        />
-      )}
-      {scopeRequest && <ScopeDialog request={scopeRequest} />}
-      {subscribeOpen && <SubscribeDialog onSubscribe={subscribe} onClose={() => setSubscribeOpen(false)} />}
-      {pendingImport && (
-        <ImportDialog
-          fileName={pendingImport.fileName}
-          calendarName={pendingImport.parsed.name}
-          count={pendingImport.parsed.items.length}
-          skipped={pendingImport.parsed.skipped}
-          calendars={data.calendars}
-          onImport={confirmImport}
-          onClose={() => setPendingImport(null)}
-        />
-      )}
+            }
+            onClose={() => setEditor(null)}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={goalEditor}>
+        {(ge) => (
+          <GoalEditor
+            key={ge.goal.id}
+            goal={ge.goal}
+            isNew={ge.isNew}
+            weekStartsOn={weekStartsOn}
+            trackOptions={trackOptions}
+            onSave={saveGoal}
+            onDelete={readOnly ? undefined : () => deleteGoal(ge.goal.id)}
+            onClose={() => setGoalEditor(null)}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={scopeRequest}>
+        {(req) => <ScopeDialog request={req} />}
+      </ModalPresence>
+      <ModalPresence value={subscribeOpen}>
+        {() => <SubscribeDialog onSubscribe={subscribe} onClose={() => setSubscribeOpen(false)} />}
+      </ModalPresence>
+      <ModalPresence value={pendingImport}>
+        {(imp) => (
+          <ImportDialog
+            fileName={imp.fileName}
+            calendarName={imp.parsed.name}
+            count={imp.parsed.items.length}
+            skipped={imp.parsed.skipped}
+            calendars={data.calendars}
+            onImport={confirmImport}
+            onClose={() => setPendingImport(null)}
+          />
+        )}
+      </ModalPresence>
       <input
         ref={importInputRef}
         type="file"

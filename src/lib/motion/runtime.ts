@@ -277,6 +277,9 @@ const ORIGIN_PANELS = [
   '.app-settings-modal',
   '.book-modal',
   '.knowledge-graph-modal:not(.galaxy-modal)',
+  '.fin-modal',
+  '.ev-modal',
+  '.cal-sheet',
 ].join(', ');
 
 function clamp(value: number, min: number, max: number): number {
@@ -351,10 +354,19 @@ export function installMotionRuntime(): void {
   document.addEventListener(
     'click',
     (e) => {
-      const box = e.target instanceof Element ? e.target.closest('.spec-check-box') : null;
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+      const box = target.closest('.spec-check-box, .routine-check, .ev-check, .fin-pay-toggle, .cal-check-dot');
       if (!box) return;
       window.requestAnimationFrame(() => {
-        if (box.classList.contains('spec-check-box--on')) popCheck(box);
+        if (
+          box.classList.contains('spec-check-box--on') ||
+          box.classList.contains('is-checked') ||
+          box.classList.contains('is-paid') ||
+          box.classList.contains('is-on')
+        ) {
+          popCheck(box);
+        }
       });
     },
     true,

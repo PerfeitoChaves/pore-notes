@@ -1,3 +1,4 @@
+import { ModalPresence } from '../ModalPresence';
 import '../../styles/finances.css';
 import {
   useEffect,
@@ -1859,30 +1860,34 @@ export function FinancesPage({
           </div>
         )}
 
-        {editorDraft && (
-          <FinanceItemModal
-            draft={editorDraft}
-            currency={data.currency}
-            accounts={data.accounts ?? []}
-            initialPickerOpen={editorPickerOpen}
-            onSave={handleSaveDraft}
-            onDelete={handleDeleteItem}
-            onClose={() => {
-              setEditorPickerOpen(false);
-              setEditorDraft(null);
-            }}
-          />
-        )}
+        <ModalPresence value={editorDraft}>
+          {(draft) => (
+            <FinanceItemModal
+              draft={draft}
+              currency={data.currency}
+              accounts={data.accounts ?? []}
+              initialPickerOpen={editorPickerOpen}
+              onSave={handleSaveDraft}
+              onDelete={handleDeleteItem}
+              onClose={() => {
+                setEditorPickerOpen(false);
+                setEditorDraft(null);
+              }}
+            />
+          )}
+        </ModalPresence>
 
-        {importOpen && (
-          <StatementImportModal
-            accounts={data.accounts ?? []}
-            existingItems={data.items}
-            currency={data.currency}
-            onImport={handleImportItems}
-            onClose={() => setImportOpen(false)}
-          />
-        )}
+        <ModalPresence value={importOpen}>
+          {() => (
+            <StatementImportModal
+              accounts={data.accounts ?? []}
+              existingItems={data.items}
+              currency={data.currency}
+              onImport={handleImportItems}
+              onClose={() => setImportOpen(false)}
+            />
+          )}
+        </ModalPresence>
       </div>
     </div>
   );

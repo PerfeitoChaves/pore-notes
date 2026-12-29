@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useModalStage } from '../ModalPresence';
 import {
   EVENT_CATEGORIES,
   EVENT_PHASES,
@@ -56,6 +57,7 @@ export function EventModalShell({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const stage = useModalStage();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -70,6 +72,7 @@ export function EventModalShell({
   return (
     <div
       className="ev-modal-backdrop"
+      data-motion={stage}
       role="presentation"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -77,6 +80,7 @@ export function EventModalShell({
     >
       <div
         className={`ev-modal${wide ? ' ev-modal--wide' : ''}${className ? ` ${className}` : ''}`}
+        data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={title}

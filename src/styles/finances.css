@@ -444,7 +444,7 @@
   color: var(--ink-primary);
 }
 
-.fin-cal-nav-btn:active {
+html:not([data-springs='on']) .fin-cal-nav-btn:active {
   transform: scale(0.92);
 }
 
@@ -1126,7 +1126,7 @@
   color: #ffffff;
 }
 
-.fin-pay-toggle:active {
+html:not([data-springs='on']) .fin-pay-toggle:active {
   transform: scale(0.9);
 }
 

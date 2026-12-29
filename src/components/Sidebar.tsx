@@ -1824,7 +1824,7 @@ export function Sidebar({
               <button
                 type="button"
                 className={`sidebar-nav-item${financesActive ? ' is-active' : ''}`}
-                data-opens="*finances"
+                data-opens="screen:finances"
                 onClick={onOpenFinances}
                 title="Finanças: assinaturas, contas, orçamento e metas (Alt+F)"
                 tabIndex={open ? 0 : -1}
@@ -1840,7 +1840,7 @@ export function Sidebar({
               <button
                 type="button"
                 className={`sidebar-nav-item${eventsActive ? ' is-active' : ''}`}
-                data-opens="*events"
+                data-opens="screen:events"
                 onClick={onOpenEvents}
                 title="Eventos: casamento, datas, cronograma, fornecedores e orçamento (Alt+E)"
                 tabIndex={open ? 0 : -1}

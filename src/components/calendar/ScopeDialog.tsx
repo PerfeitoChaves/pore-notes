@@ -1,3 +1,4 @@
+import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -20,6 +21,8 @@ const OPTIONS: { value: EditScope; label: string }[] = [
 
 /** "Editar evento recorrente": asks which occurrences a change applies to. */
 export function ScopeDialog({ request }: { request: ScopeRequest }) {
+  const stage = useModalStage();
+
   const options = request.allowOne ? OPTIONS : OPTIONS.slice(1);
   const [scope, setScope] = useState<EditScope>(options[0].value);
   const firstRef = useRef<HTMLInputElement>(null);
@@ -40,9 +43,10 @@ export function ScopeDialog({ request }: { request: ScopeRequest }) {
   useBackLayer(true, () => request.resolve(null));
 
   return createPortal(
-    <div className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && request.resolve(null)}>
+    <div data-motion={stage}
+      className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && request.resolve(null)}>
       <form
-        className="cal-sheet cal-sheet--small cal-scope-dialog"
+        data-motion={stage} className="cal-sheet cal-sheet--small cal-scope-dialog"
         role="dialog"
         aria-label={request.title}
         onSubmit={(e) => {
