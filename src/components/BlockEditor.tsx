@@ -425,6 +425,16 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const containerRef = useRef<HTMLDivElement>(null);
     const lineRefs = useRef<Record<string, LineEditorElement | null>>({});
     const blockRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+    const blocksRef = useRef(blocks);
+    blocksRef.current = blocks;
+    const handleLineChangeRef = useRef<(blockId: string, value: string) => void>(() => {});
+    const blurTimersRef = useRef<Record<string, number>>({});
+    useEffect(() => {
+      const timers = blurTimersRef.current;
+      return () => {
+        Object.values(timers).forEach((timerId) => window.clearTimeout(timerId));
+      };
+    }, []);
     const lastEmittedContentRef = useRef<string>(note.content);
     const lastNoteIdRef = useRef<string>(note.id);
     const lastActiveBlockIdRef = useRef<string | null>(null);
@@ -607,10 +617,33 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
       async (ids: string[], cut = false) => {
         if (ids.length === 0) return;
         const selectedSet = new Set(ids);
-        const targetBlocks = blocks.filter((b) => selectedSet.has(b.id));
+        const currentBlocks = blocksRef.current;
+        const targetBlocks = currentBlocks.filter((b) => selectedSet.has(b.id));
         if (targetBlocks.length === 0) return;
         const markdown = serializeBlocksToContent(targetBlocks);
         lastCopiedBlocksMarkdown = markdown;
+
+        if (cut) {
+          commitBlocks(currentBlocks.filter((b) => !selectedSet.has(b.id)));
+          setSelectedBlockIds([]);
+          onNotify(
+            targetBlocks.length === 1
+              ? 'Bloco recortado (Ctrl+X)'
+              : `${targetBlocks.length} blocos recortados (Ctrl+X)`,
+          );
+          recordActivity({
+            category: 'edit',
+            action: `${targetBlocks.length} bloco(s) recortado(s)`,
+            noteId: note.id,
+            noteTitle: getSafeActivityNoteLabel(note),
+          });
+        } else {
+          onNotify(
+            targetBlocks.length === 1
+              ? 'Bloco copiado (Ctrl+C)'
+              : `${targetBlocks.length} blocos copiados (Ctrl+C)`,
+          );
+        }
 
         let copiedBinary = false;
         try {
@@ -646,30 +679,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             // Keep internal lastCopiedBlocksMarkdown fallback
           }
         }
-
-        if (cut) {
-          commitBlocks(blocks.filter((b) => !selectedSet.has(b.id)));
-          setSelectedBlockIds([]);
-          onNotify(
-            targetBlocks.length === 1
-              ? 'Bloco recortado (Ctrl+X)'
-              : `${targetBlocks.length} blocos recortados (Ctrl+X)`,
-          );
-          recordActivity({
-            category: 'edit',
-            action: `${targetBlocks.length} bloco(s) recortado(s)`,
-            noteId: note.id,
-            noteTitle: getSafeActivityNoteLabel(note),
-          });
-        } else {
-          onNotify(
-            targetBlocks.length === 1
-              ? 'Bloco copiado (Ctrl+C)'
-              : `${targetBlocks.length} blocos copiados (Ctrl+C)`,
-          );
-        }
       },
-      [blocks, commitBlocks, note, onNotify],
+      [commitBlocks, note, onNotify],
     );
 
     const selectAllBlocks = useCallback(() => {
@@ -1600,22 +1611,28 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     };
 
     const handleLineChange = (blockId: string, value: string) => {
-      if (value.includes('\n')) {
-        const parts = value.replace(/\r\n/g, '\n').split('\n');
-        const idx = blocks.findIndex((b) => b.id === blockId);
+      if (value.includes('\n') || value.includes('\r')) {
+        const parts = value.replace(/\r\n?/g, '\n').split('\n');
+        const currentBlocks = blocksRef.current;
+        const idx = currentBlocks.findIndex((b) => b.id === blockId);
         if (idx !== -1) {
           const replacement: EditorBlock[] = parts.map((part, pIdx) =>
             pIdx === 0 ? { id: blockId, type: 'line', text: part } : createEmptyLineBlock(part),
           );
+          replacement.slice(1).forEach((b) => markFreshBlock(b.id));
           const next = [
-            ...blocks.slice(0, idx),
+            ...currentBlocks.slice(0, idx),
             ...replacement,
-            ...blocks.slice(idx + 1),
+            ...currentBlocks.slice(idx + 1),
           ];
           commitBlocks(next);
-          const lastAdded = replacement[replacement.length - 1];
-          if (lastAdded.type === 'line') {
-            focusBlockAt(lastAdded.id, lastAdded.text.length);
+          if (parts.length === 2 && replacement[1].type === 'line') {
+            focusBlockAt(replacement[1].id, 0, 0);
+          } else {
+            const lastAdded = replacement[replacement.length - 1];
+            if (lastAdded.type === 'line') {
+              focusBlockAt(lastAdded.id, lastAdded.text.length);
+            }
           }
           setSlashState(null);
           setWikiState(null);
@@ -1661,6 +1678,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         setSlashState(null);
       }
     };
+    handleLineChangeRef.current = handleLineChange;
 
     const handleLineKeyDown = (
       e: KeyboardEvent<LineEditorElement>,
@@ -1787,8 +1805,28 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         }
       }
 
+      // Shift+Enter splits into a plain new line below without continuing list/quote markers
+      if (e.key === 'Enter' && e.shiftKey && !mod && !e.altKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        const { before, after } =
+          typeof el.splitAt === 'function'
+            ? el.splitAt(selectionStart, selectionEnd)
+            : { before: value.slice(0, selectionStart), after: value.slice(selectionEnd) };
+        const newBlock = createEmptyLineBlock(after);
+        markFreshBlock(newBlock.id);
+        const nextBlocks = [
+          ...blocks.slice(0, index),
+          { ...block, text: before },
+          newBlock,
+          ...blocks.slice(index + 1),
+        ];
+        commitBlocks(nextBlocks);
+        focusBlockAt(newBlock.id, 0, 0);
+        return;
+      }
+
       // Enter splits line into next block (continuing lists)
-      if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey) {
+      if (e.key === 'Enter' && !e.shiftKey && !mod && !e.altKey && !e.nativeEvent.isComposing) {
         e.preventDefault();
         // ``` (optionally with a language, e.g. ```python) + Enter turns the line into a code block.
         const fence = value.match(/^\s*```([\w+#.-]*)\s*$/);
@@ -2409,31 +2447,57 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         active instanceof HTMLTextAreaElement ||
         isLineEditorElement(active);
 
+      const rawClip = (e.clipboardData?.getData('text/plain') ?? '').replace(/\r\n?/g, '\n');
+
       if (!isEditingField && selectedBlockIds.length > 0) {
-        const rawClip = e.clipboardData?.getData('text/plain') || lastCopiedBlocksMarkdown;
-        if (rawClip.trim()) {
+        const clipText = rawClip || lastCopiedBlocksMarkdown.replace(/\r\n?/g, '\n');
+        if (clipText.trim()) {
           e.preventDefault();
-          const parsed = parseContentToBlocks(rawClip);
+          const parsed = parseContentToBlocks(clipText);
           if (parsed.length > 0) {
+            const currentBlocks = blocksRef.current;
             const selectedSet = new Set(selectedBlockIds);
-            const lastIdx = blocks.reduce(
-              (acc, b, idx) => (selectedSet.has(b.id) ? idx : acc),
-              blocks.length - 1,
-            );
-            const at = Math.min(blocks.length, lastIdx + 1);
-            const fresh = parsed.map((b) => ({ ...b, id: createBlockId() }));
-            fresh.forEach((b) => markFreshBlock(b.id));
-            commitBlocks([...blocks.slice(0, at), ...fresh, ...blocks.slice(at)]);
-            setSelectedBlockIds(fresh.map((b) => b.id));
-            onNotify(`${fresh.length} bloco(s) colado(s) (Ctrl+V)`);
-            return;
+            const firstIdx = currentBlocks.findIndex((b) => selectedSet.has(b.id));
+            if (firstIdx !== -1) {
+              const before = currentBlocks.slice(0, firstIdx).filter((b) => !selectedSet.has(b.id));
+              const after = currentBlocks.slice(firstIdx).filter((b) => !selectedSet.has(b.id));
+              const fresh = parsed.map((b) => ({ ...b, id: createBlockId() }));
+              fresh.forEach((b) => markFreshBlock(b.id));
+              commitBlocks([...before, ...fresh, ...after]);
+              setSelectedBlockIds(fresh.map((b) => b.id));
+              onNotify(`${fresh.length} bloco(s) colado(s) (Ctrl+V)`);
+              return;
+            }
           }
+        }
+      }
+
+      if (
+        !isEditingField &&
+        selectedBlockIds.length === 0 &&
+        containerRef.current?.contains(active) &&
+        rawClip.trim()
+      ) {
+        e.preventDefault();
+        const parsed = parseContentToBlocks(rawClip);
+        if (parsed.length > 0) {
+          const currentBlocks = blocksRef.current;
+          const insertAt = getInsertionIndex();
+          const fresh = parsed.map((b) => ({ ...b, id: createBlockId() }));
+          fresh.forEach((b) => markFreshBlock(b.id));
+          commitBlocks([...currentBlocks.slice(0, insertAt), ...fresh, ...currentBlocks.slice(insertAt)]);
+          const lastLine = [...fresh].reverse().find((b) => b.type === 'line');
+          if (lastLine && lastLine.type === 'line') {
+            focusBlockAt(lastLine.id, lastLine.text.length, lastLine.text.length);
+          }
+          onNotify(`${fresh.length} bloco(s) colado(s) (Ctrl+V)`);
+          return;
         }
       }
 
       // Auto-link when pasting a URL over selected text in a focused line
       if (isLineEditorElement(active) && active.selectionEnd > active.selectionStart) {
-        const pasted = e.clipboardData?.getData('text/plain')?.trim() ?? '';
+        const pasted = rawClip.trim();
         if (isSafeLinkUrl(pasted) && focusedBlockId) {
           const blk = blocks.find((b) => b.id === focusedBlockId && b.type === 'line');
           if (blk && blk.type === 'line') {
@@ -2452,7 +2516,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
       // A lone URL pasted into an empty line becomes a link card with a preview
       if (isLineEditorElement(active) && focusedBlockId) {
-        const pastedUrl = (e.clipboardData?.getData('text/plain') ?? '').trim();
+        const pastedUrl = rawClip.trim();
         if (isPreviewableUrl(pastedUrl) && !/\s/.test(pastedUrl)) {
           const blkIdx = blocks.findIndex((b) => b.id === focusedBlockId);
           const blk = blkIdx >= 0 ? blocks[blkIdx] : null;
@@ -2471,17 +2535,17 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
       // Multi-line or structured block paste inside a focused line block
       if (isLineEditorElement(active) && focusedBlockId) {
-        const rawText = e.clipboardData?.getData('text/plain') ?? '';
         const isMultiLineOrBlock =
-          rawText.includes('\n') ||
-          /^\s*(```|:::|!\[|\[\[subpage:|\|.+\|)/m.test(rawText);
+          rawClip.includes('\n') ||
+          /^\s*(```|:::|!\[|\[\[subpage:|\|.+\|)/m.test(rawClip);
         if (isMultiLineOrBlock) {
           const blkIdx = blocks.findIndex((b) => b.id === focusedBlockId && b.type === 'line');
           const blk = blkIdx >= 0 ? blocks[blkIdx] : null;
           if (blk && blk.type === 'line') {
             const start = active.selectionStart;
             const end = active.selectionEnd;
-            const merged = `${blk.text.slice(0, start)}${rawText}${blk.text.slice(end)}`;
+            const suffix = blk.text.slice(end);
+            const merged = `${blk.text.slice(0, start)}${rawClip}${suffix}`;
             const parsed = parseContentToBlocks(merged);
             if (parsed.length > 0) {
               e.preventDefault();
@@ -2493,12 +2557,65 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
               ]);
               const lastLine = [...parsed].reverse().find((b) => b.type === 'line');
               if (lastLine && lastLine.type === 'line') {
-                focusBlockAt(lastLine.id, lastLine.text.length, lastLine.text.length);
+                const caretPos =
+                  lastLine === parsed[parsed.length - 1] &&
+                  suffix.length > 0 &&
+                  lastLine.text.endsWith(suffix)
+                    ? Math.max(0, lastLine.text.length - suffix.length)
+                    : lastLine.text.length;
+                focusBlockAt(lastLine.id, caretPos, caretPos);
               }
               return;
             }
           }
         }
+
+        // Single-line plain text paste inside a focused RichLineEditor (atomic undo, exact caret)
+        if (rawClip.length > 0) {
+          const blk = blocks.find((b) => b.id === focusedBlockId && b.type === 'line');
+          if (blk && blk.type === 'line') {
+            e.preventDefault();
+            const start = Math.min(active.selectionStart, blk.text.length);
+            const end = Math.min(active.selectionEnd, blk.text.length);
+            const nextText = `${blk.text.slice(0, start)}${rawClip}${blk.text.slice(end)}`;
+            const caretPos = start + rawClip.length;
+            commitBlocks(blocks.map((b) => (b.id === blk.id ? { ...b, text: nextText } : b)));
+            focusBlockAt(blk.id, caretPos, caretPos);
+            return;
+          }
+        }
+      }
+    };
+
+    const handleContainerCopy = (e: ClipboardEvent<HTMLDivElement>, cut = false) => {
+      const active = document.activeElement;
+      const isEditingField =
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        isLineEditorElement(active);
+      if (isEditingField || selectedBlockIds.length === 0) return;
+      const currentBlocks = blocksRef.current;
+      const selectedSet = new Set(selectedBlockIds);
+      const targetBlocks = currentBlocks.filter((b) => selectedSet.has(b.id));
+      if (targetBlocks.length === 0) return;
+      const markdown = serializeBlocksToContent(targetBlocks);
+      lastCopiedBlocksMarkdown = markdown;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', markdown);
+      if (cut) {
+        commitBlocks(currentBlocks.filter((b) => !selectedSet.has(b.id)));
+        setSelectedBlockIds([]);
+        onNotify(
+          targetBlocks.length === 1
+            ? 'Bloco recortado (Ctrl+X)'
+            : `${targetBlocks.length} blocos recortados (Ctrl+X)`,
+        );
+      } else {
+        onNotify(
+          targetBlocks.length === 1
+            ? 'Bloco copiado (Ctrl+C)'
+            : `${targetBlocks.length} blocos copiados (Ctrl+C)`,
+        );
       }
     };
 
@@ -2705,6 +2822,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         onDragOver={handleContainerDragOver}
         onDragLeave={handleContainerDragLeave}
         onDrop={handleContainerDrop}
+        onCopy={(e) => handleContainerCopy(e, false)}
+        onCut={(e) => handleContainerCopy(e, true)}
         onPaste={handleContainerPaste}
       >
         {fileDropActive && (
@@ -3279,13 +3398,26 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                               });
                             }}
                             // A click can land after onBlur below closed the line, and before the screen shows it.
-                            onFocus={() => setFocusedBlockId(block.id)}
+                            onFocus={() => {
+                              const prevTimer = blurTimersRef.current[block.id];
+                              if (prevTimer !== undefined) {
+                                window.clearTimeout(prevTimer);
+                                delete blurTimersRef.current[block.id];
+                              }
+                              setFocusedBlockId(block.id);
+                            }}
                             onBlur={() => {
+                              const prevTimer = blurTimersRef.current[block.id];
+                              if (prevTimer !== undefined) {
+                                window.clearTimeout(prevTimer);
+                              }
                               // Keep focusedBlockId short-lived only when clicking outside
-                              window.setTimeout(() => {
+                              blurTimersRef.current[block.id] = window.setTimeout(() => {
+                                delete blurTimersRef.current[block.id];
                                 const el = lineRefs.current[block.id];
-                                if (el && el.value !== block.text) {
-                                  handleLineChange(block.id, el.value);
+                                const liveBlock = blocksRef.current.find((b) => b.id === block.id);
+                                if (el && liveBlock && liveBlock.type === 'line' && el.value !== liveBlock.text) {
+                                  handleLineChangeRef.current(block.id, el.value);
                                 }
                                 // Keep textarea mounted when user clicks floating extension widget outside #root (e.g. QuillBot)
                                 if (!lastPointerInsideRootRef.current) {

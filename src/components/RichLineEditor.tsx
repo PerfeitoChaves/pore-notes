@@ -92,6 +92,17 @@ const PREFIXES: PrefixRender[] = [
   },
 ];
 
+function getLineClass(text: string): string {
+  if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
+    return '';
+  }
+  for (const pre of PREFIXES) {
+    const m = text.match(pre.re);
+    if (m) return pre.lineClass(m);
+  }
+  return '';
+}
+
 function renderLine(text: string): { html: string; lineClass: string } {
   if (/^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/.test(text)) {
     return { html: `<span class="md-live-prefix">${escapeAttr(text)}</span>`, lineClass: '' };
@@ -541,8 +552,22 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
       if (next !== value) onChangeValue(next);
     };
 
-    const insertPlain = (text: string) => {
-      document.execCommand('insertText', false, text);
+    const replaceRangeWith = (text: string) => {
+      const el = elRef.current;
+      if (!el) return;
+      const current = el.textContent ?? value;
+      const start = Math.min(el.selectionStart, current.length);
+      const end = Math.min(el.selectionEnd, current.length);
+      const clean = text.replace(/\r\n?/g, '\n');
+      const next = `${current.slice(0, start)}${clean}${current.slice(end)}`;
+      const caret = start + clean.length;
+      lastSelRef.current = { start: caret, end: caret };
+      if (!clean.includes('\n')) {
+        el.innerHTML = renderLine(next).html;
+        renderedRef.current = next;
+        el.setSelectionRange(caret, caret);
+      }
+      onChangeValue(next);
     };
 
     const handleBeforeInput = (e: InputEvent) => {
@@ -557,32 +582,45 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
       }
       if (type === 'insertParagraph' || type === 'insertLineBreak') {
         e.preventDefault();
-        insertPlain('\n');
+        replaceRangeWith('\n');
         return;
       }
       if (type === 'insertFromDrop' || type === 'insertFromPaste') {
         const text = e.dataTransfer?.getData('text/plain');
-        e.preventDefault();
-        if (text) insertPlain(text);
+        if (typeof text === 'string' && text.length > 0) {
+          e.preventDefault();
+          replaceRangeWith(text);
+        }
       }
     };
+
+    const beforeInputRef = useRef(handleBeforeInput);
+    beforeInputRef.current = handleBeforeInput;
 
     useLayoutEffect(() => {
       const el = elRef.current;
       if (!el) return;
-      const listener = (ev: Event) => handleBeforeInput(ev as InputEvent);
+      const listener = (ev: Event) => beforeInputRef.current(ev as InputEvent);
       el.addEventListener('beforeinput', listener);
       return () => el.removeEventListener('beforeinput', listener);
-    });
+    }, []);
 
     const handleCopy = (e: ReactClipboardEvent<HTMLDivElement>, cut: boolean) => {
       const el = elRef.current;
       if (!el) return;
       const sel = readRawSelection(el);
       if (!sel || sel.end <= sel.start) return;
+      const current = el.textContent ?? value;
       e.preventDefault();
-      e.clipboardData.setData('text/plain', (el.textContent ?? '').slice(sel.start, sel.end));
-      if (cut) document.execCommand('delete');
+      e.clipboardData.setData('text/plain', current.slice(sel.start, sel.end));
+      if (cut) {
+        const next = `${current.slice(0, sel.start)}${current.slice(sel.end)}`;
+        lastSelRef.current = { start: sel.start, end: sel.start };
+        el.innerHTML = renderLine(next).html;
+        renderedRef.current = next;
+        el.setSelectionRange(sel.start, sel.start);
+        onChangeValue(next);
+      }
     };
 
     const settleEndKey = () => {
@@ -590,7 +628,7 @@ export const RichLineEditor = forwardRef<LineEditorElement | null, RichLineEdito
       endKeyRef.current = false;
     };
 
-    const { lineClass } = renderLine(value);
+    const lineClass = getLineClass(value);
 
     return (
       <div
