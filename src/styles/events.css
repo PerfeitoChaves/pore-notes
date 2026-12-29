@@ -2861,6 +2861,7 @@
 
 /* Unified underline tab rail (identical to Finanças) */
 .ev-tabs {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 20px;
@@ -2905,6 +2906,10 @@
   border-bottom-color: var(--ink-primary);
   color: var(--ink-primary);
   font-weight: 600;
+}
+
+.ev-tabs.has-glider .ev-tab.is-active {
+  border-bottom-color: transparent;
 }
 
 .ev-tab-count {

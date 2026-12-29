@@ -9,7 +9,7 @@ const ModalStageContext = createContext<'enter' | 'exit' | null>(null);
  */
 export function useModalStage(): 'enter' | 'exit' {
   const ctx = useContext(ModalStageContext);
-  const local = usePresence(true);
+  const local = usePresence(ctx === null);
   return ctx ?? local.stage;
 }
 
