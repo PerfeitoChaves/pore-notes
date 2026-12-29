@@ -189,8 +189,14 @@ export function MediaViewer({
   const [bare, setBare] = useState(false);
 
   /** The box that carries the zoom of the picture in front. */
-  const zoomBox = () => stageRef.current?.querySelector<HTMLElement>('.viewer-slide.is-current .viewer-zoom') ?? null;
-  const picture = () => zoomBox()?.querySelector<HTMLElement>('img') ?? null;
+  const zoomBox = useCallback(
+    () => stageRef.current?.querySelector<HTMLElement>('.viewer-slide.is-current .viewer-zoom') ?? null,
+    [],
+  );
+  const picture = useCallback(
+    () => zoomBox()?.querySelector<HTMLElement>('img') ?? null,
+    [zoomBox],
+  );
 
   const setView = useCallback((next: View, animate?: 'move' | 'settle') => {
     const box = zoomBox();
@@ -202,7 +208,7 @@ export function MediaViewer({
     if (animate && springsOn()) {
       box.animate([{ transform: cssOf(before) }, { transform: cssOf(next) }], springTiming(animate));
     }
-  }, []);
+  }, [zoomBox]);
 
   /** Keeps a zoomed picture from being dragged off the screen. */
   const within = useCallback((view: View): View => {
@@ -216,7 +222,7 @@ export function MediaViewer({
       x: Math.min(maxX, Math.max(-maxX, view.x)),
       y: Math.min(maxY, Math.max(-maxY, view.y)),
     };
-  }, []);
+  }, [picture]);
 
   /** Zooms keeping the point under the pointer in place. */
   const zoomAt = useCallback(
@@ -358,7 +364,7 @@ export function MediaViewer({
     };
     if (leaving) leaving.finished.then(done, done);
     else window.setTimeout(done, 200);
-  }, [item, onClose]);
+  }, [item, onClose, picture, zoomBox]);
 
   // Android's back closes the viewer, like Escape.
   const showing = Boolean(item);

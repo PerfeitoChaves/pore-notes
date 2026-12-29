@@ -99,10 +99,9 @@ export function getCreditCardInvoice(
 
   let closingDate: string;
   let periodStart: string;
-  let dueDate: string;
 
   const dueDay = account.dueDay ?? (hasCustomCycle ? Math.min(28, (account.closingDay ?? 1) + 7) : 10);
-  dueDate = formatIsoDate(year, monthIndex0, clampDayToMonth(year, monthIndex0, dueDay));
+  const dueDate = formatIsoDate(year, monthIndex0, clampDayToMonth(year, monthIndex0, dueDay));
 
   if (hasCustomCycle && account.closingDay) {
     const closeDay = account.closingDay;

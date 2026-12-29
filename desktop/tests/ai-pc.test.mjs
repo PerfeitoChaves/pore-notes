@@ -1,5 +1,4 @@
 // The AI on the PC, through the app's own server, with an engine that is closed, goes away, or is where LM Studio says it is.
-import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';

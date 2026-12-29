@@ -1000,7 +1000,7 @@ export function BookPage({
     }),
     [],
   );
-  const frameDoc = () => frameRef.current?.contentDocument ?? null;
+  const frameDoc = useCallback(() => frameRef.current?.contentDocument ?? null, [frameRef]);
 
   const [jumpHistory, setJumpHistory] = useState<JumpStop[]>([]);
   const sequentialTurnsRef = useRef(0);
@@ -1034,12 +1034,12 @@ export function BookPage({
   }, [book, spineIndex]);
 
   /** Share of the chapter scrolled past, when it scrolls. */
-  const scrolledShare = (): number => {
+  const scrolledShare = useCallback((): number => {
     const se = frameDoc()?.scrollingElement;
     if (!se) return 0;
     const max = se.scrollHeight - se.clientHeight;
     return max > 0 ? Math.min(1, se.scrollTop / max) : 0;
-  };
+  }, [frameDoc]);
 
   /** Screenfuls of the chapter scrolled past: the pages of one that scrolls. */
   const scrolledPages = (): number => Math.round((frameDoc()?.scrollingElement?.scrollTop ?? 0) / geo.height);
@@ -1049,7 +1049,7 @@ export function BookPage({
     const doc = frameDoc();
     if (doc?.body && pageCountRef.current > 1) return pageDirection(doc);
     return bookRtlRef.current ? -1 : 1;
-  }, []);
+  }, [frameDoc]);
   const flowDirRef = useRef(flowDir);
   flowDirRef.current = flowDir;
 
@@ -1079,7 +1079,7 @@ export function BookPage({
     viewRef.current = next;
     setView(next);
     return next;
-  }, [isScroll]);
+  }, [frameDoc, isScroll]);
 
   /** The place being read, exact to the word where the page has any. */
   const currentPlace = useCallback((): BookLocation => {
@@ -1098,7 +1098,7 @@ export function BookPage({
       spineIndex: spine,
       fraction: isScroll ? scrolledShare() : fractionForPage(pageRef.current, pageCountRef.current),
     };
-  }, [isScroll]);
+  }, [isScroll, scrolledShare]);
   const currentPlaceRef = useRef(currentPlace);
   currentPlaceRef.current = currentPlace;
 
@@ -1147,7 +1147,7 @@ export function BookPage({
       };
     });
     if (!said) lastActivityRef.current = Date.now();
-  }, [book, commit, currentPlace, isScroll, weightsFor]);
+  }, [book, commit, currentPlace, isScroll, scrolledShare, weightsFor]);
   const recordLocationRef = useRef(recordLocation);
   recordLocationRef.current = recordLocation;
 
@@ -1203,7 +1203,7 @@ export function BookPage({
     const filled = last && !isScroll ? stepOfRect(last, se.scrollLeft, width / cols, width, dir) + 1 : 1;
     // Pictures after the last word still count, by the page they are on.
     setFileMap({ spine: spineRef.current, pos, columns: Math.max(filled, (pageCountRef.current - 1) * cols + 1) });
-  }, [book, isScroll]);
+  }, [book, frameDoc, isScroll]);
 
   const remeasureAfterTurnRef = useRef(false);
   const relayoutAfterTurnRef = useRef<() => void>(() => {});
@@ -1289,7 +1289,7 @@ export function BookPage({
       if (doc && se) se.scrollLeft = pageDirection(doc) * clamped * geoRef.current.width;
       bumpLayout();
     },
-    [bumpLayout, turner],
+    [bumpLayout, frameDoc, turner],
   );
 
   /** The passage a search led to: lit until the search is left. */
@@ -1367,7 +1367,7 @@ export function BookPage({
       bumpLayout();
       recordLocation();
     },
-    [bumpLayout, isScroll, lightFound, mapFile, measureView, recordLocation, showPage],
+    [bumpLayout, frameDoc, isScroll, lightFound, mapFile, measureView, recordLocation, scrolledShare, showPage],
   );
   const relayoutRef = useRef(relayout);
   relayoutRef.current = relayout;
@@ -1469,7 +1469,7 @@ export function BookPage({
       commit((d) => (d.stats.finishedAt ? d : { ...d, stats: { ...d.stats, finishedAt: Date.now() } }));
       setEnded(true);
     }
-  }, [autoHideOnTurn, book, commit, goTo, isScroll, recordLocation, turnPage]);
+  }, [autoHideOnTurn, book, commit, frameDoc, goTo, isScroll, recordLocation, turnPage]);
 
   const prev = useCallback(() => {
     if (!book) return;
@@ -1492,7 +1492,7 @@ export function BookPage({
       chapterEnterRef.current = 'prev';
       goTo(spineRef.current - 1, { fraction: 1 }, false);
     }
-  }, [autoHideOnTurn, book, goTo, isScroll, turnPage]);
+  }, [autoHideOnTurn, book, frameDoc, goTo, isScroll, turnPage]);
 
   /* ───────────── The chapter documents ───────────── */
   /** One chapter file, as its frame loads it. */
@@ -1665,7 +1665,7 @@ export function BookPage({
     move(() => {
       if (target !== pageRef.current + 1 || !turnPage(1, 'voice')) goToRef.current(line.spine, { at }, false, 'voice');
     });
-  }, [frameReady, isScroll, lightbox, listening.stateRef, popover, turnPage, turner]);
+  }, [frameDoc, frameReady, isScroll, lightbox, listening.stateRef, popover, turnPage, turner]);
 
   const followVoiceRef = useRef(followVoice);
   followVoiceRef.current = followVoice;
@@ -1846,7 +1846,7 @@ export function BookPage({
     } else {
       forgetFound();
     }
-  }, []);
+  }, [forgetFound]);
 
   const togglePanel = useCallback(
     (p: Panel) => {
@@ -1907,7 +1907,7 @@ export function BookPage({
         (a, b) => a.spineIndex - b.spineIndex || a.fraction - b.fraction,
       ),
     }));
-  }, [book, canSaveProgress, commit, currentPlace, measureView, pageBookmark]);
+  }, [book, canSaveProgress, commit, currentPlace, frameDoc, measureView, pageBookmark]);
   const toggleBookmarkRef = useRef(toggleBookmark);
   toggleBookmarkRef.current = toggleBookmark;
 
@@ -2570,7 +2570,7 @@ export function BookPage({
     const dx = (f?.left ?? 0) - (b?.left ?? 0);
     const dy = (f?.top ?? 0) - (b?.top ?? 0);
     return { x: dx + (r.left + r.right) / 2, top: dy + r.top, bottom: dy + r.bottom };
-  }, []);
+  }, [frameRef]);
   const frameAnchorRef = useRef(frameAnchor);
   frameAnchorRef.current = frameAnchor;
 
@@ -2616,7 +2616,7 @@ export function BookPage({
     };
   };
 
-  const clearFrameSelection = () => frameDoc()?.getSelection()?.removeAllRanges();
+  const clearFrameSelection = useCallback(() => { frameDoc()?.getSelection()?.removeAllRanges(); }, [frameDoc]);
 
   const updateMark = (id: string, patch: Partial<BookMark>) => {
     if (!canAnnotate) return;
@@ -2862,7 +2862,7 @@ export function BookPage({
       });
     }
     setPinBoxes(out);
-  }, [pinsHere, frameReady, layoutTick, isScroll, geo]);
+  }, [pinsHere, frameReady, layoutTick, isScroll, geo, frameDoc, frameRef]);
 
   useEffect(() => {
     if (!popover) return;
@@ -2930,7 +2930,7 @@ export function BookPage({
       setActiveHitIndex(0);
       setSearching(false);
     },
-    [book, chapters, query],
+    [book, chapters, forgetFound, query],
   );
 
   // Live debounced search when the Search panel is open
@@ -2978,7 +2978,7 @@ export function BookPage({
       openPanel('search');
       void runSearch(clean);
     },
-    [openPanel, runSearch],
+    [clearFrameSelection, openPanel, runSearch],
   );
 
   const lookupWord = useCallback((rawText: string) => {

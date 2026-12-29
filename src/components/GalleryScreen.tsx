@@ -262,7 +262,10 @@ function useTileMoves(
   setSize: (size: TileSize) => void,
 ) {
   const before = useRef<{ boxes: Map<string, DOMRect>; anchor: string | null } | null>(null);
-  const tiles = () => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-tile]') ?? []);
+  const tiles = useCallback(
+    () => Array.from(scrollRef.current?.querySelectorAll<HTMLElement>('[data-tile]') ?? []),
+    [scrollRef],
+  );
 
   /** Takes note of where everything is; to be called right before a change. */
   const note = useCallback(
@@ -287,8 +290,7 @@ function useTileMoves(
       }
       before.current = { boxes, anchor };
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
+    [tiles],
   );
   const resize = useCallback(
     (next: TileSize, near?: { x: number; y: number }) => {
@@ -324,7 +326,7 @@ function useTileMoves(
       const y = from.top + from.height / 2 - (to.top + to.height / 2);
       el.animate([{ transform: `translate(${x}px, ${y}px) scale(${scale})` }, { transform: 'none' }], timing);
     }
-  }, [view, size, scrollRef]);
+  }, [view, size, scrollRef, tiles]);
 
   // Two fingers (or Ctrl + wheel) step through the sizes, as in a phone's own gallery.
   const latest = useRef({ view, size, resize });

@@ -68,7 +68,7 @@ export function WritingAssistantModal({
   }, [open, onClose]);
 
   const offlineIssues = useMemo(
-    () => analyzeTextOffline(content, spellLang, sessionIgnored),
+    () => analyzeTextOffline(content, spellLang, sessionIgnored, personalDict),
     [content, spellLang, sessionIgnored, personalDict],
   );
 

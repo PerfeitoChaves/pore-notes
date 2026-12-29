@@ -367,10 +367,11 @@ export function analyzeTextOffline(
   content: string,
   lang: string,
   sessionIgnored: Set<string> = new Set(),
+  personalDict?: readonly string[],
 ): WritingIssue[] {
   if (!content.trim()) return [];
   const masked = maskMarkdownProtectedSpans(content);
-  const dict = new Set(loadPersonalDictionary());
+  const dict = new Set(personalDict ?? loadPersonalDictionary());
   const issues: WritingIssue[] = [];
   const seenOffsets = new Set<number>();
 
