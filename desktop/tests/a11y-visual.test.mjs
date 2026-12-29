@@ -40,8 +40,31 @@ test('axe-core WCAG audit & desktop/mobile light/dark visual captures', { skip, 
   await page.goto(url, { waitUntil: 'networkidle' });
 
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
-  const clickTab = (label) =>
+  const clickMainTab = (label) =>
     live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: label }).click();
+  const clickSubTab = (ariaLabel, label) =>
+    live(`[role="tablist"][aria-label="${ariaLabel}"] button`, { hasText: label }).click();
+  const clickTab = async (label) => {
+    if (label === 'Visão Geral' || label === 'Resumo') {
+      await clickMainTab('Resumo');
+    } else if (label === 'Extrato') {
+      await clickMainTab('Extrato');
+    } else if (label === 'Contas & Cartões') {
+      await clickMainTab('Carteira & Assinaturas');
+      await clickSubTab('Visões de carteira e assinaturas', 'Contas & Cartões');
+    } else if (label === 'Assinaturas') {
+      await clickMainTab('Carteira & Assinaturas');
+      await clickSubTab('Visões de carteira e assinaturas', 'Assinaturas');
+    } else if (label === 'Planejamento') {
+      await clickMainTab('Plano & Metas');
+      await clickSubTab('Visões de planejamento e metas', 'Planejamento');
+    } else if (label === 'Metas') {
+      await clickMainTab('Plano & Metas');
+      await clickSubTab('Visões de planejamento e metas', 'Metas');
+    } else {
+      await clickMainTab(label);
+    }
+  };
 
   const reports = [];
 

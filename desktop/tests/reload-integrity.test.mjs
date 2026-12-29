@@ -54,10 +54,17 @@ test('created note, checklist, kanban, agenda and Finanças persist across reloa
   // 4. Agenda
   await createPageType('Agenda', 'Agenda CI');
 
+  const openFinTab = async (mainLabel, subAria, subLabel) => {
+    await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: mainLabel }).click();
+    if (subAria && subLabel) {
+      await live(`[role="tablist"][aria-label="${subAria}"] button`, { hasText: subLabel }).click();
+    }
+  };
+
   // 5. Finanças (via rail button)
   await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Contas & Cartões' }).click();
+  await openFinTab('Carteira & Assinaturas', 'Visões de carteira e assinaturas', 'Contas & Cartões');
   await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
   await page.locator('#fin-acc-bal').fill('1234,56');
   await page.locator('.fin-modal button[type="submit"]').click();
@@ -69,7 +76,7 @@ test('created note, checklist, kanban, agenda and Finanças persist across reloa
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
 
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Metas' }).click();
+  await openFinTab('Plano & Metas', 'Visões de planejamento e metas', 'Metas');
   await live('.fin-quick-preset-btn', { hasText: 'Reserva de emergência' }).click();
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
@@ -91,11 +98,11 @@ test('created note, checklist, kanban, agenda and Finanças persist across reloa
   // Reopen Finanças and verify account, expense, and goal persisted
   await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Extrato' }).click();
+  await openFinTab('Extrato');
   assert.match(await live('.fin-list').innerText(), /Internet CI/);
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Contas & Cartões' }).click();
+  await openFinTab('Carteira & Assinaturas', 'Visões de carteira e assinaturas', 'Contas & Cartões');
   assert.match(await live('.fin-page').innerText(), /Conta Principal/);
-  await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Metas' }).click();
+  await openFinTab('Plano & Metas', 'Visões de planejamento e metas', 'Metas');
   assert.match(await live('.fin-page').innerText(), /Reserva de emergência/);
 
   await guard.check();

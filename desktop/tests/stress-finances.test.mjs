@@ -96,14 +96,24 @@ test('Finanças stays responsive with 1,000 items, 6 accounts, and 5 goals', { s
   console.log(`[stress] Finanças 1,000 items loaded in ${loadMs} ms`);
   assert.ok(loadMs < 15000, `Finanças 1,000 items took too long to load (${loadMs}ms)`);
 
-  // Switch through all 6 tabs
-  const tabs = ['Extrato', 'Contas & Cartões', 'Assinaturas', 'Planejamento', 'Metas', 'Visão Geral'];
-  for (const label of tabs) {
+  // Switch through all 4 main tabs and their sub-views
+  const views = [
+    { label: 'Extrato', main: 'Extrato' },
+    { label: 'Contas & Cartões', main: 'Carteira & Assinaturas', subAria: 'Visões de carteira e assinaturas', sub: 'Contas & Cartões' },
+    { label: 'Assinaturas', main: 'Carteira & Assinaturas', subAria: 'Visões de carteira e assinaturas', sub: 'Assinaturas' },
+    { label: 'Planejamento', main: 'Plano & Metas', subAria: 'Visões de planejamento e metas', sub: 'Planejamento' },
+    { label: 'Metas', main: 'Plano & Metas', subAria: 'Visões de planejamento e metas', sub: 'Metas' },
+    { label: 'Resumo', main: 'Resumo' },
+  ];
+  for (const view of views) {
     const start = Date.now();
-    await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: label }).click();
+    await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: view.main }).click();
+    if (view.subAria && view.sub) {
+      await live(`[role="tablist"][aria-label="${view.subAria}"] button`, { hasText: view.sub }).click();
+    }
     await page.waitForTimeout(150);
     const elapsed = Date.now() - start;
-    assert.ok(elapsed < 8000, `Tab ${label} took too long (${elapsed}ms)`);
+    assert.ok(elapsed < 8000, `Tab ${view.label} took too long (${elapsed}ms)`);
   }
 
   await guard.check();
