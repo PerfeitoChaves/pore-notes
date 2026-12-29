@@ -33,6 +33,7 @@ import {
   TrashIcon,
   WalletIcon,
 } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
 import { EventSubIcon } from './EventIcons';
 
 export function EventsStudioTab({
@@ -410,11 +411,18 @@ export function EventsStudioTab({
         <div className="ev-card-head">
           <div>
             <h2 className="ev-card-title">Documentos, Compras & Kit do Dia ({packingDone}/{packingItems.length})</h2>
-            {packingEstimatedCents > 0 && (
-              <span className="ev-kpi-sub">
-                Estimativa total: {formatMoney(packingEstimatedCents, data.currency)}
-              </span>
-            )}
+            <div className="ev-card-meter-row">
+              {packingEstimatedCents > 0 && (
+                <span className="ev-kpi-sub">
+                  Estimativa total: {formatMoney(packingEstimatedCents, data.currency)}
+                </span>
+              )}
+              <PoreMeter
+                done={packingDone}
+                total={packingItems.length}
+                label={`${packingDone} de ${packingItems.length} itens prontos`}
+              />
+            </div>
           </div>
           <span className="ev-badge ev-badge--ok">
             {packingItems.length > 0 ? Math.round((packingDone / packingItems.length) * 100) : 0}%

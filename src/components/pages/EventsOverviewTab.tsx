@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   buildGoogleMapsUrl,
   diffDaysIso,
@@ -19,11 +20,18 @@ import {
   type EventInsightTab,
 } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
-import { CalendarIcon, MapPinIcon, PlusIcon, SparklesIcon } from '../Icons';
-import { EventCategoryBadge, EventSubIcon } from './EventIcons';
+import { CheckIcon, ChevronRightIcon, MapPinIcon, PlusIcon } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
+import { SegmentedControl } from '../SegmentedControl';
+import { EventCategoryBadge } from './EventIcons';
 import { EventBudgetDonutChart, EventCashflowBarChart, ReadinessRingChart } from './EventsCharts';
 
 export type EventsTabId = EventInsightTab;
+
+const CHART_TAB_OPTIONS = [
+  { value: 'donut' as const, label: 'Por categoria' },
+  { value: 'cashflow' as const, label: 'Fluxo mensal' },
+];
 
 export function EventsOverviewTab({
   data,
@@ -54,6 +62,8 @@ export function EventsOverviewTab({
   onFilterVendorsCategory: (category: EventCategoryId) => void;
   onQuoteEssentialSlot: (category: EventCategoryId, itemName: string) => void;
 }) {
+  const [chartView, setChartView] = useState<'donut' | 'cashflow'>('donut');
+
   const summary = summarizeEvent(data, todayIso);
   const categories = getEventCategorySummary(data);
   const cashflow = getEventMonthlyCashflow(data, todayIso);
@@ -69,10 +79,6 @@ export function EventsOverviewTab({
       : 0;
   const overBudget =
     summary.totalBudgetCents > 0 && summary.contractedCents > summary.totalBudgetCents;
-  const paidPct =
-    summary.contractedCents > 0
-      ? Math.min(100, Math.round((summary.paidCents / summary.contractedCents) * 100))
-      : 0;
   const milestonePct =
     summary.milestonesTotal > 0
       ? Math.round((summary.milestonesDone / summary.milestonesTotal) * 100)
@@ -150,320 +156,247 @@ export function EventsOverviewTab({
 
   return (
     <div className="ev-stack">
-      {/* Editorial Hero Banner */}
-      <section className="ev-hero ev-hero--command">
-        <div className="ev-hero-main">
-          <div className="ev-hero-top-row">
-            <span className="ev-countdown-pill">
-              <CalendarIcon size={14} />
-              <span>{formatCountdownLabel(countdownDays)}</span>
+      {/* Structured Overview Summary Block */}
+      <section className="ev-hero ev-hero--minimal" aria-label="Resumo do evento">
+        <div className="ev-summary-strip">
+          <div className="ev-summary-cell">
+            <span className="ev-kpi-label">Contagem</span>
+            <strong className="ev-summary-val">{formatCountdownLabel(countdownDays)}</strong>
+            <span className="ev-kpi-sub">
+              {monthsPart > 0
+                ? `${monthsPart} ${monthsPart === 1 ? 'mês' : 'meses'} e ${daysPart}d · ${formatEventDatePt(data.eventDate)}`
+                : formatEventDatePt(data.eventDate)}
             </span>
-            {data.dressCode && <span className="ev-badge">Traje: {data.dressCode}</span>}
-            {data.eventStyle && <span className="ev-badge">{data.eventStyle}</span>}
           </div>
 
-          {countdownDays !== null && countdownDays > 0 && (
-            <div className="ev-countdown-blocks" aria-hidden="true">
-              {monthsPart > 0 && (
-                <div className="ev-cd-unit">
-                  <strong>{monthsPart}</strong>
-                  <span>{monthsPart === 1 ? 'mês' : 'meses'}</span>
-                </div>
-              )}
-              <div className="ev-cd-unit">
-                <strong>{monthsPart > 0 ? daysPart : countdownDays}</strong>
-                <span>{(monthsPart > 0 ? daysPart : countdownDays) === 1 ? 'dia' : 'dias'}</span>
-              </div>
-              <div className="ev-cd-unit ev-cd-unit--muted">
-                <strong>{countdownDays}</strong>
-                <span>dias totais</span>
-              </div>
-            </div>
-          )}
-
-          <div className="ev-hero-meta">
-            <strong>
-              {formatEventDatePt(data.eventDate)}
-              {data.eventTime ? ` às ${data.eventTime}` : ''}
+          <div className="ev-summary-cell">
+            <span className="ev-kpi-label">Orçamento</span>
+            <strong className={`ev-summary-val${overBudget ? ' ev-kpi-value--danger' : ''}`}>
+              {formatMoney(summary.contractedCents, data.currency)}
             </strong>
-            <div className="ev-hero-venues">
-              {data.ceremonyVenueName && (
-                <span className="ev-venue-line">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <EventSubIcon kind="ceremony_venue" size={14} />
-                    <span>
-                      Cerimônia: <b>{data.ceremonyVenueName}</b>
-                      {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
-                    </span>
-                  </span>
-                  {ceremonyMaps && (
-                    <a className="ev-link-pill" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
-                      <MapPinIcon size={12} />
-                      <span>Maps</span>
-                    </a>
-                  )}
-                </span>
-              )}
-              <span className="ev-venue-line">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <EventSubIcon kind="reception_venue" size={14} />
-                  <span>
-                    {data.venueName
-                      ? `${data.ceremonyVenueName ? 'Recepção: ' : ''}${data.venueName}${data.venueAddress ? ` · ${data.venueAddress}` : ''}`
-                      : 'Local ainda não definido — clique em “Detalhes” para preencher.'}
-                  </span>
-                </span>
-                {receptionMaps && (
-                  <a className="ev-link-pill" href={receptionMaps} target="_blank" rel="noopener noreferrer">
-                    <MapPinIcon size={12} />
-                    <span>Maps</span>
+            <div className="ev-progress ev-progress--xs">
+              <div
+                className={`ev-progress-fill${overBudget ? ' ev-progress-fill--danger' : ''}`}
+                style={{ width: `${budgetPct}%` }}
+              />
+            </div>
+            <span className="ev-kpi-sub">
+              {summary.totalBudgetCents > 0
+                ? `${budgetPct}% de ${formatMoney(summary.totalBudgetCents, data.currency)}`
+                : 'Defina teto em Orçamento'}
+            </span>
+          </div>
+
+          <div className="ev-summary-cell">
+            <span className="ev-kpi-label">Preparação</span>
+            <strong className="ev-summary-val">{readiness.score}%</strong>
+            <div className="ev-progress ev-progress--xs">
+              <div className="ev-progress-fill" style={{ width: `${milestonePct}%` }} />
+            </div>
+            <span className="ev-kpi-sub">
+              {coverage.length > 0
+                ? `${essentialDone}/${coverage.length} essenciais · ${summary.milestonesDone}/${summary.milestonesTotal} tarefas`
+                : `${summary.milestonesDone}/${summary.milestonesTotal} tarefas`}
+            </span>
+          </div>
+
+          <div className="ev-summary-cell">
+            <span className="ev-kpi-label">Convidados</span>
+            <strong className="ev-summary-val">
+              {summary.guestsConfirmedPeople}
+              {guestTarget > 0 ? ` / ${guestTarget}` : ''}
+            </strong>
+            <div className="ev-progress ev-progress--xs">
+              <div className="ev-progress-fill" style={{ width: `${guestPct}%` }} />
+            </div>
+            <span className="ev-kpi-sub">
+              {summary.costPerGuestCents > 0
+                ? `~${formatMoney(summary.costPerGuestCents, data.currency)}/pessoa`
+                : `${summary.guestsTotalPeople} cadastrados`}
+            </span>
+          </div>
+        </div>
+
+        <div className="ev-hero-footer">
+          <div className="ev-hero-meta-compact">
+            {data.ceremonyVenueName && (
+              <span className="ev-venue-inline">
+                Cerimônia: <strong>{data.ceremonyVenueName}</strong>
+                {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
+                {ceremonyMaps && (
+                  <a className="ev-inline-link" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
+                    <MapPinIcon size={12} /> Maps
                   </a>
                 )}
               </span>
-            </div>
+            )}
+            <span className="ev-venue-inline">
+              {data.venueName ? (
+                <>
+                  {data.ceremonyVenueName ? 'Recepção: ' : ''}
+                  <strong>{data.venueName}</strong>
+                  {receptionMaps && (
+                    <a className="ev-inline-link" href={receptionMaps} target="_blank" rel="noopener noreferrer">
+                      <MapPinIcon size={12} /> Maps
+                    </a>
+                  )}
+                </>
+              ) : (
+                'Local não definido — ajuste em “Detalhes”.'
+              )}
+            </span>
+            {((data.palette && data.palette.length > 0) || data.dressCode) && (
+              <span className="ev-venue-inline">
+                {data.palette && data.palette.length > 0 && (
+                  <span className="ev-dots-palette" aria-label="Paleta de cores">
+                    {data.palette.slice(0, 6).map((sw) => (
+                      <i key={sw.id} title={`${sw.name} (${sw.hex})`} style={{ background: sw.hex }} />
+                    ))}
+                  </span>
+                )}
+                {data.dressCode && <span>Traje: {data.dressCode}</span>}
+              </span>
+            )}
           </div>
-
-          {data.palette && data.palette.length > 0 && (
-            <div className="ev-hero-palette" aria-label="Paleta de cores do evento">
-              {data.palette.slice(0, 6).map((sw) => (
-                <span key={sw.id} className="ev-hero-swatch" title={`${sw.name} (${sw.hex})`}>
-                  <i style={{ background: sw.hex }} />
-                  <span>{sw.name}</span>
-                </span>
-              ))}
-            </div>
-          )}
 
           {!readOnly && (
             <div className="ev-hero-actions">
-              <button type="button" className="ev-btn ev-btn--primary" onClick={onQuickAddVendor}>
-                <PlusIcon size={14} />
+              <button type="button" className="ev-btn ev-btn--primary ev-btn--sm" onClick={onQuickAddVendor}>
+                <PlusIcon size={12} />
                 <span>Fornecedor</span>
               </button>
-              <button type="button" className="ev-btn" onClick={onQuickAddDate}>
-                <PlusIcon size={14} />
+              <button type="button" className="ev-btn ev-btn--sm" onClick={onQuickAddDate}>
+                <PlusIcon size={12} />
                 <span>Data</span>
               </button>
-              <button type="button" className="ev-btn" onClick={onQuickAddMilestone}>
-                <PlusIcon size={14} />
+              <button type="button" className="ev-btn ev-btn--sm" onClick={onQuickAddMilestone}>
+                <PlusIcon size={12} />
                 <span>Tarefa</span>
               </button>
-              <button type="button" className="ev-btn" onClick={onQuickAddGuest}>
-                <PlusIcon size={14} />
+              <button type="button" className="ev-btn ev-btn--sm" onClick={onQuickAddGuest}>
+                <PlusIcon size={12} />
                 <span>Convidado</span>
               </button>
             </div>
           )}
         </div>
-
-        <ReadinessRingChart readiness={readiness} />
       </section>
 
-      {/* Central de Alertas & Inteligência */}
-      <section className="ev-insights-strip" aria-label="Central de alertas e inteligência">
-        <div className="ev-insights-head">
-          <SparklesIcon size={14} />
-          <span>Central de Alertas ({insights.length})</span>
-        </div>
-        <div className="ev-insights-grid">
-          {insights.slice(0, 6).map((ins) => (
-            <div key={ins.id} className={`ev-insight-card ev-insight-card--${ins.severity}`}>
-              <div className="ev-insight-copy">
+      {/* Quiet Inline Alerts */}
+      {insights.length > 0 && (
+        <div className="ev-alerts-strip" aria-label="Central de alertas e inteligência">
+          {insights.slice(0, 4).map((ins) => (
+            <button
+              key={ins.id}
+              type="button"
+              className={`ev-alert-row ev-alert-row--${ins.severity}`}
+              onClick={() => {
+                if (ins.filterCategory && ins.targetTab === 'vendors') {
+                  onFilterVendorsCategory(ins.filterCategory);
+                } else {
+                  onNavigateTab(ins.targetTab);
+                }
+              }}
+            >
+              <span className="ev-alert-dot" aria-hidden="true" />
+              <span className="ev-alert-inline">
                 <strong>{ins.title}</strong>
                 <span>{ins.detail}</span>
-              </div>
-              <button
-                type="button"
-                className="ev-btn ev-btn--sm"
-                onClick={() => {
-                  if (ins.filterCategory && ins.targetTab === 'vendors') {
-                    onFilterVendorsCategory(ins.filterCategory);
-                  } else {
-                    onNavigateTab(ins.targetTab);
-                  }
-                }}
-              >
-                {ins.actionLabel}
-              </button>
-            </div>
+              </span>
+              <span className="ev-alert-cta">
+                {ins.actionLabel} <ChevronRightIcon size={12} />
+              </span>
+            </button>
           ))}
         </div>
-      </section>
+      )}
 
-      {/* 4 Executive KPI Cards */}
-      <div className="ev-kpi-grid">
-        <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Orçamento contratado</span>
-          <span className={`ev-kpi-value${overBudget ? ' ev-kpi-value--danger' : ''}`}>
-            {formatMoney(summary.contractedCents, data.currency)}
-          </span>
-          <div className="ev-progress">
-            <div
-              className={`ev-progress-fill${overBudget ? ' ev-progress-fill--danger' : ''}`}
-              style={{ width: `${budgetPct}%` }}
-            />
-          </div>
-          <span className="ev-kpi-sub">
-            {summary.totalBudgetCents > 0
-              ? `${budgetPct}% de ${formatMoney(summary.totalBudgetCents, data.currency)} · Reserva +${formatMoney(savings.contingencyCents, data.currency)}`
-              : 'Defina um orçamento total em Finanças'}
-          </span>
-        </div>
-
-        <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Pagamentos & Poupança</span>
-          <span className="ev-kpi-value ev-kpi-value--ok">
-            {formatMoney(summary.paidCents, data.currency)}
-          </span>
-          <div className="ev-progress">
-            <div className="ev-progress-fill ev-progress-fill--ok" style={{ width: `${paidPct}%` }} />
-          </div>
-          <span className="ev-kpi-sub">
-            {savings.monthlyTargetCents > 0
-              ? `Meta: ${formatMoney(savings.monthlyTargetCents, data.currency)}/mês (${savings.monthsLeft}m)`
-              : summary.overdueCount > 0
-                ? `${summary.overdueCount} vencida(s)`
-                : 'Meta concluída'}
-          </span>
-        </div>
-
-        <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Preparação & Essenciais</span>
-          <span className="ev-kpi-value">{milestonePct}%</span>
-          <div className="ev-progress">
-            <div className="ev-progress-fill" style={{ width: `${milestonePct}%` }} />
-          </div>
-          <span className="ev-kpi-sub">
-            {coverage.length > 0
-              ? `${essentialDone}/${coverage.length} essenciais · ${summary.milestonesDone}/${summary.milestonesTotal} tarefas`
-              : `${summary.milestonesDone}/${summary.milestonesTotal} tarefas · ${summary.vendorsContracted} fechados`}
-          </span>
-        </div>
-
-        <div className="ev-kpi-card">
-          <span className="ev-kpi-label">Convidados & Custo/Pess.</span>
-          <span className="ev-kpi-value">
-            {summary.guestsConfirmedPeople}
-            {guestTarget > 0 ? ` / ${guestTarget}` : ''}
-          </span>
-          <div className="ev-progress">
-            <div className="ev-progress-fill" style={{ width: `${guestPct}%` }} />
-          </div>
-          <span className="ev-kpi-sub">
-            {summary.costPerGuestCents > 0
-              ? `~${formatMoney(summary.costPerGuestCents, data.currency)} por pessoa`
-              : `${summary.guestsTotalPeople} cadastrados`}
-          </span>
-        </div>
-      </div>
-
-      {/* Charts Two-Column */}
-      <div className="ev-two-col ev-two-col--even">
-        <section className="ev-card">
-          <div className="ev-card-head">
-            <h2 className="ev-card-title">Distribuição por categoria</h2>
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('finances')}>
-              Abrir Finanças
-            </button>
-          </div>
-          <EventBudgetDonutChart
-            categories={categories}
-            currency={data.currency}
-            totalBudgetCents={summary.totalBudgetCents}
-            onSelectCategory={onFilterVendorsCategory}
-          />
-        </section>
-
-        <section className="ev-card">
-          <div className="ev-card-head">
-            <h2 className="ev-card-title">Fluxo mensal de pagamentos</h2>
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('finances')}>
-              Detalhar
-            </button>
-          </div>
-          <EventCashflowBarChart cashflow={cashflow} currency={data.currency} />
-        </section>
-      </div>
-
-      {/* Coverage Radar + Next Items */}
-      <div className="ev-two-col">
-        <section className="ev-card">
-          <div className="ev-card-head">
-            <h2 className="ev-card-title">Próximos passos, Datas & Parcelas</h2>
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('schedule')}>
-              Ver tudo
-            </button>
-          </div>
-          {nextItems.length === 0 ? (
-            <div className="ev-empty">
-              <strong>Tudo em dia por aqui.</strong>
-              <span>Adicione datas importantes, tarefas ou parcelas para acompanhar os próximos prazos.</span>
+      {/* Balanced 2-Column Workspace */}
+      <div className="ev-overview-grid">
+        <div className="ev-overview-col">
+          {/* Próximos passos */}
+          <section className="ev-card">
+            <div className="ev-card-head">
+              <h2 className="ev-card-title">Próximos passos</h2>
+              <button type="button" className="ev-link-action" onClick={() => onNavigateTab('schedule')}>
+                Ver cronograma <ChevronRightIcon size={12} />
+              </button>
             </div>
-          ) : (
-            <ul className="ev-row-list">
-              {nextItems.slice(0, 8).map((item) => {
-                const days = diffDaysIso(todayIso, item.date);
-                const whenLabel =
-                  days === 0
-                    ? 'Hoje'
-                    : days === 1
-                      ? 'Amanhã'
-                      : days < 0
-                        ? `Atrasado ${Math.abs(days)}d`
-                        : `Em ${days}d`;
-                return (
-                  <li key={item.key} className="ev-row">
-                    {item.onToggle && (
-                      <button
-                        type="button"
-                        className="ev-check"
-                        onClick={item.onToggle}
-                        aria-label={`Concluir ${item.title}`}
-                      />
-                    )}
-                    <div className="ev-row-body">
-                      <button
-                        type="button"
-                        className="ev-kpi-edit-btn"
-                        style={{ display: 'block', width: '100%' }}
-                        onClick={item.onOpen}
-                      >
+            {nextItems.length === 0 ? (
+              <div className="ev-empty">
+                <strong>Tudo em dia por aqui.</strong>
+                <span>Adicione datas importantes, tarefas ou parcelas para acompanhar os próximos prazos.</span>
+              </div>
+            ) : (
+              <ul className="ev-flat-list">
+                {nextItems.slice(0, 8).map((item) => {
+                  const days = diffDaysIso(todayIso, item.date);
+                  const whenLabel =
+                    days === 0
+                      ? 'Hoje'
+                      : days === 1
+                        ? 'Amanhã'
+                        : days < 0
+                          ? `Atrasado ${Math.abs(days)}d`
+                          : `Em ${days}d`;
+                  return (
+                    <li key={item.key} className="ev-flat-row">
+                      {item.onToggle && (
+                        <button
+                          type="button"
+                          className="ev-check"
+                          onClick={item.onToggle}
+                          aria-label={`Concluir ${item.title}`}
+                        />
+                      )}
+                      <button type="button" className="ev-flat-row-btn" onClick={item.onOpen}>
                         <span className="ev-row-title">{item.title}</span>
-                      </button>
-                      <div className="ev-row-meta">
-                        <span className={`ev-badge${item.overdue ? ' ev-badge--danger' : days === 0 ? ' ev-badge--warn' : ''}`}>
-                          {whenLabel} · {formatEventShortDatePt(item.date)}
+                        <span className="ev-flat-row-meta">
+                          <span className={item.overdue ? 'ev-txt-danger' : undefined}>
+                            {whenLabel} · {formatEventShortDatePt(item.date)}
+                          </span>
+                          <span>· {item.kindLabel}</span>
+                          {item.meta && <span>· {item.meta}</span>}
                         </span>
-                        <span className="ev-badge">{item.kindLabel}</span>
-                        {item.meta && <span>{item.meta}</span>}
-                      </div>
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </section>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
 
-        <section className="ev-card">
-          <div className="ev-card-head">
-            <h2 className="ev-card-title">
-              {coverage.length > 0 ? 'Radar de fornecedores essenciais' : 'Orçamento por categoria'}
-            </h2>
-            <button type="button" className="ev-btn ev-btn--sm ev-btn--ghost" onClick={() => onNavigateTab('vendors')}>
-              Fornecedores
-            </button>
-          </div>
-          {coverage.length > 0 ? (
-            <div className="ev-coverage-grid">
-              {coverage.map((c) => (
-                <div
-                  key={`${c.slot.category}:${c.slot.itemName}`}
-                  className={`ev-coverage-pill${c.contracted ? ' is-done' : c.quoting ? ' is-quoting' : ''}`}
-                >
-                  <div className="ev-coverage-info" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {/* Essential coverage (or category budget summary) */}
+          <section className="ev-card">
+            <div className="ev-card-head">
+              <div>
+                <h2 className="ev-card-title">
+                  {coverage.length > 0 ? 'Essenciais do casamento' : 'Por categoria'}
+                </h2>
+                {coverage.length > 0 && (
+                  <div className="ev-card-meter-row">
+                    <span className="ev-kpi-sub">{essentialDone} de {coverage.length} fechados</span>
+                    <PoreMeter
+                      done={essentialDone}
+                      total={coverage.length}
+                      label={`${essentialDone} de ${coverage.length} essenciais fechados`}
+                    />
+                  </div>
+                )}
+              </div>
+              <button type="button" className="ev-link-action" onClick={() => onNavigateTab('vendors')}>
+                Fornecedores <ChevronRightIcon size={12} />
+              </button>
+            </div>
+            {coverage.length > 0 ? (
+              <div className="ev-essential-list">
+                {coverage.map((c) => (
+                  <div
+                    key={`${c.slot.category}:${c.slot.itemName}`}
+                    className={`ev-essential-row${c.contracted ? ' is-done' : ''}`}
+                  >
                     <EventCategoryBadge category={c.slot.category} size="xs" />
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                    <div className="ev-essential-copy">
                       <strong>{c.slot.itemName}</strong>
                       <span>
                         {c.contracted
@@ -473,79 +406,132 @@ export function EventsOverviewTab({
                             : `Ideal: ${c.slot.criticalByMonthsBefore}m antes`}
                       </span>
                     </div>
+                    {c.contracted ? (
+                      <span className="ev-essential-done" aria-label="Fechado">
+                        <CheckIcon size={12} />
+                      </span>
+                    ) : !readOnly ? (
+                      <button
+                        type="button"
+                        className="ev-link-action"
+                        onClick={() => onQuoteEssentialSlot(c.slot.category, c.slot.itemName)}
+                      >
+                        + Cotar
+                      </button>
+                    ) : (
+                      <span className="ev-kpi-sub">Pendente</span>
+                    )}
                   </div>
-                  {!c.contracted && !readOnly ? (
+                ))}
+              </div>
+            ) : categories.length === 0 ? (
+              <div className="ev-empty">
+                <strong>Sem categorias com valores ainda.</strong>
+                <span>Adicione fornecedores ou tetos por categoria em Orçamento.</span>
+              </div>
+            ) : (
+              <div className="ev-flat-list">
+                {categories.slice(0, 8).map((cat) => {
+                  const pct =
+                    cat.plannedCents > 0
+                      ? Math.min(100, Math.round((cat.contractedCents / cat.plannedCents) * 100))
+                      : cat.contractedCents > 0
+                        ? 100
+                        : 0;
+                  const isOver = cat.plannedCents > 0 && cat.contractedCents > cat.plannedCents;
+                  return (
                     <button
+                      key={cat.category}
                       type="button"
-                      className="ev-btn ev-btn--sm"
-                      onClick={() => onQuoteEssentialSlot(c.slot.category, c.slot.itemName)}
+                      className="ev-cat-item ev-cat-item--clickable"
+                      onClick={() => onFilterVendorsCategory(cat.category)}
                     >
-                      + Cotar
+                      <div className="ev-cat-top">
+                        <span className="ev-cat-name">
+                          <EventCategoryBadge category={cat.category} size="sm" />
+                          <span>{cat.shortLabel}</span>
+                        </span>
+                        <span className="ev-cat-numbers">
+                          <strong style={{ color: isOver ? 'var(--ev-danger)' : 'var(--ink-primary)' }}>
+                            {formatMoney(cat.contractedCents, data.currency)}
+                          </strong>
+                          {cat.plannedCents > 0 && <span>/ {formatMoney(cat.plannedCents, data.currency)}</span>}
+                        </span>
+                      </div>
+                      <div className="ev-progress ev-progress--xs">
+                        <div
+                          className={`ev-progress-fill${isOver ? ' ev-progress-fill--danger' : ''}`}
+                          style={{ width: `${pct}%`, ...(isOver ? {} : { background: cat.color }) }}
+                        />
+                      </div>
                     </button>
-                  ) : (
-                    <span className={`ev-badge${c.contracted ? ' ev-badge--ok' : ''}`}>
-                      {c.contracted ? 'Fechado' : 'Pendente'}
-                    </span>
-                  )}
-                </div>
-              ))}
-            </div>
-          ) : categories.length === 0 ? (
-            <div className="ev-empty">
-              <strong>Sem categorias com valores ainda.</strong>
-              <span>Adicione fornecedores ou tetos por categoria na aba Finanças.</span>
-            </div>
-          ) : (
-            <div className="ev-cat-list">
-              {categories.slice(0, 8).map((cat) => {
-                const pct =
-                  cat.plannedCents > 0
-                    ? Math.min(100, Math.round((cat.contractedCents / cat.plannedCents) * 100))
-                    : cat.contractedCents > 0
-                      ? 100
-                      : 0;
-                const isOver = cat.plannedCents > 0 && cat.contractedCents > cat.plannedCents;
-                return (
-                  <button
-                    key={cat.category}
-                    type="button"
-                    className="ev-cat-item ev-cat-item--clickable"
-                    onClick={() => onFilterVendorsCategory(cat.category)}
-                  >
-                    <div className="ev-cat-top">
-                      <span className="ev-cat-name">
-                        <EventCategoryBadge category={cat.category} size="sm" />
-                        <span>{cat.shortLabel}</span>
-                      </span>
-                      <span className="ev-cat-numbers">
-                        <strong style={{ color: isOver ? 'var(--ev-danger)' : 'var(--ink-primary)' }}>
-                          {formatMoney(cat.contractedCents, data.currency)}
-                        </strong>
-                        {cat.plannedCents > 0 && <span>/ {formatMoney(cat.plannedCents, data.currency)}</span>}
-                      </span>
-                    </div>
-                    <div className="ev-progress">
-                      <div
-                        className={`ev-progress-fill${isOver ? ' ev-progress-fill--danger' : ''}`}
-                        style={{ width: `${pct}%`, ...(isOver ? {} : { background: cat.color }) }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
 
-      {data.notes && (
-        <section className="ev-card">
-          <div className="ev-card-head">
-            <h2 className="ev-card-title">Notas gerais</h2>
-          </div>
-          <p className="ev-notes-prose">{data.notes}</p>
-        </section>
-      )}
+        <div className="ev-overview-col">
+          {/* Readiness ring */}
+          <section className="ev-card">
+            <div className="ev-card-head">
+              <h2 className="ev-card-title">Prontidão</h2>
+              <span className="ev-kpi-sub">{readiness.label}</span>
+            </div>
+            <ReadinessRingChart readiness={readiness} />
+          </section>
+
+          {/* Unified Finances chart card */}
+          <section className="ev-card">
+            <div className="ev-card-head">
+              <h2 className="ev-card-title">Orçamento & Fluxo</h2>
+              <div className="ev-card-head-right">
+                <SegmentedControl
+                  options={CHART_TAB_OPTIONS}
+                  value={chartView}
+                  onChange={setChartView}
+                  ariaLabel="Alternar gráfico do evento"
+                />
+                <button type="button" className="ev-link-action" onClick={() => onNavigateTab('finances')}>
+                  Abrir <ChevronRightIcon size={12} />
+                </button>
+              </div>
+            </div>
+
+            {chartView === 'donut' ? (
+              <EventBudgetDonutChart
+                categories={categories}
+                currency={data.currency}
+                totalBudgetCents={summary.totalBudgetCents}
+                onSelectCategory={onFilterVendorsCategory}
+              />
+            ) : (
+              <EventCashflowBarChart cashflow={cashflow} currency={data.currency} />
+            )}
+
+            <div className="ev-card-footnote">
+              <span>
+                Pago: <strong>{formatMoney(summary.paidCents, data.currency)}</strong>
+              </span>
+              {savings.monthlyTargetCents > 0 && (
+                <span>
+                  Meta mensal: <strong>{formatMoney(savings.monthlyTargetCents, data.currency)}/mês</strong> ({savings.monthsLeft}m)
+                </span>
+              )}
+            </div>
+          </section>
+
+          {data.notes && (
+            <section className="ev-card">
+              <div className="ev-card-head">
+                <h2 className="ev-card-title">Notas gerais</h2>
+              </div>
+              <p className="ev-notes-prose">{data.notes}</p>
+            </section>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

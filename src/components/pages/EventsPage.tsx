@@ -47,7 +47,7 @@ import {
   WalletIcon,
 } from '../Icons';
 import type { PinModalMode } from '../PinModal';
-import { EventPresetBadge, EventPresetIcon, EventTabIcon } from './EventIcons';
+import { EventPresetBadge, EventPresetIcon } from './EventIcons';
 import { EventsFinancesTab } from './EventsFinancesTab';
 import { EventsGuestsTab, PRIORITY_NEXT } from './EventsGuestsTab';
 import {
@@ -97,11 +97,11 @@ export interface EventsPageProps {
 
 const TABS: readonly { id: EventsTabId; label: string }[] = [
   { id: 'overview', label: 'Visão Geral' },
-  { id: 'schedule', label: 'Datas & Cronograma' },
+  { id: 'schedule', label: 'Cronograma' },
   { id: 'vendors', label: 'Fornecedores' },
-  { id: 'finances', label: 'Finanças' },
+  { id: 'finances', label: 'Orçamento' },
   { id: 'guests', label: 'Convidados' },
-  { id: 'studio', label: 'Produção & Dossiê' },
+  { id: 'studio', label: 'Dossiê' },
 ];
 
 function triggerDownload(filename: string, content: string, mime: string) {
@@ -729,7 +729,7 @@ export function EventsPage({
     <div className="spec-page-scroll">
       <div className="spec-page-container ev-page" data-cover={data.coverStyle ?? 'champagne'}>
         {/* Multi-event switcher */}
-        {allEventNotes && allEventNotes.length > 0 && (
+        {allEventNotes && allEventNotes.length > 1 && (
           <div className="ev-books-bar" role="tablist" aria-label="Eventos">
             {eventStats.map(({ note: en, preset, label, countdown }) => {
               const active = en.id === note.id;
@@ -779,7 +779,11 @@ export function EventsPage({
             </div>
             <div className="ev-subtitle">
               {data.subtitle && <span>{data.subtitle} ·</span>}
-              <span>{formatEventDatePt(data.eventDate)}</span>
+              <span>
+                {formatEventDatePt(data.eventDate)}
+                {data.eventTime ? ` às ${data.eventTime}` : ''}
+              </span>
+              <span>· {formatCountdownLabel(summary.countdownDays)}</span>
               {data.venueName && <span>· {data.venueName}</span>}
             </div>
           </div>
@@ -959,7 +963,6 @@ export function EventsPage({
                 className={`ev-tab${active ? ' is-active' : ''}`}
                 onClick={() => setActiveTab(tab.id)}
               >
-                <EventTabIcon tab={tab.id} preset={data.preset} size={14} />
                 <span>{tab.label}</span>
                 {count !== undefined && <span className="ev-tab-count">{count}</span>}
               </button>

@@ -22,10 +22,33 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.goto(url, { waitUntil: 'networkidle' });
 
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
-  const clickTab = (label) =>
+  const clickMainTab = (label) =>
     live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: label }).click();
+  const clickSubTab = (ariaLabel, label) =>
+    live(`[role="tablist"][aria-label="${ariaLabel}"] button`, { hasText: label }).click();
+  const clickTab = async (label) => {
+    if (label === 'Visão Geral' || label === 'Resumo') {
+      await clickMainTab('Resumo');
+    } else if (label === 'Extrato') {
+      await clickMainTab('Extrato');
+    } else if (label === 'Contas & Cartões') {
+      await clickMainTab('Carteira & Assinaturas');
+      await clickSubTab('Visões de carteira e assinaturas', 'Contas & Cartões');
+    } else if (label === 'Assinaturas') {
+      await clickMainTab('Carteira & Assinaturas');
+      await clickSubTab('Visões de carteira e assinaturas', 'Assinaturas');
+    } else if (label === 'Planejamento') {
+      await clickMainTab('Plano & Metas');
+      await clickSubTab('Visões de planejamento e metas', 'Planejamento');
+    } else if (label === 'Metas') {
+      await clickMainTab('Plano & Metas');
+      await clickSubTab('Visões de planejamento e metas', 'Metas');
+    } else {
+      await clickMainTab(label);
+    }
+  };
 
-  // 1. Open Finanças via left rail button -> lands on Visão Geral
+  // 1. Open Finanças via left rail button -> lands on Resumo
   const finRailBtn = page.locator('.app-rail .app-rail-btn[data-opens="*finances"]');
   await finRailBtn.waitFor({ state: 'visible' });
   await finRailBtn.click();
@@ -123,16 +146,18 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await live('.fin-goal-chip', { hasText: '+500' }).click();
   assert.match(await live('.fin-goal-progress-head').innerText(), /R\$ 500,00/);
   assert.match(await live('.fin-goal-history-wrap').innerText(), /Histórico \(1\)/);
+  await maybeShot(page, 'fin-v3-goals-desktop.png');
 
-  // 6. Inspect Visão Geral executive dashboard
-  await clickTab('Visão Geral');
+  // 6. Inspect Resumo executive dashboard
+  await clickTab('Resumo');
   await live('.fin-exec-kpis').waitFor({ state: 'visible' });
   await page.waitForTimeout(300);
   const kpiText = await live('.fin-exec-kpis').innerText();
-  assert.match(kpiText, /Saldo em contas/);
+  assert.match(kpiText, /Disponível hoje/);
+  assert.match(kpiText, /Falta pagar/);
+  assert.match(kpiText, /Sobra livre/);
   assert.match(kpiText, /Receitas/);
   assert.match(kpiText, /Despesas/);
-  assert.match(kpiText, /Livre para gastar/);
   assert.match(await live('section[aria-label="Cartões de crédito e faturas"]').innerText(), /59,90/);
   const miniCardImg = live('.fin-mini-card img.fin-card-art-img').first();
   await miniCardImg.waitFor({ state: 'visible' });
@@ -141,13 +166,13 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
     true,
     'Overview mini card real image should load cleanly',
   );
-  await maybeShot(page, 'fin-v2-overview-desktop.png');
+  await maybeShot(page, 'fin-v3-overview-desktop.png');
 
   // 7. Extrato filters (income & transfer) + single-month amount override
   await clickTab('Extrato');
   await live('.fin-day-groups').waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
-  await maybeShot(page, 'fin-v2-ledger-desktop.png');
+  await maybeShot(page, 'fin-v3-ledger-desktop.png');
   await live('select[aria-label="Filtrar por tipo"]').selectOption('income');
   assert.match(await live('.fin-list').innerText(), /Salário/);
   await live('select[aria-label="Filtrar por tipo"]').selectOption('transfer');
@@ -202,9 +227,9 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
     await page.locator('.fin-modal button[type="submit"]').click();
     await page.locator('.fin-modal').waitFor({ state: 'detached' });
   }
-  await maybeShot(page, 'fin-v2-accounts-desktop.png');
+  await maybeShot(page, 'fin-v3-accounts-desktop.png');
 
-  // 9. Assinaturas & Calendário spiral view + real icons + Cut Simulator
+  // 9. Assinaturas flat calendar view + real icons + Cut Simulator
   await clickTab('Assinaturas');
   await live('.fin-cal-sheet').waitFor({ state: 'visible' });
   const appleSubCard = live('.fin-sub-card', { hasText: 'appleTV' });
@@ -219,7 +244,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
     { timeout: 10_000 },
   );
   await page.waitForTimeout(200);
-  await maybeShot(page, 'fin-v2-subscriptions-desktop.png');
+  await maybeShot(page, 'fin-v3-subscriptions-desktop.png');
   await appleSubCard.locator('.fin-sub-cut-btn').click();
   const simBanner = live('.fin-sim-banner');
   await simBanner.waitFor({ state: 'visible' });
@@ -232,10 +257,10 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await live('section[aria-label="Regra 50/30/20"]').waitFor({ state: 'visible' });
   await live('section[aria-label="Projeção de 12 meses"]').waitFor({ state: 'visible' });
   await page.waitForTimeout(200);
-  await maybeShot(page, 'fin-v2-planning-desktop.png');
+  await maybeShot(page, 'fin-v3-planning-desktop.png');
 
   // 11. Privacy eye toggle hides amounts
-  await clickTab('Visão Geral');
+  await clickTab('Resumo');
   await live('button[aria-label="Ocultar valores"]').click();
   assert.match(await live('.fin-exec-kpis').innerText(), /••••/);
   await live('button[aria-label="Mostrar valores"]').click();
@@ -246,8 +271,9 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await settings.waitFor({ state: 'visible' });
   await settings.locator('[aria-label="Tema do aplicativo"] button', { hasText: 'Escuro' }).click();
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(200);
-  await maybeShot(page, 'fin-v2-overview-dark-desktop.png');
+  await settings.waitFor({ state: 'detached' });
+  await page.waitForTimeout(350);
+  await maybeShot(page, 'fin-v3-overview-dark-desktop.png');
 
   // 13. Keyboard shortcut Alt+H -> Alt+F
   await page.keyboard.press('Alt+h');
@@ -267,7 +293,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
     () => document.documentElement.scrollWidth - window.innerWidth,
   );
   assert.ok(overflow <= 2, `mobile Finanças should not overflow horizontally (got ${overflow}px)`);
-  await maybeShot(page, 'fin-v2-overview-mobile.png');
+  await maybeShot(page, 'fin-v3-overview-mobile.png');
 
   await guard.check();
 });

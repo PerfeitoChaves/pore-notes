@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   FINANCE_SERVICE_PRESETS,
   formatShortDateLabelPt,
@@ -28,17 +29,22 @@ import {
   ChevronRightIcon,
   CreditCardIcon,
   PlusIcon,
-  SparklesIcon,
 } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
+import { SegmentedControl } from '../SegmentedControl';
 import {
   CashflowBarsChart,
   CategoryDonutChart,
   DailyCashflowChart,
-  GoalProgressRing,
   formatDisplayMoney,
 } from './FinancesCharts';
 
 const QUICK_START_IDS = ['salario', 'appletv', 'netflix', 'spotify', 'chatgpt', 'aluguel', 'cartao'] as const;
+
+const CHART_VIEW_OPTIONS = [
+  { value: 'daily' as const, label: 'Fluxo diário' },
+  { value: 'trend' as const, label: '6 meses' },
+];
 
 function DeltaBadge({
   diffPct,
@@ -104,20 +110,25 @@ export function FinancesOverviewTab({
   onFilterLedgerStatus: (status: 'overdue') => void;
   onOpenCardInvoice: (accountId: string) => void;
 }) {
+  const [chartView, setChartView] = useState<'daily' | 'trend'>('daily');
+
   const cur: CurrencyCode = data.currency;
   const hide = data.hideValues;
   const goals = data.goals ?? [];
   const hasAccounts = portfolio.accounts.length > 0;
 
-  const primaryBalance = hasAccounts ? portfolio.totalAssetsCents : summary.netBalanceCents;
+  const availableTodayCents = hasAccounts ? portfolio.totalAssetsCents : summary.realizedBalanceCents;
+  const projectedFreeCents = hasAccounts
+    ? portfolio.totalAssetsCents + summary.incomePendingCents - summary.remainingCents
+    : summary.netBalanceCents;
+
   const pendingBills = monthOccurrences
     .filter((o) => !o.paid && o.item.kind !== 'income' && o.item.kind !== 'transfer')
     .sort((a, b) => a.date.localeCompare(b.date) || b.amountCents - a.amountCents);
   const dueSoon = pendingBills.slice(0, 6);
   const overdueCount = pendingBills.filter((o) => o.status === 'overdue' || o.status === 'today').length;
 
-  const isEmpty =
-    data.items.length === 0 && !hasAccounts && goals.length === 0;
+  const isEmpty = data.items.length === 0 && !hasAccounts && goals.length === 0;
 
   const activeSubs = data.items
     .filter((it) => it.active && it.kind === 'subscription')
@@ -148,20 +159,17 @@ export function FinancesOverviewTab({
     return (
       <section className="fin-welcome-card">
         <div className="fin-welcome-copy">
-          <span className="fin-welcome-eyebrow">
-            <SparklesIcon size={14} /> Central Financeira Pore
-          </span>
           <h2 className="fin-welcome-title">
-            Seu dinheiro organizado em um só lugar — privado e sincronizado
+            Seu dinheiro organizado em um só lugar
           </h2>
           <p className="fin-welcome-desc">
-            Acompanhe receitas, gastos diários, faturas de cartão com fechamento real, orçamentos 50/30/20, projeção de 12 meses e metas com histórico de aportes.
+            Acompanhe disponível hoje, contas a pagar, sobra livre do mês, cartões, assinaturas e metas em uma visão calma e privada.
           </p>
           {!readOnly && (
             <div className="fin-welcome-actions">
               <button type="button" className="spec-primary-btn" onClick={() => onOpenAdd('income')}>
                 <PlusIcon size={14} />
-                <span>Cadastrar salário / receita</span>
+                <span>Cadastrar receita</span>
               </button>
               <button type="button" className="spec-ghost-btn" onClick={() => onOpenAdd('expense')}>
                 <PlusIcon size={14} />
@@ -211,47 +219,65 @@ export function FinancesOverviewTab({
 
   return (
     <div className="fin-hub-stack">
-      {/* Row 1: Executive 4-card KPI Hero */}
-      <div className="fin-exec-kpis" aria-label="Indicadores principais do mês">
-        <article className="fin-exec-card fin-exec-card--primary">
-          <div className="fin-exec-card-top">
-            <span className="fin-kpi-label">
-              {hasAccounts ? 'Saldo em contas' : `Resultado de ${monthName}`}
+      {/* Row 1: Unified Cash Clarity Block (Disponível hoje · Falta pagar · Sobra livre) */}
+      <section className="fin-clarity-panel fin-exec-kpis" aria-label="Indicadores principais do mês">
+        <div className="fin-clarity-primary">
+          <div className="fin-clarity-cell">
+            <span className="fin-kpi-label">Disponível hoje</span>
+            <strong className={`fin-clarity-val${availableTodayCents < 0 ? ' is-neg' : ''}`}>
+              {formatDisplayMoney(availableTodayCents, cur, hide)}
+            </strong>
+            <span className="fin-exec-sub">
+              {hasAccounts
+                ? `Saldo em contas · PL ${formatDisplayMoney(portfolio.netWorthCents, cur, hide)}`
+                : 'Recebido − pago no mês'}
             </span>
-            {hasAccounts && (
-              <span className="fin-kpi-chip">
-                PL {formatDisplayMoney(portfolio.netWorthCents, cur, hide)}
-              </span>
-            )}
           </div>
-          <div className={`fin-exec-value${primaryBalance < 0 ? ' is-neg' : ''}`}>
-            {formatDisplayMoney(primaryBalance, cur, hide)}
-          </div>
-          <div className="fin-exec-sub">
-            {hasAccounts ? (
-              <>
-                Faturas: <strong>{formatDisplayMoney(portfolio.totalCreditStatementCents, cur, hide)}</strong>
-              </>
-            ) : (
-              <>
-                {summary.savingsRatePercent !== null
-                  ? `Taxa de economia: ${summary.savingsRatePercent}%`
-                  : 'Entradas − despesas do mês'}
-              </>
-            )}
-          </div>
-        </article>
 
-        <article className="fin-exec-card">
-          <div className="fin-exec-card-top">
-            <span className="fin-kpi-label">Receitas · {monthName}</span>
-            <DeltaBadge diffPct={comparison.income.diffPct} label={comparison.prevLabel} />
+          <div className="fin-clarity-cell">
+            <span className="fin-kpi-label">Falta pagar</span>
+            <strong className={`fin-clarity-val${summary.overdueCount > 0 ? ' is-neg' : ''}`}>
+              {formatDisplayMoney(summary.remainingCents, cur, hide)}
+            </strong>
+            <span className={`fin-exec-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
+              {summary.overdueCount > 0
+                ? `${summary.overdueCount} vencida(s)`
+                : `${pendingBills.length} conta(s) pendente(s)`}
+              {portfolio.totalCreditStatementCents > 0
+                ? ` · Faturas ${formatDisplayMoney(portfolio.totalCreditStatementCents, cur, hide)}`
+                : ''}
+            </span>
           </div>
-          <div className="fin-exec-value fin-pos-text">
-            {hide ? formatDisplayMoney(0, cur, true) : `+${formatDisplayMoney(summary.incomeTotalCents, cur, false)}`}
+
+          <div className="fin-clarity-cell">
+            <span className="fin-kpi-label">Sobra livre</span>
+            <strong className={`fin-clarity-val${projectedFreeCents < 0 ? ' is-neg' : ' fin-pos-text'}`}>
+              {formatDisplayMoney(projectedFreeCents, cur, hide)}
+            </strong>
+            <span className="fin-exec-sub">
+              {cashflow.safeToSpendPerDayCents !== null
+                ? `Livre/dia ${formatDisplayMoney(cashflow.safeToSpendPerDayCents, cur, hide)}${
+                    summary.savingsRatePercent !== null ? ` · ${summary.savingsRatePercent}% econ.` : ''
+                  }`
+                : summary.savingsRatePercent !== null
+                  ? `Taxa de economia: ${summary.savingsRatePercent}%`
+                  : `Resultado previsto de ${monthName}`}
+            </span>
           </div>
-          <div className="fin-exec-meter-wrap">
-            <div className="fin-budget-track" aria-hidden="true">
+        </div>
+
+        <div className="fin-clarity-flows">
+          <div className="fin-clarity-flow-item">
+            <div className="fin-clarity-flow-top">
+              <span className="fin-clarity-flow-label">
+                Receitas · {monthName}
+                <DeltaBadge diffPct={comparison.income.diffPct} label={comparison.prevLabel} />
+              </span>
+              <strong className="fin-pos-text">
+                {hide ? formatDisplayMoney(0, cur, true) : `+${formatDisplayMoney(summary.incomeTotalCents, cur, false)}`}
+              </strong>
+            </div>
+            <div className="fin-budget-track fin-budget-track--thin" aria-hidden="true">
               <div
                 className="fin-budget-fill fin-budget-fill--income"
                 style={{ width: `${incomeReceivedRatio}%` }}
@@ -264,79 +290,41 @@ export function FinancesOverviewTab({
                 : ''}
             </span>
           </div>
-        </article>
 
-        <article className="fin-exec-card">
-          <div className="fin-exec-card-top">
-            <span className="fin-kpi-label">Despesas · {monthName}</span>
-            <DeltaBadge
-              diffPct={comparison.expense.diffPct}
-              label={comparison.prevLabel}
-              invertGood
-            />
-          </div>
-          <div className="fin-exec-value">
-            {formatDisplayMoney(summary.totalCents, cur, hide)}
-          </div>
-          <div className="fin-exec-meter-wrap">
-            <div className="fin-budget-track" aria-hidden="true">
+          <div className="fin-clarity-flow-item">
+            <div className="fin-clarity-flow-top">
+              <span className="fin-clarity-flow-label">
+                Despesas · {monthName}
+                <DeltaBadge
+                  diffPct={comparison.expense.diffPct}
+                  label={comparison.prevLabel}
+                  invertGood
+                />
+              </span>
+              <strong>{formatDisplayMoney(summary.totalCents, cur, hide)}</strong>
+            </div>
+            <div className="fin-budget-track fin-budget-track--thin" aria-hidden="true">
               <div
                 className={`fin-budget-fill${summary.overdueCount > 0 ? ' is-over' : ''}`}
                 style={{ width: `${expensePaidRatio}%` }}
               />
             </div>
             <span className={`fin-exec-sub${summary.overdueCount > 0 ? ' is-danger' : ''}`}>
-              {summary.overdueCount > 0
-                ? `${summary.overdueCount} vencida(s) · ${formatDisplayMoney(summary.remainingCents, cur, hide)} pendente`
-                : `${formatDisplayMoney(summary.paidCents, cur, hide)} pago · ${formatDisplayMoney(summary.remainingCents, cur, hide)} pendente`}
+              {formatDisplayMoney(summary.paidCents, cur, hide)} pago ·{' '}
+              {formatDisplayMoney(summary.remainingCents, cur, hide)} pendente
             </span>
           </div>
-        </article>
+        </div>
+      </section>
 
-        <article className="fin-exec-card">
-          <div className="fin-exec-card-top">
-            <span className="fin-kpi-label">
-              {cashflow.safeToSpendPerDayCents !== null
-                ? 'Livre para gastar / dia'
-                : 'Saldo previsto do mês'}
-            </span>
-            {summary.savingsRatePercent !== null && (
-              <span
-                className={`fin-delta-pill${summary.savingsRatePercent >= 20 ? ' is-good' : summary.savingsRatePercent < 0 ? ' is-bad' : ''}`}
-              >
-                {summary.savingsRatePercent}% econ.
-              </span>
-            )}
-          </div>
-          <div
-            className={`fin-exec-value${
-              (cashflow.safeToSpendPerDayCents !== null
-                ? cashflow.projectedMonthEndFreeCents
-                : summary.netBalanceCents) < 0
-                ? ' is-neg'
-                : ' fin-pos-text'
-            }`}
-          >
-            {cashflow.safeToSpendPerDayCents !== null
-              ? formatDisplayMoney(cashflow.safeToSpendPerDayCents, cur, hide)
-              : formatDisplayMoney(summary.netBalanceCents, cur, hide)}
-          </div>
-          <div className="fin-exec-sub">
-            {cashflow.safeToSpendPerDayCents !== null
-              ? `${cashflow.daysLeftInMonth} dia(s) restante(s) · sobram ${formatDisplayMoney(Math.max(0, cashflow.projectedMonthEndFreeCents), cur, hide)}`
-              : `Média diária gasta: ${formatDisplayMoney(cashflow.averageDailyExpenseCents, cur, hide)}`}
-          </div>
-        </article>
-      </div>
-
-      {/* Row 2: Actionable Smart Insights */}
+      {/* Row 2: Quiet Inline Alerts */}
       {insights.length > 0 && (
         <div className="fin-insights-strip" aria-label="Alertas e diagnósticos financeiros">
-          {insights.map((ins) => (
+          {insights.slice(0, 3).map((ins) => (
             <button
               key={ins.id}
               type="button"
-              className={`fin-insight-card fin-insight-card--${ins.tone}`}
+              className={`fin-insight-row fin-insight-row--${ins.tone}`}
               onClick={() => {
                 if (ins.filterStatus === 'overdue') {
                   onFilterLedgerStatus('overdue');
@@ -347,10 +335,11 @@ export function FinancesOverviewTab({
                 }
               }}
             >
-              <div className="fin-insight-body">
+              <span className="fin-insight-dot" aria-hidden="true" />
+              <span className="fin-insight-inline">
                 <strong className="fin-insight-title">{ins.title}</strong>
                 <span className="fin-insight-detail">{ins.detail}</span>
-              </div>
+              </span>
               {ins.actionLabel && (
                 <span className="fin-insight-cta">
                   {ins.actionLabel} <ChevronRightIcon size={12} />
@@ -361,104 +350,10 @@ export function FinancesOverviewTab({
         </div>
       )}
 
-      {/* Row 2.5: Active Subscriptions Showcase */}
-      {activeSubs.length > 0 && (
-        <section className="fin-subs-strip" aria-label="Assinaturas ativas em destaque">
-          <div className="fin-subs-strip-head">
-            <strong className="fin-card-title">Assinaturas ativas</strong>
-            <span className="fin-card-subtitle">
-              {activeSubs.length} ativa(s) · {formatDisplayMoney(subsMonthlyCents, cur, hide)}/mês (
-              {formatDisplayMoney(subsMonthlyCents * 12, cur, hide)}/ano)
-            </span>
-          </div>
-          <div className="fin-subs-icons-row">
-            {activeSubs.slice(0, 10).map((sub) => (
-              <button
-                key={sub.id}
-                type="button"
-                className="fin-subs-icon-btn"
-                title={`${sub.name} · ${formatDisplayMoney(getMonthlyEquivalentCents(sub), cur, hide)}/mês`}
-                aria-label={`Editar ${sub.name}`}
-                onClick={() => onOpenEdit(sub)}
-              >
-                <FinanceBadge item={sub} size="sm" />
-              </button>
-            ))}
-            {activeSubs.length > 10 && (
-              <button
-                type="button"
-                className="fin-subs-more-pill"
-                onClick={() => onNavigateTab('calendar')}
-              >
-                +{activeSubs.length - 10}
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            className="fin-link-btn"
-            onClick={() => onNavigateTab('calendar')}
-          >
-            Gerenciar <ChevronRightIcon size={12} />
-          </button>
-        </section>
-      )}
-
-      {/* Row 3: Main Bento Grid (Charts left + Actionable Right Rail) */}
-      <div className="fin-bento-main">
+      {/* Row 3: 2-Column Structured Workspace */}
+      <div className="fin-bento-main fin-bento-main--calm">
         <div className="fin-bento-col">
-          <section className="fin-panel-card" aria-label="Fluxo de caixa diário">
-            <div className="fin-card-head">
-              <div>
-                <h3 className="fin-card-title">Fluxo de caixa diário ({monthName})</h3>
-                <span className="fin-card-subtitle">
-                  Projeção acumulada dia a dia para evitar saldo negativo
-                </span>
-              </div>
-              <button
-                type="button"
-                className="fin-link-btn"
-                onClick={() => onNavigateTab('ledger')}
-              >
-                Ver extrato <ChevronRightIcon size={12} />
-              </button>
-            </div>
-            <DailyCashflowChart
-              overview={cashflow}
-              currency={cur}
-              hideValues={hide}
-              monthName={monthName}
-            />
-          </section>
-
-          <section className="fin-panel-card" aria-label="Entradas versus saídas 6 meses">
-            <div className="fin-card-head">
-              <div>
-                <h3 className="fin-card-title">Entradas vs. Saídas (6 meses)</h3>
-                <span className="fin-card-subtitle">Clique em um mês para navegar</span>
-              </div>
-              <div className="fin-trend-legend" aria-hidden="true">
-                <span className="fin-trend-legend-item">
-                  <span className="fin-cat-dot fin-trend-dot--income" />
-                  <span>Entradas</span>
-                </span>
-                <span className="fin-trend-legend-item">
-                  <span className="fin-cat-dot fin-trend-dot--expense" />
-                  <span>Saídas</span>
-                </span>
-              </div>
-            </div>
-            <CashflowBarsChart
-              trend={trend}
-              currency={cur}
-              budgetCents={summary.budgetCents}
-              hideValues={hide}
-              onSelectMonth={onSelectMonth}
-            />
-          </section>
-        </div>
-
-        <div className="fin-bento-col">
+          {/* Actionable bills first */}
           <section className="fin-panel-card" aria-label="Próximos vencimentos">
             <div className="fin-card-head">
               <div>
@@ -466,7 +361,7 @@ export function FinancesOverviewTab({
                 <span className="fin-card-subtitle">
                   {pendingBills.length > 0
                     ? `Faltam ${formatDisplayMoney(summary.remainingCents, cur, hide)}`
-                    : 'Tudo quitado neste mês ✓'}
+                    : `Tudo quitado em ${monthName}`}
                 </span>
               </div>
               <div className="fin-card-head-actions">
@@ -485,7 +380,7 @@ export function FinancesOverviewTab({
                   className="fin-link-btn"
                   onClick={() => onNavigateTab('calendar')}
                 >
-                  Calendário
+                  Calendário <ChevronRightIcon size={12} />
                 </button>
               </div>
             </div>
@@ -495,9 +390,9 @@ export function FinancesOverviewTab({
                 Nenhum vencimento pendente em {monthName}.
               </div>
             ) : (
-              <ul className="fin-compact-list">
+              <ul className="fin-flat-list">
                 {dueSoon.map((occ) => (
-                  <li key={occ.key} className="fin-compact-row">
+                  <li key={occ.key} className="fin-flat-row">
                     <FinanceBadge item={occ.item} size="sm" />
                     <button
                       type="button"
@@ -537,6 +432,55 @@ export function FinancesOverviewTab({
             )}
           </section>
 
+          {/* Unified chart switcher */}
+          <section className="fin-panel-card" aria-label="Evolução financeira">
+            <div className="fin-card-head">
+              <div>
+                <h3 className="fin-card-title">Evolução financeira</h3>
+                <span className="fin-card-subtitle">
+                  {chartView === 'daily'
+                    ? `Saldo acumulado dia a dia em ${monthName}`
+                    : 'Entradas vs. saídas nos últimos 6 meses'}
+                </span>
+              </div>
+              <div className="fin-card-head-actions">
+                <SegmentedControl
+                  options={CHART_VIEW_OPTIONS}
+                  value={chartView}
+                  onChange={setChartView}
+                  ariaLabel="Alternar gráfico financeiro"
+                />
+                <button
+                  type="button"
+                  className="fin-link-btn"
+                  onClick={() => onNavigateTab('ledger')}
+                >
+                  Extrato <ChevronRightIcon size={12} />
+                </button>
+              </div>
+            </div>
+
+            {chartView === 'daily' ? (
+              <DailyCashflowChart
+                overview={cashflow}
+                currency={cur}
+                hideValues={hide}
+                monthName={monthName}
+              />
+            ) : (
+              <CashflowBarsChart
+                trend={trend}
+                currency={cur}
+                budgetCents={summary.budgetCents}
+                hideValues={hide}
+                onSelectMonth={onSelectMonth}
+              />
+            )}
+          </section>
+        </div>
+
+        <div className="fin-bento-col">
+          {/* Credit Cards & Invoices */}
           <section className="fin-panel-card" aria-label="Cartões de crédito e faturas">
             <div className="fin-card-head">
               <div>
@@ -569,7 +513,7 @@ export function FinancesOverviewTab({
                 )}
               </div>
             ) : (
-              <div className="fin-mini-cards">
+              <div className="fin-flat-list">
                 {cardInvoices.map((inv) => {
                   const limit = inv.account.creditLimitCents ?? 0;
                   const pct = limit > 0 ? Math.round((inv.remainingCents / limit) * 100) : null;
@@ -605,7 +549,7 @@ export function FinancesOverviewTab({
                         </span>
                       </div>
                       {pct !== null && (
-                        <div className="fin-budget-track">
+                        <div className="fin-budget-track fin-budget-track--thin">
                           <div
                             className={`fin-budget-fill${pct >= 95 ? ' is-over' : pct >= 75 ? ' is-warn' : ''}`}
                             style={{ width: `${Math.min(100, pct)}%` }}
@@ -618,156 +562,195 @@ export function FinancesOverviewTab({
               </div>
             )}
           </section>
-        </div>
-      </div>
 
-      {/* Row 4: Bottom 3-column Bento */}
-      <div className="fin-bento-bottom">
-        <section className="fin-panel-card" aria-label="Maiores categorias do mês">
-          <div className="fin-card-head">
-            <h3 className="fin-card-title">Por categoria</h3>
-            <span className="fin-card-subtitle">Clique para filtrar</span>
-          </div>
-          {summary.byCategory.length === 0 ? (
-            <div className="fin-inline-empty">Sem gastos registrados neste mês.</div>
-          ) : (
-            <CategoryDonutChart
-              byCategory={summary.byCategory}
-              totalCents={summary.totalCents}
-              currency={cur}
-              hideValues={hide}
-              onSelectCategory={onFilterLedgerCategory}
-            />
-          )}
-        </section>
-
-        <section className="fin-panel-card" aria-label="Orçamentos em foco">
-          <div className="fin-card-head">
-            <h3 className="fin-card-title">Tetos em foco</h3>
-            <button
-              type="button"
-              className="fin-link-btn"
-              onClick={() => onNavigateTab('planning')}
-            >
-              Planejamento <ChevronRightIcon size={12} />
-            </button>
-          </div>
-          {budgetRows.length === 0 && summary.budgetCents === 0 ? (
-            <div className="fin-inline-empty">
-              Nenhum teto configurado. Defina limites por categoria na aba Planejamento.
+          {/* Combined Category Donut + Focus Budgets */}
+          <section className="fin-panel-card" aria-label="Maiores categorias e tetos">
+            <div className="fin-card-head">
+              <div>
+                <h3 className="fin-card-title">Por categoria & Tetos</h3>
+                <span className="fin-card-subtitle">Clique em uma fatia para filtrar</span>
+              </div>
+              <button
+                type="button"
+                className="fin-link-btn"
+                onClick={() => onNavigateTab('planning')}
+              >
+                Planejar <ChevronRightIcon size={12} />
+              </button>
             </div>
-          ) : (
-            <div className="fin-focus-budgets">
-              {summary.budgetCents > 0 && summary.budgetPercent !== null && (
-                <div className="fin-focus-budget-item">
-                  <div className="fin-focus-budget-top">
-                    <strong>Orçamento global</strong>
-                    <span>
-                      {summary.budgetPercent}% ({formatDisplayMoney(summary.totalCents, cur, hide)} /{' '}
-                      {formatDisplayMoney(summary.budgetCents, cur, hide)})
-                    </span>
+            {summary.byCategory.length === 0 ? (
+              <div className="fin-inline-empty">Sem gastos registrados neste mês.</div>
+            ) : (
+              <CategoryDonutChart
+                byCategory={summary.byCategory}
+                totalCents={summary.totalCents}
+                currency={cur}
+                hideValues={hide}
+                onSelectCategory={onFilterLedgerCategory}
+              />
+            )}
+
+            {(budgetRows.length > 0 || summary.budgetCents > 0) && (
+              <div className="fin-section-divider fin-focus-budgets">
+                {summary.budgetCents > 0 && summary.budgetPercent !== null && (
+                  <div className="fin-focus-budget-item">
+                    <div className="fin-focus-budget-top">
+                      <strong>Orçamento global</strong>
+                      <span>
+                        {summary.budgetPercent}% ({formatDisplayMoney(summary.totalCents, cur, hide)} /{' '}
+                        {formatDisplayMoney(summary.budgetCents, cur, hide)})
+                      </span>
+                    </div>
+                    <div className="fin-budget-track fin-budget-track--thin">
+                      <div
+                        className={`fin-budget-fill${
+                          summary.budgetPercent > 100
+                            ? ' is-over'
+                            : summary.budgetPercent >= 85
+                              ? ' is-warn'
+                              : ''
+                        }`}
+                        style={{ width: `${Math.min(100, summary.budgetPercent)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="fin-budget-track">
-                    <div
-                      className={`fin-budget-fill${
-                        summary.budgetPercent > 100
-                          ? ' is-over'
-                          : summary.budgetPercent >= 85
-                            ? ' is-warn'
-                            : ''
-                      }`}
-                      style={{ width: `${Math.min(100, summary.budgetPercent)}%` }}
-                    />
-                  </div>
+                )}
+
+                {budgetRows.map((row) => {
+                  const meta = getCategoryMeta(row.cat);
+                  return (
+                    <button
+                      key={row.cat}
+                      type="button"
+                      className="fin-focus-budget-item fin-focus-budget-item--btn"
+                      onClick={() => onFilterLedgerCategory(row.cat)}
+                    >
+                      <div className="fin-focus-budget-top">
+                        <span className="fin-cat-bar-name">
+                          <span className="fin-cat-dot" style={{ background: meta.color }} />
+                          {meta.label}
+                        </span>
+                        <span className={row.pct > 100 ? 'is-neg' : ''}>
+                          {row.pct}% · {formatDisplayMoney(row.spent, cur, hide)}
+                        </span>
+                      </div>
+                      <div className="fin-budget-track fin-budget-track--thin">
+                        <div
+                          className={`fin-budget-fill${row.pct > 100 ? ' is-over' : row.pct >= 85 ? ' is-warn' : ''}`}
+                          style={{ width: `${Math.min(100, row.pct)}%` }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Combined Subscriptions & Goals */}
+          <section className="fin-panel-card" aria-label="Assinaturas e metas">
+            <div className="fin-card-head">
+              <div>
+                <h3 className="fin-card-title">Assinaturas</h3>
+                <span className="fin-card-subtitle">
+                  {activeSubs.length > 0
+                    ? `${activeSubs.length} ativa(s) · ${formatDisplayMoney(subsMonthlyCents, cur, hide)}/mês (${formatDisplayMoney(subsMonthlyCents * 12, cur, hide)}/ano)`
+                    : 'Nenhuma assinatura ativa'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="fin-link-btn"
+                onClick={() => onNavigateTab('calendar')}
+              >
+                Gerenciar <ChevronRightIcon size={12} />
+              </button>
+            </div>
+
+            {activeSubs.length > 0 && (
+              <div className="fin-subs-icons-row fin-subs-icons-row--left">
+                {activeSubs.slice(0, 8).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    className="fin-subs-icon-btn"
+                    title={`${sub.name} · ${formatDisplayMoney(getMonthlyEquivalentCents(sub), cur, hide)}/mês`}
+                    aria-label={`Editar ${sub.name}`}
+                    onClick={() => onOpenEdit(sub)}
+                  >
+                    <FinanceBadge item={sub} size="sm" />
+                  </button>
+                ))}
+                {activeSubs.length > 8 && (
+                  <button
+                    type="button"
+                    className="fin-subs-more-pill"
+                    onClick={() => onNavigateTab('calendar')}
+                  >
+                    +{activeSubs.length - 8}
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="fin-section-divider">
+              <div className="fin-card-head">
+                <h3 className="fin-card-title">Metas & Reservas</h3>
+                <button
+                  type="button"
+                  className="fin-link-btn"
+                  onClick={() => onNavigateTab('goals')}
+                >
+                  Ver metas <ChevronRightIcon size={12} />
+                </button>
+              </div>
+              {goals.length === 0 ? (
+                <div className="fin-inline-empty">
+                  Crie caixinhas para reserva de emergência, viagens e objetivos.
+                </div>
+              ) : (
+                <div className="fin-flat-list">
+                  {goals.slice(0, 3).map((g) => {
+                    const prog = getGoalProgress(g, todayIso);
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        className="fin-mini-goal-row"
+                        onClick={() => onNavigateTab('goals')}
+                      >
+                        <div className="fin-compact-body">
+                          <span className="fin-compact-title">
+                            <span>{g.icon || '🎯'}</span> {g.name}
+                          </span>
+                          <span className="fin-compact-sub">
+                            {formatDisplayMoney(g.currentCents, cur, hide)} de{' '}
+                            {formatDisplayMoney(g.targetCents, cur, hide)}
+                          </span>
+                          <PoreMeter
+                            done={g.currentCents}
+                            total={Math.max(1, g.targetCents)}
+                            label={`${prog.percent}% de ${g.name}`}
+                          />
+                        </div>
+                        <strong className="fin-compact-val">{prog.percent}%</strong>
+                      </button>
+                    );
+                  })}
                 </div>
               )}
 
-              {budgetRows.map((row) => {
-                const meta = getCategoryMeta(row.cat);
-                return (
-                  <button
-                    key={row.cat}
-                    type="button"
-                    className="fin-focus-budget-item fin-focus-budget-item--btn"
-                    onClick={() => onFilterLedgerCategory(row.cat)}
-                  >
-                    <div className="fin-focus-budget-top">
-                      <span className="fin-cat-bar-name">
-                        <span className="fin-cat-dot" style={{ background: meta.color }} />
-                        {meta.label}
-                      </span>
-                      <span className={row.pct > 100 ? 'is-neg' : ''}>
-                        {row.pct}% · {formatDisplayMoney(row.spent, cur, hide)}
-                      </span>
-                    </div>
-                    <div className="fin-budget-track">
-                      <div
-                        className={`fin-budget-fill${row.pct > 100 ? ' is-over' : row.pct >= 85 ? ' is-warn' : ''}`}
-                        style={{ width: `${Math.min(100, row.pct)}%` }}
-                      />
-                    </div>
-                  </button>
-                );
-              })}
+              {summary.transferTotalCents > 0 && (
+                <div className="fin-transfer-footnote">
+                  <ArrowLeftRightIcon size={12} />
+                  <span>
+                    {formatDisplayMoney(summary.transferTotalCents, cur, hide)} em transferências no mês
+                  </span>
+                </div>
+              )}
             </div>
-          )}
-        </section>
-
-        <section className="fin-panel-card" aria-label="Resumo das metas">
-          <div className="fin-card-head">
-            <h3 className="fin-card-title">Metas & Reservas</h3>
-            <button
-              type="button"
-              className="fin-link-btn"
-              onClick={() => onNavigateTab('goals')}
-            >
-              Ver metas <ChevronRightIcon size={12} />
-            </button>
-          </div>
-          {goals.length === 0 ? (
-            <div className="fin-inline-empty">
-              Crie caixinhas para acompanhar reserva de emergência, viagens e objetivos.
-            </div>
-          ) : (
-            <div className="fin-mini-goals">
-              {goals.slice(0, 3).map((g) => {
-                const prog = getGoalProgress(g, todayIso);
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    className="fin-mini-goal-row"
-                    onClick={() => onNavigateTab('goals')}
-                  >
-                    <GoalProgressRing
-                      percent={prog.percent}
-                      color={g.color || '#16A34A'}
-                      icon={g.icon || '🎯'}
-                      size={42}
-                    />
-                    <div className="fin-compact-body">
-                      <span className="fin-compact-title">{g.name}</span>
-                      <span className="fin-compact-sub">
-                        {formatDisplayMoney(g.currentCents, cur, hide)} de{' '}
-                        {formatDisplayMoney(g.targetCents, cur, hide)}
-                      </span>
-                    </div>
-                    <strong className="fin-compact-val">{prog.percent}%</strong>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {summary.transferTotalCents > 0 && (
-            <div className="fin-transfer-footnote">
-              <ArrowLeftRightIcon size={12} />
-              <span>
-                {formatDisplayMoney(summary.transferTotalCents, cur, hide)} em transferências no mês
-              </span>
-            </div>
-          )}
-        </section>
+          </section>
+        </div>
       </div>
     </div>
   );

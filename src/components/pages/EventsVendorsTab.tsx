@@ -20,6 +20,7 @@ import {
 import { getEssentialCoverage, groupVendorComparisons } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
 import { getMediaBlobUrl } from '../../lib/mediaStore';
+import { SegmentedControl } from '../SegmentedControl';
 import { EventCategoryBadge, EventCategoryIcon } from './EventIcons';
 import {
   ArrowLeftIcon,
@@ -33,6 +34,12 @@ import {
 } from '../Icons';
 
 type VendorViewMode = 'grouped' | 'funnel' | 'compare';
+
+const VENDOR_VIEW_OPTIONS = [
+  { value: 'grouped' as const, label: 'Por categoria' },
+  { value: 'funnel' as const, label: 'Funil' },
+  { value: 'compare' as const, label: 'Comparador' },
+];
 
 const FUNNEL_COLUMNS: readonly { id: VendorStatus; label: string }[] = [
   { id: 'pesquisando', label: 'Pesquisando' },
@@ -79,7 +86,7 @@ export function EventsVendorsTab({
   const [catFilter, setCatFilter] = useState<EventCategoryId | 'all'>(initialCategory);
   const [statusFilter, setStatusFilter] = useState<VendorStatus | 'all'>('all');
   const [viewMode, setViewMode] = useState<VendorViewMode>('grouped');
-  const [showCoverage, setShowCoverage] = useState(data.preset === 'wedding');
+  const [showCoverage, setShowCoverage] = useState(data.preset === 'wedding' && data.vendors.length === 0);
   const [expandedPayments, setExpandedPayments] = useState<Record<string, boolean>>({});
   const [pendingDiscardOffer, setPendingDiscardOffer] = useState<{
     itemName: string;
@@ -412,44 +419,47 @@ export function EventsVendorsTab({
   return (
     <div className="ev-stack">
       <div className="ev-toolbar">
-        <input
-          type="search"
-          className="ev-search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar item, fornecedor ou contato..."
-          aria-label="Buscar fornecedores"
-        />
+        <div className="ev-toolbar-filters">
+          <input
+            type="search"
+            className="ev-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar item, fornecedor ou contato..."
+            aria-label="Buscar fornecedores"
+          />
+          <select
+            className="ev-select"
+            aria-label="Filtrar por categoria"
+            value={activeCategory}
+            onChange={(e) => setCategory(e.target.value as EventCategoryId | 'all')}
+          >
+            <option value="all">Todas categorias</option>
+            {EVENT_CATEGORIES.map((c) => (
+              <option key={c.id} value={c.id}>{c.shortLabel}</option>
+            ))}
+          </select>
+          <select
+            className="ev-select"
+            aria-label="Filtrar por status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as VendorStatus | 'all')}
+          >
+            <option value="all">Todos status</option>
+            {VENDOR_STATUS_LIST.map((s) => (
+              <option key={s.id} value={s.id}>{s.shortLabel}</option>
+            ))}
+          </select>
+        </div>
+
         <div className="ev-toolbar-actions">
-          <div className="ev-subtabs" role="tablist" aria-label="Modo de visualização">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'grouped'}
-              className={`ev-subtab${viewMode === 'grouped' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('grouped')}
-            >
-              Por categoria
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'funnel'}
-              className={`ev-subtab${viewMode === 'funnel' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('funnel')}
-            >
-              Funil
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'compare'}
-              className={`ev-subtab${viewMode === 'compare' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('compare')}
-            >
-              Comparador
-            </button>
-          </div>
+          <SegmentedControl
+            options={VENDOR_VIEW_OPTIONS}
+            value={viewMode}
+            onChange={setViewMode}
+            ariaLabel="Modo de visualização"
+            className="ev-subtabs"
+          />
           {!readOnly && (
             <button
               type="button"
@@ -461,53 +471,6 @@ export function EventsVendorsTab({
             </button>
           )}
         </div>
-      </div>
-
-      {/* Category Chips */}
-      <div className="ev-chip-row" role="group" aria-label="Filtrar por categoria">
-        <button
-          type="button"
-          className={`ev-chip${activeCategory === 'all' ? ' is-active' : ''}`}
-          aria-pressed={activeCategory === 'all'}
-          onClick={() => setCategory('all')}
-        >
-          Todas
-        </button>
-        {EVENT_CATEGORIES.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            className={`ev-chip${activeCategory === c.id ? ' is-active' : ''}`}
-            aria-pressed={activeCategory === c.id}
-            onClick={() => setCategory(c.id)}
-          >
-            <span className="ev-chip-dot" style={{ background: c.color }} />
-            <span>{c.shortLabel}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Status Chips */}
-      <div className="ev-chip-row" role="group" aria-label="Filtrar por status">
-        <button
-          type="button"
-          className={`ev-chip${statusFilter === 'all' ? ' is-active' : ''}`}
-          aria-pressed={statusFilter === 'all'}
-          onClick={() => setStatusFilter('all')}
-        >
-          Todos os status
-        </button>
-        {VENDOR_STATUS_LIST.map((s) => (
-          <button
-            key={s.id}
-            type="button"
-            className={`ev-chip${statusFilter === s.id ? ' is-active' : ''}`}
-            aria-pressed={statusFilter === s.id}
-            onClick={() => setStatusFilter(s.id)}
-          >
-            {s.shortLabel}
-          </button>
-        ))}
       </div>
 
       {/* Essential Wedding Coverage Strip */}

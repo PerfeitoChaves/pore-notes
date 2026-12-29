@@ -144,8 +144,8 @@ export function EventsFinancesTab({
   return (
     <div className="ev-stack">
       {/* 5-KPI Bar */}
-      <div className="ev-kpi-grid ev-kpi-grid--5">
-        <div className="ev-kpi-card">
+      <div className="ev-metric-strip ev-metric-strip--5">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Orçamento total</span>
           {editingTotal && !readOnly ? (
             <form onSubmit={handleSaveTotal} style={{ display: 'flex', gap: 4 }}>
@@ -182,7 +182,7 @@ export function EventsFinancesTab({
           </span>
         </div>
 
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Contratado</span>
           <span className={`ev-kpi-value${overBudget ? ' ev-kpi-value--danger' : ''}`}>
             {formatMoney(summary.contractedCents, data.currency)}
@@ -192,7 +192,7 @@ export function EventsFinancesTab({
           </span>
         </div>
 
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Pago</span>
           <span className="ev-kpi-value ev-kpi-value--ok">
             {formatMoney(summary.paidCents, data.currency)}
@@ -202,7 +202,7 @@ export function EventsFinancesTab({
           </span>
         </div>
 
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">A pagar</span>
           <span className={`ev-kpi-value${summary.overdueCents > 0 ? ' ev-kpi-value--danger' : ''}`}>
             {formatMoney(summary.pendingCents, data.currency)}
@@ -214,7 +214,7 @@ export function EventsFinancesTab({
           </span>
         </div>
 
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Custo / convidado</span>
           <span className="ev-kpi-value">{formatMoney(summary.costPerGuestCents, data.currency)}</span>
           <span className="ev-kpi-sub">

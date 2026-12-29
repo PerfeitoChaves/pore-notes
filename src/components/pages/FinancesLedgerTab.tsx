@@ -522,27 +522,27 @@ export function FinancesLedgerTab({
 
       {/* Filtered totals summary strip */}
       {mode === 'month' && (
-        <div className="fin-summary-kpis" aria-label="Resumo do extrato filtrado">
-          <div className="fin-kpi-card">
+        <div className="fin-metric-strip" aria-label="Resumo do extrato filtrado">
+          <div className="fin-metric-cell">
             <span className="fin-kpi-label">Entradas</span>
             <span className="fin-kpi-value fin-pos-text">
               {hide ? formatDisplayMoney(0, cur, true) : `+${formatDisplayMoney(filteredTotals.income, cur, false)}`}
             </span>
           </div>
-          <div className="fin-kpi-card">
+          <div className="fin-metric-cell">
             <span className="fin-kpi-label">Saídas</span>
             <span className="fin-kpi-value">
               {formatDisplayMoney(filteredTotals.expense, cur, hide)}
             </span>
           </div>
-          <div className="fin-kpi-card">
+          <div className="fin-metric-cell">
             <span className="fin-kpi-label">Saldo do filtro</span>
             <span className={`fin-kpi-value${filteredTotals.net < 0 ? ' is-neg' : filteredTotals.net > 0 ? ' fin-pos-text' : ''}`}>
               {filteredTotals.net > 0 && !hide ? '+' : ''}
               {formatDisplayMoney(filteredTotals.net, cur, hide)}
             </span>
           </div>
-          <div className="fin-kpi-card">
+          <div className="fin-metric-cell">
             <span className="fin-kpi-label">Transferências</span>
             <span className="fin-kpi-value fin-trans-text">
               {formatDisplayMoney(filteredTotals.transfers, cur, hide)}

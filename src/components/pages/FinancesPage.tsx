@@ -65,30 +65,25 @@ import type { Note } from '../../types/note';
 import { FinanceBadge } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
-  CalendarIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
-  CreditCardIcon,
   DownloadIcon,
   EditIcon,
   EyeIcon,
   EyeOffIcon,
-  ListChecksIcon,
   LockIcon,
   MoreHorizontalIcon,
   PauseIcon,
-  PieChartIcon,
   PlayIcon,
   PlusIcon,
-  TargetIcon,
   TrashIcon,
-  TrendingUpIcon,
   UnlockIcon,
   UploadIcon,
 } from '../Icons';
 import type { PinModalMode } from '../PinModal';
+import { SegmentedControl } from '../SegmentedControl';
 import { FinancesAccountsTab } from './FinancesAccountsTab';
 import { formatDisplayMoney } from './FinancesCharts';
 import { FinancesGoalsTab } from './FinancesGoalsTab';
@@ -123,23 +118,37 @@ interface FinancesPageProps {
   onNotify?: (msg: string) => void;
 }
 
-type HubTab = 'overview' | 'ledger' | 'accounts' | 'calendar' | 'planning' | 'goals';
+type HubTab = 'overview' | 'ledger' | 'wallet' | 'plan';
+type WalletSubTab = 'accounts' | 'subscriptions';
+type PlanSubTab = 'planning' | 'goals';
 
 const HUB_TABS: readonly {
   id: HubTab;
   label: string;
-  Icon: typeof PieChartIcon;
 }[] = [
-  { id: 'overview', label: 'Visão Geral', Icon: PieChartIcon },
-  { id: 'ledger', label: 'Extrato', Icon: ListChecksIcon },
-  { id: 'accounts', label: 'Contas & Cartões', Icon: CreditCardIcon },
-  { id: 'calendar', label: 'Assinaturas', Icon: CalendarIcon },
-  { id: 'planning', label: 'Planejamento', Icon: TrendingUpIcon },
-  { id: 'goals', label: 'Metas', Icon: TargetIcon },
+  { id: 'overview', label: 'Resumo' },
+  { id: 'ledger', label: 'Extrato' },
+  { id: 'wallet', label: 'Carteira & Assinaturas' },
+  { id: 'plan', label: 'Plano & Metas' },
+];
+
+const WALLET_SUB_OPTIONS = [
+  { value: 'accounts' as const, label: 'Contas & Cartões' },
+  { value: 'subscriptions' as const, label: 'Assinaturas' },
+];
+
+const PLAN_SUB_OPTIONS = [
+  { value: 'planning' as const, label: 'Planejamento' },
+  { value: 'goals' as const, label: 'Metas' },
+];
+
+const CAL_FILTER_OPTIONS = [
+  { value: 'all' as const, label: 'Tudo' },
+  { value: 'subscriptions' as const, label: 'Assinaturas' },
+  { value: 'bills' as const, label: 'Contas' },
 ];
 
 const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'] as const;
-const TILE_TILTS = [-4.5, 3.2, -2.8, 4.0, -3.6, 2.4] as const;
 const SUB_QUICK_PRESET_IDS = [
   'appletv',
   'netflix',
@@ -157,14 +166,6 @@ const SUB_QUICK_PRESET_IDS = [
   'playstation',
   'mercadolivre',
 ] as const;
-
-function tileTiltForId(id: string): number {
-  let hash = 0;
-  for (let i = 0; i < id.length; i += 1) {
-    hash = (hash * 31 + id.charCodeAt(i)) | 0;
-  }
-  return TILE_TILTS[Math.abs(hash) % TILE_TILTS.length];
-}
 
 interface CalendarCell {
   iso: string;
@@ -284,9 +285,10 @@ export function FinancesPage({
   };
 
   const [activeTab, setActiveTab] = useState<HubTab>('overview');
+  const [walletSubTab, setWalletSubTab] = useState<WalletSubTab>('accounts');
+  const [planSubTab, setPlanSubTab] = useState<PlanSubTab>('planning');
   const [viewYear, setViewYear] = useState(todayParts.year);
   const [viewMonth0, setViewMonth0] = useState(todayParts.monthIndex0);
-  const [flipDir, setFlipDir] = useState<'next' | 'prev' | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
@@ -337,16 +339,12 @@ export function FinancesPage({
 
   const shiftMonth = (delta: number) => {
     const dt = new Date(viewYear, viewMonth0 + delta, 1);
-    setFlipDir(delta >= 0 ? 'next' : 'prev');
     setViewYear(dt.getFullYear());
     setViewMonth0(dt.getMonth());
     setSelectedDate(null);
   };
 
   const jumpToMonth = (year: number, monthIndex0: number, targetTab?: HubTab) => {
-    const curKey = viewYear * 12 + viewMonth0;
-    const nextKey = year * 12 + monthIndex0;
-    setFlipDir(nextKey >= curKey ? 'next' : 'prev');
     setViewYear(year);
     setViewMonth0(monthIndex0);
     setSelectedDate(null);
@@ -841,7 +839,21 @@ export function FinancesPage({
   };
 
   const handleNavigateTab = (tab: FinanceInsightTarget) => {
-    setActiveTab(tab);
+    if (tab === 'accounts') {
+      setWalletSubTab('accounts');
+      setActiveTab('wallet');
+    } else if (tab === 'calendar') {
+      setWalletSubTab('subscriptions');
+      setActiveTab('wallet');
+    } else if (tab === 'planning') {
+      setPlanSubTab('planning');
+      setActiveTab('plan');
+    } else if (tab === 'goals') {
+      setPlanSubTab('goals');
+      setActiveTab('plan');
+    } else {
+      setActiveTab(tab);
+    }
   };
 
   return (
@@ -1205,7 +1217,7 @@ export function FinancesPage({
           role="tablist"
           aria-label="Visualização de Finanças"
         >
-          {HUB_TABS.map(({ id, label, Icon }) => {
+          {HUB_TABS.map(({ id, label }) => {
             const selected = activeTab === id;
             const badgeCount =
               id === 'overview' && summary.overdueCount > 0 ? summary.overdueCount : 0;
@@ -1218,7 +1230,6 @@ export function FinancesPage({
                 className={`fin-tab-btn${selected ? ' is-active' : ''}`}
                 onClick={() => setActiveTab(id)}
               >
-                <Icon size={14} />
                 <span>{label}</span>
                 {badgeCount > 0 && <span className="fin-tab-badge">{badgeCount}</span>}
               </button>
@@ -1226,7 +1237,7 @@ export function FinancesPage({
           })}
         </nav>
 
-        {/* ══════════════ TAB 1: VISÃO GERAL (Default Executive Dashboard) ══════════════ */}
+        {/* ══════════════ TAB 1: RESUMO ══════════════ */}
         {activeTab === 'overview' && (
           <FinancesOverviewTab
             data={data}
@@ -1261,7 +1272,8 @@ export function FinancesPage({
             }}
             onOpenCardInvoice={(accId) => {
               setSelectedAccountId(accId);
-              setActiveTab('accounts');
+              setWalletSubTab('accounts');
+              setActiveTab('wallet');
             }}
           />
         )}
@@ -1297,535 +1309,554 @@ export function FinancesPage({
           />
         )}
 
-        {/* ══════════════ TAB 3: CONTAS & CARTÕES ══════════════ */}
-        {activeTab === 'accounts' && (
-          <FinancesAccountsTab
-            data={data}
-            portfolio={portfolio}
-            viewYear={viewYear}
-            viewMonth0={viewMonth0}
-            todayIso={todayIso}
-            monthName={monthNameLower}
-            initialSelectedAccountId={selectedAccountId}
-            readOnly={readOnly}
-            onSaveAccount={handleSaveAccount}
-            onDeleteAccount={handleDeleteAccount}
-            onPayInvoice={handlePayInvoice}
-            onOpenAddOnAccount={(accId) => handleOpenAdd('expense', undefined, undefined, accId)}
-            onOpenTransfer={(fromId) => handleOpenAdd('transfer', undefined, undefined, fromId)}
-            onOpenEditItem={handleOpenEdit}
-          />
-        )}
-
-        {/* ══════════════ TAB 4: ASSINATURAS & CALENDÁRIO ESPIRAL ══════════════ */}
-        {activeTab === 'calendar' && (
+        {/* ══════════════ TAB 3: CARTEIRA & ASSINATURAS ══════════════ */}
+        {activeTab === 'wallet' && (
           <div className="fin-hub-stack">
-            <div className="fin-summary-kpis">
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Assinaturas / mês</span>
-                <span className="fin-kpi-value">
-                  {formatDisplayMoney(radar.monthlyTotalCents, data.currency, data.hideValues)}
-                </span>
-                <span className="fin-kpi-sub">{radar.activeCount} ativa(s)</span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Custo anualizado</span>
-                <span className="fin-kpi-value">
-                  {formatDisplayMoney(radar.annualTotalCents, data.currency, data.hideValues)}
-                </span>
-                <span className="fin-kpi-sub">Recorrência fixa</span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Renovações (60 dias)</span>
-                <span className="fin-kpi-value">{radar.upcomingNonMonthlyRenewals.length}</span>
-                <span className="fin-kpi-sub">Anuais / trimestrais</span>
-              </div>
-              <div className="fin-kpi-card">
-                <span className="fin-kpi-label">Economia pausadas</span>
-                <span className="fin-kpi-value fin-pos-text">
-                  {formatDisplayMoney(radar.pausedSavingsAnnualCents, data.currency, data.hideValues)}
-                </span>
-                <span className="fin-kpi-sub">{radar.pausedCount} pausada(s) / ano</span>
-              </div>
+            <div className="fin-subnav-bar">
+              <SegmentedControl
+                options={WALLET_SUB_OPTIONS}
+                value={walletSubTab}
+                onChange={setWalletSubTab}
+                ariaLabel="Visões de carteira e assinaturas"
+              />
+              <span className="fin-subnav-meta">
+                {portfolio.accounts.length > 0 && (
+                  <>
+                    PL {formatDisplayMoney(portfolio.netWorthCents, data.currency, data.hideValues)}
+                    {radar.activeCount > 0 ? ' · ' : ''}
+                  </>
+                )}
+                {radar.activeCount > 0 && (
+                  <>
+                    Assinaturas {formatDisplayMoney(radar.monthlyTotalCents, data.currency, data.hideValues)}/mês
+                  </>
+                )}
+              </span>
             </div>
 
-            <div className="fin-cal-layout">
-              <div className="fin-cal-stage">
-                <section className="fin-cal-shell" aria-label="Calendário de cobranças">
-                  <div className="fin-cal-rings" aria-hidden="true">
-                    {Array.from({ length: 12 }, (_, idx) => (
-                      <span key={idx} className="fin-ring">
-                        <span className="fin-ring-hole" />
-                        <span className="fin-ring-wire" />
-                      </span>
-                    ))}
+            {walletSubTab === 'accounts' && (
+              <FinancesAccountsTab
+                data={data}
+                portfolio={portfolio}
+                viewYear={viewYear}
+                viewMonth0={viewMonth0}
+                todayIso={todayIso}
+                monthName={monthNameLower}
+                initialSelectedAccountId={selectedAccountId}
+                readOnly={readOnly}
+                onSaveAccount={handleSaveAccount}
+                onDeleteAccount={handleDeleteAccount}
+                onPayInvoice={handlePayInvoice}
+                onOpenAddOnAccount={(accId) => handleOpenAdd('expense', undefined, undefined, accId)}
+                onOpenTransfer={(fromId) => handleOpenAdd('transfer', undefined, undefined, fromId)}
+                onOpenEditItem={handleOpenEdit}
+              />
+            )}
+
+            {walletSubTab === 'subscriptions' && (
+              <div className="fin-hub-stack">
+                <div className="fin-metric-strip" aria-label="Resumo de assinaturas">
+                  <div className="fin-metric-cell">
+                    <span className="fin-kpi-label">Assinaturas / mês</span>
+                    <span className="fin-kpi-value">
+                      {formatDisplayMoney(radar.monthlyTotalCents, data.currency, data.hideValues)}
+                    </span>
+                    <span className="fin-kpi-sub">{radar.activeCount} ativa(s)</span>
                   </div>
-                  <div
-                    key={monthKey}
-                    className={`fin-cal-sheet${flipDir ? ` fin-cal-sheet--flip-${flipDir}` : ''}`}
-                  >
-                    <div className="fin-cal-header">
-                      <h2 className="fin-cal-month-title">
-                        <span className="fin-cal-month-name">{monthName}</span>
-                        <span className="fin-cal-month-year">{viewYear}</span>
-                      </h2>
-                      <div className="fin-cal-nav">
-                        <button type="button" className="fin-cal-nav-btn" onClick={() => shiftMonth(-1)} aria-label="Mês anterior">
-                          <ChevronLeftIcon size={16} />
-                        </button>
-                        <button type="button" className="fin-cal-nav-btn" onClick={() => shiftMonth(1)} aria-label="Próximo mês">
-                          <ChevronRightIcon size={16} />
-                        </button>
+                  <div className="fin-metric-cell">
+                    <span className="fin-kpi-label">Custo anualizado</span>
+                    <span className="fin-kpi-value">
+                      {formatDisplayMoney(radar.annualTotalCents, data.currency, data.hideValues)}
+                    </span>
+                    <span className="fin-kpi-sub">Recorrência fixa</span>
+                  </div>
+                  <div className="fin-metric-cell">
+                    <span className="fin-kpi-label">Renovações (60 dias)</span>
+                    <span className="fin-kpi-value">{radar.upcomingNonMonthlyRenewals.length}</span>
+                    <span className="fin-kpi-sub">Anuais / trimestrais</span>
+                  </div>
+                  <div className="fin-metric-cell">
+                    <span className="fin-kpi-label">Economia pausadas</span>
+                    <span className="fin-kpi-value fin-pos-text">
+                      {formatDisplayMoney(radar.pausedSavingsAnnualCents, data.currency, data.hideValues)}
+                    </span>
+                    <span className="fin-kpi-sub">{radar.pausedCount} pausada(s) / ano</span>
+                  </div>
+                </div>
+
+                <div className="fin-cal-layout">
+                  <div className="fin-cal-stage">
+                    <section className="fin-cal-sheet" aria-label="Calendário de cobranças">
+                      <div className="fin-cal-header">
+                        <h2 className="fin-cal-month-title">
+                          <span className="fin-cal-month-name">{monthName}</span>
+                          <span className="fin-cal-month-year">{viewYear}</span>
+                        </h2>
+                        <div className="fin-cal-nav">
+                          <button type="button" className="fin-cal-nav-btn" onClick={() => shiftMonth(-1)} aria-label="Mês anterior">
+                            <ChevronLeftIcon size={16} />
+                          </button>
+                          <button type="button" className="fin-cal-nav-btn" onClick={() => shiftMonth(1)} aria-label="Próximo mês">
+                            <ChevronRightIcon size={16} />
+                          </button>
+                        </div>
                       </div>
+
+                      <div className="fin-cal-filter">
+                        <SegmentedControl
+                          options={CAL_FILTER_OPTIONS}
+                          value={calFilter}
+                          onChange={setCalFilter}
+                          ariaLabel="Filtrar itens do calendário"
+                          role="group"
+                        />
+                      </div>
+
+                      <div className="fin-cal-weekdays" aria-hidden="true">
+                        {WEEKDAYS_SHORT.map((wd) => (
+                          <span key={wd} className="fin-cal-weekday">{wd}</span>
+                        ))}
+                      </div>
+
+                      <div className="fin-cal-grid" role="grid">
+                        {calendarCells.map((cell) => {
+                          const occs = cell.inCurrentMonth ? occurrencesByDate.get(cell.iso) ?? [] : [];
+                          const isToday = cell.iso === todayIso;
+                          const isSelected = selectedDate === cell.iso;
+                          const primary = occs[0];
+                          const allPaid = occs.length > 0 && occs.every((o) => o.paid);
+                          const allIncome = occs.length > 0 && occs.every((o) => o.item.kind === 'income');
+                          const hasOverdue = occs.some((o) => o.item.kind !== 'income' && o.status === 'overdue');
+                          const daySumCents = occs.reduce(
+                            (s, o) => s + (o.item.kind === 'income' ? 0 : o.amountCents),
+                            0,
+                          );
+                          const dayTitle =
+                            occs.length > 0
+                              ? `${occs.map((o) => o.item.name).join(', ')}${
+                                  daySumCents > 0
+                                    ? ` · ${formatDisplayMoney(daySumCents, data.currency, data.hideValues)}`
+                                    : ''
+                                }`
+                              : undefined;
+
+                          let pillVariant: 'paid' | 'overdue' | 'income' | 'active' | 'future' = 'active';
+                          if (allPaid) pillVariant = 'paid';
+                          else if (allIncome) pillVariant = 'income';
+                          else if (hasOverdue) pillVariant = 'overdue';
+                          else if (isFutureMonth) pillVariant = 'future';
+
+                          return (
+                            <button
+                              key={cell.iso}
+                              type="button"
+                              className={`fin-day${!cell.inCurrentMonth ? ' fin-day--outside' : ''}${isToday && occs.length === 0 ? ' fin-day--today' : ''}${isSelected ? ' fin-day--selected' : ''}`}
+                              aria-label={`${cell.day} de ${getMonthNamePt(cell.monthIndex0)}${dayTitle ? ` — ${dayTitle}` : ''}`}
+                              aria-pressed={isSelected}
+                              title={dayTitle}
+                              onClick={() => {
+                                if (!cell.inCurrentMonth) {
+                                  jumpToMonth(cell.year, cell.monthIndex0);
+                                  setSelectedDate(cell.iso);
+                                } else {
+                                  setSelectedDate((p) => (p === cell.iso ? null : cell.iso));
+                                }
+                              }}
+                              onDoubleClick={() => cell.inCurrentMonth && !readOnly && handleOpenAdd('subscription', undefined, cell.iso)}
+                            >
+                              {primary ? (
+                                <span className="fin-day-tile-wrap">
+                                  <FinanceBadge item={primary.item} size="cal" tiltDeg={0} />
+                                  {occs.length > 1 && <span className="fin-day-extra-count">+{occs.length - 1}</span>}
+                                  <span className={`fin-day-pill fin-day-pill--${pillVariant}`}>
+                                    {pillVariant === 'paid' && (
+                                      <span className="fin-day-pill-check" aria-hidden="true">
+                                        <CheckIcon size={12} style={{ width: 9, height: 9 }} />
+                                      </span>
+                                    )}
+                                    {pillVariant === 'income' && <span aria-hidden="true">+</span>}
+                                    <span>{cell.day}</span>
+                                  </span>
+                                </span>
+                              ) : (
+                                <span className="fin-day-num">{cell.day}</span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  </div>
+
+                  <div className="fin-side-panel">
+                    {selectedDate && (
+                      <div className="fin-day-focus">
+                        <div className="fin-day-focus-title">
+                          <span>{formatShortDateLabelPt(selectedDate, todayIso)}</span>
+                        </div>
+                        <div className="fin-day-focus-actions">
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              className="spec-ghost-btn"
+                              onClick={() => handleOpenAdd('subscription', undefined, selectedDate)}
+                            >
+                              <PlusIcon size={12} />
+                              <span>Lançar neste dia</span>
+                            </button>
+                          )}
+                          <button type="button" className="icon-btn" onClick={() => setSelectedDate(null)} aria-label="Limpar dia">
+                            <CloseIcon size={14} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {radar.upcomingNonMonthlyRenewals.length > 0 && (
+                      <section className="fin-panel-card" aria-label="Próximas renovações anuais">
+                        <div className="fin-card-head">
+                          <h3 className="fin-card-title">Radar de renovações (60 dias)</h3>
+                        </div>
+                        <ul className="fin-flat-list">
+                          {radar.upcomingNonMonthlyRenewals.map((r) => (
+                            <li key={r.item.id} className="fin-flat-row">
+                              <FinanceBadge item={r.item} size="sm" />
+                              <div className="fin-compact-body">
+                                <span className="fin-compact-title">{r.item.name}</span>
+                                <span className="fin-compact-sub">
+                                  {getCycleLabel(r.item.cycle)} · vence em {r.daysUntilNext} dia(s)
+                                </span>
+                              </div>
+                              <strong>{formatDisplayMoney(r.item.amountCents, data.currency, data.hideValues)}</strong>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
+
+                    <section className="fin-panel-card" aria-label="Vencimentos no calendário">
+                      <div className="fin-card-head">
+                        <h3 className="fin-card-title">
+                          {selectedDate ? 'Cobranças do dia' : `Vencimentos em ${monthNameLower}`}
+                        </h3>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            className="spec-ghost-btn"
+                            onClick={() => handleOpenAdd('subscription')}
+                          >
+                            <PlusIcon size={12} />
+                            <span>Assinatura</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {calendarVisibleOccs.length === 0 ? (
+                        <div className="fin-inline-empty">Nenhuma cobrança nesta seleção.</div>
+                      ) : (
+                        <ul className="fin-flat-list">
+                          {calendarVisibleOccs.map((occ) => (
+                            <li key={occ.key} className={`fin-flat-row${occ.paid ? ' is-paid' : ''}`}>
+                              <FinanceBadge item={occ.item} size="sm" />
+                              <button type="button" className="fin-row-body" onClick={() => handleOpenEdit(occ.item, occ)}>
+                                <span className="fin-row-title-line">
+                                  <span className="fin-row-title">{occ.item.name}</span>
+                                  {occ.status === 'overdue' && occ.item.kind !== 'income' && (
+                                    <span className="fin-row-tag fin-row-tag--overdue">Vencida</span>
+                                  )}
+                                </span>
+                                <span className="fin-row-sub">
+                                  {formatShortDateLabelPt(occ.date, todayIso)} · {getCycleLabel(occ.item.cycle)}
+                                </span>
+                              </button>
+                              <strong className={`fin-row-amount${occ.item.kind === 'income' ? ' fin-pos-text' : ''}`}>
+                                {occ.item.kind === 'income' && !data.hideValues ? '+' : ''}
+                                {formatDisplayMoney(occ.amountCents, data.currency, data.hideValues)}
+                              </strong>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  className={`fin-pay-toggle fin-pay-toggle--sm${occ.paid ? ' is-paid' : ''}`}
+                                  onClick={() => handleTogglePaid(occ)}
+                                  aria-label={`Alternar pago para ${occ.item.name}`}
+                                >
+                                  <CheckIcon size={12} />
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+
+                    {radar.ranked.length > 0 && (
+                      <section className="fin-panel-card" aria-label="Ranking de assinaturas">
+                        <div className="fin-card-head">
+                          <h3 className="fin-card-title">Assinaturas mais caras</h3>
+                          <span className="fin-card-subtitle">Impacto anual</span>
+                        </div>
+                        <ul className="fin-flat-list">
+                          {radar.ranked.slice(0, 6).map((r) => (
+                            <li key={r.item.id} className="fin-flat-row">
+                              <FinanceBadge item={r.item} size="sm" />
+                              <button type="button" className="fin-compact-body" onClick={() => handleOpenEdit(r.item)}>
+                                <span className="fin-compact-title">{r.item.name}</span>
+                                <span className="fin-compact-sub">
+                                  {formatDisplayMoney(r.monthlyCents, data.currency, data.hideValues)}/mês ·{' '}
+                                  {formatDisplayMoney(r.annualCents, data.currency, data.hideValues)}/ano
+                                </span>
+                              </button>
+                              {!readOnly && (
+                                <button
+                                  type="button"
+                                  className="fin-row-action-btn"
+                                  title={r.item.active ? 'Pausar assinatura' : 'Reativar'}
+                                  onClick={() => handleToggleActive(r.item)}
+                                >
+                                  {r.item.active ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    )}
+                  </div>
+                </div>
+
+                {!readOnly && (
+                  <section className="fin-panel-card fin-subs-quickbar" aria-label="Adicionar serviço popular">
+                    <div className="fin-card-head">
+                      <div>
+                        <h3 className="fin-card-title">Adicionar serviço rápido</h3>
+                        <span className="fin-card-subtitle">
+                          Escolha uma plataforma com ícone oficial offline ou busque no catálogo completo
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="fin-link-btn"
+                        onClick={() => handleOpenAdd('subscription', undefined, undefined, '', true)}
+                      >
+                        Ver todos ({FINANCE_BRANDS.length}) <ChevronRightIcon size={12} />
+                      </button>
                     </div>
-
-                    <div className="fin-cal-filter" role="group" aria-label="Filtrar itens do calendário">
-                      {(
-                        [
-                          { id: 'all', label: 'Tudo' },
-                          { id: 'subscriptions', label: 'Assinaturas' },
-                          { id: 'bills', label: 'Contas' },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          className={`fin-cal-filter-btn${calFilter === opt.id ? ' is-active' : ''}`}
-                          aria-pressed={calFilter === opt.id}
-                          onClick={() => setCalFilter(opt.id)}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="fin-cal-weekdays" aria-hidden="true">
-                      {WEEKDAYS_SHORT.map((wd) => (
-                        <span key={wd} className="fin-cal-weekday">{wd}</span>
-                      ))}
-                    </div>
-
-                    <div className="fin-cal-grid" role="grid">
-                      {calendarCells.map((cell) => {
-                        const occs = cell.inCurrentMonth ? occurrencesByDate.get(cell.iso) ?? [] : [];
-                        const isToday = cell.iso === todayIso;
-                        const isSelected = selectedDate === cell.iso;
-                        const primary = occs[0];
-                        const allPaid = occs.length > 0 && occs.every((o) => o.paid);
-                        const allIncome = occs.length > 0 && occs.every((o) => o.item.kind === 'income');
-                        const hasOverdue = occs.some((o) => o.item.kind !== 'income' && o.status === 'overdue');
-                        const daySumCents = occs.reduce(
-                          (s, o) => s + (o.item.kind === 'income' ? 0 : o.amountCents),
-                          0,
-                        );
-                        const dayTitle =
-                          occs.length > 0
-                            ? `${occs.map((o) => o.item.name).join(', ')}${
-                                daySumCents > 0
-                                  ? ` · ${formatDisplayMoney(daySumCents, data.currency, data.hideValues)}`
-                                  : ''
-                              }`
-                            : undefined;
-
-                        let pillVariant: 'paid' | 'overdue' | 'income' | 'active' | 'future' = 'active';
-                        if (allPaid) pillVariant = 'paid';
-                        else if (allIncome) pillVariant = 'income';
-                        else if (hasOverdue) pillVariant = 'overdue';
-                        else if (isFutureMonth) pillVariant = 'future';
-
+                    <div className="fin-quick-presets">
+                      {SUB_QUICK_PRESET_IDS.map((pid) => {
+                        const preset = getFinanceBrand(pid);
+                        if (!preset) return null;
                         return (
                           <button
-                            key={cell.iso}
+                            key={preset.id}
                             type="button"
-                            className={`fin-day${!cell.inCurrentMonth ? ' fin-day--outside' : ''}${isToday && occs.length === 0 ? ' fin-day--today' : ''}${isSelected ? ' fin-day--selected' : ''}`}
-                            aria-label={`${cell.day} de ${getMonthNamePt(cell.monthIndex0)}${dayTitle ? ` — ${dayTitle}` : ''}`}
-                            aria-pressed={isSelected}
-                            title={dayTitle}
-                            onClick={() => {
-                              if (!cell.inCurrentMonth) {
-                                jumpToMonth(cell.year, cell.monthIndex0);
-                                setSelectedDate(cell.iso);
-                              } else {
-                                setSelectedDate((p) => (p === cell.iso ? null : cell.iso));
-                              }
-                            }}
-                            onDoubleClick={() => cell.inCurrentMonth && !readOnly && handleOpenAdd('subscription', undefined, cell.iso)}
+                            className="fin-quick-preset-btn"
+                            onClick={() => handleOpenAdd('subscription', preset)}
                           >
-                            {primary ? (
-                              <span className="fin-day-tile-wrap" style={{ animationDelay: `${Math.min(cell.day * 6, 150)}ms` }}>
-                                {occs.length > 1 && <span className="fin-day-stack-ghost" aria-hidden="true" />}
-                                <FinanceBadge item={primary.item} size="cal" tiltDeg={tileTiltForId(primary.item.id)} />
-                                {occs.length > 1 && <span className="fin-day-extra-count">+{occs.length - 1}</span>}
-                                <span className={`fin-day-pill fin-day-pill--${pillVariant}`}>
-                                  {pillVariant === 'paid' && (
-                                    <span className="fin-day-pill-check" aria-hidden="true">
-                                      <CheckIcon size={12} style={{ width: 9, height: 9 }} />
-                                    </span>
-                                  )}
-                                  {pillVariant === 'income' && <span aria-hidden="true">+</span>}
-                                  <span>{cell.day}</span>
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="fin-day-num">{cell.day}</span>
-                            )}
+                            <FinanceBadge
+                              item={{
+                                name: preset.name,
+                                icon: preset.id,
+                                color: preset.color,
+                                category: preset.category,
+                              }}
+                              size="xs"
+                            />
+                            <span>{preset.name}</span>
                           </button>
                         );
                       })}
                     </div>
-                  </div>
-                </section>
-              </div>
-
-              <div className="fin-side-panel">
-                {selectedDate && (
-                  <div className="fin-day-focus">
-                    <div className="fin-day-focus-title">
-                      <span>{formatShortDateLabelPt(selectedDate, todayIso)}</span>
-                    </div>
-                    <div className="fin-day-focus-actions">
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          className="spec-ghost-btn"
-                          onClick={() => handleOpenAdd('subscription', undefined, selectedDate)}
-                        >
-                          <PlusIcon size={12} />
-                          <span>Lançar neste dia</span>
-                        </button>
-                      )}
-                      <button type="button" className="icon-btn" onClick={() => setSelectedDate(null)} aria-label="Limpar dia">
-                        <CloseIcon size={14} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {radar.upcomingNonMonthlyRenewals.length > 0 && (
-                  <section className="fin-panel-card" aria-label="Próximas renovações anuais">
-                    <div className="fin-card-head">
-                      <h3 className="fin-card-title">Radar de renovações (60 dias)</h3>
-                    </div>
-                    <ul className="fin-compact-list">
-                      {radar.upcomingNonMonthlyRenewals.map((r) => (
-                        <li key={r.item.id} className="fin-compact-row">
-                          <FinanceBadge item={r.item} size="sm" />
-                          <div className="fin-compact-body">
-                            <span className="fin-compact-title">{r.item.name}</span>
-                            <span className="fin-compact-sub">
-                              {getCycleLabel(r.item.cycle)} · vence em {r.daysUntilNext} dia(s)
-                            </span>
-                          </div>
-                          <strong>{formatDisplayMoney(r.item.amountCents, data.currency, data.hideValues)}</strong>
-                        </li>
-                      ))}
-                    </ul>
                   </section>
                 )}
 
-                <section className="fin-panel-card" aria-label="Vencimentos no calendário">
+                <section className="fin-panel-card" aria-label="Simulador e gestão de assinaturas">
                   <div className="fin-card-head">
-                    <h3 className="fin-card-title">
-                      {selectedDate ? 'Cobranças do dia' : `Vencimentos em ${monthNameLower}`}
-                    </h3>
-                    {!readOnly && (
+                    <div>
+                      <h3 className="fin-card-title">
+                        Painel de Assinaturas &amp; Simulador de Corte
+                      </h3>
+                      <span className="fin-card-subtitle">
+                        Marque assinaturas para simular economia mensal e anual sem alterar seus dados reais
+                      </span>
+                    </div>
+                    {simStats.count > 0 && (
                       <button
                         type="button"
                         className="spec-ghost-btn"
-                        onClick={() => handleOpenAdd('subscription')}
+                        onClick={() => setSimCutIds(new Set())}
                       >
-                        <PlusIcon size={12} />
-                        <span>Assinatura</span>
+                        Limpar simulação
                       </button>
                     )}
                   </div>
 
-                  {calendarVisibleOccs.length === 0 ? (
-                    <div className="fin-inline-empty">Nenhuma cobrança nesta seleção.</div>
+                  {simStats.count > 0 && (
+                    <div className="fin-sim-banner" role="status">
+                      <span>
+                        Simulando corte de <strong>{simStats.count}</strong> assinatura(s): economia de{' '}
+                        <strong>{formatDisplayMoney(simStats.monthlyCents, data.currency, data.hideValues)}/mês</strong>{' '}
+                        ({formatDisplayMoney(simStats.annualCents, data.currency, data.hideValues)}/ano)
+                      </span>
+                      <button
+                        type="button"
+                        className="fin-link-btn"
+                        onClick={() => setSimCutIds(new Set())}
+                      >
+                        Limpar
+                      </button>
+                    </div>
+                  )}
+
+                  {allSubscriptions.length === 0 ? (
+                    <div className="fin-inline-empty">
+                      Nenhuma assinatura cadastrada ainda. Use os botões acima para adicionar Apple TV+, Netflix, Spotify ou qualquer serviço.
+                    </div>
                   ) : (
-                    <ul className="fin-list">
-                      {calendarVisibleOccs.map((occ) => (
-                        <li key={occ.key} className={`fin-row${occ.paid ? ' is-paid' : ''}`}>
-                          <FinanceBadge item={occ.item} size="sm" />
-                          <button type="button" className="fin-row-body" onClick={() => handleOpenEdit(occ.item, occ)}>
-                            <span className="fin-row-title-line">
-                              <span className="fin-row-title">{occ.item.name}</span>
-                              {occ.status === 'overdue' && occ.item.kind !== 'income' && (
-                                <span className="fin-row-tag fin-row-tag--overdue">Vencida</span>
+                    <div className="fin-subs-grid">
+                      {allSubscriptions.map((sub) => {
+                        const monthlyCents = getMonthlyEquivalentCents(sub);
+                        const annualCents = monthlyCents * 12;
+                        const sharePct =
+                          sub.active && radar.monthlyTotalCents > 0
+                            ? Math.round((monthlyCents / radar.monthlyTotalCents) * 100)
+                            : null;
+                        const nextDate = sub.active ? getNextOccurrenceDate(sub, todayIso) : null;
+                        const accountLabel =
+                          (sub.accountId && accountNameMap.get(sub.accountId)) || sub.paymentMethod;
+                        const isSimCut = sub.active && simCutIds.has(sub.id);
+
+                        return (
+                          <article
+                            key={sub.id}
+                            className={`fin-sub-card${!sub.active ? ' is-paused' : ''}${isSimCut ? ' is-sim-cut' : ''}`}
+                          >
+                            <div className="fin-sub-card-head">
+                              <FinanceBadge item={sub} size="md" />
+                              <div className="fin-compact-body">
+                                <span className="fin-compact-title">
+                                  {sub.name}
+                                  {!sub.active && <span className="fin-row-tag">Pausada</span>}
+                                  {isSimCut && <span className="fin-row-tag fin-row-tag--overdue">Simulado</span>}
+                                </span>
+                                <span className="fin-compact-sub">
+                                  {getCycleLabel(sub.cycle)}
+                                  {accountLabel ? ` · ${accountLabel}` : ''}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="fin-sub-card-metrics">
+                              <div>
+                                <span className="fin-kpi-label">Mensal</span>
+                                <strong>{formatDisplayMoney(monthlyCents, data.currency, data.hideValues)}</strong>
+                              </div>
+                              <div>
+                                <span className="fin-kpi-label">Anual</span>
+                                <strong>{formatDisplayMoney(annualCents, data.currency, data.hideValues)}</strong>
+                              </div>
+                              {sharePct !== null && (
+                                <div>
+                                  <span className="fin-kpi-label">Peso</span>
+                                  <strong>{sharePct}%</strong>
+                                </div>
                               )}
-                            </span>
-                            <span className="fin-row-sub">
-                              {formatShortDateLabelPt(occ.date, todayIso)} · {getCycleLabel(occ.item.cycle)}
-                            </span>
-                          </button>
-                          <strong className={`fin-row-amount${occ.item.kind === 'income' ? ' fin-pos-text' : ''}`}>
-                            {occ.item.kind === 'income' && !data.hideValues ? '+' : ''}
-                            {formatDisplayMoney(occ.amountCents, data.currency, data.hideValues)}
-                          </strong>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              className={`fin-pay-toggle fin-pay-toggle--sm${occ.paid ? ' is-paid' : ''}`}
-                              onClick={() => handleTogglePaid(occ)}
-                              aria-label={`Alternar pago para ${occ.item.name}`}
-                            >
-                              <CheckIcon size={12} />
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+                            </div>
+
+                            {nextDate && (
+                              <div className="fin-sub-card-next">
+                                Próx. cobrança: {formatShortDateLabelPt(nextDate, todayIso)}
+                              </div>
+                            )}
+
+                            {!readOnly && (
+                              <div className="fin-sub-card-actions">
+                                {sub.active && (
+                                  <button
+                                    type="button"
+                                    className={`fin-sub-cut-btn${isSimCut ? ' is-active' : ''}`}
+                                    aria-pressed={isSimCut}
+                                    onClick={() => toggleSimCut(sub.id)}
+                                  >
+                                    {isSimCut ? 'Em simulação' : 'Simular corte'}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="fin-row-action-btn"
+                                  aria-label={sub.active ? `Pausar ${sub.name}` : `Reativar ${sub.name}`}
+                                  title={sub.active ? 'Pausar assinatura' : 'Reativar'}
+                                  onClick={() => handleToggleActive(sub)}
+                                >
+                                  {sub.active ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="fin-row-action-btn"
+                                  aria-label={`Editar ${sub.name}`}
+                                  title="Editar assinatura"
+                                  onClick={() => handleOpenEdit(sub)}
+                                >
+                                  <EditIcon size={14} />
+                                </button>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
                   )}
                 </section>
-
-                {radar.ranked.length > 0 && (
-                  <section className="fin-panel-card" aria-label="Ranking de assinaturas">
-                    <div className="fin-card-head">
-                      <h3 className="fin-card-title">Assinaturas mais caras</h3>
-                      <span className="fin-card-subtitle">Impacto anual</span>
-                    </div>
-                    <ul className="fin-compact-list">
-                      {radar.ranked.slice(0, 6).map((r) => (
-                        <li key={r.item.id} className="fin-compact-row">
-                          <FinanceBadge item={r.item} size="sm" />
-                          <button type="button" className="fin-compact-body" onClick={() => handleOpenEdit(r.item)}>
-                            <span className="fin-compact-title">{r.item.name}</span>
-                            <span className="fin-compact-sub">
-                              {formatDisplayMoney(r.monthlyCents, data.currency, data.hideValues)}/mês ·{' '}
-                              {formatDisplayMoney(r.annualCents, data.currency, data.hideValues)}/ano
-                            </span>
-                          </button>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              className="fin-row-action-btn"
-                              title={r.item.active ? 'Pausar assinatura' : 'Reativar'}
-                              onClick={() => handleToggleActive(r.item)}
-                            >
-                              {r.item.active ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-                            </button>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
               </div>
-            </div>
-
-            {!readOnly && (
-              <section className="fin-panel-card fin-subs-quickbar" aria-label="Adicionar serviço popular">
-                <div className="fin-card-head">
-                  <div>
-                    <h3 className="fin-card-title">Adicionar serviço rápido</h3>
-                    <span className="fin-card-subtitle">
-                      Escolha uma plataforma com ícone oficial offline ou busque no catálogo completo
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="fin-link-btn"
-                    onClick={() => handleOpenAdd('subscription', undefined, undefined, '', true)}
-                  >
-                    Ver todos ({FINANCE_BRANDS.length}) <ChevronRightIcon size={12} />
-                  </button>
-                </div>
-                <div className="fin-quick-presets">
-                  {SUB_QUICK_PRESET_IDS.map((pid) => {
-                    const preset = getFinanceBrand(pid);
-                    if (!preset) return null;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        className="fin-quick-preset-btn"
-                        onClick={() => handleOpenAdd('subscription', preset)}
-                      >
-                        <FinanceBadge
-                          item={{
-                            name: preset.name,
-                            icon: preset.id,
-                            color: preset.color,
-                            category: preset.category,
-                          }}
-                          size="xs"
-                        />
-                        <span>{preset.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
             )}
-
-            <section className="fin-panel-card" aria-label="Simulador e gestão de assinaturas">
-              <div className="fin-card-head">
-                <div>
-                  <h3 className="fin-card-title">
-                    Painel de Assinaturas &amp; Simulador de Corte
-                  </h3>
-                  <span className="fin-card-subtitle">
-                    Marque assinaturas para simular economia mensal e anual sem alterar seus dados reais
-                  </span>
-                </div>
-                {simStats.count > 0 && (
-                  <button
-                    type="button"
-                    className="spec-ghost-btn"
-                    onClick={() => setSimCutIds(new Set())}
-                  >
-                    Limpar simulação
-                  </button>
-                )}
-              </div>
-
-              {simStats.count > 0 && (
-                <div className="fin-sim-banner" role="status">
-                  <span>
-                    Simulando corte de <strong>{simStats.count}</strong> assinatura(s): economia de{' '}
-                    <strong>{formatDisplayMoney(simStats.monthlyCents, data.currency, data.hideValues)}/mês</strong>{' '}
-                    ({formatDisplayMoney(simStats.annualCents, data.currency, data.hideValues)}/ano)
-                  </span>
-                  <button
-                    type="button"
-                    className="fin-link-btn"
-                    onClick={() => setSimCutIds(new Set())}
-                  >
-                    Limpar
-                  </button>
-                </div>
-              )}
-
-              {allSubscriptions.length === 0 ? (
-                <div className="fin-inline-empty">
-                  Nenhuma assinatura cadastrada ainda. Use os botões acima para adicionar Apple TV+, Netflix, Spotify ou qualquer serviço.
-                </div>
-              ) : (
-                <div className="fin-subs-grid">
-                  {allSubscriptions.map((sub) => {
-                    const monthlyCents = getMonthlyEquivalentCents(sub);
-                    const annualCents = monthlyCents * 12;
-                    const sharePct =
-                      sub.active && radar.monthlyTotalCents > 0
-                        ? Math.round((monthlyCents / radar.monthlyTotalCents) * 100)
-                        : null;
-                    const nextDate = sub.active ? getNextOccurrenceDate(sub, todayIso) : null;
-                    const accountLabel =
-                      (sub.accountId && accountNameMap.get(sub.accountId)) || sub.paymentMethod;
-                    const isSimCut = sub.active && simCutIds.has(sub.id);
-
-                    return (
-                      <article
-                        key={sub.id}
-                        className={`fin-sub-card${!sub.active ? ' is-paused' : ''}${isSimCut ? ' is-sim-cut' : ''}`}
-                      >
-                        <div className="fin-sub-card-head">
-                          <FinanceBadge item={sub} size="md" />
-                          <div className="fin-compact-body">
-                            <span className="fin-compact-title">
-                              {sub.name}
-                              {!sub.active && <span className="fin-row-tag">Pausada</span>}
-                              {isSimCut && <span className="fin-row-tag fin-row-tag--overdue">Simulado</span>}
-                            </span>
-                            <span className="fin-compact-sub">
-                              {getCycleLabel(sub.cycle)}
-                              {accountLabel ? ` · ${accountLabel}` : ''}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="fin-sub-card-metrics">
-                          <div>
-                            <span className="fin-kpi-label">Mensal</span>
-                            <strong>{formatDisplayMoney(monthlyCents, data.currency, data.hideValues)}</strong>
-                          </div>
-                          <div>
-                            <span className="fin-kpi-label">Anual</span>
-                            <strong>{formatDisplayMoney(annualCents, data.currency, data.hideValues)}</strong>
-                          </div>
-                          {sharePct !== null && (
-                            <div>
-                              <span className="fin-kpi-label">Peso</span>
-                              <strong>{sharePct}%</strong>
-                            </div>
-                          )}
-                        </div>
-
-                        {nextDate && (
-                          <div className="fin-sub-card-next">
-                            Próx. cobrança: {formatShortDateLabelPt(nextDate, todayIso)}
-                          </div>
-                        )}
-
-                        {!readOnly && (
-                          <div className="fin-sub-card-actions">
-                            {sub.active && (
-                              <button
-                                type="button"
-                                className={`fin-sub-cut-btn${isSimCut ? ' is-active' : ''}`}
-                                aria-pressed={isSimCut}
-                                onClick={() => toggleSimCut(sub.id)}
-                              >
-                                {isSimCut ? 'Em simulação' : 'Simular corte'}
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="fin-row-action-btn"
-                              aria-label={sub.active ? `Pausar ${sub.name}` : `Reativar ${sub.name}`}
-                              title={sub.active ? 'Pausar assinatura' : 'Reativar'}
-                              onClick={() => handleToggleActive(sub)}
-                            >
-                              {sub.active ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-                            </button>
-                            <button
-                              type="button"
-                              className="fin-row-action-btn"
-                              aria-label={`Editar ${sub.name}`}
-                              title="Editar assinatura"
-                              onClick={() => handleOpenEdit(sub)}
-                            >
-                              <EditIcon size={14} />
-                            </button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
           </div>
         )}
 
-        {/* ══════════════ TAB 5: PLANEJAMENTO (Orçamentos, 50/30/20 & Projeção 12m) ══════════════ */}
-        {activeTab === 'planning' && (
-          <FinancesPlanningTab
-            data={data}
-            monthName={monthNameLower}
-            byCategory={summary.byCategory}
-            avgByCategory={avgByCategory}
-            budgetRuleBreakdown={budgetRuleBreakdown}
-            yearlyProjection={yearlyProjection}
-            activeInstallments={activeInstallments}
-            readOnly={readOnly}
-            onSetCategoryBudget={handleSetCategoryBudget}
-            onSetBudgetRule={handleSetBudgetRule}
-            onSetMonthlyBudget={handleSetMonthlyBudget}
-          />
-        )}
+        {/* ══════════════ TAB 4: PLANO & METAS ══════════════ */}
+        {activeTab === 'plan' && (
+          <div className="fin-hub-stack">
+            <div className="fin-subnav-bar">
+              <SegmentedControl
+                options={PLAN_SUB_OPTIONS}
+                value={planSubTab}
+                onChange={setPlanSubTab}
+                ariaLabel="Visões de planejamento e metas"
+              />
+              <span className="fin-subnav-meta">
+                {data.monthlyBudgetCents
+                  ? `Teto global ${formatDisplayMoney(data.monthlyBudgetCents, data.currency, data.hideValues)} · `
+                  : ''}
+                {(data.goals ?? []).length} meta(s)
+              </span>
+            </div>
 
-        {/* ══════════════ TAB 6: METAS & RESERVAS ══════════════ */}
-        {activeTab === 'goals' && (
-          <FinancesGoalsTab
-            data={data}
-            todayIso={todayIso}
-            readOnly={readOnly}
-            onSaveGoal={handleSaveGoal}
-            onDeleteGoal={handleDeleteGoal}
-            onContributeGoal={handleContributeGoal}
-            onDeleteGoalEntry={handleDeleteGoalEntry}
-          />
+            {planSubTab === 'planning' && (
+              <FinancesPlanningTab
+                data={data}
+                monthName={monthNameLower}
+                byCategory={summary.byCategory}
+                avgByCategory={avgByCategory}
+                budgetRuleBreakdown={budgetRuleBreakdown}
+                yearlyProjection={yearlyProjection}
+                activeInstallments={activeInstallments}
+                readOnly={readOnly}
+                onSetCategoryBudget={handleSetCategoryBudget}
+                onSetBudgetRule={handleSetBudgetRule}
+                onSetMonthlyBudget={handleSetMonthlyBudget}
+              />
+            )}
+
+            {planSubTab === 'goals' && (
+              <FinancesGoalsTab
+                data={data}
+                todayIso={todayIso}
+                readOnly={readOnly}
+                onSaveGoal={handleSaveGoal}
+                onDeleteGoal={handleDeleteGoal}
+                onContributeGoal={handleContributeGoal}
+                onDeleteGoalEntry={handleDeleteGoalEntry}
+              />
+            )}
+          </div>
         )}
 
         {editorDraft && (

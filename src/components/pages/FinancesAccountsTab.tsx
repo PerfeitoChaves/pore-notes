@@ -136,14 +136,14 @@ export function FinancesAccountsTab({
   return (
     <div className="fin-hub-stack">
       {/* Portfolio KPI Strip */}
-      <div className="fin-summary-kpis">
-        <div className="fin-kpi-card">
+      <div className="fin-metric-strip">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Ativos em contas</span>
           <span className="fin-kpi-value">{formatDisplayMoney(portfolio.totalAssetsCents, cur, hide)}</span>
           <span className="fin-kpi-sub">{bankEntries.length} conta(s) ativa(s)</span>
         </div>
 
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Faturas ({getMonthNamePt(invMonth0).toLowerCase()})</span>
           <span className="fin-kpi-value">{formatDisplayMoney(totalOpenInvoices, cur, hide)}</span>
           <span className={`fin-kpi-sub${totalOpenInvoices > 0 ? ' is-warn' : ''}`}>
@@ -151,7 +151,7 @@ export function FinancesAccountsTab({
           </span>
         </div>
 
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Patrimônio líquido</span>
           <span className={`fin-kpi-value${portfolio.netWorthCents < 0 ? ' is-neg' : ' fin-pos-text'}`}>
             {formatDisplayMoney(portfolio.netWorthCents, cur, hide)}
@@ -159,7 +159,7 @@ export function FinancesAccountsTab({
           <span className="fin-kpi-sub">Ativos − faturas em aberto</span>
         </div>
 
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Limite disponível</span>
           <span className="fin-kpi-value">
             {totalCardLimit > 0 ? formatDisplayMoney(totalAvailableLimit, cur, hide) : '—'}
@@ -207,10 +207,11 @@ export function FinancesAccountsTab({
           </div>
         </section>
       ) : (
-        <>
-          {/* Virtual Credit Cards Showcase */}
-          {creditEntries.length > 0 && (
-            <section className="fin-panel-card" aria-label="Cartões de crédito">
+        <div className="fin-accounts-split">
+          <div className="fin-accounts-list-col">
+            {/* Virtual Credit Cards Showcase */}
+            {creditEntries.length > 0 && (
+              <section className="fin-panel-card" aria-label="Cartões de crédito">
               <div className="fin-card-head">
                 <div>
                   <h3 className="fin-card-title">Cartões de Crédito</h3>
@@ -457,9 +458,11 @@ export function FinancesAccountsTab({
               </div>
             )}
           </section>
+          </div>
 
-          {/* Drill-down Panel: Selected Credit Card Invoice OR Account Ledger */}
-          {selectedInvoice && (
+          <div className="fin-accounts-detail-col">
+            {/* Drill-down Panel: Selected Credit Card Invoice OR Account Ledger */}
+            {selectedInvoice && (
             <section className="fin-panel-card fin-detail-panel" aria-label="Fatura detalhada do cartão">
               <div className="fin-card-head">
                 <div>
@@ -587,7 +590,7 @@ export function FinancesAccountsTab({
                   ))}
                   {selectedInvoice.payments.map((pay) => (
                     <li key={pay.key} className="fin-row is-income">
-                      <span className="fin-account-icon" style={{ background: '#16A34A', width: 24, height: 24 }}>
+                      <span className="fin-payment-dot" aria-hidden="true">
                         <CheckIcon size={12} />
                       </span>
                       <button
@@ -696,7 +699,8 @@ export function FinancesAccountsTab({
               )}
             </section>
           )}
-        </>
+          </div>
+        </div>
       )}
 
       {accountDraft && (

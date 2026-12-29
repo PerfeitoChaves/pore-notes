@@ -18,6 +18,8 @@ import {
 } from '../../lib/events';
 import { SCHEDULE_TRACK_META, computeScheduleMetrics } from '../../lib/eventsAnalytics';
 import { CheckIcon, ClockIcon, CopyIcon, EditIcon, MapPinIcon, PlusIcon, RefreshCwIcon, TrashIcon } from '../Icons';
+import { PoreMeter } from '../PoreMeter';
+import { SegmentedControl } from '../SegmentedControl';
 import { EventSubIcon } from './EventIcons';
 
 type ScheduleSubView = 'dates' | 'milestones' | 'day';
@@ -129,35 +131,20 @@ export function EventsScheduleTab({
   return (
     <div className="ev-stack">
       <div className="ev-toolbar">
-        <div className="ev-subtabs" role="tablist" aria-label="Visões de datas e cronograma">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subView === 'dates'}
-            className={`ev-subtab${subView === 'dates' ? ' is-active' : ''}`}
-            onClick={() => setSubView('dates')}
-          >
-            Datas importantes ({data.dates.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subView === 'milestones'}
-            className={`ev-subtab${subView === 'milestones' ? ' is-active' : ''}`}
-            onClick={() => setSubView('milestones')}
-          >
-            Cronograma ({data.milestones.filter((m) => m.done).length}/{data.milestones.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={subView === 'day'}
-            className={`ev-subtab${subView === 'day' ? ' is-active' : ''}`}
-            onClick={() => setSubView('day')}
-          >
-            Roteiro do dia ({data.schedule.length})
-          </button>
-        </div>
+        <SegmentedControl
+          options={[
+            { value: 'dates' as const, label: `Datas importantes (${data.dates.length})` },
+            {
+              value: 'milestones' as const,
+              label: `Cronograma (${data.milestones.filter((m) => m.done).length}/${data.milestones.length})`,
+            },
+            { value: 'day' as const, label: `Roteiro do dia (${data.schedule.length})` },
+          ]}
+          value={subView}
+          onChange={setSubView}
+          ariaLabel="Visões de datas e cronograma"
+          className="ev-subtabs"
+        />
 
         <div className="ev-toolbar-actions">
           {subView === 'dates' && !readOnly && (
@@ -332,56 +319,39 @@ export function EventsScheduleTab({
           </div>
 
           <div className="ev-toolbar">
-            <input
-              type="search"
-              className="ev-search"
-              value={msSearch}
-              onChange={(e) => setMsSearch(e.target.value)}
-              placeholder="Buscar tarefa ou responsável..."
-              aria-label="Buscar tarefas do cronograma"
-            />
-            <div className="ev-chip-row" role="group" aria-label="Filtrar tarefas">
-              {(
-                [
-                  ['all', 'Todas'],
-                  ['pending', 'Pendentes'],
-                  ['overdue', 'Atrasadas'],
-                  ['high', 'Alta prioridade'],
-                  ['done', 'Concluídas'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`ev-chip${msFilter === id ? ' is-active' : ''}`}
-                  aria-pressed={msFilter === id}
-                  onClick={() => setMsFilter(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="ev-chip-row" role="group" aria-label="Filtrar tarefas por categoria">
-            <button
-              type="button"
-              className={`ev-chip${msCatFilter === 'all' ? ' is-active' : ''}`}
-              onClick={() => setMsCatFilter('all')}
-            >
-              Todas categorias
-            </button>
-            {EVENT_CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className={`ev-chip${msCatFilter === c.id ? ' is-active' : ''}`}
-                onClick={() => setMsCatFilter(c.id)}
+            <div className="ev-toolbar-filters">
+              <input
+                type="search"
+                className="ev-search"
+                value={msSearch}
+                onChange={(e) => setMsSearch(e.target.value)}
+                placeholder="Buscar tarefa ou responsável..."
+                aria-label="Buscar tarefas do cronograma"
+              />
+              <select
+                className="ev-select"
+                aria-label="Filtrar tarefas por status"
+                value={msFilter}
+                onChange={(e) => setMsFilter(e.target.value as MilestoneFilter)}
               >
-                <span className="ev-chip-dot" style={{ background: c.color }} />
-                <span>{c.shortLabel}</span>
-              </button>
-            ))}
+                <option value="all">Todas</option>
+                <option value="pending">Pendentes</option>
+                <option value="overdue">Atrasadas</option>
+                <option value="high">Alta prioridade</option>
+                <option value="done">Concluídas</option>
+              </select>
+              <select
+                className="ev-select"
+                aria-label="Filtrar tarefas por categoria"
+                value={msCatFilter}
+                onChange={(e) => setMsCatFilter(e.target.value as EventCategoryId | 'all')}
+              >
+                <option value="all">Todas categorias</option>
+                {EVENT_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>{c.shortLabel}</option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="ev-stack ev-stack--sm">
@@ -401,7 +371,6 @@ export function EventsScheduleTab({
               if (allInPhase.length === 0 && (msFilter !== 'all' || msCatFilter !== 'all' || msQuery)) return null;
               if (visible.length === 0 && (msFilter !== 'all' || msCatFilter !== 'all' || msQuery)) return null;
               const doneCount = allInPhase.filter((m) => m.done).length;
-              const pct = allInPhase.length > 0 ? Math.round((doneCount / allInPhase.length) * 100) : 0;
               const collapsed = Boolean(collapsedPhases[phase.id]);
               const draft = quickDrafts[phase.id] ?? '';
 
@@ -410,7 +379,7 @@ export function EventsScheduleTab({
                   <div className="ev-card-head">
                     <button
                       type="button"
-                      className="ev-kpi-edit-btn"
+                      className="ev-kpi-edit-btn ev-phase-head-btn"
                       onClick={() =>
                         setCollapsedPhases((prev) => ({ ...prev, [phase.id]: !collapsed }))
                       }
@@ -419,6 +388,11 @@ export function EventsScheduleTab({
                       <span className="ev-badge">
                         {doneCount}/{allInPhase.length}
                       </span>
+                      <PoreMeter
+                        done={doneCount}
+                        total={allInPhase.length}
+                        label={`${doneCount} de ${allInPhase.length} tarefas concluídas`}
+                      />
                     </button>
                     {!readOnly && (
                       <button
@@ -431,11 +405,6 @@ export function EventsScheduleTab({
                       </button>
                     )}
                   </div>
-                  {allInPhase.length > 0 && (
-                    <div className="ev-progress">
-                      <div className="ev-progress-fill ev-progress-fill--ok" style={{ width: `${pct}%` }} />
-                    </div>
-                  )}
 
                   {!collapsed && visible.length > 0 && (
                     <ul className="ev-row-list">

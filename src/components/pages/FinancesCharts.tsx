@@ -110,7 +110,7 @@ export function DailyCashflowChart({
 
   const activePt = hoverIdx !== null ? chart.linePts[hoverIdx] : null;
   const endsNegative = overview.endingBalanceCents < 0;
-  const strokeColor = endsNegative ? 'var(--danger)' : '#16A34A';
+  const strokeColor = endsNegative ? 'var(--danger)' : 'var(--ok)';
 
   return (
     <div className="fin-svg-chart-wrap">
@@ -162,7 +162,7 @@ export function DailyCashflowChart({
       >
         <defs>
           <linearGradient id="finCashAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.22" />
+            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.14" />
             <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
           </linearGradient>
         </defs>
@@ -210,7 +210,7 @@ export function DailyCashflowChart({
           d={chart.lineD}
           fill="none"
           stroke={strokeColor}
-          strokeWidth="2.4"
+          strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
@@ -651,7 +651,7 @@ export function YearlyProjectionChart({
                   width={barW}
                   height={incH}
                   rx="3"
-                  fill="#16A34A"
+                  fill="var(--ok)"
                   opacity="0.72"
                 />
               )}
@@ -663,11 +663,11 @@ export function YearlyProjectionChart({
                   height={expH}
                   rx="3"
                   fill="var(--ink-primary)"
-                  opacity="0.78"
+                  opacity="0.72"
                 />
               )}
               {p.reliefCents > 0 && (
-                <circle cx={cx} cy={padT - 8} r="3.5" fill="#16A34A" />
+                <circle cx={cx} cy={padT - 8} r="3.5" fill="var(--ok)" />
               )}
               <text
                 x={cx}
@@ -686,8 +686,8 @@ export function YearlyProjectionChart({
         <path
           d={lineD}
           fill="none"
-          stroke="#2563EB"
-          strokeWidth="2.2"
+          stroke="var(--icon-accent)"
+          strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
           style={{ pointerEvents: 'none' }}
@@ -698,7 +698,7 @@ export function YearlyProjectionChart({
             cx={pt.x}
             cy={pt.y}
             r={hoverIdx === i ? '4.5' : '2.8'}
-            fill="#2563EB"
+            fill="var(--icon-accent)"
             stroke="var(--bg-canvas)"
             strokeWidth="1.5"
             style={{ pointerEvents: 'none' }}

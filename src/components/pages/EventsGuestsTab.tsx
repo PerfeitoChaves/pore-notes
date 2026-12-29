@@ -18,10 +18,15 @@ import {
   exportEventCateringBrief,
 } from '../../lib/eventsAnalytics';
 import { CopyIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
-import { EventSubIcon } from './EventIcons';
+import { SegmentedControl } from '../SegmentedControl';
 import { SeatingTableVisual } from './EventsCharts';
 
 type GuestViewMode = 'list' | 'tables' | 'catering';
+const GUEST_VIEW_OPTIONS = [
+  { value: 'list' as const, label: 'Lista' },
+  { value: 'tables' as const, label: 'Por mesas' },
+  { value: 'catering' as const, label: 'Buffet & Restrições' },
+];
 const PRIORITY_NEXT: Record<GuestPriority, GuestPriority> = { A: 'B', B: 'C', C: 'A' };
 
 export function EventsGuestsTab({
@@ -158,8 +163,8 @@ export function EventsGuestsTab({
   return (
     <div className="ev-stack">
       {/* KPI Strip */}
-      <div className="ev-kpi-grid ev-kpi-grid--6">
-        <div className="ev-kpi-card">
+      <div className="ev-metric-strip ev-metric-strip--6">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Total pessoas</span>
           <span className="ev-kpi-value">
             {summary.guestsTotalPeople}
@@ -170,25 +175,25 @@ export function EventsGuestsTab({
             {summary.guestsBabiesPeople > 0 ? ` · ${summary.guestsBabiesPeople} bb.` : ''}
           </span>
         </div>
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Confirmados</span>
           <span className="ev-kpi-value ev-kpi-value--ok">{summary.guestsConfirmedPeople}</span>
           <span className="ev-kpi-sub">{confirmRate}% da lista</span>
         </div>
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Pendentes</span>
           <span className="ev-kpi-value">{summary.guestsPendingPeople}</span>
         </div>
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Recusados</span>
           <span className="ev-kpi-value">{summary.guestsDeclinedPeople}</span>
         </div>
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Convites enviados</span>
           <span className="ev-kpi-value">{summary.invitesSentCount}</span>
           <span className="ev-kpi-sub">de {data.guests.length} convite(s)</span>
         </div>
-        <div className="ev-kpi-card">
+        <div className="ev-metric-cell">
           <span className="ev-kpi-label">Restrições</span>
           <span className="ev-kpi-value">{summary.dietaryCount}</span>
           <span className="ev-kpi-sub">Eq. buffet: {catering.buffetEquivalentTotal}</span>
@@ -197,47 +202,61 @@ export function EventsGuestsTab({
 
       {/* Toolbar */}
       <div className="ev-toolbar">
-        <input
-          type="search"
-          className="ev-search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar convidado, mesa, presente ou restrição..."
-          aria-label="Buscar convidados"
-        />
+        <div className="ev-toolbar-filters">
+          <input
+            type="search"
+            className="ev-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar convidado, mesa, presente ou restrição..."
+            aria-label="Buscar convidados"
+          />
+          {viewMode === 'list' && (
+            <>
+              <select
+                className="ev-select"
+                aria-label="Filtrar por grupo"
+                value={groupFilter}
+                onChange={(e) => setGroupFilter(e.target.value as GuestGroup | 'all')}
+              >
+                <option value="all">Todos grupos</option>
+                {GUEST_GROUPS.map((g) => (
+                  <option key={g.id} value={g.id}>{g.label}</option>
+                ))}
+              </select>
+              <select
+                className="ev-select"
+                aria-label="Filtrar por RSVP"
+                value={rsvpFilter}
+                onChange={(e) => setRsvpFilter(e.target.value as GuestRsvpStatus | 'all')}
+              >
+                <option value="all">Todos RSVP</option>
+                <option value="confirmado">Confirmados</option>
+                <option value="pendente">Pendentes</option>
+                <option value="recusado">Recusados</option>
+              </select>
+              <select
+                className="ev-select"
+                aria-label="Filtrar por prioridade"
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value as GuestPriority | 'all')}
+              >
+                <option value="all">Todas prio.</option>
+                <option value="A">Lista A</option>
+                <option value="B">Lista B</option>
+                <option value="C">Lista C</option>
+              </select>
+            </>
+          )}
+        </div>
         <div className="ev-toolbar-actions">
-          <div className="ev-subtabs" role="tablist" aria-label="Visualização de convidados">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'list'}
-              className={`ev-subtab${viewMode === 'list' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('list')}
-            >
-              <EventSubIcon kind="guest_list" size={14} />
-              <span>Lista</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'tables'}
-              className={`ev-subtab${viewMode === 'tables' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('tables')}
-            >
-              <EventSubIcon kind="guest_tables" size={14} />
-              <span>Por mesas</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={viewMode === 'catering'}
-              className={`ev-subtab${viewMode === 'catering' ? ' is-active' : ''}`}
-              onClick={() => setViewMode('catering')}
-            >
-              <EventSubIcon kind="guest_catering" size={14} />
-              <span>Buffet & Restrições</span>
-            </button>
-          </div>
+          <SegmentedControl
+            options={GUEST_VIEW_OPTIONS}
+            value={viewMode}
+            onChange={setViewMode}
+            ariaLabel="Visualização de convidados"
+            className="ev-subtabs"
+          />
           {!readOnly && (
             <button type="button" className="ev-btn" onClick={onOpenBulkImport}>
               <UploadIcon size={14} />
@@ -256,65 +275,6 @@ export function EventsGuestsTab({
           )}
         </div>
       </div>
-
-      {viewMode === 'list' && (
-        <>
-          {/* Group Chips */}
-          <div className="ev-chip-row" role="group" aria-label="Filtrar por grupo">
-            <button
-              type="button"
-              className={`ev-chip${groupFilter === 'all' ? ' is-active' : ''}`}
-              aria-pressed={groupFilter === 'all'}
-              onClick={() => setGroupFilter('all')}
-            >
-              Todos os grupos
-            </button>
-            {GUEST_GROUPS.map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                className={`ev-chip${groupFilter === g.id ? ' is-active' : ''}`}
-                aria-pressed={groupFilter === g.id}
-                onClick={() => setGroupFilter(g.id)}
-              >
-                {g.label}
-              </button>
-            ))}
-          </div>
-
-          {/* RSVP & Priority Chips */}
-          <div className="ev-chip-row" role="group" aria-label="Filtrar por RSVP e prioridade">
-            {(
-              [
-                ['all', 'Todos RSVP'],
-                ['confirmado', 'Confirmados'],
-                ['pendente', 'Pendentes'],
-                ['recusado', 'Recusados'],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className={`ev-chip${rsvpFilter === id ? ' is-active' : ''}`}
-                aria-pressed={rsvpFilter === id}
-                onClick={() => setRsvpFilter(id)}
-              >
-                {label}
-              </button>
-            ))}
-            {(['all', 'A', 'B', 'C'] as const).map((p) => (
-              <button
-                key={`prio-${p}`}
-                type="button"
-                className={`ev-chip${priorityFilter === p ? ' is-active' : ''}`}
-                onClick={() => setPriorityFilter(p)}
-              >
-                {p === 'all' ? 'Todas prio.' : `Lista ${p}`}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
 
       {viewMode === 'catering' ? (
         <div className="ev-stack">

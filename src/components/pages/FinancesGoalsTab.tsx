@@ -57,27 +57,27 @@ export function FinancesGoalsTab({
 
   return (
     <div className="fin-hub-stack">
-      <div className="fin-summary-kpis">
-        <div className="fin-kpi-card">
+      <div className="fin-metric-strip">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Total guardado</span>
           <span className="fin-kpi-value fin-pos-text">{formatDisplayMoney(totalSaved, cur, hide)}</span>
           <span className="fin-kpi-sub">{goals.length} meta(s) ativa(s)</span>
         </div>
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Objetivo total</span>
           <span className="fin-kpi-value">{formatDisplayMoney(totalTarget, cur, hide)}</span>
           <span className="fin-kpi-sub">
             Faltam {formatDisplayMoney(Math.max(0, totalTarget - totalSaved), cur, hide)}
           </span>
         </div>
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Progresso geral</span>
           <span className="fin-kpi-value">{overallPct}%</span>
           <span className="fin-kpi-sub">
             {goals.filter((g) => g.currentCents >= g.targetCents).length} concluída(s)
           </span>
         </div>
-        <div className="fin-kpi-card">
+        <div className="fin-metric-cell">
           <span className="fin-kpi-label">Ritmo mensal sugerido</span>
           <span className="fin-kpi-value">
             {monthlySuggestedTotal > 0 ? formatDisplayMoney(monthlySuggestedTotal, cur, hide) : '—'}

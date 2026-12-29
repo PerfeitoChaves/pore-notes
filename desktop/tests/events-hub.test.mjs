@@ -112,7 +112,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.ev-hero').waitFor({ timeout: 10000 });
 
   // Datas & Cronograma workflow
-  await page.getByRole('tab', { name: /Datas & Cronograma/ }).click();
+  await page.getByRole('tab', { name: /Cronograma/ }).click();
   await page.getByRole('tab', { name: /Datas importantes/ }).click();
   await page.getByRole('button', { name: 'Nova data' }).click();
   const dtDlg = page.getByRole('dialog');
@@ -157,8 +157,8 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.ev-subtabs [role="tab"]', { hasText: 'Comparador' }).click();
   await page.locator('.ev-compare-grid').waitFor();
 
-  // Verify Finanças simulator & Aporte modal
-  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Finanças' }).click();
+  // Verify Orçamento simulator & Aporte modal
+  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Orçamento' }).click();
   await page.locator('.ev-sim-card').waitFor();
   await page.getByRole('button', { name: 'Aporte' }).click();
   const ctrDlg = page.getByRole('dialog');
@@ -177,8 +177,8 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await bulkDlg.waitFor({ state: 'detached' });
   await page.locator('.ev-page').getByText('Ana & Pedro').waitFor();
 
-  // Studio / Produção & Dossiê tab
-  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Produção & Dossiê' }).click();
+  // Studio / Dossiê tab
+  await page.locator('.ev-tabs [role="tab"]', { hasText: 'Dossiê' }).click();
   await page.getByRole('radio', { name: /Botânico/ }).click();
   await page.locator('.ev-page[data-cover="botanical"]').waitFor();
   await page.getByRole('button', { name: /Dossiê Completo/ }).waitFor();
@@ -194,7 +194,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.sidebar .sidebar-nav-item', { hasText: 'Eventos' }).click();
   await page.locator('.sidebar[aria-hidden="true"]').waitFor({ state: 'attached', timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(350);
-  const tabs = ['Visão Geral', 'Datas & Cronograma', 'Fornecedores', 'Finanças', 'Convidados', 'Produção & Dossiê'];
+  const tabs = ['Visão Geral', 'Cronograma', 'Fornecedores', 'Orçamento', 'Convidados', 'Dossiê'];
   const problems = [];
   for (const name of tabs) {
     await page.locator('.ev-tabs [role="tab"]', { hasText: name }).click();
