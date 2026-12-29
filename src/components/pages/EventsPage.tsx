@@ -36,20 +36,18 @@ import {
 } from '../../lib/eventsAnalytics';
 import type { Note } from '../../types/note';
 import {
-  CalendarIcon,
   DownloadIcon,
   EditIcon,
-  EventsIcon,
   ListChecksIcon,
   LockIcon,
   MoreHorizontalIcon,
-  PaletteIcon,
   PlusIcon,
   TrashIcon,
   UnlockIcon,
   WalletIcon,
 } from '../Icons';
 import type { PinModalMode } from '../PinModal';
+import { EventPresetBadge, EventPresetIcon, EventTabIcon } from './EventIcons';
 import { EventsFinancesTab } from './EventsFinancesTab';
 import { EventsGuestsTab, PRIORITY_NEXT } from './EventsGuestsTab';
 import {
@@ -216,6 +214,7 @@ export function EventsPage({
       const sum = summarizeEvent(parsed, todayIso);
       return {
         note: en,
+        preset: parsed.preset,
         label: en.title.trim() || 'Evento',
         countdown: formatCountdownLabel(sum.countdownDays),
       };
@@ -732,7 +731,7 @@ export function EventsPage({
         {/* Multi-event switcher */}
         {allEventNotes && allEventNotes.length > 0 && (
           <div className="ev-books-bar" role="tablist" aria-label="Eventos">
-            {eventStats.map(({ note: en, label, countdown }) => {
+            {eventStats.map(({ note: en, preset, label, countdown }) => {
               const active = en.id === note.id;
               return (
                 <span key={en.id} className={`ev-book-pill-wrap${active ? ' is-active' : ''}`}>
@@ -743,6 +742,7 @@ export function EventsPage({
                     className={`ev-book-pill${active ? ' is-active' : ''}`}
                     onClick={() => onSelectEventBook?.(en.id)}
                   >
+                    <EventPresetIcon preset={preset} size={14} />
                     <span>{label}</span>
                     <span className="ev-book-pill-meta">{countdown}</span>
                   </button>
@@ -766,7 +766,7 @@ export function EventsPage({
         <header className="ev-header">
           <div className="ev-title-group">
             <div className="ev-title-row">
-              <EventsIcon size={20} />
+              <EventPresetBadge preset={data.preset} size="md" />
               <input
                 type="text"
                 className="ev-title-input"
@@ -959,8 +959,7 @@ export function EventsPage({
                 className={`ev-tab${active ? ' is-active' : ''}`}
                 onClick={() => setActiveTab(tab.id)}
               >
-                {tab.id === 'schedule' && <CalendarIcon size={14} />}
-                {tab.id === 'studio' && <PaletteIcon size={14} />}
+                <EventTabIcon tab={tab.id} preset={data.preset} size={14} />
                 <span>{tab.label}</span>
                 {count !== undefined && <span className="ev-tab-count">{count}</span>}
               </button>

@@ -46,6 +46,7 @@ import {
   type CurrencyCode,
 } from '../../lib/finances';
 import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
+import { EventPresetBadge } from './EventIcons';
 import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
@@ -180,7 +181,10 @@ export function CreateEventModal({
               className={`ev-preset-card${preset === p.id ? ' is-selected' : ''}`}
               onClick={() => handleSelectPreset(p.id)}
             >
-              <strong>{p.label}</strong>
+              <span className="ev-preset-card-head">
+                <EventPresetBadge preset={p.id} size="sm" />
+                <strong>{p.label}</strong>
+              </span>
               <span>{p.description}</span>
             </button>
           ))}

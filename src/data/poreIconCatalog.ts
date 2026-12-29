@@ -12,6 +12,7 @@ export type PoreIconCategoryId =
   | 'criativo'
   | 'financas'
   | 'viagem'
+  | 'eventos'
   | 'pessoas'
   | 'simbolos';
 
@@ -44,6 +45,7 @@ export const PORE_ICON_CATEGORIES: PoreIconCategory[] = [
   { id: 'criativo', label: 'Criativo' },
   { id: 'financas', label: 'Finanças & Casa' },
   { id: 'viagem', label: 'Viagem & Natureza' },
+  { id: 'eventos', label: 'Eventos & Casamento' },
   { id: 'pessoas', label: 'Pessoas' },
   { id: 'simbolos', label: 'Status' },
 ];
@@ -1043,6 +1045,114 @@ export const PORE_ICONS: PoreIconDef[] = [
     keywords: "arquivo caixa guardado historico referencia archive box",
     strokes: ["M6.5 5.2H25.5C27.36 5.2 28.5 6.34 28.5 8.2V8.4C28.5 10.26 27.36 11.4 25.5 11.4H6.5C4.64 11.4 3.5 10.26 3.5 8.4V8.2C3.5 6.34 4.64 5.2 6.5 5.2Z", "M6 11.4V22.2C6 25.1 8.3 27.4 11.2 27.4H20.8C23.7 27.4 26 25.1 26 22.2V11.4"],
     accents: ["M13.2 17.5L18.8 17.5"],
+  },
+  /* ─────────────── Eventos & Casamento ─────────────── */
+  {
+    id: "wedding-rings",
+    name: "Alianças",
+    category: "eventos",
+    keywords: "casamento aliancas noivado anel noivos wedding rings",
+    strokes: ["M12.2 12.2A6.6 6.6 0 1 0 12.2 25.4A6.6 6.6 0 1 0 12.2 12.2Z", "M19.8 12.2A6.6 6.6 0 1 0 19.8 25.4A6.6 6.6 0 1 0 19.8 12.2Z"],
+    accents: ["M16 6.2L19.4 9.2L16 12.2L12.6 9.2Z"],
+    dots: [[16.0, 9.2, 1.3]],
+  },
+  {
+    id: "champagne",
+    name: "Brinde",
+    category: "eventos",
+    keywords: "brinde tacas champanhe festa comemoracao toast champagne",
+    strokes: ["M8.6 7.4L13.8 8.8L12.4 15.8C11.9 17.8 9.9 18.6 8.3 17.8C6.9 17.1 6.3 15.3 6.9 13.6L8.6 7.4Z", "M9.6 18.1L7.8 25.2", "M5.8 25.4L10.4 26.4", "M23.4 7.4L18.2 8.8L19.6 15.8C20.1 17.8 22.1 18.6 23.7 17.8C25.1 17.1 25.7 15.3 25.1 13.6L23.4 7.4Z", "M22.4 18.1L24.2 25.2", "M21.6 26.4L26.2 25.4"],
+    accents: ["M16 5.6L16 8.8"],
+    dots: [[16.0, 11.4, 1.2]],
+  },
+  {
+    id: "wedding-cake",
+    name: "Bolo",
+    category: "eventos",
+    keywords: "bolo casamento festa aniversario confeitaria buffet cake",
+    strokes: ["M6.6 25.4H25.4", "M8.2 25.4V18.8C8.2 17.6 9.1 16.8 10.3 16.8H21.7C22.9 16.8 23.8 17.6 23.8 18.8V25.4", "M11.2 16.8V11.8C11.2 10.8 12 10 13 10H19C20 10 20.8 10.8 20.8 11.8V16.8"],
+    accents: ["M16 10V6.6", "M8.4 21.4C10.8 23 13.2 20 16 21.6C18.8 23 21.2 20 23.6 21.4"],
+    dots: [[16.0, 5.8, 1.3]],
+  },
+  {
+    id: "bouquet",
+    name: "Buquê",
+    category: "eventos",
+    keywords: "buque flores decoracao noiva arranjo bouquet flowers",
+    strokes: ["M16 17.4L11.2 25.4", "M16 17.4L20.8 25.4", "M16 17.4V25.8", "M12.2 21.4L19.8 21.4"],
+    accents: ["M16 6.4A3.6 3.6 0 1 0 16 13.6A3.6 3.6 0 1 0 16 6.4Z", "M10.4 10.2A3.2 3.2 0 1 0 10.4 16.6A3.2 3.2 0 1 0 10.4 10.2Z", "M21.6 10.2A3.2 3.2 0 1 0 21.6 16.6A3.2 3.2 0 1 0 21.6 10.2Z"],
+    dots: [[16.0, 10.0, 1.4]],
+  },
+  {
+    id: "ceremony-arch",
+    name: "Altar",
+    category: "eventos",
+    keywords: "altar cerimonia arco local espaco igreja casamento arch venue",
+    strokes: ["M7.4 26V14.4C7.4 9.6 11.2 5.8 16 5.8C20.8 5.8 24.6 9.6 24.6 14.4V26", "M11 26V14.6C11 11.8 13.2 9.6 16 9.6C18.8 9.6 21 11.8 21 14.6V26", "M5.8 26H26.2"],
+    accents: ["M12.4 7.8C14.2 6.6 17.8 6.6 19.6 7.8"],
+    dots: [[16.0, 18.2, 1.8]],
+  },
+  {
+    id: "invitation",
+    name: "Convite",
+    category: "eventos",
+    keywords: "convite papelaria envelope save the date rsvp invitation",
+    strokes: ["M6.2 9.2H25.8C26.4 9.2 26.8 9.6 26.8 10.2V22.4C26.8 23.8 25.6 24.8 24.2 24.8H7.8C6.4 24.8 5.2 23.8 5.2 22.4V10.2C5.2 9.6 5.6 9.2 6.2 9.2Z", "M5.6 10.4L16 17.8L26.4 10.4"],
+    accents: ["M12.6 20.6H19.4"],
+    dots: [[16.0, 14.6, 1.9]],
+  },
+  {
+    id: "seating-table",
+    name: "Mesa",
+    category: "eventos",
+    keywords: "mesa lugares assentos convidados banquete recepcao table seating",
+    strokes: ["M16 10.2A5.8 5.8 0 1 0 16 21.8A5.8 5.8 0 1 0 16 10.2Z"],
+    accents: ["M16 6.2A1.6 1.6 0 1 0 16 9.4A1.6 1.6 0 1 0 16 6.2Z", "M16 22.6A1.6 1.6 0 1 0 16 25.8A1.6 1.6 0 1 0 16 22.6Z"],
+    dots: [[7.4, 16.0, 1.8], [24.6, 16.0, 1.8]],
+  },
+  {
+    id: "bridal-attire",
+    name: "Traje",
+    category: "eventos",
+    keywords: "traje vestido terno noiva noivo beleza moda dress attire",
+    strokes: ["M11.6 6.4L16 10.6L20.4 6.4", "M12.4 10.6L8.4 23.6C8.1 24.6 8.8 25.6 9.8 25.6H22.2C23.2 25.6 23.9 24.6 23.6 23.6L19.6 10.6Z"],
+    accents: ["M11.2 15.8H20.8"],
+    dots: [[16.0, 6.2, 1.5]],
+  },
+  {
+    id: "party-confetti",
+    name: "Celebração",
+    category: "eventos",
+    keywords: "festa aniversario confete celebracao evento party confetti",
+    strokes: ["M7.4 24.6L12.6 10.2L21.8 19.4L7.4 24.6Z", "M15.6 13.2L19 9.8", "M18.8 16.4L23.4 14.8"],
+    accents: ["M17.2 6.6L17.8 9.2", "M22.2 8.2L24.8 7.4", "M23.8 19.6L25.4 21.8"],
+    dots: [[12.0, 6.8, 1.4], [24.2, 11.4, 1.3]],
+  },
+  {
+    id: "music-vinyl",
+    name: "Música",
+    category: "eventos",
+    keywords: "musica dj banda playlist vinil trilha sonora pista music vinyl",
+    strokes: ["M16 6.4A9.6 9.6 0 1 0 16 25.6A9.6 9.6 0 1 0 16 6.4Z", "M16 12.6A3.4 3.4 0 1 0 16 19.4A3.4 3.4 0 1 0 16 12.6Z"],
+    accents: ["M10.2 11.4C11.4 9.8 13.4 9 15.6 9", "M21.8 20.6C20.6 22.2 18.6 23 16.4 23"],
+    dots: [[16.0, 16.0, 1.4]],
+  },
+  {
+    id: "event-schedule",
+    name: "Roteiro",
+    category: "eventos",
+    keywords: "roteiro cronograma horario dia evento agenda schedule timeline",
+    strokes: ["M11.6 7.4H24.8", "M11.6 16H24.8", "M11.6 24.6H21.2", "M7.2 7.4V24.6"],
+    accents: ["M7.2 16H11.6"],
+    dots: [[7.2, 7.4, 1.8], [7.2, 16.0, 2.0], [7.2, 24.6, 1.8]],
+  },
+  {
+    id: "honeymoon",
+    name: "Lua de Mel",
+    category: "eventos",
+    keywords: "lua de mel viagem destino mala ferias retiro honeymoon travel",
+    strokes: ["M8.8 10.6H23.2C24.6 10.6 25.6 11.6 25.6 13V22.8C25.6 24.2 24.6 25.2 23.2 25.2H8.8C7.4 25.2 6.4 24.2 6.4 22.8V13C6.4 11.6 7.4 10.6 8.8 10.6Z", "M12.4 10.6V8.4C12.4 7.4 13.2 6.6 14.2 6.6H17.8C18.8 6.6 19.6 7.4 19.6 8.4V10.6", "M11.4 10.6V25.2", "M20.6 10.6V25.2"],
+    accents: ["M16 15.6C16.8 14.4 18.8 14.6 18.8 16.2C18.8 17.8 16 19.8 16 19.8C16 19.8 13.2 17.8 13.2 16.2C13.2 14.6 15.2 14.4 16 15.6Z"],
   },
 ];
 

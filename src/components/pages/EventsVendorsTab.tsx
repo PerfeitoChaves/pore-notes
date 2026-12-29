@@ -20,6 +20,7 @@ import {
 import { getEssentialCoverage, groupVendorComparisons } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
 import { getMediaBlobUrl } from '../../lib/mediaStore';
+import { EventCategoryBadge, EventCategoryIcon } from './EventIcons';
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -534,8 +535,9 @@ export function EventsVendorsTab({
                   disabled={readOnly}
                   onClick={() => onAddVendor(c.slot.category, c.slot.itemName)}
                 >
-                  <PlusIcon size={12} />
+                  <EventCategoryIcon category={c.slot.category} size={12} />
                   <span>{c.slot.itemName}</span>
+                  <PlusIcon size={12} />
                 </button>
               ))}
             </div>
@@ -656,7 +658,7 @@ export function EventsVendorsTab({
               <section key={group.key} className="ev-card">
                 <div className="ev-card-head">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span className="ev-cat-dot" style={{ background: catMeta.color }} />
+                    <EventCategoryBadge category={catMeta.id} size="sm" />
                     <h3 className="ev-card-title">{group.itemName}</h3>
                     <span className="ev-badge">{group.rows.length} proposta(s)</span>
                     {group.spreadCents > 0 && (
@@ -746,7 +748,7 @@ export function EventsVendorsTab({
               <section key={meta.id} className="ev-vendor-group">
                 <div className="ev-vendor-group-head">
                   <h3 className="ev-vendor-group-title">
-                    <span className="ev-cat-dot" style={{ background: meta.color }} />
+                    <EventCategoryBadge category={meta.id} size="sm" />
                     <span>{meta.label}</span>
                     <span className="ev-badge">{items.length}</span>
                   </h3>

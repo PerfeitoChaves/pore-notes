@@ -2715,3 +2715,91 @@
     padding: 7px 9px;
   }
 }
+
+/* ─────────────────────────── Eventos Icons & Badges ─────────────────────────── */
+
+.ev-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.ev-preset-badge,
+.ev-cat-badge {
+  --ev-badge-color: var(--ev-hero-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--ev-badge-color);
+  background: color-mix(in srgb, var(--ev-badge-color) 14%, var(--ev-card-bg));
+  border: 1px solid color-mix(in srgb, var(--ev-badge-color) 28%, var(--ev-border));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 28%, transparent);
+  user-select: none;
+}
+
+.ev-preset-badge--sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.ev-preset-badge--md {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+}
+
+.ev-preset-badge--lg {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+}
+
+.ev-cat-badge--xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.ev-cat-badge--sm {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+}
+
+.ev-cat-badge--md {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.ev-preset-card-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ev-tab,
+.ev-subtab,
+.ev-book-pill,
+.ev-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  user-select: none;
+}
+
+.ev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ev-cat-name,
+.ev-vendor-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+

@@ -18,6 +18,7 @@ import {
   exportEventCateringBrief,
 } from '../../lib/eventsAnalytics';
 import { CopyIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
+import { EventSubIcon } from './EventIcons';
 import { SeatingTableVisual } from './EventsCharts';
 
 type GuestViewMode = 'list' | 'tables' | 'catering';
@@ -213,7 +214,8 @@ export function EventsGuestsTab({
               className={`ev-subtab${viewMode === 'list' ? ' is-active' : ''}`}
               onClick={() => setViewMode('list')}
             >
-              Lista
+              <EventSubIcon kind="guest_list" size={14} />
+              <span>Lista</span>
             </button>
             <button
               type="button"
@@ -222,7 +224,8 @@ export function EventsGuestsTab({
               className={`ev-subtab${viewMode === 'tables' ? ' is-active' : ''}`}
               onClick={() => setViewMode('tables')}
             >
-              Por mesas
+              <EventSubIcon kind="guest_tables" size={14} />
+              <span>Por mesas</span>
             </button>
             <button
               type="button"
@@ -231,7 +234,8 @@ export function EventsGuestsTab({
               className={`ev-subtab${viewMode === 'catering' ? ' is-active' : ''}`}
               onClick={() => setViewMode('catering')}
             >
-              Buffet & Restrições
+              <EventSubIcon kind="guest_catering" size={14} />
+              <span>Buffet & Restrições</span>
             </button>
           </div>
           {!readOnly && (

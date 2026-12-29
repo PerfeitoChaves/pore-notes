@@ -450,3 +450,30 @@ test('eventsAnalytics computes readiness, insights, savings, payers, simulator, 
   assert.ok(dossier.includes('Rateio por pagador'));
   assert.ok(dossier.includes('Briefing') || dossier.includes('Resumo para Buffet'));
 });
+
+test('poreIconCatalog includes Eventos & Casamento category with 12 bespoke icons', async () => {
+  const { PORE_ICON_CATEGORIES, PORE_ICONS } = await import('../src/data/poreIconCatalog.ts');
+  assert.ok(PORE_ICON_CATEGORIES.some((c) => c.id === 'eventos' && c.label === 'Eventos & Casamento'));
+  const expected = [
+    'wedding-rings',
+    'champagne',
+    'wedding-cake',
+    'bouquet',
+    'ceremony-arch',
+    'invitation',
+    'seating-table',
+    'bridal-attire',
+    'party-confetti',
+    'music-vinyl',
+    'event-schedule',
+    'honeymoon',
+  ];
+  const eventoIcons = PORE_ICONS.filter((i) => i.category === 'eventos');
+  assert.equal(eventoIcons.length, 12);
+  for (const id of expected) {
+    assert.ok(
+      eventoIcons.some((i) => i.id === id),
+      `Missing eventos icon '${id}' in poreIconCatalog.ts`,
+    );
+  }
+});

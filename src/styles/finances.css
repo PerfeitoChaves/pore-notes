@@ -708,6 +708,8 @@
 /* ─────────────────────────── Brand / Service Badges ─────────────────────────── */
 
 .fin-badge {
+  --fin-tile-neutral-bg: #f6f4ef;
+  --fin-tile-neutral-bg2: #ebe7de;
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -719,21 +721,38 @@
   letter-spacing: -0.03em;
   user-select: none;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 13%, transparent),
-    var(--fin-tile-shadow);
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 11%, transparent),
+    var(--fin-tile-shadow, 0 2px 6px rgba(15, 23, 42, 0.1));
   transition: transform var(--dur-fast) var(--spring-fluid);
 }
 
-.fin-badge.is-light-tile {
-  border: 1px solid color-mix(in srgb, var(--ink-primary) 10%, transparent);
+[data-theme='dark'] .fin-badge,
+.workspace[data-page-theme='obsidian'] .fin-badge,
+.workspace[data-page-theme='midnight'] .fin-badge,
+.workspace[data-page-theme='slate'] .fin-badge,
+.workspace[data-page-theme='forest'] .fin-badge {
+  --fin-tile-neutral-bg: #262a34;
+  --fin-tile-neutral-bg2: #1c1f27;
 }
 
-.fin-badge.has-custom-img,
-.fin-badge.has-brand-img {
+.fin-badge.has-neutral-tile {
+  background: linear-gradient(155deg, var(--fin-tile-neutral-bg), var(--fin-tile-neutral-bg2));
+}
+
+.fin-badge.is-light-tile {
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 11%, transparent);
+}
+
+.fin-badge.has-custom-img {
   padding: 0;
   overflow: hidden;
   background: transparent;
+}
+
+.fin-badge.has-brand-img {
+  padding: 0;
+  overflow: hidden;
 }
 
 .fin-badge.has-brand-img::after {
@@ -741,16 +760,24 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 13%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 10%, transparent);
   pointer-events: none;
 }
 
-.fin-badge-img,
-.fin-brand-img {
+.fin-badge-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   border-radius: inherit;
+  display: block;
+}
+
+.fin-brand-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
   display: block;
 }
 
@@ -3202,7 +3229,7 @@
   position: relative;
   display: block;
   overflow: hidden;
-  background: #0f172a;
+  background: transparent;
 }
 
 .fin-card-art--full {
@@ -3210,7 +3237,7 @@
   aspect-ratio: 1.586 / 1;
   border-radius: 13px;
   box-shadow:
-    0 10px 24px -10px rgba(15, 23, 42, 0.42),
+    0 12px 24px -12px color-mix(in srgb, var(--fin-card-accent) 42%, rgba(15, 23, 42, 0.35)),
     0 2px 6px rgba(15, 23, 42, 0.14);
 }
 
@@ -3219,7 +3246,9 @@
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 10%, transparent);
   pointer-events: none;
 }
 
@@ -3229,7 +3258,8 @@
   border-radius: 5px;
   flex-shrink: 0;
   box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.22),
+    0 2px 6px rgba(15, 23, 42, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
     inset 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 
@@ -3366,61 +3396,39 @@
   border-radius: 13px;
 }
 
-.fin-vcard-overlay-actions {
-  position: absolute;
-  top: 9px;
-  right: 9px;
+.fin-vcard-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.fin-vcard-head-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  z-index: 2;
-}
-
-.fin-vcard-overlay-actions .fin-inv-badge {
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-}
-
-.fin-vcard-overlay-actions .fin-inv-badge--open {
-  background: rgba(15, 23, 42, 0.72);
-  color: #f8fafc;
-}
-
-.fin-vcard-overlay-actions .fin-inv-badge--closed {
-  background: rgba(180, 83, 9, 0.88);
-  color: #fffbeb;
-}
-
-.fin-vcard-overlay-actions .fin-inv-badge--overdue {
-  background: rgba(220, 38, 38, 0.9);
-  color: #ffffff;
-}
-
-.fin-vcard-overlay-actions .fin-inv-badge--paid {
-  background: rgba(21, 128, 61, 0.88);
-  color: #f0fdf4;
+  flex-shrink: 0;
 }
 
 .fin-vcard-edit-btn {
   width: 24px;
   height: 24px;
   border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: rgba(15, 23, 42, 0.68);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  color: #fff;
+  border: 1px solid var(--border-hairline);
+  background: var(--fin-card-bg);
+  color: var(--ink-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--dur-fast) ease;
+  user-select: none;
+  transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 
 .fin-vcard-edit-btn:hover {
-  background: rgba(15, 23, 42, 0.88);
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+  border-color: var(--border-strong);
 }
 
 .fin-vcard-body {
@@ -3432,7 +3440,7 @@
 
 .fin-vcard-top {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: space-between;
   gap: 10px;
 }
@@ -3470,10 +3478,10 @@
 
 .fin-vcard-amount {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 1px;
-  flex-shrink: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
 }
 
 .fin-vcard-label {

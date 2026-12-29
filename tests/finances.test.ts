@@ -776,8 +776,17 @@ describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => 
     }
   });
 
-  it('ships valid offline WebP files for all real brand icons and all bank credit cards', () => {
+  it('ships valid offline vector SVG files for all real brand icons and all bank credit cards', () => {
     const publicDir = new URL('../public/', import.meta.url);
+    const assertValidSvg = (fileUrl: URL, label: string) => {
+      const svg = readFileSync(fileUrl, 'utf8');
+      assert.match(svg, /^\s*<svg\b/, `Invalid SVG root in ${label}`);
+      assert.match(svg, /\bviewBox=/, `Missing viewBox in ${label}`);
+      assert.match(svg, /\bwidth=/, `Missing width in ${label}`);
+      assert.match(svg, /\bheight=/, `Missing height in ${label}`);
+      assert.equal(/<script\b/i.test(svg), false, `Disallowed <script> in ${label}`);
+      assert.equal(/\b(?:xlink:)?href\s*=\s*["']https?:/i.test(svg), false, `External href in ${label}`);
+    };
 
     // Every bank must have both a real brand icon and at least one real credit card image
     for (const bank of FINANCE_BANK_BRANDS) {
@@ -785,7 +794,7 @@ describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => 
       assert.ok(iconPath, `Missing real brand image mapping for bank '${bank.id}'`);
       const iconUrl = new URL(`.${iconPath}`, publicDir);
       assert.equal(existsSync(iconUrl), true, `Missing bank icon file: ${iconPath}`);
-      assert.ok(statSync(iconUrl).size > 200, `Bank icon file too small: ${iconPath}`);
+      assert.ok(statSync(iconUrl).size > 120, `Bank icon file too small: ${iconPath}`);
 
       assert.equal(
         FINANCE_CARD_PRESETS.some((card) => card.bankId === bank.id),
@@ -794,28 +803,28 @@ describe('brand catalog, auto-detection, bank matcher, and SVG coverage', () => 
       );
     }
 
-    // Check every mapped brand icon exists on disk
+    // Check every mapped brand icon exists on disk as a safe vector SVG
     let mappedBrandCount = 0;
     for (const brand of FINANCE_BRANDS) {
       const imgPath = getFinanceBrandImagePath(brand.id);
       if (!imgPath) continue;
       mappedBrandCount += 1;
-      assert.match(imgPath, /^\/finance\/brands\/[a-z0-9-]+\.webp$/);
+      assert.match(imgPath, /^\/finance\/brands\/[a-z0-9-]+\.svg$/);
       const fileUrl = new URL(`.${imgPath}`, publicDir);
       assert.equal(existsSync(fileUrl), true, `Missing brand image file: ${imgPath}`);
-      assert.ok(statSync(fileUrl).size > 200, `Brand image file too small: ${imgPath}`);
+      assertValidSvg(fileUrl, imgPath);
     }
     assert.equal(mappedBrandCount, 80);
 
-    // Check every credit card preset exists on disk and has unique IDs
+    // Check every credit card preset exists on disk as a safe vector SVG with unique IDs
     const seenCardIds = new Set<string>();
     for (const card of FINANCE_CARD_PRESETS) {
       assert.equal(seenCardIds.has(card.id), false, `Duplicate card id: ${card.id}`);
       seenCardIds.add(card.id);
-      assert.match(card.imagePath, /^\/finance\/cards\/[a-z0-9-]+\.webp$/);
+      assert.match(card.imagePath, /^\/finance\/cards\/[a-z0-9-]+\.svg$/);
       const fileUrl = new URL(`.${card.imagePath}`, publicDir);
       assert.equal(existsSync(fileUrl), true, `Missing card image file: ${card.imagePath}`);
-      assert.ok(statSync(fileUrl).size > 1000, `Card image file too small: ${card.imagePath}`);
+      assertValidSvg(fileUrl, card.imagePath);
     }
     assert.equal(FINANCE_CARD_PRESETS.length, 28);
   });

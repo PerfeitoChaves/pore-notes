@@ -232,8 +232,9 @@ export function FinanceBadge({
   const tileBg = brand ? brand.tileBg : isCustomMedia ? '#18181B' : fallbackColor;
   const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
   const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
+  const isNeutralTile = Boolean(brand?.isNeutralTile);
   const isLightTile =
-    !showBrandImg && (Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg)));
+    isNeutralTile || Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
 
   const customGlyph = !isCustomMedia && !brand && rawIcon ? rawIcon : null;
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
@@ -248,8 +249,10 @@ export function FinanceBadge({
   return (
     <span
       className={`fin-badge fin-badge--${size}${isLightTile ? ' is-light-tile' : ''}${
-        showCustomImg ? ' has-custom-img' : ''
-      }${showBrandImg ? ' has-brand-img' : ''}${className ? ` ${className}` : ''}`}
+        isNeutralTile ? ' has-neutral-tile' : ''
+      }${showCustomImg ? ' has-custom-img' : ''}${
+        showBrandImg ? ' has-brand-img' : ''
+      }${className ? ` ${className}` : ''}`}
       style={style}
       aria-hidden="true"
     >
@@ -308,8 +311,9 @@ export function FinanceBankBadge({
   const tileBg = brand ? brand.tileBg : isCustomMedia ? '#18181B' : fallbackColor;
   const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
   const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
+  const isNeutralTile = Boolean(brand?.isNeutralTile);
   const isLightTile =
-    !showBrandImg && (Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg)));
+    isNeutralTile || Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const style: CSSProperties = {
@@ -321,8 +325,10 @@ export function FinanceBankBadge({
   return (
     <span
       className={`fin-badge fin-badge--${size}${isLightTile ? ' is-light-tile' : ''}${
-        showCustomImg ? ' has-custom-img' : ''
-      }${showBrandImg ? ' has-brand-img' : ''}${className ? ` ${className}` : ''}`}
+        isNeutralTile ? ' has-neutral-tile' : ''
+      }${showCustomImg ? ' has-custom-img' : ''}${
+        showBrandImg ? ' has-brand-img' : ''
+      }${className ? ` ${className}` : ''}`}
       style={style}
       aria-hidden="true"
     >

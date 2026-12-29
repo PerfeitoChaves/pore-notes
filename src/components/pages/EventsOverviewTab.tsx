@@ -20,6 +20,7 @@ import {
 } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
 import { CalendarIcon, MapPinIcon, PlusIcon, SparklesIcon } from '../Icons';
+import { EventCategoryBadge, EventSubIcon } from './EventIcons';
 import { EventBudgetDonutChart, EventCashflowBarChart, ReadinessRingChart } from './EventsCharts';
 
 export type EventsTabId = EventInsightTab;
@@ -188,9 +189,12 @@ export function EventsOverviewTab({
             <div className="ev-hero-venues">
               {data.ceremonyVenueName && (
                 <span className="ev-venue-line">
-                  <span>
-                    Cerimônia: <b>{data.ceremonyVenueName}</b>
-                    {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <EventSubIcon kind="ceremony_venue" size={14} />
+                    <span>
+                      Cerimônia: <b>{data.ceremonyVenueName}</b>
+                      {data.ceremonyTime ? ` (${data.ceremonyTime})` : ''}
+                    </span>
                   </span>
                   {ceremonyMaps && (
                     <a className="ev-link-pill" href={ceremonyMaps} target="_blank" rel="noopener noreferrer">
@@ -201,10 +205,13 @@ export function EventsOverviewTab({
                 </span>
               )}
               <span className="ev-venue-line">
-                <span>
-                  {data.venueName
-                    ? `${data.ceremonyVenueName ? 'Recepção: ' : ''}${data.venueName}${data.venueAddress ? ` · ${data.venueAddress}` : ''}`
-                    : 'Local ainda não definido — clique em “Detalhes” para preencher.'}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <EventSubIcon kind="reception_venue" size={14} />
+                  <span>
+                    {data.venueName
+                      ? `${data.ceremonyVenueName ? 'Recepção: ' : ''}${data.venueName}${data.venueAddress ? ` · ${data.venueAddress}` : ''}`
+                      : 'Local ainda não definido — clique em “Detalhes” para preencher.'}
+                  </span>
                 </span>
                 {receptionMaps && (
                   <a className="ev-link-pill" href={receptionMaps} target="_blank" rel="noopener noreferrer">
@@ -454,15 +461,18 @@ export function EventsOverviewTab({
                   key={`${c.slot.category}:${c.slot.itemName}`}
                   className={`ev-coverage-pill${c.contracted ? ' is-done' : c.quoting ? ' is-quoting' : ''}`}
                 >
-                  <div className="ev-coverage-info">
-                    <strong>{c.slot.itemName}</strong>
-                    <span>
-                      {c.contracted
-                        ? c.vendors[0]?.vendorName || 'Fechado'
-                        : c.quoting
-                          ? `${c.vendors.length} cotação(ões)`
-                          : `Ideal: ${c.slot.criticalByMonthsBefore}m antes`}
-                    </span>
+                  <div className="ev-coverage-info" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <EventCategoryBadge category={c.slot.category} size="xs" />
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+                      <strong>{c.slot.itemName}</strong>
+                      <span>
+                        {c.contracted
+                          ? c.vendors[0]?.vendorName || 'Fechado'
+                          : c.quoting
+                            ? `${c.vendors.length} cotação(ões)`
+                            : `Ideal: ${c.slot.criticalByMonthsBefore}m antes`}
+                      </span>
+                    </div>
                   </div>
                   {!c.contracted && !readOnly ? (
                     <button
@@ -504,7 +514,7 @@ export function EventsOverviewTab({
                   >
                     <div className="ev-cat-top">
                       <span className="ev-cat-name">
-                        <span className="ev-cat-dot" style={{ background: cat.color }} />
+                        <EventCategoryBadge category={cat.category} size="sm" />
                         <span>{cat.shortLabel}</span>
                       </span>
                       <span className="ev-cat-numbers">

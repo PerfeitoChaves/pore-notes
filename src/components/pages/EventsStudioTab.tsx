@@ -33,6 +33,7 @@ import {
   TrashIcon,
   WalletIcon,
 } from '../Icons';
+import { EventSubIcon } from './EventIcons';
 
 export function EventsStudioTab({
   title,
@@ -190,7 +191,10 @@ export function EventsStudioTab({
 
         <div className="ev-two-col ev-two-col--even">
           <div className="ev-venue-box">
-            <span className="ev-kpi-label">Cerimônia</span>
+            <span className="ev-kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <EventSubIcon kind="ceremony_venue" size={14} />
+              <span>Cerimônia</span>
+            </span>
             <strong>{data.ceremonyVenueName || 'Ainda não definida'}</strong>
             <span className="ev-kpi-sub">
               {[data.ceremonyTime ? `Às ${data.ceremonyTime}` : '', data.ceremonyVenueAddress]
@@ -206,7 +210,10 @@ export function EventsStudioTab({
           </div>
 
           <div className="ev-venue-box">
-            <span className="ev-kpi-label">Recepção / Festa</span>
+            <span className="ev-kpi-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              <EventSubIcon kind="reception_venue" size={14} />
+              <span>Recepção / Festa</span>
+            </span>
             <strong>{data.venueName || 'Ainda não definida'}</strong>
             <span className="ev-kpi-sub">
               {[data.eventTime ? `Às ${data.eventTime}` : '', data.venueAddress]
@@ -301,7 +308,10 @@ export function EventsStudioTab({
             return (
               <div key={sec.id} className="ev-music-col">
                 <div className="ev-cat-top">
-                  <strong style={{ fontSize: '0.86rem' }}>{sec.label}</strong>
+                  <strong style={{ fontSize: '0.86rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <EventSubIcon kind={sec.id} size={14} />
+                    <span>{sec.label}</span>
+                  </strong>
                   <span className="ev-badge">{items.length}</span>
                 </div>
                 <span className="ev-kpi-sub">{sec.hint}</span>
@@ -426,7 +436,8 @@ export function EventsStudioTab({
               className={`ev-chip${packFilter === cat.id ? ' is-active' : ''}`}
               onClick={() => setPackFilter(cat.id)}
             >
-              {cat.label}
+              <EventSubIcon kind={cat.id} size={12} />
+              <span>{cat.label}</span>
             </button>
           ))}
         </div>

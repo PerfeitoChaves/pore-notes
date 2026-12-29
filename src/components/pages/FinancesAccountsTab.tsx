@@ -258,28 +258,10 @@ export function FinancesAccountsTab({
                     >
                       <div className="fin-vcard-media">
                         <FinanceCardArt account={entry.account} variant="full" />
-                        <div className="fin-vcard-overlay-actions">
-                          <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>
-                            {statusLabel(inv.status)}
-                          </span>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              className="fin-vcard-edit-btn"
-                              aria-label={`Editar ${entry.account.name}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setAccountDraft(createAccountDraft(cur, entry.account));
-                              }}
-                            >
-                              <EditIcon size={12} />
-                            </button>
-                          )}
-                        </div>
                       </div>
 
                       <div className="fin-vcard-body">
-                        <div className="fin-vcard-top">
+                        <div className="fin-vcard-head-row">
                           <div className="fin-vcard-id">
                             <FinanceBankBadge account={entry.account} size="sm" />
                             <div className="fin-vcard-id-copy">
@@ -289,6 +271,27 @@ export function FinancesAccountsTab({
                               <div className="fin-vcard-name">{entry.account.name}</div>
                             </div>
                           </div>
+                          <div className="fin-vcard-head-actions">
+                            <span className={`fin-inv-badge fin-inv-badge--${inv.status}`}>
+                              {statusLabel(inv.status)}
+                            </span>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                className="fin-vcard-edit-btn"
+                                aria-label={`Editar ${entry.account.name}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setAccountDraft(createAccountDraft(cur, entry.account));
+                                }}
+                              >
+                                <EditIcon size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="fin-vcard-top">
                           <div className="fin-vcard-amount">
                             <span className="fin-vcard-label">
                               Fatura · {getMonthNamePt(invMonth0).toLowerCase()}

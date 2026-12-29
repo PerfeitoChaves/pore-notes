@@ -18,6 +18,7 @@ import {
 } from '../../lib/eventsAnalytics';
 import { formatCentsForInput, formatMoney, parseMoneyInputToCents } from '../../lib/finances';
 import { CheckIcon, DownloadIcon, EditIcon, PlusIcon, SparklesIcon, TrashIcon } from '../Icons';
+import { EventCategoryBadge } from './EventIcons';
 import { EventBudgetDonutChart, EventCashflowBarChart, PayerSplitBar } from './EventsCharts';
 
 type CashflowFilter = 'all' | 'pending' | 'overdue' | 'paid';
@@ -468,7 +469,7 @@ export function EventsFinancesTab({
               <div key={cat.category} className="ev-cat-item">
                 <div className="ev-cat-top">
                   <span className="ev-cat-name">
-                    <span className="ev-cat-dot" style={{ background: cat.color }} />
+                    <EventCategoryBadge category={cat.category} size="sm" />
                     <span>{cat.label}</span>
                   </span>
                   <div className="ev-cat-numbers">

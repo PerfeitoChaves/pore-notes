@@ -18,6 +18,7 @@ import {
 } from '../../lib/events';
 import { SCHEDULE_TRACK_META, computeScheduleMetrics } from '../../lib/eventsAnalytics';
 import { CheckIcon, ClockIcon, CopyIcon, EditIcon, MapPinIcon, PlusIcon, RefreshCwIcon, TrashIcon } from '../Icons';
+import { EventSubIcon } from './EventIcons';
 
 type ScheduleSubView = 'dates' | 'milestones' | 'day';
 type MilestoneFilter = 'all' | 'pending' | 'overdue' | 'done' | 'high';
@@ -552,7 +553,7 @@ export function EventsScheduleTab({
                     className={`ev-chip${trackFilter === tr ? ' is-active' : ''}`}
                     onClick={() => setTrackFilter(tr)}
                   >
-                    <span className="ev-chip-dot" style={{ background: SCHEDULE_TRACK_META[tr].color }} />
+                    <EventSubIcon kind={tr} size={12} />
                     <span>{SCHEDULE_TRACK_META[tr].label}</span>
                   </button>
                 ))}
@@ -598,8 +599,8 @@ export function EventsScheduleTab({
                       <span className="ev-timeline-title">{block.title}</span>
                       <div className="ev-row-meta">
                         <span className="ev-badge">
-                          <span className="ev-chip-dot" style={{ background: trackMeta.color }} />
-                          {trackMeta.label}
+                          <EventSubIcon kind={track} size={12} />
+                          <span>{trackMeta.label}</span>
                         </span>
                         {hasOverlap && <span className="ev-badge ev-badge--warn">Conflito / paralelo</span>}
                         {block.location && <span>{block.location}</span>}

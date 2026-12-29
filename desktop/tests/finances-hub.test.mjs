@@ -173,9 +173,9 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await appleRow.waitFor({ state: 'visible' });
   const appleBrandImg = appleRow.locator('.fin-badge img.fin-brand-img');
   await appleBrandImg.waitFor({ state: 'visible' });
-  assert.match(await appleBrandImg.getAttribute('src') ?? '', /\/finance\/brands\/appletv\.webp$/);
+  assert.match(await appleBrandImg.getAttribute('src') ?? '', /\/finance\/brands\/appletv\.svg$/);
   await page.waitForFunction(() => {
-    const img = document.querySelector('img.fin-brand-img[src$="/finance/brands/appletv.webp"]');
+    const img = document.querySelector('img.fin-brand-img[src$="/finance/brands/appletv.svg"]');
     return Boolean(img && img.complete && img.naturalWidth > 0);
   });
   assert.equal(await appleRow.locator('.fin-badge-mono').count(), 0);
@@ -187,7 +187,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await vcardImg.waitFor({ state: 'visible' });
   assert.match(
     await vcardImg.getAttribute('src') ?? '',
-    /\/finance\/cards\/nubank-ultravioleta\.webp$/,
+    /\/finance\/cards\/nubank-ultravioleta\.svg$/,
   );
   await page.waitForFunction(() => {
     const img = document.querySelector('.fin-vcard img.fin-card-art-img');

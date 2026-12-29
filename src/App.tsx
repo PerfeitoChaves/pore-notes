@@ -1927,10 +1927,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       if (opts?.totalBudgetCents !== undefined && opts.totalBudgetCents > 0) {
         data.totalBudgetCents = opts.totalBudgetCents;
       }
+      const defaultIconByPreset: Record<EventPresetKind, string> = {
+        wedding: ':icon:wedding-rings:',
+        party: ':icon:party-confetti:',
+        corporate: ':icon:briefcase:',
+        trip: ':icon:honeymoon:',
+        custom: ':icon:champagne:',
+      };
       const created = createNewNote(
         {
           pageType: 'events',
           title: opts?.title?.trim() || (preset === 'wedding' ? 'Nosso Casamento' : 'Novo Evento'),
+          icon: defaultIconByPreset[preset],
           content: serializeEventsData(data),
         },
         undefined,
