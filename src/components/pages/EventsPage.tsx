@@ -862,7 +862,7 @@ export function EventsPage({
   if (!note || viewMode === 'gallery') {
     return (
       <>
-        <div key="ev-hub-gallery" className="pore-view-enter">
+        <div key="ev-hub-gallery" className="pore-view-enter pore-view-fill">
         <EventsHubGallery
           eventNotes={allEventNotes ?? (note ? [note] : [])}
           lockedNoteIds={lockedNoteIds}

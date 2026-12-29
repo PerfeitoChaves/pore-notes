@@ -62,7 +62,7 @@ test('created note, checklist, kanban, agenda and Finanças persist across reloa
   };
 
   // 5. Finanças (via rail button)
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await openFinTab('Carteira & Assinaturas', 'Visões de carteira e assinaturas', 'Contas & Cartões');
   await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();
@@ -96,7 +96,7 @@ test('created note, checklist, kanban, agenda and Finanças persist across reloa
   assert.match(sidebarText, /Agenda CI/);
 
   // Reopen Finanças and verify account, expense, and goal persisted
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await openFinTab('Extrato');
   assert.match(await live('.fin-list').innerText(), /Internet CI/);

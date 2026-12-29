@@ -76,7 +76,7 @@ test('axe-core WCAG audit & desktop/mobile light/dark visual captures', { skip, 
   reports.push(await auditPage(page, 'Meu Dia (light)'));
 
   // 2. Finanças with realistic sample items
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await clickTab('Contas & Cartões');
   await live('.fin-quick-preset-btn', { hasText: 'Conta Principal' }).click();

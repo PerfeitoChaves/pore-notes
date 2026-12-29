@@ -260,12 +260,15 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.getByRole('button', { name: /Todos os eventos/ }).click();
   assert.equal(await page.locator('.ev-hub-card').count(), 3);
   await page.getByRole('button', { name: 'Arquivar Aniversário 30 Anos (Cópia)' }).click();
-  assert.equal(await page.locator('.ev-hub-card').count(), 2);
+  await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 2);
+  assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 2);
   await page.getByRole('tab', { name: 'Arquivados' }).click();
-  assert.equal(await page.locator('.ev-hub-card').count(), 1);
+  await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 1);
+  assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 1);
   await page.getByRole('button', { name: 'Restaurar Aniversário 30 Anos (Cópia)' }).click();
   await page.getByRole('tab', { name: 'Ativos' }).click();
-  assert.equal(await page.locator('.ev-hub-card').count(), 3);
+  await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 3);
+  assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 3);
 
   // Mobile layout check on populated gallery + all 6 tabs of the wedding event at 412x915
   await page.setViewportSize({ width: 412, height: 915 });

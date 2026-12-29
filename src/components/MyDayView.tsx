@@ -849,7 +849,7 @@ export function MyDayView({
                       <button
                         type="button"
                         className="day-row-source"
-                        data-opens="*finances"
+                        data-opens="screen:finances"
                         onClick={() =>
                           onOpenFinances
                             ? onOpenFinances(financesOverview.primaryNoteId!)
@@ -885,7 +885,7 @@ export function MyDayView({
                           <li
                             key={entry.key}
                             className={`day-fin-item${occ.paid ? ' is-paid' : ''}`}
-                            data-opens="*finances"
+                            data-opens="screen:finances"
                           >
                             <button
                               type="button"
@@ -944,7 +944,7 @@ export function MyDayView({
                     <button
                       type="button"
                       className="day-row-source"
-                      data-opens="*events"
+                      data-opens="screen:events"
                       onClick={() =>
                         onOpenEvents
                           ? onOpenEvents(eventsOverview.primaryEvent!.noteId)
@@ -976,7 +976,7 @@ export function MyDayView({
                           <button
                             type="button"
                             className="day-ev-item"
-                            data-opens="*events"
+                            data-opens="screen:events"
                             onClick={() =>
                               onOpenEvents
                                 ? onOpenEvents(entry.noteId)

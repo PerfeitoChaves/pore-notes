@@ -20,7 +20,7 @@ test('app navigates and saves local data cleanly while completely offline', { sk
   await context.setOffline(true);
 
   // Navigate to Finanças and record an offline transaction
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('.fin-add-expense-btn').click();
@@ -42,7 +42,7 @@ test('app navigates and saves local data cleanly while completely offline', { sk
   await context.setOffline(false);
   await page.waitForTimeout(700);
   await page.reload({ waitUntil: 'networkidle' });
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Extrato' }).click();
   assert.match(await live('.fin-list').innerText(), /Compra Offline/);

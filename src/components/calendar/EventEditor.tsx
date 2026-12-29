@@ -735,6 +735,7 @@ export function EventEditor({
       className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         ref={formRef}
+        data-motion={stage}
         className={`cal-sheet${hasCover ? ' has-cover' : ''}`}
         style={{ '--cal-color': effectiveColor } as React.CSSProperties}
         role="dialog"
@@ -742,7 +743,7 @@ export function EventEditor({
         onSubmit={handleSubmit}
       >
         {hasCover && (
-          <CoverView cover={draft.cover as string} data-motion={stage} className="cal-sheet-cover">
+          <CoverView cover={draft.cover as string} className="cal-sheet-cover">
             <div className="cal-sheet-cover-actions">
               <button type="button" onClick={() => setCoverPicker(true)}>
                 Trocar capa

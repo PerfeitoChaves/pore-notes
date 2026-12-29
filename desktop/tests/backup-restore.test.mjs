@@ -20,7 +20,7 @@ test('export backup -> wipe local storage & IndexedDB -> restore recovers data',
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
 
   // Create recognizable finance data
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('.fin-add-expense-btn').click();
   await page.locator('#fin-name-input').fill('Sentinela Backup 991');
@@ -82,7 +82,7 @@ test('export backup -> wipe local storage & IndexedDB -> restore recovers data',
   }
 
   // Verify sentinel finance item returned
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-page').waitFor({ state: 'visible' });
   await live('[role="tablist"][aria-label="Visualização de Finanças"] button', { hasText: 'Extrato' }).click();
   assert.match(await live('.fin-list').innerText(), /Sentinela Backup 991/);

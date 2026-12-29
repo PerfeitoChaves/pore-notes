@@ -90,7 +90,7 @@ test('Finanças stays responsive with 1,000 items, 6 accounts, and 5 goals', { s
 
   const live = (selector, opts) => page.locator(`${selector}:not(.stage-ghost *)`, opts);
   const t0 = Date.now();
-  await page.locator('.app-rail .app-rail-btn[data-opens="*finances"]').click();
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]').click();
   await live('.fin-exec-kpis').waitFor({ state: 'visible', timeout: 15000 });
   const loadMs = Date.now() - t0;
   console.log(`[stress] Finanças 1,000 items loaded in ${loadMs} ms`);

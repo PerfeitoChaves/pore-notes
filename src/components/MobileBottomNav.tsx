@@ -117,7 +117,7 @@ export function MobileBottomNav({
         <button
           type="button"
           className={`mobile-nav-item${!sidebarOpen && !myDayOpen && financesActive ? ' is-active' : ''}`}
-          data-opens="*finances"
+          data-opens="screen:finances"
           onClick={onOpenFinances}
           aria-label="Abrir Finanças"
         >

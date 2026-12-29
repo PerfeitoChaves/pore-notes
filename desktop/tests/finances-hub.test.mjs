@@ -49,7 +49,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   };
 
   // 1. Open Finanças via left rail button -> lands on Resumo
-  const finRailBtn = page.locator('.app-rail .app-rail-btn[data-opens="*finances"]');
+  const finRailBtn = page.locator('.app-rail .app-rail-btn[data-opens="screen:finances"]');
   await finRailBtn.waitFor({ state: 'visible' });
   await finRailBtn.click();
   await live('.fin-page').waitFor({ state: 'visible' });
@@ -133,10 +133,10 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   const importDialog = page.locator('[aria-label="Importar extrato CSV ou OFX"]');
   await importDialog.waitFor({ state: 'visible' });
   await page.keyboard.press('Escape');
-  if (await importDialog.isVisible().catch(() => false)) {
+  await importDialog.waitFor({ state: 'detached', timeout: 2000 }).catch(async () => {
     await importDialog.locator('button[aria-label*="Fechar"], button:has-text("Cancelar")').first().click();
-  }
-  await importDialog.waitFor({ state: 'detached' });
+    await importDialog.waitFor({ state: 'detached' });
+  });
 
   // 5. Create a Goal and deposit +500
   await clickTab('Metas');

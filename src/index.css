@@ -19632,6 +19632,13 @@ html[data-springs='on'] .pore-view-enter {
   animation: pore-view-rise var(--motion-move-dur) var(--motion-move);
 }
 
+.pore-view-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 @media (min-width: 768px) {
   html[data-springs='on'] .sidebar {
     transition: border-color var(--dur-fast) ease;
