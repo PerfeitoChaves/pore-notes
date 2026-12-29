@@ -249,18 +249,26 @@ export function officePicture(file: Blob, entries: Record<string, Uint8Array>, p
 /**
  * Reads the text, tables and pictures of a DOCX natively in the browser.
  */
-export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
+export async function parseDocxBlob(
+  blob: Blob,
+  options?: { skipImages?: boolean; maxBlocks?: number },
+): Promise<DocxParsed> {
+  const skipImages = options?.skipImages ?? false;
+  const maxBlocks = options?.maxBlocks;
   const buffer = new Uint8Array(await blob.arrayBuffer());
   const unzipped = safeUnzipXml(
     buffer,
     (norm) =>
-      norm === 'word/document.xml' || norm === 'word/_rels/document.xml.rels' || norm.startsWith('word/media/'),
+      norm === 'word/document.xml' ||
+      (!skipImages && (norm === 'word/_rels/document.xml.rels' || norm.startsWith('word/media/'))),
   );
   const docBytes = findZipEntry(unzipped, 'word/document.xml');
   if (!docBytes) {
     throw new Error('Arquivo DOCX inválido (word/document.xml ausente).');
   }
-  const targets = parseRelationships(findZipEntry(unzipped, 'word/_rels/document.xml.rels'), 'word');
+  const targets = skipImages
+    ? new Map<string, string>()
+    : parseRelationships(findZipEntry(unzipped, 'word/_rels/document.xml.rels'), 'word');
 
   const xmlText = strFromU8(docBytes);
   const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
@@ -270,6 +278,7 @@ export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
   const mdBlocks: string[] = [];
 
   for (let i = 0; i < body.children.length; i += 1) {
+    if (maxBlocks !== undefined && blocks.length >= maxBlocks) break;
     const child = body.children[i];
     if (child.localName === 'p') {
       const parsed = parseDocxParagraphElement(child);
@@ -277,9 +286,12 @@ export async function parseDocxBlob(blob: Blob): Promise<DocxParsed> {
         blocks.push({ type: 'paragraph', paragraph: parsed });
         mdBlocks.push(paragraphToMarkdown(parsed));
       }
-      for (const blip of getAllDescendantsByLocalName(child, 'blip')) {
-        const image = officePicture(blob, unzipped, targets.get(blip.getAttribute('r:embed') ?? ''));
-        if (image) blocks.push({ type: 'image', image });
+      if (!skipImages && (maxBlocks === undefined || blocks.length < maxBlocks)) {
+        for (const blip of getAllDescendantsByLocalName(child, 'blip')) {
+          if (maxBlocks !== undefined && blocks.length >= maxBlocks) break;
+          const image = officePicture(blob, unzipped, targets.get(blip.getAttribute('r:embed') ?? ''));
+          if (image) blocks.push({ type: 'image', image });
+        }
       }
     } else if (child.localName === 'tbl') {
       const rowEls = getDirectChildrenByLocalName(child, 'tr');
@@ -498,7 +510,12 @@ function parseWorksheetRows(xmlBytes: Uint8Array, sharedStrings: string[], looks
 /**
  * Extracts sheets and cell values from .xlsx, .csv, or .tsv files natively in the browser.
  */
-export async function parseExcelBlob(blob: Blob, filename: string): Promise<ExcelParsed> {
+export async function parseExcelBlob(
+  blob: Blob,
+  filename: string,
+  options?: { maxSheets?: number },
+): Promise<ExcelParsed> {
+  const maxSheets = options?.maxSheets;
   const lower = filename.toLowerCase();
 
   if (lower.endsWith('.xls') && !lower.endsWith('.xlsx')) {
@@ -532,6 +549,7 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
   const relsBytes = findZipEntry(unzipped, 'xl/_rels/workbook.xml.rels');
 
   const sheets: ExcelSheet[] = [];
+  let nonEmpty = 0;
 
   if (workbookBytes && relsBytes) {
     const wbDoc = new DOMParser().parseFromString(strFromU8(workbookBytes), 'application/xml');
@@ -563,7 +581,12 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
       const targetPath = relMap.get(rId);
       const sheetBytes = targetPath ? findZipEntry(unzipped, targetPath) : null;
       if (sheetBytes) {
-        sheets.push({ name, rows: parseWorksheetRows(sheetBytes, sharedStrings, looks) });
+        const rows = parseWorksheetRows(sheetBytes, sharedStrings, looks);
+        sheets.push({ name, rows });
+        if (rows.length > 0) {
+          nonEmpty += 1;
+          if (maxSheets !== undefined && nonEmpty >= maxSheets) break;
+        }
       }
     }
   }
@@ -573,12 +596,17 @@ export async function parseExcelBlob(blob: Blob, filename: string): Promise<Exce
     const sheetPaths = Object.keys(unzipped)
       .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
       .sort();
-    sheetPaths.forEach((path, idx) => {
+    for (let idx = 0; idx < sheetPaths.length; idx += 1) {
+      const rows = parseWorksheetRows(unzipped[sheetPaths[idx]], sharedStrings, looks);
       sheets.push({
         name: `Planilha ${idx + 1}`,
-        rows: parseWorksheetRows(unzipped[path], sharedStrings, looks),
+        rows,
       });
-    });
+      if (rows.length > 0) {
+        nonEmpty += 1;
+        if (maxSheets !== undefined && nonEmpty >= maxSheets) break;
+      }
+    }
   }
 
   return { sheets };

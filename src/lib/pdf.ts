@@ -92,20 +92,40 @@ export interface PdfBookMetadata {
   fileHash: string;
 }
 
-async function renderFirstPageCover(doc: PDFDocumentProxy, width: number): Promise<Blob | null> {
-  if (doc.numPages < 1) return null;
-  const { canvas, done } = drawPdfPage(await doc.getPage(1), width, 1);
+async function renderFirstPageCover(
+  doc: PDFDocumentProxy,
+  width: number,
+  isCancelled?: () => boolean,
+): Promise<Blob | null> {
+  if (doc.numPages < 1 || isCancelled?.()) return null;
+  const page = await doc.getPage(1);
+  if (isCancelled?.()) return null;
+  const { canvas, done, cancel } = drawPdfPage(page, width, 1);
+  if (isCancelled?.()) {
+    cancel();
+    canvas.width = 0;
+    return null;
+  }
   await done;
+  if (isCancelled?.()) {
+    canvas.width = 0;
+    return null;
+  }
   const picture = await new Promise<Blob | null>((ready) => canvas.toBlob(ready, 'image/webp', 0.85));
   canvas.width = 0;
-  return picture;
+  return isCancelled?.() ? null : picture;
 }
 
 /** The first page as a small picture, for lists. Null for a PDF with a password. */
-export async function pdfCover(blob: Blob, width: number): Promise<Blob | null> {
+export async function pdfCover(
+  blob: Blob,
+  width: number,
+  isCancelled?: () => boolean,
+): Promise<Blob | null> {
+  if (isCancelled?.()) return null;
   const { doc, close } = await openPdf(blob);
   try {
-    return await renderFirstPageCover(doc, width);
+    return await renderFirstPageCover(doc, width, isCancelled);
   } finally {
     close();
   }

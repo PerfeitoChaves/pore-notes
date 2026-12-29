@@ -612,6 +612,41 @@ export async function readMediaHeads(ids?: string[]): Promise<Map<string, MediaH
   });
 }
 
+export interface StoredMediaMetaEntry extends StoredMediaMeta {
+  encrypted: boolean;
+  encryptedNoteId?: string;
+}
+
+/** Lists only media metadata via cursor, immediately discarding blob/ciphertext payloads. */
+export async function listAllMediaMeta(): Promise<StoredMediaMetaEntry[]> {
+  const db = await openMediaDb();
+  return new Promise((resolve, reject) => {
+    const out: StoredMediaMetaEntry[] = [];
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const req = tx.objectStore(STORE_NAME).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const r = cursor.value as StoredMediaRecord | undefined;
+      if (r) {
+        out.push({
+          id: r.id,
+          name: r.name,
+          mime: r.mime,
+          size: r.size,
+          createdAt: r.createdAt,
+          ownerNoteId: r.ownerNoteId,
+          encrypted: Boolean(r.encrypted),
+          encryptedNoteId: r.encrypted?.noteId,
+        });
+      }
+      cursor.continue();
+    };
+    tx.oncomplete = () => resolve(out);
+    tx.onabort = () => reject(tx.error ?? new Error('Erro ao listar metadados de mídias.'));
+  });
+}
+
 /** One file as it is stored, locked or not. */
 export async function getRawMediaRecord(id: string): Promise<StoredMediaRecord | null> {
   return readRawMediaRecord(await openMediaDb(), id);

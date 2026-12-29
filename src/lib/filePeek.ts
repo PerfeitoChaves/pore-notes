@@ -23,8 +23,15 @@ export interface WordLine {
 
 const MB = 1024 * 1024;
 /** A peek is not worth unpacking a file larger than this. */
-const LIMITS: Partial<Record<string, number>> = { pdf: 60 * MB, docx: 20 * MB, slides: 40 * MB, sheet: 4 * MB };
+const LIMITS: Partial<Record<string, number>> = {
+  pdf: 25 * MB,
+  docx: 8 * MB,
+  slides: 15 * MB,
+  sheet: 2 * MB,
+};
 const TEXT_BYTES = 4096;
+const WEB_PREVIEW_MAX_BYTES = 256 * 1024;
+const CSV_PEEK_BYTES = 16 * 1024;
 
 /** Kinds with nothing to read ahead: they show a cover, a frame or their glyph. */
 const NO_PEEK = new Set<ReaderId | null>(['book', 'audio', 'video', 'image']);
@@ -55,36 +62,55 @@ export function wordLines(text: string): WordLine[] {
     });
 }
 
-async function makePeek(item: { id: string; name: string; mime: string }): Promise<FilePeek | null> {
+async function makePeek(
+  item: { id: string; name: string; mime: string },
+  isCancelled: () => boolean,
+): Promise<FilePeek | null> {
+  if (isCancelled()) return null;
   const blob = (await getMediaRecord(item.id))?.blob;
+  if (isCancelled()) return null;
   const reader = readerOf(item);
   if (!blob || blob.size > (LIMITS[reader ?? ''] ?? Infinity)) return null;
   const start = async (bytes: number) => decodeText(new Uint8Array(await blob.slice(0, bytes).arrayBuffer()));
 
   switch (reader) {
     case 'pdf': {
-      const cover = await (await import('./pdf')).pdfCover(blob, 480);
-      return cover && { kind: 'page', url: URL.createObjectURL(cover) };
+      const cover = await (await import('./pdf')).pdfCover(blob, 320, isCancelled);
+      if (isCancelled() || !cover) return null;
+      return { kind: 'page', url: URL.createObjectURL(cover) };
     }
     case 'docx': {
-      const { blocks } = await (await import('./officeParsers')).parseDocxBlob(blob);
-      return blocks.length > 0 ? { kind: 'document', blocks: blocks.slice(0, 14) } : null;
+      const { blocks } = await (await import('./officeParsers')).parseDocxBlob(blob, {
+        skipImages: true,
+        maxBlocks: 14,
+      });
+      return !isCancelled() && blocks.length > 0 ? { kind: 'document', blocks } : null;
     }
     case 'sheet': {
-      const { sheets } = await (await import('./officeParsers')).parseExcelBlob(blob, item.name);
-      const rows = (sheets.find((sheet) => sheet.rows.length > 0)?.rows ?? []).slice(0, 12).map((row) => row.slice(0, 5));
-      return rows.length > 0 ? { kind: 'table', rows } : null;
+      const isPlainSheet = /\.(csv|tsv)$/i.test(item.name) || item.mime.toLowerCase().includes('text/csv');
+      const target = isPlainSheet ? blob.slice(0, CSV_PEEK_BYTES) : blob;
+      const { sheets } = await (await import('./officeParsers')).parseExcelBlob(target, item.name, {
+        maxSheets: 1,
+      });
+      const rows = (sheets.find((sheet) => sheet.rows.length > 0)?.rows ?? [])
+        .slice(0, 12)
+        .map((row) => row.slice(0, 5));
+      return !isCancelled() && rows.length > 0 ? { kind: 'table', rows } : null;
     }
     case 'slides': {
       const { ratio, points, slides } = await (await import('./slides')).parseSlides(blob, 1);
-      return slides[0] ? { kind: 'slide', deck: { ratio, points }, slide: slides[0] } : null;
+      return !isCancelled() && slides[0]
+        ? { kind: 'slide', deck: { ratio, points }, slide: slides[0] }
+        : null;
     }
     case 'zip': {
       const names = (await (await import('./zipFile')).listZip(blob)).map((entry) => entry.path.split('/').pop()!);
-      return names.length > 0 ? { kind: 'names', names: names.slice(0, 7), more: Math.max(0, names.length - 7) } : null;
+      return !isCancelled() && names.length > 0
+        ? { kind: 'names', names: names.slice(0, 7), more: Math.max(0, names.length - 7) }
+        : null;
     }
     case 'web':
-      return blob.size > MB ? null : { kind: 'web', html: await start(MB) };
+      return blob.size > WEB_PREVIEW_MAX_BYTES ? null : { kind: 'web', html: await start(WEB_PREVIEW_MAX_BYTES) };
     case 'markdown':
       return { kind: 'words', lines: wordLines(await start(TEXT_BYTES)) };
     case 'json':
@@ -105,8 +131,9 @@ async function makePeek(item: { id: string; name: string; mime: string }): Promi
   }
 }
 
-const peeks = new OnDemand(makePeek, 2, {
+const peeks = new OnDemand(makePeek, 1, {
   maxReady: 60,
+  yieldBetweenJobs: true,
   onEvict: (_id, peek) => {
     if (peek.kind === 'page' && peek.url.startsWith('blob:')) {
       URL.revokeObjectURL(peek.url);
@@ -121,5 +148,5 @@ export function useFilePeek(
   item: { id: string; name: string; mime: string; encrypted: boolean },
 ): FilePeek | null | undefined {
   const none = item.encrypted || NO_PEEK.has(readerOf(item));
-  return useOnDemand(ref, peeks, none ? null : { id: item.id, name: item.name, mime: item.mime });
+  return useOnDemand(ref, peeks, none ? null : { id: item.id, name: item.name, mime: item.mime }, 140);
 }

@@ -1,4 +1,4 @@
-import { deleteMediaRecordsByIds, listAllRawMediaRecords } from './mediaStore';
+import { deleteMediaRecordsByIds, listAllMediaMeta } from './mediaStore';
 import { mediaInUse } from './mediaRefs.ts';
 import { readMediaHistory } from './versionHistory';
 import { getSafeActivityNoteLabel } from './activityLog';
@@ -60,7 +60,7 @@ export async function inspectWorkspaceMedia(
   unlockedIds: Set<string>,
 ): Promise<MediaDiagnosticsReport> {
   const [rawRecords, history] = await Promise.all([
-    listAllRawMediaRecords(),
+    listAllMediaMeta(),
     readMediaHistory(new Set(notes.map((n) => n.id))),
   ]);
 
@@ -110,7 +110,7 @@ export async function inspectWorkspaceMedia(
       const inLibrary = libraryMediaIds.has(rec.id);
       const inSystem = systemMediaIds.has(rec.id);
       const inSnap = history.references.has(rec.id);
-      const ownerId = rec.ownerNoteId ?? rec.encrypted?.noteId;
+      const ownerId = rec.ownerNoteId ?? rec.encryptedNoteId;
       const isOrphan = refs.length === 0 && !inLibrary && !inSystem && !inSnap && !rec.encrypted && !unsaid;
       const hidden = Boolean(rec.encrypted && (!ownerId || !unlockedIds.has(ownerId)));
 

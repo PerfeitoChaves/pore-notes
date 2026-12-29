@@ -33,7 +33,7 @@ const LISTS = [
   '.books-grid',
   '.books-reading-cards',
   '.gallery-grid',
-  '.files-list',
+  '.files-list:not(.files-explorer-list)',
   '.ev-gallery-grid',
   '.ev-row-list',
   '.ev-flat-list',

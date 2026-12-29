@@ -5,10 +5,77 @@ import {
   MAX_SLIDES_BYTES,
   findZipEntry,
   officePicture,
+  parseDocxBlob,
   parseExcelBlob,
   safeUnzipXml,
   writeCellNumber,
 } from '../src/lib/officeParsers.ts';
+
+interface FakeEl {
+  localName: string;
+  children: FakeEl[];
+  textContent: string;
+  getAttribute(name: string): string | null;
+  getAttributeNS(_ns: string, name: string): string | null;
+}
+
+function makeFakeEl(localName: string, attrs: Record<string, string>, children: FakeEl[], textContent = ''): FakeEl {
+  return {
+    localName,
+    children,
+    textContent,
+    getAttribute: (name: string) => attrs[name] ?? null,
+    getAttributeNS: (_ns: string, name: string) => attrs[`r:${name}`] ?? attrs[name] ?? null,
+  };
+}
+
+function parseMiniXml(xml: string): { documentElement: FakeEl } {
+  const tokens = xml.match(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<[^>]+>|[^<]+/g) ?? [];
+  const stack: FakeEl[] = [];
+  let root: FakeEl | null = null;
+  for (const tok of tokens) {
+    if (tok.startsWith('<!--') || tok.startsWith('<?')) continue;
+    if (tok.startsWith('</')) {
+      stack.pop();
+      continue;
+    }
+    if (tok.startsWith('<')) {
+      const selfClose = tok.endsWith('/>');
+      const inner = tok.slice(1, selfClose ? -2 : -1).trim();
+      const [rawTag, ...rest] = inner.split(/\s+/);
+      const localName = rawTag.includes(':') ? rawTag.split(':').pop()! : rawTag;
+      const attrs: Record<string, string> = {};
+      const attrStr = rest.join(' ');
+      for (const m of attrStr.matchAll(/([\w:-]+)="([^"]*)"/g)) {
+        attrs[m[1]] = m[2];
+      }
+      const el = makeFakeEl(localName, attrs, []);
+      if (stack.length > 0) stack[stack.length - 1].children.push(el);
+      else root = el;
+      if (!selfClose) stack.push(el);
+      continue;
+    }
+    if (stack.length > 0) {
+      stack[stack.length - 1].textContent += tok;
+    }
+  }
+  return { documentElement: root ?? makeFakeEl('empty', {}, []) };
+}
+
+async function withFakeDomParser<T>(fn: () => Promise<T>): Promise<T> {
+  const prev = (globalThis as { DOMParser?: unknown }).DOMParser;
+  (globalThis as { DOMParser?: unknown }).DOMParser = class {
+    parseFromString(xml: string) {
+      return parseMiniXml(xml);
+    }
+  };
+  try {
+    return await fn();
+  } finally {
+    if (prev === undefined) delete (globalThis as { DOMParser?: unknown }).DOMParser;
+    else (globalThis as { DOMParser?: unknown }).DOMParser = prev;
+  }
+}
 
 describe('officeParsers pure helpers', () => {
   it('exports MAX_SLIDES_BYTES as 80 MB', () => {
@@ -111,5 +178,65 @@ describe('officeParsers pure helpers', () => {
       ['A,B', 'C'],
       ['1,2', '3'],
     ]);
+  });
+
+  it('supports skipImages and maxBlocks in parseDocxBlob', async () => {
+    const docx = zipSync({
+      'word/document.xml': strToU8(
+        '<w:document><w:body>' +
+          '<w:p><w:r><w:t>Primeiro</w:t></w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing></w:p>' +
+          '<w:p><w:r><w:t>Segundo</w:t></w:r></w:p>' +
+          '<w:p><w:r><w:t>Terceiro</w:t></w:r></w:p>' +
+          '</w:body></w:document>',
+      ),
+      'word/_rels/document.xml.rels': strToU8(
+        '<Relationships><Relationship Id="rId1" Target="media/img1.png"/></Relationships>',
+      ),
+      'word/media/img1.png': new Uint8Array([137, 80, 78, 71]),
+    });
+
+    await withFakeDomParser(async () => {
+      const full = await parseDocxBlob(new Blob([docx]));
+      assert.equal(full.blocks.length, 4);
+      assert.equal(full.blocks[1].type, 'image');
+
+      const preview = await parseDocxBlob(new Blob([docx]), { skipImages: true, maxBlocks: 2 });
+      assert.equal(preview.blocks.length, 2);
+      assert.ok(preview.blocks.every((b) => b.type === 'paragraph'));
+      assert.equal(preview.markdown, 'Primeiro\n\nSegundo');
+    });
+  });
+
+  it('supports maxSheets in parseExcelBlob for xlsx archives', async () => {
+    const xlsx = zipSync({
+      'xl/workbook.xml': strToU8(
+        '<workbook><sheets>' +
+          '<sheet name="Aba1" r:id="rId1"/>' +
+          '<sheet name="Aba2" r:id="rId2"/>' +
+          '</sheets></workbook>',
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        '<Relationships>' +
+          '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>' +
+          '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>' +
+          '</Relationships>',
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        '<worksheet><sheetData><row r="1"><c r="A1"><v>10</v></c></row></sheetData></worksheet>',
+      ),
+      'xl/worksheets/sheet2.xml': strToU8(
+        '<worksheet><sheetData><row r="1"><c r="A1"><v>20</v></c></row></sheetData></worksheet>',
+      ),
+    });
+
+    await withFakeDomParser(async () => {
+      const full = await parseExcelBlob(new Blob([xlsx]), 'dados.xlsx');
+      assert.equal(full.sheets.length, 2);
+
+      const preview = await parseExcelBlob(new Blob([xlsx]), 'dados.xlsx', { maxSheets: 1 });
+      assert.equal(preview.sheets.length, 1);
+      assert.equal(preview.sheets[0].name, 'Aba1');
+      assert.deepEqual(preview.sheets[0].rows, [['10']]);
+    });
   });
 });

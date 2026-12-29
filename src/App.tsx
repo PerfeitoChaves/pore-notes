@@ -1373,6 +1373,50 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [readOnly, showFeedback, updateSystemMediaLibrary],
   );
 
+  const handleFilesAddFiles = useCallback(
+    (files: File[], folderId?: string | null) => {
+      void handleAddFiles(files, folderId);
+    },
+    [handleAddFiles],
+  );
+
+  const handleFilesCreateFolder = useCallback(
+    (name: string, parentId: string | null) => {
+      createWorkspaceFolder(name, parentId);
+    },
+    [createWorkspaceFolder],
+  );
+
+  const handleFilesCreateNoteInFolder = useCallback(
+    (folderId: string | null) =>
+      createNewNote(
+        {
+          pageType: 'note',
+          title: 'Sem título',
+          content: createDefaultPageContent('note'),
+          folderId,
+          categoryId: null,
+        },
+        undefined,
+        { activate: false },
+      ),
+    [createNewNote],
+  );
+
+  const handleFilesRenameNote = useCallback(
+    (noteId: string, title: string) => {
+      updateNote(noteId, { title });
+    },
+    [updateNote],
+  );
+
+  const handleFilesMoveNote = useCallback(
+    (noteId: string, folderId: string | null) => {
+      moveNoteToContainer(noteId, folderId, null);
+    },
+    [moveNoteToContainer],
+  );
+
   const handleDeleteLibraryMedia = useCallback(
     async (item: MediaDiagnosticItem) => {
       if (readOnly || !item.inLibrary) return;
@@ -4297,32 +4341,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 readOnly={readOnly}
                 onSelectNote={handleSelectNote}
                 onOpenPage={handleOpenMediaPage}
-                onAddFiles={(files, folderId) => void handleAddFiles(files, folderId)}
+                onAddFiles={handleFilesAddFiles}
                 onDeleteLibraryMedia={readOnly ? undefined : handleDeleteLibraryMedia}
                 onMoveMediaToFolder={readOnly ? undefined : handleMoveLibraryMediaToFolder}
                 onRenameMedia={readOnly ? undefined : handleRenameLibraryMedia}
-                onCreateFolder={readOnly ? undefined : (name, parentId) => createWorkspaceFolder(name, parentId)}
+                onCreateFolder={readOnly ? undefined : handleFilesCreateFolder}
                 onRenameFolder={readOnly ? undefined : renameWorkspaceFolder}
                 onMoveFolder={readOnly ? undefined : moveWorkspaceFolder}
                 onDeleteFolder={readOnly ? undefined : handleDeleteWorkspaceFolder}
-                onCreateNoteInFolder={
-                  readOnly
-                    ? undefined
-                    : (folderId) =>
-                        createNewNote(
-                          {
-                            pageType: 'note',
-                            title: 'Sem título',
-                            content: createDefaultPageContent('note'),
-                            folderId,
-                            categoryId: null,
-                          },
-                          undefined,
-                          { activate: false },
-                        )
-                }
-                onRenameNote={readOnly ? undefined : (noteId, title) => updateNote(noteId, { title })}
-                onMoveNote={readOnly ? undefined : (noteId, folderId) => moveNoteToContainer(noteId, folderId, null)}
+                onCreateNoteInFolder={readOnly ? undefined : handleFilesCreateNoteInFolder}
+                onRenameNote={readOnly ? undefined : handleFilesRenameNote}
+                onMoveNote={readOnly ? undefined : handleFilesMoveNote}
                 onDeleteNote={readOnly ? undefined : deleteNote}
                 onNotify={showFeedback}
               />

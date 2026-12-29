@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp, skip } from './app.mjs';
+import { pdf } from './book.mjs';
 
 const SHOTS = process.env.PORE_FILES_SHOTS || '';
 
@@ -123,6 +124,80 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     await page.locator('.explorer-tile--folder', { hasText: 'Projetos' }).waitFor();
     await page.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
     await maybeShot(page, 'files-desktop-all.png');
+
+    // 14. Collapse all folders button & desktop tree pane toggle
+    const collapseBtn = page.getByRole('button', { name: 'Recolher todas as pastas' });
+    await collapseBtn.waitFor();
+    await collapseBtn.click();
+    await page.waitForFunction(
+      () => !document.querySelector('.files-tree-pane [aria-expanded="true"]'),
+    );
+
+    const hideTreeBtn = page.getByRole('button', { name: 'Ocultar painel de pastas' });
+    await hideTreeBtn.click();
+    await page.waitForFunction(
+      () => document.querySelector('.files-explorer')?.classList.contains('is-tree-collapsed'),
+    );
+    const showTreeBtn = page.getByRole('button', { name: 'Mostrar painel de pastas' });
+    await showTreeBtn.click();
+    await page.waitForFunction(
+      () => !document.querySelector('.files-explorer')?.classList.contains('is-tree-collapsed'),
+    );
+
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('desktop: progressive batching and bounded panel height across view switches with 60+ files', async () => {
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 820 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(15_000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(url, { waitUntil: 'load' });
+    await page.locator('.app-rail [aria-label^="Arquivos"]').first().click();
+    await page.locator('.files-explorer').waitFor();
+
+    const batch = [];
+    for (let i = 1; i <= 56; i += 1) {
+      batch.push({
+        name: `doc-${String(i).padStart(2, '0')}.csv`,
+        mimeType: 'text/csv',
+        buffer: Buffer.from(`id,val\n${i},${i * 10}`),
+      });
+    }
+    for (let i = 1; i <= 4; i += 1) {
+      batch.push(pdf(`guia-${i}.pdf`, [`Capa ${i}`, `Pagina 2 de ${i}`, `Pagina 3 de ${i}`]));
+    }
+
+    const chooser = page.waitForEvent('filechooser');
+    await page.locator('.media-tools [aria-label="Adicionar arquivos"]').click();
+    await (await chooser).setFiles(batch);
+
+    // Progressive batching renders first 48 items immediately (including any default root folder) and offers "Mostrar mais"
+    await page.locator('.files-list > li').nth(47).waitFor();
+    assert.equal(await page.locator('.files-list > li').count(), 48);
+    const loadMoreBtn = page.locator('.files-load-more button');
+    await loadMoreBtn.waitFor();
+    await loadMoreBtn.click();
+    await page.locator('.file-row').nth(59).waitFor();
+    assert.equal(await page.locator('.file-row').count(), 60);
+
+    const viewBtn = (label) => page.locator('.media-views').getByRole('button', { name: label, exact: true });
+
+    // Rapid view cycling: Lista -> Grade -> Painel -> Lista
+    await viewBtn('Grade').click();
+    await page.locator('.files-grid > li').nth(47).waitFor();
+    assert.equal(await page.locator('.files-grid > li').count(), 48);
+
+    await viewBtn('Painel').click();
+    await page.locator('.files-panel').waitFor();
+    const panelHeight = await page.locator('.files-panel').evaluate((el) => el.getBoundingClientRect().height);
+    assert.ok(panelHeight > 100 && panelHeight <= 820, `expected bounded panel height <= 820, got ${panelHeight}`);
+
+    await viewBtn('Lista').click();
+    await page.locator('.files-list > li').nth(47).waitFor();
 
     assert.deepEqual(errors, []);
   });
