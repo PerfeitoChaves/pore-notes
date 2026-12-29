@@ -34,11 +34,20 @@ const LISTS = [
   '.books-reading-cards',
   '.gallery-grid',
   '.files-list',
+  '.ev-gallery-grid',
+  '.ev-row-list',
+  '.ev-flat-list',
+  '.ev-vendor-grid',
+  '.ev-table-grid',
+  '.fin-flat-list',
+  '.fin-subs-grid',
+  '.fin-cards-grid',
+  '.fin-vcards-grid',
 ].join(', ');
 
 /** Menus that React unmounts at once, without a leaving stage of their own. */
 const MENUS =
-  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop';
+  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .selection-toolbar, .page-quick-menu, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover';
 
 /** Beyond this, moving everything costs more than it explains. */
 const MAX_ITEMS = 160;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useModalStage } from '../ModalPresence';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import {
   EXPENSE_NATURE_META,
@@ -314,6 +315,8 @@ export function FinanceItemModal({
   onDelete?: (id: string) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<EditorDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
   const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
@@ -456,10 +459,10 @@ export function FinanceItemModal({
   };
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal"
+        className="fin-modal" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={draft.editingId ? 'Editar lançamento' : 'Novo lançamento financeiro'}
@@ -1251,6 +1254,8 @@ export function FinanceAccountModal({
   onDelete?: (id: string) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<AccountDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
   const [mediaError, setMediaError] = useState<string | null>(null);
@@ -1368,10 +1373,10 @@ export function FinanceAccountModal({
   };
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal"
+        className="fin-modal" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={draft.editingId ? 'Editar conta ou cartão' : 'Nova conta ou cartão'}
@@ -1772,6 +1777,8 @@ export function PayInvoiceModal({
   }) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [sourceId, setSourceId] = useState(sourceAccounts[0]?.id ?? '');
   const [amountText, setAmountText] = useState(formatCentsForInput(invoice.remainingCents, currency));
   const [date, setDate] = useState(todayIso);
@@ -1820,10 +1827,10 @@ export function PayInvoiceModal({
   const currencySymbol = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal"
+        className="fin-modal" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={`Pagar fatura ${invoice.account.name}`}
@@ -1995,6 +2002,8 @@ export function FinanceGoalModal({
   onDelete?: (id: string) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<GoalDraft>(initialDraft);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -2048,10 +2057,10 @@ export function FinanceGoalModal({
   };
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal"
+        className="fin-modal" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={draft.editingId ? 'Editar meta' : 'Nova meta ou reserva'}
@@ -2223,6 +2232,8 @@ export function GoalContributionModal({
   onSubmit: (deltaCents: number, options: { date: string; note?: string; accountId?: string }) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [amountText, setAmountText] = useState('');
   const [date, setDate] = useState(todayIso);
@@ -2267,10 +2278,10 @@ export function GoalContributionModal({
   };
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal"
+        className="fin-modal" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label={`Movimentar ${goal.name}`}
@@ -2406,6 +2417,8 @@ export function StatementImportModal({
   onImport: (items: FinanceItem[]) => void;
   onClose: () => void;
 }) {
+  const stage = useModalStage();
+
   const activeAccounts = accounts.filter((a) => !a.archived);
   const [targetAccountId, setTargetAccountId] = useState(activeAccounts[0]?.id ?? '');
   const [rawText, setRawText] = useState('');
@@ -2459,10 +2472,10 @@ export function StatementImportModal({
   };
 
   return (
-    <div className="picker-backdrop" role="presentation" onClick={onClose}>
+    <div className="picker-backdrop" data-motion={stage} role="presentation" onClick={onClose}>
       <div
         ref={dialogRef}
-        className="fin-modal fin-modal--wide"
+        className="fin-modal fin-modal--wide" data-motion={stage}
         role="dialog"
         aria-modal="true"
         aria-label="Importar extrato CSV ou OFX"

@@ -1,3 +1,4 @@
+import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -11,6 +12,8 @@ function Sheet({ title, onClose, children, onSubmit, footer }: {
   onSubmit: (e: FormEvent) => void;
   footer: ReactNode;
 }) {
+  const stage = useModalStage();
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -24,8 +27,9 @@ function Sheet({ title, onClose, children, onSubmit, footer }: {
   // Android's back closes the sheet, like Escape.
   useBackLayer(true, onClose);
   return createPortal(
-    <div className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form className="cal-sheet cal-sheet--small cal-ics-sheet" role="dialog" aria-label={title} onSubmit={onSubmit}>
+    <div data-motion={stage}
+      className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <form data-motion={stage} className="cal-sheet cal-sheet--small cal-ics-sheet" role="dialog" aria-label={title} onSubmit={onSubmit}>
         <div className="cal-sheet-top">
           <span className="cal-editor-source">{title}</span>
           <span className="cal-editor-spacer" />

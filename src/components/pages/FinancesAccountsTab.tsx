@@ -1,3 +1,4 @@
+import { ModalPresence } from '../ModalPresence';
 import { useMemo, useState } from 'react';
 import {
   formatShortDateLabelPt,
@@ -703,37 +704,41 @@ export function FinancesAccountsTab({
         </div>
       )}
 
-      {accountDraft && (
-        <FinanceAccountModal
-          draft={accountDraft}
-          currency={cur}
-          onSave={(acc) => {
-            onSaveAccount(acc);
-            setAccountDraft(null);
-            setSelectedId(acc.id);
-          }}
-          onDelete={(id) => {
-            onDeleteAccount(id);
-            setAccountDraft(null);
-            if (selectedId === id) setSelectedId(null);
-          }}
-          onClose={() => setAccountDraft(null)}
-        />
-      )}
+      <ModalPresence value={accountDraft}>
+        {(draft) => (
+          <FinanceAccountModal
+            draft={draft}
+            currency={cur}
+            onSave={(acc) => {
+              onSaveAccount(acc);
+              setAccountDraft(null);
+              setSelectedId(acc.id);
+            }}
+            onDelete={(id) => {
+              onDeleteAccount(id);
+              setAccountDraft(null);
+              if (selectedId === id) setSelectedId(null);
+            }}
+            onClose={() => setAccountDraft(null)}
+          />
+        )}
+      </ModalPresence>
 
-      {payingInvoice && (
-        <PayInvoiceModal
-          invoice={payingInvoice}
-          sourceAccounts={sourceLiquidAccounts}
-          currency={cur}
-          todayIso={todayIso}
-          onConfirm={(params) => {
-            onPayInvoice(params);
-            setPayingInvoice(null);
-          }}
-          onClose={() => setPayingInvoice(null)}
-        />
-      )}
+      <ModalPresence value={payingInvoice}>
+        {(inv) => (
+          <PayInvoiceModal
+            invoice={inv}
+            sourceAccounts={sourceLiquidAccounts}
+            currency={cur}
+            todayIso={todayIso}
+            onConfirm={(params) => {
+              onPayInvoice(params);
+              setPayingInvoice(null);
+            }}
+            onClose={() => setPayingInvoice(null)}
+          />
+        )}
+      </ModalPresence>
     </div>
   );
 }

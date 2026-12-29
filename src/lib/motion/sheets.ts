@@ -7,8 +7,9 @@ import { stretch } from './expand.ts';
 import { springTiming, springsOn } from './runtime.ts';
 
 const SHEETS =
-  '.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .page-quick-menu.is-mobile-sheet, .book-panel, .book-settings';
-const BACKDROPS = '.palette-overlay, .picker-backdrop, .page-settings-backdrop, .mobile-sheet-backdrop';
+  '.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .page-quick-menu.is-mobile-sheet, .book-panel, .book-settings, .fin-modal, .ev-modal, .cal-sheet';
+const BACKDROPS =
+  '.palette-overlay, .picker-backdrop, .page-settings-backdrop, .mobile-sheet-backdrop, .ev-modal-backdrop, .cal-editor-backdrop';
 /** Things that use a downward drag themselves. */
 const OWN_DRAG =
   'input, textarea, select, canvas, [contenteditable="true"], [data-no-stretch], .image-studio-modal, .knowledge-graph-modal';

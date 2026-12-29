@@ -1,3 +1,4 @@
+import { ModalPresence } from '../ModalPresence';
 import '../../styles/events.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTodayIso } from '../../hooks/useTodayIso';
@@ -879,26 +880,30 @@ export function EventsPage({
           onDeleteEvent={handleDeleteEventById}
         />
 
-        {createModal.open && (
-          <EventCreationStudioModal
-            initialPreset={createModal.preset}
-            onCreate={handleCreateEvent}
-            onNotify={onNotify}
-            onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
-          />
-        )}
-        {duplicateTarget && onDuplicateEventPage && (
-          <DuplicateEventModal
-            sourceTitle={duplicateTarget.title}
-            sourceData={duplicateTarget.data}
-            onDuplicate={(newTitle, opts) => {
-              onDuplicateEventPage(duplicateTarget.noteId, newTitle, opts);
-              setDuplicateTarget(null);
-              setViewMode('event');
-            }}
-            onClose={() => setDuplicateTarget(null)}
-          />
-        )}
+        <ModalPresence value={createModal.open ? createModal : null}>
+          {(cm) => (
+            <EventCreationStudioModal
+              initialPreset={cm.preset}
+              onCreate={handleCreateEvent}
+              onNotify={onNotify}
+              onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
+            />
+          )}
+        </ModalPresence>
+        <ModalPresence value={onDuplicateEventPage ? duplicateTarget : null}>
+          {(dup) => (
+            <DuplicateEventModal
+              sourceTitle={dup.title}
+              sourceData={dup.data}
+              onDuplicate={(newTitle, opts) => {
+                onDuplicateEventPage?.(dup.noteId, newTitle, opts);
+                setDuplicateTarget(null);
+                setViewMode('event');
+              }}
+              onClose={() => setDuplicateTarget(null)}
+            />
+          )}
+        </ModalPresence>
       </>
     );
   }
@@ -1134,129 +1139,153 @@ export function EventsPage({
       </div>
 
       {/* Studio & Export Modals */}
-      {createModal.open && (
-        <EventCreationStudioModal
-          initialPreset={createModal.preset}
-          onCreate={handleCreateEvent}
-          onNotify={onNotify}
-          onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
-        />
-      )}
-      {customizeModal.open && (
-        <EventCustomizeModal
-          noteId={note.id}
-          title={note.title}
-          data={data}
-          initialSection={customizeModal.section}
-          onSave={handleSaveCustomize}
-          onOpenInviteCard={() => setInviteOpen(true)}
-          onOpenDuplicate={
-            onDuplicateEventPage
-              ? () => setDuplicateTarget({ noteId: note.id, title: eventTitle, data })
-              : undefined
-          }
-          onDeleteEvent={
-            onDeleteEventPage ? () => handleDeleteEventById(note.id, eventTitle) : undefined
-          }
-          onNotify={onNotify}
-          onClose={() => setCustomizeModal({ open: false, section: 'identity' })}
-        />
-      )}
-      {inviteOpen && (
-        <EventInviteCardModal
-          title={eventTitle}
-          data={data}
-          todayIso={todayIso}
-          onNotify={onNotify}
-          onClose={() => setInviteOpen(false)}
-        />
-      )}
-      {duplicateTarget && onDuplicateEventPage && (
-        <DuplicateEventModal
-          sourceTitle={duplicateTarget.title}
-          sourceData={duplicateTarget.data}
-          onDuplicate={(newTitle, opts) => {
-            onDuplicateEventPage(duplicateTarget.noteId, newTitle, opts);
-            setDuplicateTarget(null);
-            setViewMode('event');
-          }}
-          onClose={() => setDuplicateTarget(null)}
-        />
-      )}
+      <ModalPresence value={createModal.open ? createModal : null}>
+        {(cm) => (
+          <EventCreationStudioModal
+            initialPreset={cm.preset}
+            onCreate={handleCreateEvent}
+            onNotify={onNotify}
+            onClose={() => setCreateModal({ open: false, preset: 'wedding' })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={customizeModal.open ? customizeModal : null}>
+        {(cm) => (
+          <EventCustomizeModal
+            noteId={note.id}
+            title={note.title}
+            data={data}
+            initialSection={cm.section}
+            onSave={handleSaveCustomize}
+            onOpenInviteCard={() => setInviteOpen(true)}
+            onOpenDuplicate={
+              onDuplicateEventPage
+                ? () => setDuplicateTarget({ noteId: note.id, title: eventTitle, data })
+                : undefined
+            }
+            onDeleteEvent={
+              onDeleteEventPage ? () => handleDeleteEventById(note.id, eventTitle) : undefined
+            }
+            onNotify={onNotify}
+            onClose={() => setCustomizeModal({ open: false, section: 'identity' })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={inviteOpen}>
+        {() => (
+          <EventInviteCardModal
+            title={eventTitle}
+            data={data}
+            todayIso={todayIso}
+            onNotify={onNotify}
+            onClose={() => setInviteOpen(false)}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={onDuplicateEventPage ? duplicateTarget : null}>
+        {(dup) => (
+          <DuplicateEventModal
+            sourceTitle={dup.title}
+            sourceData={dup.data}
+            onDuplicate={(newTitle, opts) => {
+              onDuplicateEventPage?.(dup.noteId, newTitle, opts);
+              setDuplicateTarget(null);
+              setViewMode('event');
+            }}
+            onClose={() => setDuplicateTarget(null)}
+          />
+        )}
+      </ModalPresence>
 
       {/* Item Modals */}
-      {vendorModal.open && (
-        <VendorModal
-          noteId={note.id}
-          currency={data.currency}
-          initial={vendorModal.item}
-          defaultCategory={vendorModal.defaultCategory}
-          defaultItemName={vendorModal.defaultItemName}
-          payers={data.payers}
-          expectedGuests={data.expectedGuests || 100}
-          onSave={handleSaveVendor}
-          onDelete={handleDeleteVendor}
-          onNotify={onNotify}
-          onClose={() => setVendorModal({ open: false, item: null })}
-        />
-      )}
-      {milestoneModal.open && (
-        <MilestoneModal
-          initial={milestoneModal.item}
-          defaultPhase={milestoneModal.defaultPhase}
-          onSave={handleSaveMilestone}
-          onDelete={handleDeleteMilestone}
-          onClose={() => setMilestoneModal({ open: false, item: null })}
-        />
-      )}
-      {dateModal.open && (
-        <ImportantDateModal
-          initial={dateModal.item}
-          vendors={data.vendors}
-          onSave={handleSaveDate}
-          onDelete={handleDeleteDate}
-          onClose={() => setDateModal({ open: false, item: null })}
-        />
-      )}
-      {scheduleModal.open && (
-        <ScheduleBlockModal
-          initial={scheduleModal.item}
-          vendors={data.vendors}
-          onSave={handleSaveScheduleBlock}
-          onDelete={handleDeleteScheduleBlock}
-          onClose={() => setScheduleModal({ open: false, item: null })}
-        />
-      )}
-      {guestModal.open && (
-        <GuestModal
-          initial={guestModal.item}
-          tableNames={allTableNames}
-          onSave={handleSaveGuest}
-          onDelete={handleDeleteGuest}
-          onClose={() => setGuestModal({ open: false, item: null })}
-        />
-      )}
-      {bulkGuestsOpen && (
-        <BulkGuestsModal
-          onImport={handleBulkImportGuests}
-          onClose={() => setBulkGuestsOpen(false)}
-        />
-      )}
-      {tableModal.open && (
-        <TableConfigModal
-          initial={tableModal.item}
-          onSave={handleSaveTable}
-          onDelete={handleDeleteTable}
-          onClose={() => setTableModal({ open: false, item: null })}
-        />
-      )}
-      {contributionOpen && (
-        <ContributionModal
-          payers={data.payers}
-          onSave={handleSaveContribution}
-          onClose={() => setContributionOpen(false)}
-        />
-      )}
+      <ModalPresence value={vendorModal.open ? vendorModal : null}>
+        {(vm) => (
+          <VendorModal
+            noteId={note.id}
+            currency={data.currency}
+            initial={vm.item}
+            defaultCategory={vm.defaultCategory}
+            defaultItemName={vm.defaultItemName}
+            payers={data.payers}
+            expectedGuests={data.expectedGuests || 100}
+            onSave={handleSaveVendor}
+            onDelete={handleDeleteVendor}
+            onNotify={onNotify}
+            onClose={() => setVendorModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={milestoneModal.open ? milestoneModal : null}>
+        {(mm) => (
+          <MilestoneModal
+            initial={mm.item}
+            defaultPhase={mm.defaultPhase}
+            onSave={handleSaveMilestone}
+            onDelete={handleDeleteMilestone}
+            onClose={() => setMilestoneModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={dateModal.open ? dateModal : null}>
+        {(dm) => (
+          <ImportantDateModal
+            initial={dm.item}
+            vendors={data.vendors}
+            onSave={handleSaveDate}
+            onDelete={handleDeleteDate}
+            onClose={() => setDateModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={scheduleModal.open ? scheduleModal : null}>
+        {(sm) => (
+          <ScheduleBlockModal
+            initial={sm.item}
+            vendors={data.vendors}
+            onSave={handleSaveScheduleBlock}
+            onDelete={handleDeleteScheduleBlock}
+            onClose={() => setScheduleModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={guestModal.open ? guestModal : null}>
+        {(gm) => (
+          <GuestModal
+            initial={gm.item}
+            tableNames={allTableNames}
+            onSave={handleSaveGuest}
+            onDelete={handleDeleteGuest}
+            onClose={() => setGuestModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={bulkGuestsOpen}>
+        {() => (
+          <BulkGuestsModal
+            onImport={handleBulkImportGuests}
+            onClose={() => setBulkGuestsOpen(false)}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={tableModal.open ? tableModal : null}>
+        {(tm) => (
+          <TableConfigModal
+            initial={tm.item}
+            onSave={handleSaveTable}
+            onDelete={handleDeleteTable}
+            onClose={() => setTableModal({ open: false, item: null })}
+          />
+        )}
+      </ModalPresence>
+      <ModalPresence value={contributionOpen}>
+        {() => (
+          <ContributionModal
+            payers={data.payers}
+            onSave={handleSaveContribution}
+            onClose={() => setContributionOpen(false)}
+          />
+        )}
+      </ModalPresence>
     </div>
   );
 }

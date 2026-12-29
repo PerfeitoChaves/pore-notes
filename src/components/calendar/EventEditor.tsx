@@ -1,3 +1,4 @@
+import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -613,6 +614,8 @@ export function EventEditor({
   onDuplicate,
   onClose,
 }: EventEditorProps) {
+  const stage = useModalStage();
+
   const [draft, setDraft] = useState<CalItem>(item);
   const [preset, setPreset] = useState<RepeatPreset>(() => presetOf(item.repeat));
   const [endMode, setEndMode] = useState<'never' | 'until' | 'count'>(
@@ -728,7 +731,8 @@ export function EventEditor({
     .filter((x): x is string => Boolean(x));
 
   return createPortal(
-    <div className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div data-motion={stage}
+      className="cal-editor-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         ref={formRef}
         className={`cal-sheet${hasCover ? ' has-cover' : ''}`}
@@ -738,7 +742,7 @@ export function EventEditor({
         onSubmit={handleSubmit}
       >
         {hasCover && (
-          <CoverView cover={draft.cover as string} className="cal-sheet-cover">
+          <CoverView cover={draft.cover as string} data-motion={stage} className="cal-sheet-cover">
             <div className="cal-sheet-cover-actions">
               <button type="button" onClick={() => setCoverPicker(true)}>
                 Trocar capa

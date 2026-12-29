@@ -315,7 +315,7 @@ export function AppRail({
             shortcut="Alt+F"
             active={financesActive}
             badge={showBadge ? financesPendingCount : undefined}
-            opens="*finances"
+            opens="screen:finances"
             onClick={onOpenFinances}
           >
             <WalletIcon size={20} />
@@ -328,7 +328,7 @@ export function AppRail({
             shortcut="Alt+E"
             active={eventsActive}
             badge={showBadge ? eventsPendingCount : undefined}
-            opens="*events"
+            opens="screen:events"
             onClick={onOpenEvents}
           >
             <EventsIcon size={20} />

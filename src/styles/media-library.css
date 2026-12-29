@@ -319,6 +319,7 @@
 
 /* Rows of equal height, each picture as wide as its own shape asks for. */
 .gallery-grid {
+  position: relative;
   --row: 190px;
   display: flex;
   flex-wrap: wrap;
@@ -558,6 +559,7 @@ button.files-column:hover,
 }
 
 .files-list {
+  position: relative;
   margin: 0;
   padding: 6px 0 0;
   list-style: none;
