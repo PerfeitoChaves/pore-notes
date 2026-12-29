@@ -643,6 +643,19 @@ export async function putRawMediaRecords(records: StoredMediaRecord[], remove: s
   announceMedia(records.map(r => r.id).concat(remove));
 }
 
+/** Updates the stored filename of a media record in IndexedDB without altering its bytes. */
+export async function renameMediaRecord(id: string, nextName: string): Promise<boolean> {
+  const clean = nextName.trim();
+  if (!id || !clean) return false;
+  const db = await openMediaDb();
+  const existing = await readRawMediaRecord(db, id);
+  if (!existing || existing.encrypted) return false;
+  if (existing.name === clean) return true;
+  await writeRawMediaRecord(db, { ...existing, name: clean });
+  window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: [id] } }));
+  return true;
+}
+
 /**
  * Locks files that were left open with the page that has a PIN and uses them. One that was locked, or
  * deleted, in the meantime stays as it is.

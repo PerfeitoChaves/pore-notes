@@ -1,0 +1,163 @@
+// Windows Explorer-style Files screen: folder/subfolder creation, tree expansion,
+// breadcrumbs, inline note/file rename (preserving extensions), Move submenu,
+// drag-and-drop organization, and mobile folder drawer with zero overflow.
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { openApp, skip } from './app.mjs';
+
+const SHOTS = process.env.PORE_FILES_SHOTS || '';
+
+async function maybeShot(page, name) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  await page.screenshot({ path: join(SHOTS, name), fullPage: false });
+}
+
+test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+
+  await t.test('desktop: tree navigation, inline CRUD, rename preserving ext, menu move, and drag-and-drop', async () => {
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(url, { waitUntil: 'load' });
+    await page.locator('.app-rail [aria-label^="Arquivos"]').first().click();
+    await page.locator('.files-explorer').waitFor();
+
+    // 1. Create root folder "Projetos"
+    await page.getByRole('button', { name: 'Nova pasta', exact: true }).click();
+    const folderInput = page.locator('.explorer-rename-input');
+    await folderInput.waitFor();
+    await folderInput.fill('Projetos');
+    await folderInput.press('Enter');
+    await page.locator('.files-tree-label', { hasText: 'Projetos' }).waitFor();
+
+    // 2. Navigate into "Projetos" and create subfolder "Contratos"
+    await page.locator('.files-tree-label', { hasText: 'Projetos' }).click();
+    await page.locator('.files-breadcrumbs').getByText('Projetos').waitFor();
+    await page.getByRole('button', { name: 'Nova pasta', exact: true }).click();
+    await folderInput.waitFor();
+    await folderInput.fill('Contratos');
+    await folderInput.press('Enter');
+    await page.locator('.explorer-row--folder', { hasText: 'Contratos' }).waitFor();
+
+    // 3. Enter "Contratos" and verify breadcrumb chain
+    await page.locator('.explorer-row--folder .explorer-row-open', { hasText: 'Contratos' }).click();
+    const crumbs = await page.locator('.files-breadcrumbs').innerText();
+    assert.match(crumbs, /Arquivos[\s\S]*Projetos[\s\S]*Contratos/);
+
+    // 4. Create note inside "Contratos" and rename inline
+    await page.getByRole('button', { name: 'Nova nota', exact: true }).click();
+    await folderInput.waitFor();
+    await folderInput.fill('Escopo 2026');
+    await folderInput.press('Enter');
+    await page.locator('.explorer-row--note', { hasText: 'Escopo 2026' }).waitFor();
+
+    // 5. Add a CSV file inside "Contratos"
+    const chooser = page.waitForEvent('filechooser');
+    await page.locator('.media-tools [aria-label="Adicionar arquivos"]').click();
+    await (await chooser).setFiles([
+      { name: 'proposta.csv', mimeType: 'text/csv', buffer: Buffer.from('item,valor\nFoto,5000') },
+    ]);
+    await page.locator('.file-row', { hasText: 'proposta.csv' }).waitFor();
+
+    // 6. Rename file inline via Options menu, preserving .csv extension
+    await page.locator('.file-row', { hasText: 'proposta.csv' }).getByRole('button', { name: 'Opções de proposta.csv' }).click();
+    await page.getByRole('menuitem', { name: 'Renomear' }).click();
+    await folderInput.waitFor();
+    assert.equal(await folderInput.inputValue(), 'proposta');
+    await folderInput.fill('contrato_final');
+    await folderInput.press('Enter');
+    await page.locator('.file-row', { hasText: 'contrato_final.csv' }).waitFor();
+
+    // 7. Verify tree shows expanded hierarchy: Projetos > Contratos > Escopo 2026 + contrato_final.csv
+    const tree = page.locator('.files-tree-pane');
+    await tree.getByText('Escopo 2026').waitFor();
+    await tree.getByText('contrato_final.csv').waitFor();
+    await maybeShot(page, 'files-desktop-folder.png');
+
+    // 8. Create second root folder "Pessoal" from tree '+'
+    await page.getByRole('button', { name: 'Nova pasta na árvore' }).click();
+    await folderInput.waitFor();
+    await folderInput.fill('Pessoal');
+    await folderInput.press('Enter');
+    await tree.locator('.files-tree-label', { hasText: 'Pessoal' }).waitFor();
+
+    // 9. Move note "Escopo 2026" to "Pessoal" via context menu submenu
+    await page.locator('.explorer-row--note').getByRole('button', { name: 'Opções de Escopo 2026' }).click();
+    await page.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
+    await page.getByRole('menuitem', { name: 'Pessoal' }).click();
+    await page.waitForFunction(
+      () => !document.querySelector('.files-explorer-main .explorer-row--note')?.textContent?.includes('Escopo 2026'),
+    );
+
+    // 10. Move file "contrato_final.csv" to "Pessoal" via drag-and-drop
+    await page.locator('.file-row', { hasText: 'contrato_final.csv' }).dragTo(
+      tree.locator('.files-tree-row', { hasText: 'Pessoal' }),
+    );
+    await page.waitForFunction(
+      () => !document.querySelector('.files-explorer-main .file-row')?.textContent?.includes('contrato_final.csv'),
+    );
+
+    // 11. Open "Pessoal" and confirm both note and file arrived
+    await tree.locator('.files-tree-label', { hasText: 'Pessoal' }).click();
+    await page.locator('.explorer-row--note', { hasText: 'Escopo 2026' }).waitFor();
+    await page.locator('.file-row', { hasText: 'contrato_final.csv' }).waitFor();
+    await maybeShot(page, 'files-desktop-list.png');
+
+    // 12. Switch to Grid view and verify folder/note/file tiles
+    await page.locator('.media-views').getByRole('button', { name: 'Grade', exact: true }).click();
+    await page.locator('.explorer-tile--note', { hasText: 'Escopo 2026' }).waitFor();
+    await page.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
+    await maybeShot(page, 'files-desktop-grid.png');
+
+    // 13. Back to "Todos os arquivos"
+    await tree.getByRole('button', { name: /Todos os arquivos/ }).click();
+    await page.locator('.explorer-tile--folder', { hasText: 'Projetos' }).waitFor();
+    await page.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
+    await maybeShot(page, 'files-desktop-all.png');
+
+    assert.deepEqual(errors, []);
+  });
+
+  await t.test('mobile: folders drawer toggles cleanly with zero horizontal overflow', async () => {
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 390, height: 844 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+
+    await page.goto(url, { waitUntil: 'load' });
+    await page.locator('.mobile-bottom-nav').waitFor({ state: 'visible', timeout: 30_000 });
+    await page.locator('.mobile-bottom-nav').getByRole('button', { name: /Pesquisar/i }).click();
+    await page.locator('.palette-dialog input').fill('abrir Arquivos');
+    await page.locator('.palette-dialog').getByText('Arquivos').first().click();
+    await page.locator('.files-explorer').waitFor();
+
+    const overflowClosed = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    );
+    assert.ok(overflowClosed, 'mobile Files screen must not overflow horizontally');
+
+    await page.locator('.files-tree-toggle').click();
+    await page.locator('.files-tree-pane').waitFor({ state: 'visible' });
+    await page.locator('.files-tree-pane').getByText('Todos os arquivos').waitFor();
+    await page.locator('.files-tree-pane').getByText('Todas as notas').waitFor();
+    await page.locator('.files-tree-pane').getByText('Sem pasta').waitFor();
+
+    const overflowOpen = await page.evaluate(
+      () => document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+    );
+    assert.ok(overflowOpen, 'mobile Files tree drawer must not overflow horizontally');
+    await maybeShot(page, 'files-mobile-tree.png');
+
+    assert.deepEqual(errors, []);
+  });
+});

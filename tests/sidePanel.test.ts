@@ -3,8 +3,12 @@ import { describe, it } from 'node:test';
 import {
   addLibraryMediaIds,
   parseMediaLibraryIds,
+  parseMediaLibraryManifest,
+  pruneLibraryFolderIds,
   removeLibraryMediaIds,
   serializeMediaLibraryIds,
+  setLibraryMediaFolder,
+  setLibraryMediaName,
 } from '../src/lib/mediaLibrary.ts';
 import {
   fileBadgeOf,
@@ -201,5 +205,31 @@ describe('system media library manifest', () => {
     assert.deepEqual(listWorkspaceFiles(items).map((i) => i.id), ['doc-lib']);
     assert.deepEqual(groupWorkspaceFiles(items).flatMap((g) => g.items.map((i) => i.id)), ['doc-lib']);
     assert.deepEqual(filterMedia(items, '', '__library__').map((i) => i.id), ['img-lib', 'doc-lib']);
+  });
+
+  it('stores bare-id folder and name overrides without breaking refs or orphan checks', () => {
+    let manifest = serializeMediaLibraryIds(['m1', 'm2']);
+    manifest = setLibraryMediaFolder(manifest, 'm1', 'folder_a');
+    manifest = setLibraryMediaFolder(manifest, 'media:m_note', 'folder_b');
+    manifest = setLibraryMediaName(manifest, 'm1', 'Contrato final.pdf');
+    // Bare keys must not contain `media:` prefix so extractAllMediaIdsFromText stays clean.
+    assert.ok(!manifest.includes('"media:m_note"'));
+    const parsed = parseMediaLibraryManifest(manifest);
+    assert.deepEqual(parsed.ids, ['m1', 'm2']);
+    assert.deepEqual(parsed.folders, { m1: 'folder_a', m_note: 'folder_b' });
+    assert.deepEqual(parsed.names, { m1: 'Contrato final.pdf' });
+
+    const withAdded = addLibraryMediaIds(manifest, ['m3']);
+    assert.deepEqual(parseMediaLibraryManifest(withAdded).folders, { m1: 'folder_a', m_note: 'folder_b' });
+    assert.deepEqual(parseMediaLibraryManifest(withAdded).names, { m1: 'Contrato final.pdf' });
+
+    const pruned = pruneLibraryFolderIds(withAdded, ['folder_a']);
+    assert.deepEqual(parseMediaLibraryManifest(pruned).folders, { m_note: 'folder_b' });
+
+    const removed = removeLibraryMediaIds(pruned, ['m1']);
+    const afterRemove = parseMediaLibraryManifest(removed);
+    assert.deepEqual(afterRemove.ids, ['m2', 'm3']);
+    assert.deepEqual(afterRemove.names, {});
+    assert.deepEqual(afterRemove.folders, { m_note: 'folder_b' });
   });
 });

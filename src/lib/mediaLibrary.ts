@@ -33,37 +33,162 @@ function dedupeIds(ids: readonly string[]): string[] {
   return out;
 }
 
-export function parseMediaLibraryIds(content: string): string[] {
-  if (!content) return [];
+export interface MediaLibraryManifest {
+  ids: string[];
+  /** Explicit folder override per bare media ID (no `media:` prefix to avoid false orphan-check hits). */
+  folders: Record<string, string>;
+  /** Custom display name override per bare media ID. */
+  names: Record<string, string>;
+}
+
+function cleanRecordMap(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    const id = toCleanMediaId(key);
+    if (!id || typeof val !== 'string') continue;
+    const trimmed = val.trim();
+    if (!trimmed) continue;
+    out[id] = trimmed;
+  }
+  return out;
+}
+
+export function parseMediaLibraryManifest(content: string): MediaLibraryManifest {
+  if (!content) return { ids: [], folders: {}, names: {} };
   try {
-    const parsed = JSON.parse(content) as { version?: number; refs?: unknown } | null;
-    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.refs)) {
+    const parsed = JSON.parse(content) as {
+      version?: number;
+      refs?: unknown;
+      folders?: unknown;
+      names?: unknown;
+    } | null;
+    if (parsed && typeof parsed === 'object') {
       const fromRefs: string[] = [];
-      for (const entry of parsed.refs) {
-        const id = toCleanMediaId(entry);
-        if (id) fromRefs.push(id);
+      if (Array.isArray(parsed.refs)) {
+        for (const entry of parsed.refs) {
+          const id = toCleanMediaId(entry);
+          if (id) fromRefs.push(id);
+        }
       }
-      return dedupeIds(fromRefs);
+      return {
+        ids: dedupeIds(fromRefs),
+        folders: cleanRecordMap(parsed.folders),
+        names: cleanRecordMap(parsed.names),
+      };
     }
   } catch {
     // Fall back to scanning raw text for `media:<id>` refs
   }
-  return dedupeIds(extractAllMediaIdsFromText(content));
+  return {
+    ids: dedupeIds(extractAllMediaIdsFromText(content)),
+    folders: {},
+    names: {},
+  };
+}
+
+function serializeMediaLibraryManifest(manifest: MediaLibraryManifest): string {
+  const unique = dedupeIds(manifest.ids);
+  const folders = cleanRecordMap(manifest.folders);
+  const names = cleanRecordMap(manifest.names);
+  const out: {
+    version: 1;
+    refs: string[];
+    folders?: Record<string, string>;
+    names?: Record<string, string>;
+  } = {
+    version: 1,
+    refs: unique.map((id) => `${MEDIA_REF_PREFIX}${id}`),
+  };
+  if (Object.keys(folders).length > 0) out.folders = folders;
+  if (Object.keys(names).length > 0) out.names = names;
+  return JSON.stringify(out);
+}
+
+export function parseMediaLibraryIds(content: string): string[] {
+  return parseMediaLibraryManifest(content).ids;
 }
 
 export function serializeMediaLibraryIds(ids: readonly string[]): string {
-  const unique = dedupeIds(ids);
-  return JSON.stringify({
-    version: 1,
-    refs: unique.map((id) => `${MEDIA_REF_PREFIX}${id}`),
-  });
+  return serializeMediaLibraryManifest({ ids: [...ids], folders: {}, names: {} });
 }
 
 export function addLibraryMediaIds(content: string, idsToAdd: readonly string[]): string {
-  return serializeMediaLibraryIds([...parseMediaLibraryIds(content), ...idsToAdd]);
+  const manifest = parseMediaLibraryManifest(content);
+  return serializeMediaLibraryManifest({
+    ...manifest,
+    ids: [...manifest.ids, ...idsToAdd],
+  });
 }
 
 export function removeLibraryMediaIds(content: string, idsToRemove: readonly string[]): string {
   const drop = new Set(dedupeIds(idsToRemove));
-  return serializeMediaLibraryIds(parseMediaLibraryIds(content).filter((id) => !drop.has(id)));
+  const manifest = parseMediaLibraryManifest(content);
+  const folders = { ...manifest.folders };
+  const names = { ...manifest.names };
+  for (const id of drop) {
+    delete folders[id];
+    delete names[id];
+  }
+  return serializeMediaLibraryManifest({
+    ids: manifest.ids.filter((id) => !drop.has(id)),
+    folders,
+    names,
+  });
+}
+
+export function setLibraryMediaFolder(
+  content: string,
+  mediaId: string,
+  folderId: string | null,
+): string {
+  const id = toCleanMediaId(mediaId);
+  if (!id) return content;
+  const manifest = parseMediaLibraryManifest(content);
+  const folders = { ...manifest.folders };
+  const cleanFolder = folderId?.trim() || '';
+  if (cleanFolder) {
+    folders[id] = cleanFolder;
+  } else {
+    delete folders[id];
+  }
+  return serializeMediaLibraryManifest({ ...manifest, folders });
+}
+
+export function setLibraryMediaName(
+  content: string,
+  mediaId: string,
+  name: string | null,
+): string {
+  const id = toCleanMediaId(mediaId);
+  if (!id) return content;
+  const manifest = parseMediaLibraryManifest(content);
+  const names = { ...manifest.names };
+  const cleanName = name?.trim() || '';
+  if (cleanName) {
+    names[id] = cleanName;
+  } else {
+    delete names[id];
+  }
+  return serializeMediaLibraryManifest({ ...manifest, names });
+}
+
+export function pruneLibraryFolderIds(
+  content: string,
+  removedFolderIds: readonly string[],
+): string {
+  const drop = new Set(removedFolderIds.filter(Boolean));
+  if (drop.size === 0) return content;
+  const manifest = parseMediaLibraryManifest(content);
+  let changed = false;
+  const folders: Record<string, string> = {};
+  for (const [id, folderId] of Object.entries(manifest.folders)) {
+    if (drop.has(folderId)) {
+      changed = true;
+    } else {
+      folders[id] = folderId;
+    }
+  }
+  if (!changed) return content;
+  return serializeMediaLibraryManifest({ ...manifest, folders });
 }

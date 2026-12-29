@@ -96,12 +96,15 @@ import {
 } from './lib/blocks';
 import { getSafeActivityNoteLabel, recordActivity } from './lib/activityLog';
 import { toggleChecklistLine } from './lib/markdown';
-import { deleteMediaRecordsByIds, saveMediaFile } from './lib/mediaStore';
+import { deleteMediaRecordsByIds, renameMediaRecord, saveMediaFile } from './lib/mediaStore';
 import { mediaInUse } from './lib/mediaRefs';
 import {
   SYSTEM_MEDIA_LIBRARY_NOTE_ID,
   addLibraryMediaIds,
+  pruneLibraryFolderIds,
   removeLibraryMediaIds,
+  setLibraryMediaFolder,
+  setLibraryMediaName,
 } from './lib/mediaLibrary';
 import type { MediaDiagnosticItem } from './lib/mediaDiagnostics';
 import { revealMedia } from './lib/revealMedia';
@@ -1100,6 +1103,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     ],
     [activeNotes, notes],
   );
+  const mediaLibraryContent = useMemo(
+    () => notes.find((n) => !n.trashedAt && !n.archived && isMediaLibraryNote(n))?.content ?? '',
+    [notes],
+  );
 
   const myDayPendingCount = useMemo(
     () => countMyDayPendingItems(myDaySourceNotes, unlockedIds),
@@ -1291,7 +1298,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
    * Drive sync, backups, and orphan detection); books go to the shelf.
    */
   const handleAddFiles = useCallback(
-    async (files: File[]) => {
+    async (files: File[], targetFolderId?: string | null) => {
       if (readOnly || files.length === 0) return;
       const isBook = (f: File) => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip';
       const books = files.filter(isBook);
@@ -1310,7 +1317,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         }
       }
       if (addedIds.length > 0) {
-        updateSystemMediaLibrary((prev) => addLibraryMediaIds(prev, addedIds));
+        updateSystemMediaLibrary((prev) => {
+          let next = addLibraryMediaIds(prev, addedIds);
+          if (targetFolderId) {
+            for (const id of addedIds) {
+              next = setLibraryMediaFolder(next, id, targetFolderId);
+            }
+          }
+          return next;
+        });
         window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: addedIds } }));
       }
       const allImages = rest.every((f) => f.type.startsWith('image/'));
@@ -1333,6 +1348,29 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       showFeedback([done, failed].filter(Boolean).join('. '), failed ? 5200 : 3200);
     },
     [handleImportEpubFiles, readOnly, showFeedback, updateSystemMediaLibrary],
+  );
+
+  const handleMoveLibraryMediaToFolder = useCallback(
+    (mediaId: string, folderId: string | null) => {
+      if (readOnly) return;
+      updateSystemMediaLibrary((prev) => setLibraryMediaFolder(prev, mediaId, folderId));
+      const folderName = folderId ? folders.find((f) => f.id === folderId)?.name : null;
+      showFeedback(folderName ? `Arquivo movido para "${folderName}"` : 'Arquivo movido para Sem pasta');
+    },
+    [folders, readOnly, showFeedback, updateSystemMediaLibrary],
+  );
+
+  const handleRenameLibraryMedia = useCallback(
+    async (item: MediaDiagnosticItem, nextName: string) => {
+      if (readOnly || item.encrypted) return;
+      const clean = nextName.trim();
+      if (!clean || clean === item.name) return;
+      await renameMediaRecord(item.id, clean).catch(() => false);
+      updateSystemMediaLibrary((prev) => setLibraryMediaName(prev, item.id, clean));
+      window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: [item.id] } }));
+      showFeedback(`Arquivo renomeado para "${clean}"`);
+    },
+    [readOnly, showFeedback, updateSystemMediaLibrary],
   );
 
   const handleDeleteLibraryMedia = useCallback(
@@ -2467,12 +2505,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       const target = folders.find((f) => f.id === id);
       if (!target) return;
       deleteWorkspaceFolder(id);
+      updateSystemMediaLibrary((prev) => pruneLibraryFolderIds(prev, [id]));
       if (activeFolderId === id) {
         setActiveFolderId(target.parentId ?? null);
       }
       showFeedback(`Pasta "${target.name}" removida — páginas preservadas`);
     },
-    [activeFolderId, deleteWorkspaceFolder, folders, showFeedback],
+    [activeFolderId, deleteWorkspaceFolder, folders, showFeedback, updateSystemMediaLibrary],
   );
 
   const handleDeleteWorkspaceCategory = useCallback(
@@ -4251,12 +4290,40 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             ) : libraryScreen === 'files' ? (
               <FilesScreen
                 notes={mediaSourceNotes}
+                workspaceNotes={activeNotes}
+                folders={activeFolders}
+                libraryContent={mediaLibraryContent}
                 unlockedIds={unlockedIds}
                 readOnly={readOnly}
                 onSelectNote={handleSelectNote}
                 onOpenPage={handleOpenMediaPage}
-                onAddFiles={(files) => void handleAddFiles(files)}
+                onAddFiles={(files, folderId) => void handleAddFiles(files, folderId)}
                 onDeleteLibraryMedia={readOnly ? undefined : handleDeleteLibraryMedia}
+                onMoveMediaToFolder={readOnly ? undefined : handleMoveLibraryMediaToFolder}
+                onRenameMedia={readOnly ? undefined : handleRenameLibraryMedia}
+                onCreateFolder={readOnly ? undefined : (name, parentId) => createWorkspaceFolder(name, parentId)}
+                onRenameFolder={readOnly ? undefined : renameWorkspaceFolder}
+                onMoveFolder={readOnly ? undefined : moveWorkspaceFolder}
+                onDeleteFolder={readOnly ? undefined : handleDeleteWorkspaceFolder}
+                onCreateNoteInFolder={
+                  readOnly
+                    ? undefined
+                    : (folderId) =>
+                        createNewNote(
+                          {
+                            pageType: 'note',
+                            title: 'Sem título',
+                            content: createDefaultPageContent('note'),
+                            folderId,
+                            categoryId: null,
+                          },
+                          undefined,
+                          { activate: false },
+                        )
+                }
+                onRenameNote={readOnly ? undefined : (noteId, title) => updateNote(noteId, { title })}
+                onMoveNote={readOnly ? undefined : (noteId, folderId) => moveNoteToContainer(noteId, folderId, null)}
+                onDeleteNote={readOnly ? undefined : deleteNote}
                 onNotify={showFeedback}
               />
             ) : libraryScreen === 'finances' ? (
