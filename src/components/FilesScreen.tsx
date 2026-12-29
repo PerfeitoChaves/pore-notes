@@ -254,7 +254,7 @@ function InlineFolderDraft({
       className={bare ? 'files-main-draft' : 'files-tree-draft'}
       style={bare ? undefined : ({ '--tree-depth': depth } as CSSProperties)}
     >
-      {!bare && <FolderIcon size={15} />}
+      {!bare && <FolderIcon size={14} />}
       <input
         type="text"
         className="explorer-rename-input"
@@ -976,7 +976,7 @@ export function FilesScreen({
         if (!folder) return false;
         const currentParent = folder.parentId && validFolderIds.has(folder.parentId) ? folder.parentId : null;
         if (currentParent === targetFolderId) return false;
-        if (targetFolderId && getFolderDescendantIds(folders, item.id).has(targetFolderId)) return false;
+        if (targetFolderId && getFolderDescendantIds(folders, item.id).includes(targetFolderId)) return false;
         return true;
       }
       if (item.kind === 'note') {
@@ -1048,7 +1048,7 @@ export function FilesScreen({
             ? Boolean(onMoveNote)
             : Boolean(onMoveMediaToFolder);
       if (!canMove) return null;
-      const excluded = item.kind === 'folder' ? getFolderDescendantIds(folders, item.id) : new Set<string>();
+      const excluded = new Set<string>(item.kind === 'folder' ? getFolderDescendantIds(folders, item.id) : []);
       const entries: MenuEntry[] = [
         {
           label: 'Sem pasta (Raiz)',
@@ -1236,11 +1236,11 @@ export function FilesScreen({
           </button>
           <span className="files-tree-icon" aria-hidden="true">
             {folder.icon ? (
-              <NoteIcon value={folder.icon} size={15} />
+              <NoteIcon value={folder.icon} size={14} />
             ) : isExpanded || isSelected ? (
-              <FolderOpenIcon size={15} />
+              <FolderOpenIcon size={14} />
             ) : (
-              <FolderIcon size={15} />
+              <FolderIcon size={14} />
             )}
           </span>
           {isRenaming ? (
@@ -1272,7 +1272,7 @@ export function FilesScreen({
             aria-label={`Opções de ${folder.name}`}
             onClick={menuButton(() => folderEntries(folder, 'tree'))}
           >
-            <MoreHorizontalIcon size={13} />
+            <MoreHorizontalIcon size={12} />
           </button>
         </div>
 
@@ -1335,7 +1335,7 @@ export function FilesScreen({
                       aria-label={`Opções de ${title}`}
                       onClick={menuButton(() => noteEntries(note, 'tree'))}
                     >
-                      <MoreHorizontalIcon size={13} />
+                      <MoreHorizontalIcon size={12} />
                     </button>
                   </div>
                 </li>
@@ -1353,7 +1353,7 @@ export function FilesScreen({
                     draggable={!readOnly && !isRenamingFile && Boolean(onMoveMediaToFolder)}
                     onDragStart={startDrag({ kind: 'file', id: file.id })}
                     onContextMenu={menu(() => [
-                      ...entries().filter((entry) => !entry || entry.label !== 'Renomear'),
+                      ...entries().filter((entry) => !entry || !('label' in entry) || entry.label !== 'Renomear'),
                       !readOnly && !file.encrypted && Boolean(onRenameMedia) && {
                         label: 'Renomear',
                         icon: <EditIcon size={14} />,
@@ -1392,7 +1392,7 @@ export function FilesScreen({
                       aria-label={`Opções de ${file.name}`}
                       onClick={menuButton(entries)}
                     >
-                      <MoreHorizontalIcon size={13} />
+                      <MoreHorizontalIcon size={12} />
                     </button>
                   </div>
                 </li>
@@ -1489,9 +1489,9 @@ export function FilesScreen({
       >
         <span className="explorer-glyph explorer-glyph--note" aria-hidden="true">
           {note.icon ? (
-            <NoteIcon value={note.icon} size={18} />
+            <NoteIcon value={note.icon} size={20} />
           ) : (
-            <PageTypeIcon type={getNotePageType(note)} size={18} />
+            <PageTypeIcon type={getNotePageType(note)} size={20} />
           )}
         </span>
         <span className="explorer-row-main">
@@ -1564,11 +1564,11 @@ export function FilesScreen({
         {...dropHandlers(dropKey, folder.id)}
       >
         <div className="explorer-tile-look" aria-hidden="true">
-          {folder.icon ? <NoteIcon value={folder.icon} size={32} /> : <FolderIcon size={34} />}
+          {folder.icon ? <NoteIcon value={folder.icon} size={28} /> : <FolderIcon size={36} />}
         </div>
         <div className="file-tile-foot">
           <span className="file-tile-glyph" aria-hidden="true">
-            <FolderIcon size={15} />
+            <FolderIcon size={14} />
           </span>
           <span className="file-row-main">
             {isRenaming ? (
@@ -1623,14 +1623,14 @@ export function FilesScreen({
       >
         <div className="explorer-tile-look" aria-hidden="true">
           {note.icon ? (
-            <NoteIcon value={note.icon} size={32} />
+            <NoteIcon value={note.icon} size={28} />
           ) : (
-            <PageTypeIcon type={getNotePageType(note)} size={32} />
+            <PageTypeIcon type={getNotePageType(note)} size={28} />
           )}
         </div>
         <div className="file-tile-foot">
           <span className="file-tile-glyph" aria-hidden="true">
-            <PageTypeIcon type={getNotePageType(note)} size={15} />
+            <PageTypeIcon type={getNotePageType(note)} size={14} />
           </span>
           <span className="file-row-main">
             {isRenaming ? (
@@ -1817,7 +1817,7 @@ export function FilesScreen({
                       setLocation(parent ? { kind: 'folder', id: parent } : { kind: 'root' });
                     }}
                   >
-                    <ArrowUpIcon size={15} />
+                    <ArrowUpIcon size={14} />
                   </button>
                 )}
 
@@ -1988,7 +1988,7 @@ export function FilesScreen({
                       {showMainCreateDraft && (
                         <li className="explorer-tile explorer-tile--folder">
                           <div className="explorer-tile-look" aria-hidden="true">
-                            <FolderIcon size={34} />
+                            <FolderIcon size={36} />
                           </div>
                           <div className="file-tile-foot">
                             <span className="file-row-main">
