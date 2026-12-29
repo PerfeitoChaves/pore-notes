@@ -68,7 +68,7 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     await page.locator('.file-row', { hasText: 'proposta.csv' }).waitFor();
 
     // 6. Rename file inline via Options menu, preserving .csv extension
-    const liveMenu = page.locator('[role="menu"]:not([data-ghost])');
+    const liveMenu = page.locator('[role="menu"]:not([data-ghost]):not([data-ghost] *)');
     await page.locator('.file-row', { hasText: 'proposta.csv' }).getByRole('button', { name: 'Opções de proposta.csv' }).click();
     await liveMenu.getByRole('menuitem', { name: 'Renomear' }).click();
     await folderInput.waitFor();
