@@ -407,7 +407,6 @@ const OUTSIDE_ONE = 'O arquivo está fora do Cofre, sem proteção.';
 
 /** Windows does not take these in a name, nor a dot or a space at its end. */
 const nameOutside = (name: string) =>
-  // eslint-disable-next-line no-control-regex
   name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1') || 'arquivo';
 
 /** A name that is not taken yet in this folder: “foto (1).jpg”. */

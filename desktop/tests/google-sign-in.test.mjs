@@ -82,7 +82,7 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
   /** A phone whose Google answers what `google` says: each `connect` takes the next of `answers`. */
   async function openPhone(google, drive = drives()) {
     const { devices } = await import('playwright-core');
-    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const { defaultBrowserType: _defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const context = await browser.newContext({ ...pixel, permissions: ['clipboard-read', 'clipboard-write'] });
     await context.route('https://www.googleapis.com/**', drive);
     await context.exposeFunction('askGoogle', (method, options) => {

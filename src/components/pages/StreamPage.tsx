@@ -243,10 +243,14 @@ export function StreamPage({
     [data.categories],
   );
 
+  const latestContentRef = useRef(note.content);
+  latestContentRef.current = note.content;
+
   // Sync scope cleanly on note switch or deleted item
   useEffect(() => {
-    setScope({ kind: 'channel', id: data.activeChannelId });
-    setComposerChannelId(data.activeChannelId);
+    const nextChannelId = parseStreamData(latestContentRef.current).activeChannelId;
+    setScope({ kind: 'channel', id: nextChannelId });
+    setComposerChannelId(nextChannelId);
   }, [note.id]);
 
   const resolvedScope = useMemo<StreamScope>(() => {

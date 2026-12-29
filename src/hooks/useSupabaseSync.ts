@@ -193,10 +193,11 @@ export function useSupabaseSync(
   }, [readOnly, run]);
 
   const enabled = status.phase !== 'off';
+  const needsAuth = status.phase === 'needs-auth';
 
   // Realtime WebSocket subscription for instant cross-device text sync
   useEffect(() => {
-    if (!enabled || readOnly || status.phase === 'needs-auth') {
+    if (!enabled || readOnly || needsAuth) {
       realtimeSubRef.current?.close();
       realtimeSubRef.current = null;
       return;
@@ -235,7 +236,7 @@ export function useSupabaseSync(
         realtimeSubRef.current = null;
       }
     };
-  }, [enabled, readOnly, status.phase === 'needs-auth', sessionEpoch, run]);
+  }, [enabled, readOnly, needsAuth, sessionEpoch, run]);
 
   // Light fallback poll + focus + visibility + online reconnect
   useEffect(() => {

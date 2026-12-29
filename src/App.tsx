@@ -633,7 +633,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         createNewNote({ pageType: 'note', title: '', content: '' });
       }
     }
-  }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId]);
+  }, [activeNotes, createNewNote, prefs.startupView, readOnly, setActiveNoteId, setSidebarOpen]);
 
   /** A book open on a phone: the page takes the whole screen, and brings its own bars. */
   const bookReading =
@@ -1578,7 +1578,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [createNewNote, prefs.viewMode, setViewMode, setSidebarOpen],
+    [createNewNote, setSidebarOpen],
   );
 
   const handleCreateNote = useCallback(() => {
@@ -1603,7 +1603,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       showFeedback(`Página "${clean}" criada`);
       return created?.id;
     },
-    [createNewNote, prefs.viewMode, setViewMode, showFeedback],
+    [createNewNote, showFeedback],
   );
 
   const handleCreateSubpageOfType = useCallback(
@@ -1621,7 +1621,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [createSubpage, prefs.viewMode, setSidebarOpen, setViewMode],
+    [createSubpage, setSidebarOpen],
   );
 
   const handleCreateFromTemplate = useCallback(
@@ -1657,7 +1657,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [createNewNote, createSubpage, prefs.viewMode, setSidebarOpen, setViewMode, showFeedback, updateNote],
+    [createNewNote, createSubpage, setSidebarOpen, showFeedback, updateNote],
   );
 
   const handleCreateSampleNotebook = useCallback(
@@ -1679,7 +1679,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setSidebarOpen(false);
       }
     },
-    [addSampleNotebook, prefs.viewMode, setSidebarOpen, setViewMode, showFeedback],
+    [addSampleNotebook, setSidebarOpen, showFeedback],
   );
 
   const handleCreateSubpage = useCallback(
@@ -2183,7 +2183,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     };
     window.addEventListener(OPEN_STUDY_PDF_EVENT, onOpenPdf);
     return () => window.removeEventListener(OPEN_STUDY_PDF_EVENT, onOpenPdf);
-  }, []);
+  }, [setSecondaryNoteId]);
 
   // Turn off Active Recall test view when switching to a non-standard note
   useEffect(() => {
@@ -2236,7 +2236,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       }
       return target.id;
     },
-    [createSubpage, handleSelectNote, isMobileScreen, isNoteLocked, readOnly, showFeedback, updateNote],
+    [createSubpage, handleSelectNote, isMobileScreen, isNoteLocked, readOnly, setOpenTabIds, setSecondaryNoteId, showFeedback, updateNote],
   );
 
   const handleAppendStudyPdfSnippet = useCallback(
@@ -2268,7 +2268,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         showFeedback('Não foi possível abrir o PDF');
       }
     },
-    [activeNote, handleCreateNote, showFeedback],
+    [activeNote, handleCreateNote, setSecondaryNoteId, showFeedback],
   );
 
   // Handle native Android Share Target, Launcher Shortcuts, and Notification Deep-Links
@@ -2562,7 +2562,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         editorHandleRef.current?.applyInlineFormat(action);
       });
     },
-    [prefs.viewMode, setViewMode],
+    [],
   );
 
   const handleInsertBlock = useCallback(
@@ -2602,7 +2602,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         editorHandleRef.current?.insertBlockKind(action);
       });
     },
-    [activeNote, handleCreateSubpage, isNoteLocked, prefs.viewMode, setViewMode],
+    [activeNote, handleCreateSubpage, isNoteLocked],
   );
 
   const handleMediaInsert = useCallback(
@@ -2629,7 +2629,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         }
       });
     },
-    [prefs.viewMode, setViewMode],
+    [],
   );
 
   const handleOpenAsNewNote = useCallback(

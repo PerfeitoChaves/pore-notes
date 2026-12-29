@@ -469,12 +469,16 @@ export function AppSettingsModal({
     }
   }, [allNotes, unlockedIds, onNotify]);
 
+  const invalidateMediaScan = useCallback(() => {
+    scanSeq.current++;
+  }, []);
+
   useEffect(() => {
     if (open && section === 'data') {
       void loadMediaDiagnostics();
     }
-    return () => { scanSeq.current++; };
-  }, [loadMediaDiagnostics, open, section]);
+    return invalidateMediaScan;
+  }, [invalidateMediaScan, loadMediaDiagnostics, open, section]);
 
   const removeSelectedMedia = async () => {
     if (mediaBusy || readOnly || mediaFilter !== 'orphan' || !selectedItems.length) return;

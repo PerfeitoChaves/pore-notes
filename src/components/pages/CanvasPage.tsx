@@ -1,5 +1,6 @@
 import '../../styles/canvas.css';
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -171,7 +172,7 @@ export function CanvasPage({
     }
   }, [note.id, note.content]);
 
-  const commitData = (next: CanvasData, recordUndo = true) => {
+  const commitData = useCallback((next: CanvasData, recordUndo = true) => {
     if (recordUndo) {
       historyRef.current = [...historyRef.current.slice(-24), latestDataRef.current];
       futureRef.current = [];
@@ -180,9 +181,9 @@ export function CanvasPage({
     lastEmittedRef.current = serialized;
     setData(next);
     onUpdateContent(serialized);
-  };
+  }, [onUpdateContent]);
 
-  const handleUndo = () => {
+  const handleUndo = useCallback(() => {
     const prev = historyRef.current.pop();
     if (!prev) return;
     futureRef.current.push(latestDataRef.current);
@@ -190,9 +191,9 @@ export function CanvasPage({
     lastEmittedRef.current = serialized;
     setData(prev);
     onUpdateContent(serialized);
-  };
+  }, [onUpdateContent]);
 
-  const handleRedo = () => {
+  const handleRedo = useCallback(() => {
     const next = futureRef.current.pop();
     if (!next) return;
     historyRef.current = [...historyRef.current.slice(-24), latestDataRef.current];
@@ -200,9 +201,9 @@ export function CanvasPage({
     lastEmittedRef.current = serialized;
     setData(next);
     onUpdateContent(serialized);
-  };
+  }, [onUpdateContent]);
 
-  const addImagesFromFiles = async (
+  const addImagesFromFiles = useCallback(async (
     files: FileList | File[],
     worldPos?: { x: number; y: number },
   ) => {
@@ -243,7 +244,7 @@ export function CanvasPage({
       });
       setSelectedItemId(created[created.length - 1].id);
     }
-  };
+  }, [commitData, note.id]);
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -348,7 +349,7 @@ export function CanvasPage({
       window.removeEventListener('keydown', handleKey);
       window.removeEventListener('paste', handlePaste);
     };
-  }, [selectedItemId]);
+  }, [addImagesFromFiles, commitData, handleRedo, handleUndo, selectedItemId]);
 
   const clientToWorld = (clientX: number, clientY: number) => {
     const rect = viewportElRef.current?.getBoundingClientRect();

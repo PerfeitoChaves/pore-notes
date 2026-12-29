@@ -41,6 +41,11 @@ export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
     return () => window.clearTimeout(timer);
   }, [load, notes, unlockedIds]);
 
+  const resetMediaScan = useCallback(() => {
+    seq.current++;
+    read.current = false;
+  }, []);
+
   // Files that arrived on their own (another device, another window) or Drive status changed.
   useEffect(() => {
     const again = () => void load();
@@ -51,13 +56,12 @@ export function useWorkspaceMedia(notes: Note[], unlockedIds: Set<string>) {
     window.addEventListener('pore:media-updated', again);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      seq.current++;
-      read.current = false;
+      resetMediaScan();
       offDrive();
       window.removeEventListener('pore:media-updated', again);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [load]);
+  }, [load, resetMediaScan]);
 
   return { items, missingIds, error, reload: load };
 }

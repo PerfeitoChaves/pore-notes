@@ -354,7 +354,7 @@ export function buildWorkspaceRagContext(opts: {
     if (c.folderId) categoryFolderMap.set(c.id, c.folderId);
   }
 
-  let candidates: Note[] = [];
+  const candidates: Note[] = [];
   if (scope === 'folder') {
     const targetFolderId =
       activeFolderId ??

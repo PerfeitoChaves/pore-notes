@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { strToU8, zipSync } from 'fflate';
 import { skip } from './app.mjs';
 import {
-  FILM, LETTER, MANUAL, arrived, door, file, names, openCofre, plays, png, programIsAway, read, shown, store, unlock, write,
+  FILM, LETTER, MANUAL, arrived, door, file, names, openCofre, plays, png, programIsAway, shown, store, unlock, write,
 } from './cofre-app.mjs';
 
 test('the files of the Cofre', { skip, timeout: 180000 }, async (t) => {

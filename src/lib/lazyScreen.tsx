@@ -16,7 +16,7 @@ type When =
 
 const waiting: Record<'first' | 'idle', (() => Promise<unknown>)[]> = { first: [], idle: [] };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- any component, whatever its props
+// Accepts any component, whatever its props
 export function lazyScreen<T extends ComponentType<any>>(
   load: () => Promise<{ default: T }>,
   when: When = 'idle',

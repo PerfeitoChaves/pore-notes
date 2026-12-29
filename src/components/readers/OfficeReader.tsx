@@ -98,7 +98,10 @@ export function SheetReader({ file, onConvertExcelToTable }: { file: ReadableFil
   const [mode, setMode] = useState<'table' | 'text'>('table');
   const [shown, setShown] = useState(ROWS);
   const sheets = read.status === 'ready' ? read.value.sheets : [];
-  const rows = sheets[at]?.rows ?? [];
+  const rows = useMemo(
+    () => (read.status === 'ready' ? read.value.sheets[at]?.rows ?? [] : []),
+    [at, read],
+  );
   const width = rows.reduce((most, row) => Math.max(most, row.length), 0);
   /** Columns of numbers line up on the right, as in the program they came from. */
   const numeric = useMemo(
