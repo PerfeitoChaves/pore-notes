@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -405,6 +406,12 @@ namespace PoreDesktop
         /// <summary>Rounded corners and a dark caption where Windows supports them.</summary>
         public static void DarkWindow(IntPtr handle, bool round)
         {
+            DarkWindow(handle, round, Color.Empty);
+        }
+
+        /// <summary>Rounded corners, dark caption, and optional border color where Windows supports them.</summary>
+        public static void DarkWindow(IntPtr handle, bool round, Color borderColor)
+        {
             try
             {
                 int dark = 1;
@@ -416,6 +423,11 @@ namespace PoreDesktop
                 {
                     int corners = 2; // DWMWCP_ROUND
                     DwmSetWindowAttribute(handle, 33, ref corners, sizeof(int));
+                }
+                if (!borderColor.IsEmpty)
+                {
+                    int colorRef = borderColor.R | (borderColor.G << 8) | (borderColor.B << 16); // DWMWA_BORDER_COLOR
+                    DwmSetWindowAttribute(handle, 34, ref colorRef, sizeof(int));
                 }
             }
             catch
@@ -1341,111 +1353,198 @@ namespace PoreDesktop
     }
 
     /// <summary>
-    /// Menus in pore.'s dark theme: rounded highlight, muted shortcuts, switches for on/off
-    /// items (Tag "toggle") and red text for destructive ones (Tag "danger").
+    /// Menus in pore.'s dark theme: rounded highlight, icon tiles, right-aligned shortcut keycaps,
+    /// switches for on/off items (Tag "toggle") and red text for destructive ones (Tag "danger").
     /// </summary>
     internal sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
     {
+        internal const int PadOuter = 6;
+        internal const int PadX = 12;
+        internal const int IconTileSize = 24;
+        internal const int IconGlyphSize = 14;
+        internal const int IconTextGap = 10;
+        internal const int TextLeft = PadX + IconTileSize + IconTextGap; // 46
+        internal const int LabelRightGap = 18;
+        internal const int ToggleWidth = 34;
+        internal const int ToggleHeight = 18;
+        internal const int KeyGap = 4;
+        internal const int RowHeight = 32;
+        internal const int HeaderHeight = 54;
+        internal const int HeaderLogoSize = 32;
+        internal const int SectionHeight = 26;
+        internal const int SeparatorHeight = 9;
+        internal const int MinMenuInnerWidth = 316;
+
         public DarkMenuRenderer() : base(new DarkMenuColors())
         {
             RoundedEdges = false;
         }
 
+        internal static int VisibleWidth(ToolStripItem item, ToolStrip owner)
+        {
+            int w = item != null ? item.Width : 0;
+            if (owner != null && item != null)
+            {
+                int avail = owner.ClientRectangle.Width - item.Bounds.Left - 1;
+                if (avail > 0 && avail < w) w = avail;
+            }
+            return Math.Max(0, w);
+        }
+
+        internal static int MeasureShortcutWidth(Graphics g, string keys)
+        {
+            if (g == null || string.IsNullOrEmpty(keys)) return 0;
+            string[] parts = keys.Split('+');
+            int total = 0;
+            int count = 0;
+            int gap = ClipUi.S(KeyGap);
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string key = parts[i].Trim();
+                if (key.Length == 0) continue;
+                if (count > 0) total += gap;
+                total += ClipUi.KeyWidth(g, key, ClipUi.SmallFont);
+                count++;
+            }
+            return total;
+        }
+
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            bool shortcut = e.Text != e.Item.Text;
-            bool danger = "danger".Equals(e.Item.Tag);
-            Color color = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
-                : danger ? Color.FromArgb(252, 165, 165)
-                : ClipUi.Ink;
-            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
-                                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
-            if (shortcut)
-            {
-                // Shortcuts as small keys, from the right edge.
-                string[] keys = e.Text.Split('+');
-                int right = e.Item.Width - ClipUi.S(14);
-                int h = ClipUi.S(ClipUi.KeyHeight);
-                for (int i = keys.Length - 1; i >= 0; i--)
-                {
-                    string key = keys[i].Trim();
-                    if (key.Length == 0) continue;
-                    int w = ClipUi.KeyWidth(e.Graphics, key, ClipUi.SmallFont);
-                    Rectangle cap = new Rectangle(right - w, (e.Item.Height - h) / 2, w, h);
-                    ClipUi.DrawKeycap(e.Graphics, key, ClipUi.SmallFont, cap, Color.FromArgb(34, 34, 39), Color.FromArgb(54, 54, 61),
-                        e.Item.Enabled ? ClipUi.Muted : ClipUi.Dim);
-                    right = cap.Left - ClipUi.S(4);
-                }
-                return;
-            }
-            // Centred on the whole row, so text, icon and switch share one middle line.
-            int textX = ClipUi.S(50);
-            Rectangle r = new Rectangle(textX, 0, Math.Max(0, e.Item.Width - textX - ClipUi.S(12)), e.Item.Height);
-            TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, r, color, flags);
+            // Drawn in OnRenderMenuItemBackground so label, icon, keycaps and switch share one layout pass.
         }
 
         protected override void OnRenderItemImage(ToolStripItemImageRenderEventArgs e)
         {
-            // Each icon sits on a small rounded tile, which lights up with the row.
-            int tileSize = ClipUi.S(26);
-            Rectangle tile = new Rectangle(ClipUi.S(13), (e.Item.Height - tileSize) / 2, tileSize, tileSize);
-            bool danger = "danger".Equals(e.Item.Tag);
-            bool lit = e.Item.Selected && e.Item.Enabled;
-            Color fill = danger ? (lit ? Color.FromArgb(96, 34, 38) : Color.FromArgb(54, 27, 30))
-                : lit ? Color.FromArgb(60, 60, 68) : Color.FromArgb(38, 38, 43);
-            ClipUi.FillRounded(e.Graphics, fill, tile, ClipUi.S(7));
-            int size = ClipUi.S(16);
-            Rectangle r = new Rectangle(tile.X + (tile.Width - size) / 2, tile.Y + (tile.Height - size) / 2, size, size);
-            if (!string.IsNullOrEmpty(e.Item.Name))
-            {
-                // Centred by exact halves: rounding the leftover space down moved icons up and left.
-                Color ink = danger ? Color.FromArgb(252, 165, 165) : lit ? ClipUi.Ink : Color.FromArgb(196, 196, 204);
-                ClipUi.DrawIconCentred(e.Graphics, e.Item.Name, tile, size, ink, fill);
-            }
-            else if (e.Image != null)
-            {
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.DrawImage(e.Image, r);
-            }
-        }
-
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-        {
-            Rectangle r = new Rectangle(ClipUi.S(6), 1, e.Item.Width - ClipUi.S(12), e.Item.Height - 2);
-            if (e.Item.Selected && e.Item.Enabled)
-            {
-                Color pick = "danger".Equals(e.Item.Tag) ? Color.FromArgb(56, 26, 29) : DarkMenuColors.Pick;
-                ClipUi.FillRounded(e.Graphics, pick, r, ClipUi.S(8));
-            }
-            ToolStripMenuItem item = e.Item as ToolStripMenuItem;
-            if (item != null && "toggle".Equals(item.Tag))
-            {
-                // An on/off switch at the right instead of a check mark.
-                int w = ClipUi.S(30);
-                int h = ClipUi.S(17);
-                Rectangle track = new Rectangle(e.Item.Width - ClipUi.S(16) - w, (e.Item.Height - h) / 2, w, h);
-                bool on = item.Checked;
-                ClipUi.FillRounded(e.Graphics, on ? ClipUi.Accent : Color.FromArgb(62, 62, 70), track, h / 2);
-                int knob = h - ClipUi.S(6);
-                int kx = on ? track.Right - ClipUi.S(3) - knob : track.X + ClipUi.S(3);
-                ClipUi.FillRounded(e.Graphics, on ? Color.White : Color.FromArgb(178, 178, 186),
-                    new Rectangle(kx, track.Y + ClipUi.S(3), knob, knob), knob / 2);
-            }
+            // Drawn in OnRenderMenuItemBackground.
         }
 
         protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
         {
-            // Switches draw their own state; other items show no check box.
-            if ("toggle".Equals(e.Item.Tag)) return;
-            base.OnRenderItemCheck(e);
+            // Switches draw their own state in OnRenderMenuItemBackground; other items show no check box.
+        }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            int width = VisibleWidth(e.Item, e.ToolStrip);
+            int height = e.Item.Height;
+            int padOuter = ClipUi.S(PadOuter);
+            int padX = ClipUi.S(PadX);
+            bool danger = "danger".Equals(e.Item.Tag);
+            bool lit = e.Item.Selected && e.Item.Enabled;
+
+            // 1. Hover highlight pill.
+            if (lit)
+            {
+                Rectangle pill = new Rectangle(padOuter, 1, Math.Max(0, width - padOuter * 2), Math.Max(0, height - 2));
+                Color pick = danger ? Color.FromArgb(56, 26, 29) : DarkMenuColors.Pick;
+                ClipUi.FillRounded(g, pick, pill, ClipUi.S(7));
+            }
+
+            // 2. Icon tile and glyph.
+            int tileSize = ClipUi.S(IconTileSize);
+            Rectangle tile = new Rectangle(padX, (height - tileSize) / 2, tileSize, tileSize);
+            Color tileFill = danger ? (lit ? Color.FromArgb(96, 34, 38) : Color.FromArgb(54, 27, 30))
+                : lit ? Color.FromArgb(60, 60, 68) : Color.FromArgb(38, 38, 43);
+            ClipUi.FillRounded(g, tileFill, tile, ClipUi.S(6));
+            int glyphSize = ClipUi.S(IconGlyphSize);
+            if (!string.IsNullOrEmpty(e.Item.Name))
+            {
+                Color iconInk = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
+                    : danger ? Color.FromArgb(252, 165, 165)
+                    : lit ? ClipUi.Ink : Color.FromArgb(196, 196, 204);
+                ClipUi.DrawIconCentred(g, e.Item.Name, tile, glyphSize, iconInk, tileFill);
+            }
+            else if (e.Item.Image != null)
+            {
+                Rectangle imgRect = new Rectangle(tile.X + (tile.Width - glyphSize) / 2, tile.Y + (tile.Height - glyphSize) / 2, glyphSize, glyphSize);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(e.Item.Image, imgRect);
+            }
+
+            // 3. Trailing toggle switch or shortcut keycaps, reserving room so label never overlaps.
+            ToolStripMenuItem mi = e.Item as ToolStripMenuItem;
+            int textRightLimit = width - padX;
+            if (mi != null && "toggle".Equals(mi.Tag))
+            {
+                int sw = ClipUi.S(ToggleWidth);
+                int sh = ClipUi.S(ToggleHeight);
+                Rectangle track = new Rectangle(width - padX - sw, (height - sh) / 2, sw, sh);
+                bool on = mi.Checked;
+                if (on)
+                {
+                    Color trackColor = mi.Enabled ? ClipUi.Accent : Color.FromArgb(62, 88, 120);
+                    ClipUi.FillRounded(g, trackColor, track, sh / 2);
+                }
+                else
+                {
+                    ClipUi.FillRounded(g, Color.FromArgb(44, 44, 52), track, sh / 2);
+                    ClipUi.StrokeRounded(g, Color.FromArgb(72, 72, 82), track, sh / 2);
+                }
+                int inset = ClipUi.S(3);
+                int knobSize = Math.Max(4, sh - inset * 2);
+                int kx = on ? track.Right - inset - knobSize : track.X + inset;
+                Color knobColor = !mi.Enabled ? ClipUi.Dim : on ? Color.White : Color.FromArgb(186, 186, 196);
+                SmoothingMode oldSmooth = g.SmoothingMode;
+                PixelOffsetMode oldPixel = g.PixelOffsetMode;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                using (SolidBrush knobBrush = new SolidBrush(knobColor))
+                {
+                    g.FillEllipse(knobBrush, kx, track.Y + inset, knobSize, knobSize);
+                }
+                g.PixelOffsetMode = oldPixel;
+                g.SmoothingMode = oldSmooth;
+                textRightLimit = track.Left - ClipUi.S(12);
+            }
+            else if (mi != null && mi.ShowShortcutKeys && !string.IsNullOrEmpty(mi.ShortcutKeyDisplayString))
+            {
+                string[] keys = mi.ShortcutKeyDisplayString.Split('+');
+                int right = width - padX;
+                int kh = ClipUi.S(ClipUi.KeyHeight);
+                int kgap = ClipUi.S(KeyGap);
+                bool drewKey = false;
+                Color keyFill = lit ? Color.FromArgb(48, 48, 56) : Color.FromArgb(34, 34, 39);
+                Color keyEdge = lit ? Color.FromArgb(72, 72, 82) : Color.FromArgb(54, 54, 61);
+                Color keyInk = !mi.Enabled ? ClipUi.Dim : lit ? ClipUi.Ink : ClipUi.Muted;
+                for (int i = keys.Length - 1; i >= 0; i--)
+                {
+                    string key = keys[i].Trim();
+                    if (key.Length == 0) continue;
+                    int kw = ClipUi.KeyWidth(g, key, ClipUi.SmallFont);
+                    Rectangle cap = new Rectangle(right - kw, (height - kh) / 2, kw, kh);
+                    ClipUi.DrawKeycap(g, key, ClipUi.SmallFont, cap, keyFill, keyEdge, keyInk);
+                    right = cap.Left - kgap;
+                    drewKey = true;
+                }
+                if (drewKey)
+                {
+                    textRightLimit = right + kgap - ClipUi.S(12);
+                }
+            }
+
+            // 4. Item label text.
+            int textX = ClipUi.S(TextLeft);
+            Rectangle textRect = new Rectangle(textX, 0, Math.Max(0, textRightLimit - textX), height);
+            Color textColor = !e.Item.Enabled ? Color.FromArgb(96, 96, 104)
+                : danger ? Color.FromArgb(252, 165, 165)
+                : ClipUi.Ink;
+            Font textFont = e.Item.Font ?? (e.ToolStrip != null ? e.ToolStrip.Font : ClipUi.UiFont);
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix |
+                                    TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, e.Item.Text, textFont, textRect, textColor, flags);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
+            int width = VisibleWidth(e.Item, e.ToolStrip);
+            int padX = ClipUi.S(PadX);
+            if (width - padX <= padX) return;
             int y = e.Item.Height / 2;
             using (Pen pen = new Pen(DarkMenuColors.Edge))
             {
-                e.Graphics.DrawLine(pen, ClipUi.S(12), y, e.Item.Width - ClipUi.S(12), y);
+                e.Graphics.DrawLine(pen, padX, y, width - padX, y);
             }
         }
 
@@ -1486,6 +1585,7 @@ namespace PoreDesktop
         private Image logo;
         private string status = string.Empty;
         private bool paused;
+        private bool hovered;
 
         public MenuHeader(Icon icon)
         {
@@ -1526,44 +1626,134 @@ namespace PoreDesktop
             }
         }
 
+        public void ResetHover()
+        {
+            if (hovered)
+            {
+                hovered = false;
+                Invalidate();
+            }
+        }
+
         public override bool CanSelect
         {
             get { return false; }
         }
 
+        public int MeasureMinWidth()
+        {
+            int padX = ClipUi.S(DarkMenuRenderer.PadX);
+            int logoSize = ClipUi.S(DarkMenuRenderer.HeaderLogoSize);
+            int titleW = ClipUi.TextWidth("pore.", ClipUi.BrandFont);
+            int statusW = string.IsNullOrEmpty(status) ? 0 : ClipUi.S(7) + ClipUi.S(6) + ClipUi.TextWidth(status, ClipUi.SmallFont);
+            return padX + logoSize + ClipUi.S(10) + Math.Max(titleW, statusW) + padX;
+        }
+
         public override Size GetPreferredSize(Size constrainingSize)
         {
-            return new Size(ClipUi.S(280), ClipUi.S(64));
+            int w = (Owner != null && Owner.DisplayRectangle.Width > 0)
+                ? Owner.DisplayRectangle.Width
+                : ClipUi.S(DarkMenuRenderer.MinMenuInnerWidth);
+            return new Size(w, ClipUi.S(DarkMenuRenderer.HeaderHeight));
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            if (!hovered)
+            {
+                hovered = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hovered)
+            {
+                hovered = false;
+                Invalidate();
+            }
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            hovered = false;
+            Invalidate();
+            ToolStripDropDown dropDown = Owner as ToolStripDropDown;
+            if (dropDown != null)
+            {
+                dropDown.Close(ToolStripDropDownCloseReason.ItemClicked);
+            }
+            base.OnClick(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            int x = ClipUi.S(12);
-            int size = ClipUi.S(38);
-            int top = (Height - ClipUi.S(4) - size) / 2;
-            ClipUi.FillRounded(g, Color.FromArgb(38, 38, 43), new Rectangle(x, top, size, size), ClipUi.S(10));
+            int width = DarkMenuRenderer.VisibleWidth(this, Owner);
+            int padOuter = ClipUi.S(DarkMenuRenderer.PadOuter);
+            int padX = ClipUi.S(DarkMenuRenderer.PadX);
+
+            if (hovered)
+            {
+                Rectangle pill = new Rectangle(padOuter, ClipUi.S(2), Math.Max(0, width - padOuter * 2), Math.Max(0, Height - ClipUi.S(6)));
+                ClipUi.FillRounded(g, Color.FromArgb(32, 32, 37), pill, ClipUi.S(7));
+            }
+
+            int size = ClipUi.S(DarkMenuRenderer.HeaderLogoSize);
+            int top = (Height - 1 - size) / 2;
+            Rectangle badge = new Rectangle(padX, top, size, size);
+            ClipUi.FillRounded(g, Color.FromArgb(38, 38, 43), badge, ClipUi.S(8));
+            ClipUi.StrokeRounded(g, Color.FromArgb(52, 52, 60), badge, ClipUi.S(8));
             if (logo != null)
             {
-                int inner = ClipUi.S(24);
+                int inner = ClipUi.S(22);
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(logo, new Rectangle(x + (size - inner) / 2, top + (size - inner) / 2, inner, inner));
+                g.DrawImage(logo, new Rectangle(padX + (size - inner) / 2, top + (size - inner) / 2, inner, inner));
             }
-            x += size + ClipUi.S(12);
+
+            int tx = padX + size + ClipUi.S(10);
             TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
             int titleH = ClipUi.BrandFont.Height;
             int statusH = ClipUi.SmallFont.Height;
-            int y = (Height - ClipUi.S(4) - titleH - statusH) / 2;
-            TextRenderer.DrawText(g, "pore.", ClipUi.BrandFont, new Rectangle(x, y, Width - x - ClipUi.S(12), titleH), ClipUi.Ink, flags);
+            int y = (Height - 1 - titleH - statusH) / 2;
+            TextRenderer.DrawText(g, "pore.", ClipUi.BrandFont, new Rectangle(tx, y, Math.Max(0, width - tx - padX), titleH), ClipUi.Ink, flags);
+
             int dot = ClipUi.S(7);
-            ClipUi.FillRounded(g, paused ? Color.FromArgb(251, 191, 36) : Color.FromArgb(74, 222, 128),
-                new Rectangle(x, y + titleH + (statusH - dot) / 2, dot, dot), dot / 2);
-            int sx = x + dot + ClipUi.S(7);
-            TextRenderer.DrawText(g, status, ClipUi.SmallFont, new Rectangle(sx, y + titleH, Width - sx - ClipUi.S(12), statusH), ClipUi.Muted, flags);
-            using (Pen pen = new Pen(DarkMenuColors.Edge))
+            Color dotColor = paused ? Color.FromArgb(251, 191, 36) : Color.FromArgb(74, 222, 128);
+            SmoothingMode oldSmooth = g.SmoothingMode;
+            PixelOffsetMode oldPixel = g.PixelOffsetMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            using (SolidBrush dotBrush = new SolidBrush(dotColor))
             {
-                g.DrawLine(pen, ClipUi.S(12), Height - 1, Width - ClipUi.S(12), Height - 1);
+                g.FillEllipse(dotBrush, tx, y + titleH + (statusH - dot) / 2f, dot, dot);
             }
+            g.PixelOffsetMode = oldPixel;
+            g.SmoothingMode = oldSmooth;
+
+            int sx = tx + dot + ClipUi.S(6);
+            TextRenderer.DrawText(g, status, ClipUi.SmallFont, new Rectangle(sx, y + titleH, Math.Max(0, width - sx - padX), statusH), ClipUi.Muted, flags);
+
+            if (width - padX > padX)
+            {
+                using (Pen pen = new Pen(DarkMenuColors.Edge))
+                {
+                    g.DrawLine(pen, padX, Height - 1, width - padX, Height - 1);
+                }
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && logo != null)
+            {
+                logo.Dispose();
+                logo = null;
+            }
+            base.Dispose(disposing);
         }
     }
 
@@ -1582,14 +1772,145 @@ namespace PoreDesktop
 
         public override Size GetPreferredSize(Size constrainingSize)
         {
-            return new Size(ClipUi.S(200), ClipUi.S(28));
+            int w = (Owner != null && Owner.DisplayRectangle.Width > 0)
+                ? Owner.DisplayRectangle.Width
+                : ClipUi.S(DarkMenuRenderer.MinMenuInnerWidth);
+            return new Size(w, ClipUi.S(DarkMenuRenderer.SectionHeight));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            int width = DarkMenuRenderer.VisibleWidth(this, Owner);
+            int padX = ClipUi.S(DarkMenuRenderer.PadX);
             TextRenderer.DrawText(e.Graphics, Text.ToUpperInvariant(), ClipUi.LabelFont,
-                new Rectangle(ClipUi.S(18), 0, Width - ClipUi.S(30), Height - ClipUi.S(4)), ClipUi.Dim,
-                TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                new Rectangle(padX, 0, Math.Max(0, width - padX * 2), Math.Max(0, Height - ClipUi.S(4))),
+                Color.FromArgb(128, 128, 138),
+                TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    /// <summary>Context menu that measures actual keycaps, toggles and header width before opening.</summary>
+    internal sealed class PoreContextMenu : ContextMenuStrip
+    {
+        public PoreContextMenu()
+        {
+            Renderer = new DarkMenuRenderer();
+            Font = ClipUi.UiFont;
+            BackColor = DarkMenuColors.Back;
+            ForeColor = ClipUi.Ink;
+            ShowImageMargin = false;
+            ShowCheckMargin = false;
+            AutoSize = false;
+            DropShadowEnabled = true;
+            Padding = new Padding(1, ClipUi.S(6), 1, ClipUi.S(6));
+            HandleCreated += (s, e) => ClipUi.DarkWindow(Handle, true, DarkMenuColors.Edge);
+        }
+
+        protected override void OnOpening(CancelEventArgs e)
+        {
+            base.OnOpening(e);
+            if (!e.Cancel)
+            {
+                ApplyLayout();
+            }
+        }
+
+        public void ApplyLayout()
+        {
+            int padX = ClipUi.S(DarkMenuRenderer.PadX);
+            int textLeft = ClipUi.S(DarkMenuRenderer.TextLeft);
+            int labelRightGap = ClipUi.S(DarkMenuRenderer.LabelRightGap);
+            int toggleWidth = ClipUi.S(DarkMenuRenderer.ToggleWidth);
+            int rowHeight = ClipUi.S(DarkMenuRenderer.RowHeight);
+            int headerHeight = ClipUi.S(DarkMenuRenderer.HeaderHeight);
+            int sectionHeight = ClipUi.S(DarkMenuRenderer.SectionHeight);
+            int sepHeight = ClipUi.S(DarkMenuRenderer.SeparatorHeight);
+            int maxNeeded = ClipUi.S(DarkMenuRenderer.MinMenuInnerWidth);
+
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
+            {
+                foreach (ToolStripItem item in Items)
+                {
+                    if (!item.Available) continue;
+                    MenuHeader header = item as MenuHeader;
+                    if (header != null)
+                    {
+                        int hw = header.MeasureMinWidth();
+                        if (hw > maxNeeded) maxNeeded = hw;
+                        continue;
+                    }
+                    MenuSection section = item as MenuSection;
+                    if (section != null)
+                    {
+                        int sw = padX + ClipUi.TextWidth(section.Text.ToUpperInvariant(), ClipUi.LabelFont) + padX;
+                        if (sw > maxNeeded) maxNeeded = sw;
+                        continue;
+                    }
+                    ToolStripMenuItem mi = item as ToolStripMenuItem;
+                    if (mi != null)
+                    {
+                        Font f = mi.Font ?? Font ?? ClipUi.UiFont;
+                        int labelW = ClipUi.TextWidth(mi.Text, f);
+                        int trailingW = 0;
+                        if ("toggle".Equals(mi.Tag))
+                        {
+                            trailingW = labelRightGap + toggleWidth;
+                        }
+                        else if (mi.ShowShortcutKeys && !string.IsNullOrEmpty(mi.ShortcutKeyDisplayString))
+                        {
+                            int kw = DarkMenuRenderer.MeasureShortcutWidth(g, mi.ShortcutKeyDisplayString);
+                            if (kw > 0) trailingW = labelRightGap + kw;
+                        }
+                        int needed = textLeft + labelW + trailingW + padX;
+                        if (needed > maxNeeded) maxNeeded = needed;
+                    }
+                }
+            }
+
+            int innerWidth = maxNeeded;
+            int totalHeight = Padding.Vertical;
+            SuspendLayout();
+            try
+            {
+                foreach (ToolStripItem item in Items)
+                {
+                    if (!item.Available) continue;
+                    MenuHeader header = item as MenuHeader;
+                    int h;
+                    if (header != null)
+                    {
+                        header.ResetHover();
+                        h = headerHeight;
+                    }
+                    else if (item is MenuSection)
+                    {
+                        h = sectionHeight;
+                    }
+                    else if (item is ToolStripSeparator)
+                    {
+                        h = sepHeight;
+                    }
+                    else if (item is ToolStripMenuItem)
+                    {
+                        Font f = item.Font ?? Font ?? ClipUi.UiFont;
+                        h = Math.Max(rowHeight, f.Height + ClipUi.S(12));
+                    }
+                    else
+                    {
+                        h = Math.Max(rowHeight, item.GetPreferredSize(new Size(innerWidth, 0)).Height);
+                    }
+                    item.AutoSize = false;
+                    item.Padding = Padding.Empty;
+                    item.Margin = Padding.Empty;
+                    item.Size = new Size(innerWidth, h);
+                    totalHeight += h;
+                }
+                Size = new Size(innerWidth + Padding.Horizontal, totalHeight + 2);
+            }
+            finally
+            {
+                ResumeLayout(true);
+            }
         }
     }
 
@@ -1598,18 +1919,7 @@ namespace PoreDesktop
     {
         public static ContextMenuStrip Create()
         {
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Renderer = new DarkMenuRenderer();
-            menu.Font = ClipUi.UiFont;
-            menu.BackColor = DarkMenuColors.Back;
-            menu.ForeColor = ClipUi.Ink;
-            menu.ShowImageMargin = true;
-            menu.ShowCheckMargin = false;
-            menu.ImageScalingSize = new Size(ClipUi.S(16), ClipUi.S(16));
-            menu.Padding = new Padding(0, ClipUi.S(5), 0, ClipUi.S(6));
-            menu.MinimumSize = new Size(ClipUi.S(340), 0);
-            menu.HandleCreated += (s, e) => ClipUi.DarkWindow(menu.Handle, true);
-            return menu;
+            return new PoreContextMenu();
         }
 
         public static ToolStripMenuItem Item(string text, string icon, string keys)
@@ -1617,17 +1927,16 @@ namespace PoreDesktop
             ToolStripMenuItem item = new ToolStripMenuItem(text);
             if (!string.IsNullOrEmpty(icon))
             {
-                // The renderer draws the icon by name; the picture only reserves its place.
+                // The renderer draws the vector icon by name.
                 item.Name = icon;
-                item.Image = ClipUi.IconBitmap(icon, ClipUi.S(16), ClipUi.Muted, DarkMenuColors.Back);
             }
             if (keys != null)
             {
                 item.ShortcutKeyDisplayString = keys;
                 item.ShowShortcutKeys = true;
             }
-            // The left padding only widens the menu: icon and text are placed by the renderer.
-            item.Padding = new Padding(ClipUi.S(20), ClipUi.S(7), ClipUi.S(30), ClipUi.S(7));
+            item.Padding = Padding.Empty;
+            item.Margin = Padding.Empty;
             return item;
         }
 
@@ -1647,7 +1956,7 @@ namespace PoreDesktop
         public static ToolStripSeparator Separator()
         {
             ToolStripSeparator sep = new ToolStripSeparator();
-            sep.Margin = new Padding(0, ClipUi.S(3), 0, ClipUi.S(3));
+            sep.Margin = Padding.Empty;
             return sep;
         }
     }
@@ -3399,7 +3708,7 @@ namespace PoreDesktop
             if (menu != null) menu.Dispose();
             menu = PoreMenu.Create();
             AddItem("Colar", "paste", "Enter", () => PasteCurrent(false), true);
-            if (!entry.IsImage) AddItem(entry.IsFiles ? "Colar os caminhos como texto" : "Colar sem formatacao", "plain", "Shift+Enter", () => PasteCurrent(true), true);
+            if (!entry.IsImage) AddItem(entry.IsFiles ? "Colar os caminhos como texto" : "Colar sem formatação", "plain", "Shift+Enter", () => PasteCurrent(true), true);
             AddItem("Copiar", "copy", "Ctrl+C", CopyCurrent, true);
             menu.Items.Add(PoreMenu.Separator());
             AddItem(entry.Pinned ? "Desafixar" : "Fixar no topo", entry.Pinned ? "pinned" : "pin", "Ctrl+P", () => TogglePin(entry), true);
@@ -3409,7 +3718,7 @@ namespace PoreDesktop
             {
                 AddItem("Abrir link no navegador", "link", null, () =>
                 {
-                    if (!ClipActions.OpenLink(entry)) footer.Error("Esse link nao abre");
+                    if (!ClipActions.OpenLink(entry)) footer.Error("Esse link não abre");
                 }, true);
             }
             if (!entry.IsImage) AddItem("Salvar como nota no pore.", "note", "Ctrl+S", () => ClipActions.SaveAsNote(this, entry, footer), true);
@@ -3426,11 +3735,11 @@ namespace PoreDesktop
             {
                 AddItem("Mostrar na pasta", "folder", null, () =>
                 {
-                    if (!ClipActions.ShowInFolder(entry)) footer.Error("Esse arquivo nao existe mais");
+                    if (!ClipActions.ShowInFolder(entry)) footer.Error("Esse arquivo não existe mais");
                 }, MissingCount(entry) < entry.Files.Count);
             }
             menu.Items.Add(PoreMenu.Separator());
-            ToolStripMenuItem del = AddItem("Apagar do historico", "trash", "Del", () => DeleteItem(entry), true);
+            ToolStripMenuItem del = AddItem("Apagar do histórico", "trash", "Del", () => DeleteItem(entry), true);
             del.Tag = "danger";
             holdOpen++;
             menu.Closed += (s, e) =>
