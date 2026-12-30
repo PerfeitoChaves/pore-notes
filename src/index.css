@@ -20460,3 +20460,73 @@ html[data-surface='jabuticaba'] .cal-now::before {
   white-space: nowrap;
 }
 
+/* Mobile / touch: dock inline selection toolbar at the bottom so it never overlaps
+   Android's native Copy/Cut/Paste bar, selection handles, or the note title. */
+@media (max-width: 767px), (pointer: coarse) {
+  .selection-toolbar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: var(--sel-bar-bottom, calc(8px + env(safe-area-inset-bottom, 0px)));
+    top: auto;
+    z-index: 32;
+    width: auto;
+    max-width: 480px;
+    margin-inline: auto;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 5px 6px;
+    border-radius: 12px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .selection-toolbar button {
+    min-width: 28px;
+    height: 34px;
+    padding: 0 4px;
+    border-radius: 7px;
+    font-size: 12px;
+    flex-shrink: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .selection-toolbar button.selection-toolbar-ai {
+    padding: 0 8px;
+  }
+
+  .selection-toolbar-wrap {
+    position: static;
+  }
+
+  .selection-toolbar .selection-popover,
+  .selection-toolbar .selection-popover--ai {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    top: auto;
+    left: 0;
+    right: 0;
+    transform: none;
+    min-width: 0;
+    width: auto;
+    max-width: 100%;
+    max-height: min(44dvh, 300px);
+    overflow-y: auto;
+    border-radius: 12px;
+  }
+
+  html[data-springs='on'] .selection-toolbar .selection-popover--ai {
+    transform-origin: center bottom;
+    --menu-dy: 6px;
+  }
+}
+
+@media (max-width: 359px) {
+  .selection-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}

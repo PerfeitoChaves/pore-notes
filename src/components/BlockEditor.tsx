@@ -361,6 +361,49 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     const [selectionMenu, setSelectionMenu] = useState<
       'color' | 'highlight' | 'underline' | 'more' | 'ai' | null
     >(null);
+    const selectionToolbarRef = useRef<HTMLDivElement>(null);
+    const hasSelectionOverlay = Boolean(
+      selectionOverlay && selectionOverlay.end > selectionOverlay.start,
+    );
+
+    useLayoutEffect(() => {
+      if (!hasSelectionOverlay) return;
+      let rafId: number | null = null;
+      const updateBottom = () => {
+        const el = selectionToolbarRef.current;
+        if (!el) return;
+        const vv = window.visualViewport;
+        const kbInset = vv ? Math.max(0, window.innerHeight - (vv.height + vv.offsetTop)) : 0;
+        const navEl = document.querySelector<HTMLElement>('.mobile-bottom-nav');
+        const navH = navEl ? navEl.getBoundingClientRect().height : 0;
+        if (kbInset > 0) {
+          el.style.setProperty('--sel-bar-bottom', `${Math.round(kbInset + 8)}px`);
+        } else if (navH > 0) {
+          el.style.setProperty('--sel-bar-bottom', `${Math.round(navH + 8)}px`);
+        } else {
+          el.style.removeProperty('--sel-bar-bottom');
+        }
+      };
+      const scheduleUpdate = () => {
+        updateBottom();
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          updateBottom();
+        });
+      };
+      scheduleUpdate();
+      const vv = window.visualViewport;
+      vv?.addEventListener('resize', scheduleUpdate);
+      vv?.addEventListener('scroll', scheduleUpdate);
+      window.addEventListener('resize', scheduleUpdate);
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        vv?.removeEventListener('resize', scheduleUpdate);
+        vv?.removeEventListener('scroll', scheduleUpdate);
+        window.removeEventListener('resize', scheduleUpdate);
+      };
+    }, [hasSelectionOverlay, selectionOverlay?.blockId]);
     const [groupAiMenuOpen, setGroupAiMenuOpen] = useState(false);
     const [draggingIds, setDraggingIds] = useState<string[]>([]);
     const [dropTarget, setDropTarget] = useState<{
@@ -2976,6 +3019,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
                           {selectionOverlay?.blockId === block.id &&
                             selectionOverlay.end > selectionOverlay.start && (
                               <div
+                                ref={selectionToolbarRef}
                                 className="selection-toolbar"
                                 onMouseDown={(e) => e.preventDefault()}
                               >

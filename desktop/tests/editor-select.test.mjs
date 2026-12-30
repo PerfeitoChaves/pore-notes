@@ -107,3 +107,134 @@ test('"Adicionar linha" goes on in the empty line that is open', { skip, timeout
   await page.keyboard.type('capa poco');
   await page.locator('.editor-stage').getByText('capa poco', { exact: true }).waitFor({ timeout: 3000 });
 });
+
+test('Mobile text selection does not open desktop context menu or overlap the selected text', { skip, timeout: 90000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+
+  const mobileCtx = await browser.newContext({
+    viewport: { width: 412, height: 915 },
+    deviceScaleFactor: 1,
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36',
+  });
+  const mobilePage = await mobileCtx.newPage();
+  mobilePage.setDefaultTimeout(10_000);
+  await mobilePage.goto(url, { waitUntil: 'networkidle' });
+  await mobilePage.locator('.mobile-bottom-nav').waitFor();
+
+  await newPage(mobilePage);
+  await mobilePage.locator('.title-input').first().fill('Minha nota');
+  await mobilePage.locator('.title-input').first().press('Enter');
+  await mobilePage.keyboard.type('nn teste');
+
+  const richLine = mobilePage.locator('[data-rich-line]').first();
+  await richLine.waitFor();
+  await richLine.evaluate((el) => {
+    el.focus();
+    el.setSelectionRange(0, 2);
+    el.dispatchEvent(new Event('select', { bubbles: true }));
+  });
+
+  const toolbar = mobilePage.locator('.selection-toolbar');
+  await toolbar.waitFor();
+
+  // Dispatch both PointerEvent(pointerType: 'touch') and touchstart + MouseEvent fallback
+  // on both the editable line and the title input.
+  await mobilePage.evaluate(() => {
+    const targets = [
+      document.querySelector('[data-rich-line]'),
+      document.querySelector('.title-input'),
+    ].filter(Boolean);
+    for (const el of targets) {
+      el.dispatchEvent(
+        new PointerEvent('contextmenu', { bubbles: true, cancelable: true, pointerType: 'touch' }),
+      );
+      if (typeof Touch === 'function' && typeof TouchEvent === 'function') {
+        const touch = new Touch({ identifier: 1, target: el, clientX: 60, clientY: 160 });
+        el.dispatchEvent(
+          new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch] }),
+        );
+        el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 160 }));
+        el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [touch] }));
+      } else {
+        el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 160 }));
+      }
+    }
+  });
+
+  assert.equal(await mobilePage.locator('.ctx-menu').count(), 0, 'touch long-press must not open desktop .ctx-menu');
+
+  const layout = await mobilePage.evaluate(() => {
+    const bar = document.querySelector('.selection-toolbar');
+    const line = document.querySelector('[data-rich-line]');
+    const title = document.querySelector('.title-input');
+    const nav = document.querySelector('.mobile-bottom-nav');
+    const r = (el) => (el ? el.getBoundingClientRect() : null);
+    const barR = r(bar);
+    const lineR = r(line);
+    const titleR = r(title);
+    const navR = r(nav);
+    const overlaps = (a, b) =>
+      Boolean(a && b && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+    return {
+      position: bar ? getComputedStyle(bar).position : null,
+      bar: barR ? { left: barR.left, right: barR.right, top: barR.top, bottom: barR.bottom } : null,
+      navTop: navR ? navR.top : 915,
+      overlapsLine: overlaps(barR, lineR),
+      overlapsTitle: overlaps(barR, titleR),
+    };
+  });
+
+  assert.equal(layout.position, 'fixed', 'selection toolbar must be docked fixed on mobile');
+  assert.ok(layout.bar, 'selection toolbar bounds must exist');
+  assert.ok(layout.bar.left >= 0 && layout.bar.right <= 412, `toolbar clipped horizontally: ${JSON.stringify(layout.bar)}`);
+  assert.ok(layout.bar.bottom <= layout.navTop + 1, `toolbar overlaps bottom nav: ${layout.bar.bottom} > ${layout.navTop}`);
+  assert.equal(layout.overlapsLine, false, 'selection toolbar must not overlap selected line');
+  assert.equal(layout.overlapsTitle, false, 'selection toolbar must not overlap note title');
+
+  await mobilePage.locator('.selection-toolbar-ai').click();
+  const aiPopover = mobilePage.locator('.selection-popover--ai');
+  await aiPopover.waitFor();
+  const popBounds = await aiPopover.evaluate((el) => {
+    const pop = el.getBoundingClientRect();
+    const bar = document.querySelector('.selection-toolbar').getBoundingClientRect();
+    return {
+      popLeft: pop.left,
+      popRight: pop.right,
+      popBottom: pop.bottom,
+      barTop: bar.top,
+    };
+  });
+  assert.ok(
+    popBounds.popBottom <= popBounds.barTop + 1,
+    `AI popover must open above toolbar on mobile: ${JSON.stringify(popBounds)}`,
+  );
+  assert.ok(
+    popBounds.popLeft >= 0 && popBounds.popRight <= 412,
+    `AI popover must stay within mobile viewport: ${JSON.stringify(popBounds)}`,
+  );
+  await mobileCtx.close();
+
+  // Desktop mouse right-click must continue opening the custom .ctx-menu.
+  const desktopCtx = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    hasTouch: false,
+  });
+  const desktopPage = await desktopCtx.newPage();
+  desktopPage.setDefaultTimeout(10_000);
+  await desktopPage.goto(url, { waitUntil: 'networkidle' });
+  await newPage(desktopPage);
+  await desktopPage.keyboard.type('Nota desktop');
+  await desktopPage.keyboard.press('Enter');
+  await desktopPage.keyboard.type('Linha para testar menu');
+  await desktopPage.locator('.block-row:not(.stage-ghost *)').first().click({ button: 'right' });
+  const ctxMenu = desktopPage.locator('.ctx-menu');
+  await ctxMenu.waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /Recortar/i }).waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /Copiar/i }).first().waitFor();
+  await ctxMenu.getByRole('menuitem', { name: /Transformar em/i }).waitFor();
+  await desktopCtx.close();
+});
+

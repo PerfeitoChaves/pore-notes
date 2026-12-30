@@ -50,6 +50,7 @@ interface ContextMenuApi {
   openAt: (x: number, y: number, items: MenuEntry[], right?: number) => void;
   close: () => void;
   setFallback: (build: FallbackBuilder | null) => void;
+  isTouchEvent: (e: MouseEvent) => boolean;
 }
 
 const ContextMenuContext = createContext<ContextMenuApi | null>(null);
@@ -88,6 +89,24 @@ function isTextField(el: Element | null): el is HTMLInputElement | HTMLTextAreaE
     );
   }
   return false;
+}
+
+function isTextSelectionTarget(target: Element | null): boolean {
+  if (!target) return false;
+  if (isTextField(target)) return true;
+  const active = document.activeElement;
+  if (active && isTextField(active) && (active.contains(target) || target.contains(active))) {
+    return true;
+  }
+  if (
+    target.closest(
+      'input, textarea, [contenteditable=""], [contenteditable="true"], [data-rich-line], .block-row, .editor-stage, .writing-column, .book-page, .pdf-page-text, .text-reader, .pore-codeblock, .pore-postit, .pore-table-editor',
+    )
+  ) {
+    return true;
+  }
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
 }
 
 /** Cut / copy / paste / select-all for any text box, keeping the native undo stack. */
@@ -175,8 +194,8 @@ function MenuList({
     const el = ref.current;
     if (!el) return;
     const { offsetWidth: w, offsetHeight: h } = el;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = window.visualViewport?.width ?? window.innerWidth;
+    const vh = window.visualViewport?.height ?? window.innerHeight;
     let left = x;
     let top = y;
     if (parentRect) {
@@ -352,10 +371,57 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     setMenu({ x, y, right, items: cleaned });
   }, []);
 
+  const touchStateRef = useRef({
+    activeTouchCount: 0,
+    lastPointerType: '',
+    lastTouchAt: 0,
+  });
+
+  useEffect(() => {
+    const state = touchStateRef.current;
+    const onPointerDown = (e: PointerEvent) => {
+      state.lastPointerType = e.pointerType || '';
+      if (e.pointerType === 'touch') {
+        state.lastTouchAt = performance.now();
+      }
+    };
+    const onTouchStart = (e: TouchEvent) => {
+      state.activeTouchCount = e.touches.length;
+      state.lastPointerType = 'touch';
+      state.lastTouchAt = performance.now();
+    };
+    const onTouchEnd = (e: TouchEvent) => {
+      state.activeTouchCount = e.touches.length;
+      state.lastPointerType = 'touch';
+      state.lastTouchAt = performance.now();
+    };
+    window.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+    window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+    window.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('touchstart', onTouchStart, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', onTouchEnd, true);
+    };
+  }, []);
+
+  const isTouchEvent = useCallback((e: MouseEvent) => {
+    const pointerType = (e as PointerEvent).pointerType;
+    if (pointerType === 'touch') return true;
+    if (pointerType === 'mouse') return false;
+    const state = touchStateRef.current;
+    return (
+      state.activeTouchCount > 0 ||
+      (state.lastPointerType === 'touch' && performance.now() - state.lastTouchAt < 1200)
+    );
+  }, []);
+
   // Areas no component handled: text boxes get cut/copy/paste, the rest the app-wide menu.
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
-      if (e.shiftKey || e.defaultPrevented) return;
+      if (e.shiftKey || e.defaultPrevented || isTouchEvent(e)) return;
       const target = e.target instanceof Element ? e.target : null;
       if (!target) return;
       if (target.closest('[data-native-context-menu]')) return;
@@ -379,12 +445,12 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     };
     document.addEventListener('contextmenu', onContextMenu);
     return () => document.removeEventListener('contextmenu', onContextMenu);
-  }, [openAt]);
+  }, [isTouchEvent, openAt]);
 
   // Close on outside click, Escape, scroll, resize, blur.
   useEffect(() => {
     if (!menu) return;
-    const onPointer = (e: MouseEvent) => {
+    const onPointer = (e: Event) => {
       const t = e.target as Element | null;
       if (t?.closest?.('.ctx-menu')) return;
       close();
@@ -404,12 +470,14 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
       close();
     };
     window.addEventListener('mousedown', onPointer, true);
+    window.addEventListener('touchstart', onPointer, { capture: true, passive: true });
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close);
     window.addEventListener('blur', close);
     return () => {
       window.removeEventListener('mousedown', onPointer, true);
+      window.removeEventListener('touchstart', onPointer, true);
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', close);
@@ -417,7 +485,10 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
     };
   }, [close, menu]);
 
-  const api = useMemo(() => ({ openAt, close, setFallback }), [openAt, close, setFallback]);
+  const api = useMemo(
+    () => ({ openAt, close, setFallback, isTouchEvent }),
+    [openAt, close, setFallback, isTouchEvent],
+  );
 
   return (
     <ContextMenuContext.Provider value={api}>
@@ -443,6 +514,11 @@ export function useContextMenu() {
     (build: (e: ReactMouseEvent) => (MenuEntry | false | null | undefined)[]) =>
       (e: ReactMouseEvent) => {
         if (!api || e.shiftKey) return;
+        const target = e.target instanceof Element ? e.target : null;
+        if (api.isTouchEvent(e.nativeEvent) && isTextSelectionTarget(target)) {
+          api.close();
+          return;
+        }
         const items = cleanMenu(build(e));
         if (items.length === 0) return;
         e.preventDefault();
