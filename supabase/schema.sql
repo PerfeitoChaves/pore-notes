@@ -66,6 +66,78 @@ create policy "pore_state_owner_all"
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
 
+-- Limite por pessoa: 20 MB de texto e 20 mil páginas. Sem isso, uma conta só enche o banco de todos.
+-- Quem já passou do limite ainda consegue apagar e encolher páginas.
+create schema if not exists pore_private;
+
+create or replace function pore_private.check_quota()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+declare
+  me uuid := (select auth.uid());
+  used bigint;
+  pages bigint;
+  grown bigint;
+begin
+  if me is null then
+    return null;
+  end if;
+  select coalesce(sum(octet_length(content) + pg_column_size(meta)), 0) into grown from new_rows;
+  if tg_op = 'UPDATE' then
+    grown := grown - (select coalesce(sum(octet_length(content) + pg_column_size(meta)), 0) from old_rows);
+  end if;
+  if grown <= 0 then
+    return null;
+  end if;
+  select coalesce(sum(octet_length(n.content) + pg_column_size(n.meta)), 0), count(*)
+    into used, pages
+    from public.pore_notes n
+    where n.user_id = me;
+  if used > 20971520 or pages > 20000 then
+    raise exception 'pore_quota_exceeded';
+  end if;
+  return null;
+end $$;
+
+drop trigger if exists pore_notes_quota_insert on public.pore_notes;
+create trigger pore_notes_quota_insert
+  after insert on public.pore_notes
+  referencing new table as new_rows
+  for each statement execute function pore_private.check_quota();
+
+drop trigger if exists pore_notes_quota_update on public.pore_notes;
+create trigger pore_notes_quota_update
+  after update on public.pore_notes
+  referencing old table as old_rows new table as new_rows
+  for each statement execute function pore_private.check_quota();
+
+-- Apagar a própria conta: leva junto todos os textos dela. Só alcança quem está chamando.
+create or replace function pore_private.delete_account()
+returns void
+language sql
+security definer
+set search_path = ''
+as $$
+  delete from auth.users where id = (select auth.uid());
+$$;
+revoke all on function pore_private.delete_account() from public;
+revoke all on function pore_private.delete_account() from anon;
+grant usage on schema pore_private to authenticated;
+grant execute on function pore_private.delete_account() to authenticated;
+
+create or replace function public.pore_delete_account()
+returns void
+language sql
+set search_path = ''
+as $$
+  select pore_private.delete_account();
+$$;
+revoke all on function public.pore_delete_account() from public;
+revoke all on function public.pore_delete_account() from anon;
+grant execute on function public.pore_delete_account() to authenticated;
+
 -- Habilita Realtime nas tabelas de texto para sincronização instantânea entre PC e celular.
 do $$
 begin

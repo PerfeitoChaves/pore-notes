@@ -3,7 +3,23 @@ import { beforeEach, describe, it } from 'node:test';
 // @ts-expect-error a plain module, shared with the tests that open a browser
 import { KEY, pretendSupabase } from '../desktop/tests/supabase-fixture.mjs';
 import type { SyncAdapter } from '../src/lib/driveSync.ts';
-import { signInWithSupabase, syncWithSupabase } from '../src/lib/supabaseSync.ts';
+import {
+  adoptSession,
+  createNonce,
+  deleteSupabaseAccount,
+  disableSupabaseSync,
+  enterWithGoogleProof,
+  finishGooglePage,
+  forgetSupabaseBaseline,
+  googlePageUrl,
+  isBackFromGoogle,
+  loadSupabaseSession,
+  loadSupabaseState,
+  OtherAccountError,
+  saveSupabaseConfig,
+  signInWithSupabase,
+  syncWithSupabase,
+} from '../src/lib/supabaseSync.ts';
 import type { Note, WorkspaceStructure } from '../src/types/note.ts';
 
 const CONFIG = { url: 'https://demo.supabase.co', anonKey: KEY };
@@ -90,5 +106,96 @@ describe('Text sync for whoever has many notes', () => {
     await sync(d);
     assert.equal(d.here.get(row.id)!.content, 'mudou no celular');
     assert.ok(cloud.sent < 20_000);
+  });
+});
+
+describe('Entering with Google', () => {
+  beforeEach(() => saveSupabaseConfig(CONFIG));
+
+  /** Google picks the person, and writes in its proof the number the app asked for. */
+  const google = async (email: string) => {
+    const { raw, hashed } = await createNonce();
+    return enterWithGoogleProof(JSON.stringify({ email, nonce: hashed }), raw, cloud.fetch);
+  };
+
+  it('makes the account of whoever never came, and opens the same one after', async () => {
+    const pc = device([note('do-pc')]);
+    const first = await google('ana@exemplo.com');
+    await sync(pc);
+    assert.deepEqual(cloud.of('ana@exemplo.com').map((r: { id: string }) => r.id), ['do-pc']);
+
+    store.clear();
+    saveSupabaseConfig(CONFIG);
+    const phone = device([]);
+    assert.equal((await google('ana@exemplo.com')).userId, first.userId);
+    await sync(phone);
+    assert.ok(phone.here.has('do-pc'));
+  });
+
+  it('refuses a proof that was made for someone else to use', async () => {
+    const { hashed } = await createNonce();
+    const proof = JSON.stringify({ email: 'ana@exemplo.com', nonce: hashed });
+    await assert.rejects(enterWithGoogleProof(proof, 'outro-numero', cloud.fetch));
+    assert.equal(loadSupabaseSession(), null);
+  });
+
+  it('does not put the notes of one person in the account of another', async () => {
+    const pc = device([note('da-ana')]);
+    await google('ana@exemplo.com');
+    await sync(pc);
+    await disableSupabaseSync(cloud.fetch);
+
+    const refusal = await google('bia@exemplo.com').then(() => null, (e: unknown) => e);
+    assert.ok(refusal instanceof OtherAccountError);
+    assert.equal(refusal.owner, 'ana@exemplo.com');
+    assert.equal(loadSupabaseSession(), null);
+    await assert.rejects(sync(pc));
+    assert.equal(cloud.of('bia@exemplo.com').length, 0);
+
+    // Both are theirs, and they say so.
+    adoptSession(refusal.session);
+    await sync(pc);
+    assert.equal(cloud.of('bia@exemplo.com').length, 1);
+    assert.equal(cloud.of('ana@exemplo.com').length, 1);
+  });
+
+  it('comes back to the browser with the account and the key to the Drive', async () => {
+    assert.equal(isBackFromGoogle('?code=qualquer'), false);
+    const page = new URL(await googlePageUrl('https://pore.exemplo/', 'escopo'));
+    assert.equal(page.searchParams.get('redirect_to'), 'https://pore.exemplo/');
+    cloud.codes.set('c1', { email: 'ana@exemplo.com', challenge: page.searchParams.get('code_challenge') });
+    assert.equal(isBackFromGoogle('?code=c1'), true);
+    const back = await finishGooglePage('?code=c1', cloud.fetch);
+    assert.deepEqual([back.session.email, back.driveToken], ['ana@exemplo.com', 'drive de ana@exemplo.com']);
+    assert.equal(isBackFromGoogle('?code=c1'), false);
+  });
+
+  it('says in plain words why it did not work', async () => {
+    cloud.newUsers = false;
+    await assert.rejects(google('nova@exemplo.com'), /não está aceitando contas novas/);
+    cloud.google = false;
+    await assert.rejects(google('nova@exemplo.com'), /ainda não foi ligado/);
+  });
+
+  it('erases the account from the cloud, and nothing from here', async () => {
+    const pc = device([note('a')]);
+    await google('ana@exemplo.com');
+    await google('ana@exemplo.com');
+    await sync(pc);
+    await deleteSupabaseAccount(cloud.fetch);
+    assert.equal(cloud.users.size + cloud.notes.size + cloud.states.size, 0);
+    assert.deepEqual([pc.here.size, loadSupabaseState().enabled, loadSupabaseSession()], [1, false, null]);
+    // The device belongs to nobody now: anyone may take it.
+    await google('bia@exemplo.com');
+  });
+
+  it('brings everything back to a browser that lost its pages', async () => {
+    await google('ana@exemplo.com');
+    await sync(device([note('a'), note('b')]));
+    forgetSupabaseBaseline();
+    const empty = device([]);
+    await sync(empty);
+    assert.equal(empty.here.size, 2);
+    assert.equal(cloud.of('ana@exemplo.com').length, 2);
   });
 });

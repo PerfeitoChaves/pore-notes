@@ -1,4 +1,5 @@
 import { forgetDriveBaseline } from '../lib/driveSync';
+import { forgetSupabaseBaseline } from '../lib/supabaseSync';
 import { forgetUnreachableWorkspace, getStartupProblem } from '../lib/persistence';
 
 /**
@@ -16,6 +17,7 @@ export function StorageUnavailable() {
     // First, so that a failure here leaves everything as it was: a new workspace that still
     // remembers the old one's sync would delete all of its pages from Drive.
     forgetDriveBaseline();
+    forgetSupabaseBaseline();
     forgetUnreachableWorkspace();
     window.location.reload();
   };

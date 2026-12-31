@@ -27,6 +27,21 @@ import {
 export class SupabaseAuthError extends Error {}
 export class SupabaseConfigError extends Error {}
 
+/**
+ * Someone else signed in on a device that has the notes of another account. Nothing was joined:
+ * only the person knows if both are theirs. `adoptSession` goes on, with the session kept here.
+ */
+export class OtherAccountError extends Error {
+  readonly session: SupabaseSession;
+  /** The account the notes of this device belong to, when its address is known. */
+  readonly owner?: string;
+  constructor(session: SupabaseSession, owner?: string) {
+    super(`As notas deste aparelho são de ${owner ?? 'outra conta'}.`);
+    this.session = session;
+    this.owner = owner;
+  }
+}
+
 export interface SupabaseConfig {
   url: string;
   anonKey: string;
@@ -81,6 +96,10 @@ export interface SupabaseSignUpResult {
 const CONFIG_KEY = 'pore.supabase.config.v1';
 const SESSION_KEY = 'pore.supabase.session.v1';
 const STATE_KEY = 'pore.supabase.state.v1';
+/** Whose notes are on this device. It outlives the sign-out, as the notes do. */
+const OWNER_KEY = 'pore.supabase.owner.v1';
+/** The proof that whoever comes back from Google's page is who left from here. */
+const VERIFIER_KEY = 'pore.supabase.verifier.v1';
 const FETCH_TIMEOUT_MS = 18_000;
 const TOKEN_REFRESH_MARGIN_MS = 90_000;
 /** Mirrors the 2 MB CHECK constraint in `supabase/schema.sql`. */
@@ -285,6 +304,14 @@ export function saveSupabaseState(state: SupabaseSyncState): void {
   storageSet(STATE_KEY, JSON.stringify(state));
 }
 
+/**
+ * Forgets what was last agreed with the cloud, as on a device that just connected. Without this, a
+ * device that lost its pages and kept this record would erase every one of them from the cloud.
+ */
+export function forgetSupabaseBaseline(): void {
+  saveSupabaseState({ ...loadSupabaseState(), notes: {}, structure: undefined, study: undefined });
+}
+
 export function isSupabaseTextSyncActive(): boolean {
   return loadSupabaseState().enabled && Boolean(loadSupabaseConfig());
 }
@@ -391,6 +418,16 @@ function translateSupabaseError(status: number, body: Record<string, unknown> | 
 
   if (code === '42P01' || /relation .* does not exist/i.test(msg)) {
     return 'Tabelas ainda não criadas no Supabase. Copie e execute o SQL no SQL Editor do projeto.';
+  }
+  const reason = String(body?.error_code ?? '');
+  if (reason === 'signup_disabled' || /signups? not allowed/i.test(msg)) {
+    return 'O pore. não está aceitando contas novas agora.';
+  }
+  if (reason === 'provider_disabled' || /provider .*not enabled/i.test(msg)) {
+    return 'O login com o Google ainda não foi ligado no servidor do pore.';
+  }
+  if (/pore_quota_exceeded/.test(msg)) {
+    return 'Sua conta chegou ao limite de espaço para textos. Esvazie a lixeira ou apague páginas grandes.';
   }
   if (/invalid login credentials/i.test(msg)) {
     return 'E-mail ou senha incorretos.';
@@ -553,6 +590,148 @@ function parseSessionPayload(
 
 /* ───────────────────────────── Auth Operations ───────────────────────────── */
 
+function localOwner(): { id?: string; email?: string } | null {
+  try {
+    const raw = JSON.parse(storageGet(OWNER_KEY) ?? 'null') as { id?: string; email?: string } | null;
+    if (raw && typeof raw.id === 'string') return raw;
+  } catch {
+    // Ignore corrupt JSON
+  }
+  // Signed in before the owner was kept.
+  const session = loadSupabaseSession();
+  if (session) return { id: session.userId, email: session.email };
+  const email = loadSupabaseState().accountEmail;
+  return email ? { email } : null;
+}
+
+/** This account is the one of this device from here on. `join`: with the notes of another in it. */
+export function adoptSession(session: SupabaseSession, join = true): void {
+  const owner = localOwner();
+  const same =
+    !owner || (owner.id ? owner.id === session.userId : owner.email?.toLowerCase() === session.email.toLowerCase());
+  if (!same && !join) throw new OtherAccountError(session, owner.email);
+  const prev = loadSupabaseState();
+  saveSupabaseSession(session);
+  storageSet(OWNER_KEY, JSON.stringify({ id: session.userId, email: session.email }));
+  saveSupabaseState({
+    ...(same ? prev : { notes: {} }),
+    enabled: true,
+    accountEmail: session.email,
+    lastError: undefined,
+  });
+}
+
+/** Signs in, and makes the account if there is none, with what `body` proves. */
+async function enterWith(
+  grant: 'id_token' | 'pkce',
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+): Promise<{ session: SupabaseSession; data: Record<string, unknown> }> {
+  const config = loadSupabaseConfig();
+  if (!config) throw new SupabaseConfigError('Supabase não configurado.');
+  const res = await sbFetch(
+    config,
+    `/auth/v1/token?grant_type=${grant}`,
+    { method: 'POST', body: JSON.stringify(body) },
+    fetchImpl,
+  );
+  const data = (res.data as Record<string, unknown>) ?? {};
+  if (!res.ok) throw new SupabaseAuthError(translateSupabaseError(res.status, data));
+  const session = parseSessionPayload(data, '');
+  if (!session) throw new SupabaseAuthError('Resposta de login inválida do Supabase.');
+  return { session, data };
+}
+
+const randomText = () =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)));
+
+/**
+ * A number used once. Google writes `hashed` in the proof it gives, and only who has `raw` can use
+ * it: a proof that leaks is worth nothing.
+ */
+export async function createNonce(): Promise<{ raw: string; hashed: string }> {
+  const raw = randomText();
+  const hashed = Array.from(await sha256(raw), (b) => b.toString(16).padStart(2, '0')).join('');
+  return { raw, hashed };
+}
+
+/** Enters with the proof that Google gave to the app: on the PC and on the phone. */
+export async function enterWithGoogleProof(
+  idToken: string,
+  nonce: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SupabaseSession> {
+  const { session } = await enterWith('id_token', { provider: 'google', id_token: idToken, nonce }, fetchImpl);
+  adoptSession(session, false);
+  return session;
+}
+
+/** In a browser: the address to go to, which comes back to `returnTo`. */
+export async function googlePageUrl(returnTo: string, scope: string): Promise<string> {
+  const config = loadSupabaseConfig();
+  if (!config) throw new SupabaseConfigError('Supabase não configurado.');
+  const verifier = randomText() + randomText();
+  storageSet(VERIFIER_KEY, verifier);
+  const challenge = btoa(String.fromCharCode(...(await sha256(verifier))))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  const ask = new URLSearchParams({
+    provider: 'google',
+    redirect_to: returnTo,
+    scopes: scope,
+    code_challenge: challenge,
+    code_challenge_method: 's256',
+    prompt: 'select_account',
+  });
+  return `${config.url}/auth/v1/authorize?${ask}`;
+}
+
+/** Whether this page is the way back from Google's. */
+export function isBackFromGoogle(search: string): boolean {
+  const q = new URLSearchParams(search);
+  return Boolean(storageGet(VERIFIER_KEY)) && (q.has('code') || q.has('error'));
+}
+
+/** What the browser brought back from Google's page: the account, and the key to the Drive folder. */
+export async function finishGooglePage(
+  search: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ session: SupabaseSession; driveToken?: string }> {
+  const q = new URLSearchParams(search);
+  const verifier = storageGet(VERIFIER_KEY) ?? '';
+  storageRemove(VERIFIER_KEY);
+  const code = q.get('code');
+  if (!code) {
+    if (q.get('error') === 'access_denied') throw new SupabaseAuthError('Você saiu da página do Google antes de entrar.');
+    throw new SupabaseAuthError(
+      translateSupabaseError(400, { error_code: q.get('error_code'), msg: q.get('error_description') }),
+    );
+  }
+  const { session, data } = await enterWith('pkce', { auth_code: code, code_verifier: verifier }, fetchImpl);
+  return { session, driveToken: typeof data.provider_token === 'string' ? data.provider_token : undefined };
+}
+
+/** Erases the account and every text of it from the cloud. What is on this device stays. */
+export async function deleteSupabaseAccount(fetchImpl: typeof fetch = fetch): Promise<void> {
+  const { config, session } = await ensureSupabaseSession(fetchImpl);
+  const res = await sbFetch(
+    config,
+    '/rest/v1/rpc/pore_delete_account',
+    { method: 'POST', accessToken: session.accessToken, body: '{}' },
+    fetchImpl,
+  );
+  if (!res.ok) throw new Error(translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null));
+  saveSupabaseSession(null);
+  storageRemove(OWNER_KEY);
+  saveSupabaseState({ enabled: false, notes: {} });
+}
+
 export async function signInWithSupabase(
   configInput: SupabaseConfig,
   email: string,
@@ -584,15 +763,7 @@ export async function signInWithSupabase(
   if (!session) {
     throw new SupabaseAuthError('Resposta de login inválida do Supabase.');
   }
-  saveSupabaseSession(session);
-  const prevState = loadSupabaseState();
-  const sameUser = !prevState.accountEmail || prevState.accountEmail === session.email;
-  saveSupabaseState({
-    ...(sameUser ? prevState : { enabled: true, notes: {} }),
-    enabled: true,
-    accountEmail: session.email,
-    lastError: undefined,
-  });
+  adoptSession(session, false);
   return session;
 }
 
@@ -626,12 +797,7 @@ export async function signUpWithSupabase(
 
   const session = parseSessionPayload(res.data, cleanEmail);
   if (session) {
-    saveSupabaseSession(session);
-    saveSupabaseState({
-      enabled: true,
-      accountEmail: session.email,
-      notes: {},
-    });
+    adoptSession(session, false);
     return { signedIn: true, email: session.email, needsEmailConfirmation: false };
   }
   return { signedIn: false, email: cleanEmail, needsEmailConfirmation: true };
