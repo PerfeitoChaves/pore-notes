@@ -431,7 +431,7 @@ async function sbFetch(
   path: string,
   init: RequestInit & { accessToken?: string } = {},
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number; data: unknown }> {
+): Promise<{ ok: boolean; status: number; data: unknown; total?: number }> {
   const { accessToken, headers, ...rest } = init;
   const reqHeaders: Record<string, string> = {
     apikey: config.anonKey,
@@ -455,7 +455,77 @@ async function sbFetch(
   }
 
   const data = await parseJsonSafe(res);
-  return { ok: res.ok, status: res.status, data };
+  // "0-999/2300": how many there are in all, when it was asked with `count=exact`.
+  const total = Number(res.headers.get('Content-Range')?.split('/')[1] || NaN);
+  return { ok: res.ok, status: res.status, data, total: Number.isFinite(total) ? total : undefined };
+}
+
+/** The rows a request brought. Throws what to tell the person if it was refused. */
+function rowsOf<T>(res: { ok: boolean; status: number; data: unknown }): T[] {
+  if (res.ok) return Array.isArray(res.data) ? (res.data as T[]) : [];
+  if (res.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
+  throw new Error(translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null));
+}
+
+/** What tells one version of a note from another, without its text. */
+type NoteIndexRow = Pick<SupabaseNoteRow, 'id' | 'content_hash' | 'updated_at' | 'deleted_at'>;
+
+const PAGE_ROWS = 1000;
+
+/**
+ * Every note of the account, without the text. The server cuts an answer at 1000 rows and says
+ * nothing about it: whoever took the first page for all would erase from the device the notes that
+ * did not come.
+ */
+async function listRemoteNotes(
+  config: SupabaseConfig,
+  accessToken: string,
+  fetchImpl: typeof fetch,
+): Promise<Map<string, NoteIndexRow>> {
+  const all = new Map<string, NoteIndexRow>();
+  let last = '';
+  for (;;) {
+    const after = last ? `&id=gt.${encodeURIComponent(last)}` : '';
+    const res = await sbFetch(
+      config,
+      `/rest/v1/pore_notes?select=id,content_hash,updated_at,deleted_at&order=id.asc&limit=${PAGE_ROWS}${after}`,
+      { method: 'GET', accessToken, headers: { Prefer: 'count=exact' } },
+      fetchImpl,
+    );
+    const rows = rowsOf<NoteIndexRow>(res);
+    const before = all.size;
+    for (const row of rows) {
+      if (row && typeof row.id === 'string' && row.id) {
+        all.set(row.id, row);
+        last = row.id;
+      }
+    }
+    // The total counts from `last` on. Without it, only a page with nothing new is the end.
+    if (all.size === before || (res.total !== undefined && rows.length >= res.total)) return all;
+  }
+}
+
+/** These notes, whole. One that was deleted meanwhile does not come. */
+async function fetchRemoteNotes(
+  config: SupabaseConfig,
+  accessToken: string,
+  ids: string[],
+  fetchImpl: typeof fetch,
+): Promise<Map<string, SupabaseNoteRow>> {
+  const found = new Map<string, SupabaseNoteRow>();
+  const batches: string[][] = [];
+  for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50));
+  await pool(batches, 4, async (batch) => {
+    const list = batch.map((id) => `"${id.replace(/[\\"]/g, '\\$&')}"`).join(',');
+    const res = await sbFetch(
+      config,
+      `/rest/v1/pore_notes?select=user_id,id,title,content,page_type,meta,content_hash,created_at,updated_at,deleted_at&id=in.(${encodeURIComponent(list)})`,
+      { method: 'GET', accessToken },
+      fetchImpl,
+    );
+    for (const row of rowsOf<SupabaseNoteRow>(res)) if (row.deleted_at == null) found.set(row.id, row);
+  });
+  return found;
 }
 
 function parseSessionPayload(
@@ -731,46 +801,26 @@ async function runSupabaseSyncPass(
   let needsFollowUp = false;
 
   try {
-    // 1. Pull remote notes & workspace/study state in parallel
-    const [notesRes, stateRes] = await Promise.all([
+    // 1. What the cloud has, by its hashes: the text only comes for what changed.
+    const [remoteMap, stateRes] = await Promise.all([
+      listRemoteNotes(config, session.accessToken, fetchImpl),
       sbFetch(
         config,
-        '/rest/v1/pore_notes?select=user_id,id,title,content,page_type,meta,content_hash,created_at,updated_at,deleted_at',
-        { method: 'GET', accessToken: session.accessToken },
-        fetchImpl,
-      ),
-      sbFetch(
-        config,
-        '/rest/v1/pore_state?select=user_id,key,payload,content_hash,updated_at',
+        '/rest/v1/pore_state?select=key,content_hash,updated_at',
         { method: 'GET', accessToken: session.accessToken },
         fetchImpl,
       ),
     ]);
-
-    if (!notesRes.ok) {
-      if (notesRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
-      throw new Error(
-        translateSupabaseError(notesRes.status, (notesRes.data as Record<string, unknown>) ?? null),
+    const remoteStateRows = rowsOf<Omit<SupabaseStateRow, 'payload' | 'user_id'>>(stateRes);
+    const remotePayload = async (key: SupabaseStateRow['key']): Promise<unknown> => {
+      const res = await sbFetch(
+        config,
+        `/rest/v1/pore_state?select=payload&key=eq.${key}`,
+        { method: 'GET', accessToken: session.accessToken },
+        fetchImpl,
       );
-    }
-    if (!stateRes.ok) {
-      if (stateRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
-      throw new Error(
-        translateSupabaseError(stateRes.status, (stateRes.data as Record<string, unknown>) ?? null),
-      );
-    }
-
-    const remoteRows = Array.isArray(notesRes.data) ? (notesRes.data as SupabaseNoteRow[]) : [];
-    const remoteStateRows = Array.isArray(stateRes.data)
-      ? (stateRes.data as SupabaseStateRow[])
-      : [];
-
-    const remoteMap = new Map<string, SupabaseNoteRow>();
-    for (const row of remoteRows) {
-      if (row && typeof row.id === 'string' && row.id) {
-        remoteMap.set(row.id, row);
-      }
-    }
+      return rowsOf<{ payload: unknown }>(res)[0]?.payload;
+    };
 
     const snap0 = await adapter.getSnapshot();
     const { notes, structure } = snap0;
@@ -789,12 +839,31 @@ async function runSupabaseSyncPass(
     const pendingUpserts: Array<{ note: Note; rh: string }> = [];
     const pendingDeletes: string[] = [];
 
+    const localHashes = new Map(notes.map((n) => [n.id, computeNoteSyncHash(n, adapter.normalize)]));
+    const changedThere = [...remoteMap.values()].filter(
+      (row) =>
+        row.deleted_at == null &&
+        row.content_hash !== localHashes.get(row.id) &&
+        row.content_hash !== ownNoteState(row.id)?.h,
+    );
+    const texts = await fetchRemoteNotes(config, session.accessToken, changedThere.map((row) => row.id), fetchImpl);
+    for (const { id } of changedThere) {
+      const row = texts.get(id);
+      if (row) {
+        remoteMap.set(id, row);
+      } else {
+        // Deleted between the list and the text: the next pass sees it as it is.
+        allIds.delete(id);
+        needsFollowUp = true;
+      }
+    }
+
     for (const id of allIds) {
       const L = localMap.get(id);
-      const R = remoteMap.get(id);
+      const R = remoteMap.get(id) as SupabaseNoteRow | undefined;
       const remoteActive = Boolean(R && R.deleted_at == null);
       const S = ownNoteState(id);
-      const lh = L ? computeNoteSyncHash(L, adapter.normalize) : '';
+      const lh = localHashes.get(id) ?? '';
       const rh = remoteActive && R ? R.content_hash : '';
       const localChanged = !S || lh !== S.h;
       const remoteChanged = !S || rh !== S.h;
@@ -821,8 +890,9 @@ async function runSupabaseSyncPass(
           }
         }
       } else if (L && !remoteActive) {
-        if (S && !localChanged) {
-          // Deleted remotely while untouched locally -> remove local copy.
+        if (R && S && !localChanged) {
+          // Deleted remotely while untouched locally -> remove local copy. A deletion always leaves
+          // its mark there: with no row at all, it was the cloud that was emptied, and the note goes up again.
           pendingDeletes.push(id);
         } else if (R && R.deleted_at != null && Number(R.deleted_at) > L.updatedAt && !S) {
           // Remote tombstone is newer than untouched local install -> honor deletion.
@@ -947,7 +1017,7 @@ async function runSupabaseSyncPass(
         await pushStateRow('workspace', structure, lsh, u);
         state.structure = { h: lsh, u };
       } else {
-        const remoteStructure = adapter.normalizeStructure(remoteWsRow.payload);
+        const remoteStructure = adapter.normalizeStructure(await remotePayload('workspace'));
         if (remoteStructure) {
           if (localChanged) {
             const merge = <T extends { id: string }>(a: T[], b: T[]) => {
@@ -998,7 +1068,7 @@ async function runSupabaseSyncPass(
         await pushStateRow('study', localStudy, lsth, Date.now());
         state.study = { h: lsth };
       } else {
-        const remoteStudy = normalizeStudySyncData(remoteStudyRow.payload);
+        const remoteStudy = normalizeStudySyncData(await remotePayload('study'));
         if (remoteStudy) {
           const current = readStudySyncData();
           const merged = mergeStudySyncData(current, remoteStudy);

@@ -30,6 +30,8 @@ export interface SupabaseStatus {
 
 const ACTIVE_POLL_MS = 25_000;
 const IDLE_POLL_MS = 60_000;
+/** With the live connection open, asking is only for what it may have missed. */
+const LIVE_POLL_MS = 5 * 60_000;
 const EDIT_DEBOUNCE_MS = 1_200;
 const MAX_EDIT_WAIT_MS = 5_000;
 const REALTIME_PULL_DEBOUNCE_MS = 450;
@@ -251,7 +253,11 @@ export function useSupabaseSync(
         pollTimer = null;
       }
       if (document.visibilityState === 'hidden') return;
-      const delay = document.hasFocus() ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+      const delay = statusRef.current.realtimeConnected
+        ? LIVE_POLL_MS
+        : document.hasFocus()
+          ? ACTIVE_POLL_MS
+          : IDLE_POLL_MS;
       pollTimer = window.setTimeout(() => {
         if (disposed) return;
         if (document.visibilityState === 'visible' && statusRef.current.phase !== 'needs-auth') {
