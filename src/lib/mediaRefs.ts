@@ -1,9 +1,17 @@
 /** Which files the pages use, the ones with a PIN included. */
 import type { Note } from '../types/note.ts';
 
-/** The `media:<id>` references anywhere in text, Markdown or JSON, each one once. */
+/** `media:<id>` anywhere in text, Markdown or JSON, and the `"mediaId":"<id>"` of what is attached to an event. */
+const MEDIA_REF = /(media:|"mediaId":")([a-zA-Z0-9_-]+)/g;
+
+/** The files that a text refers to, each one once. */
 export function extractAllMediaIdsFromText(text: string): string[] {
-  return [...new Set(Array.from(text.matchAll(/media:([a-zA-Z0-9_-]+)/g), (m) => m[1]))];
+  return [...new Set(Array.from(text.matchAll(MEDIA_REF), (m) => m[2]))];
+}
+
+/** The text with its references moved to other files. */
+export function replaceMediaIds(text: string, next: ReadonlyMap<string, string>): string {
+  return text.replace(MEDIA_REF, (_, before: string, id: string) => before + (next.get(id) ?? id));
 }
 
 export interface MediaUse {

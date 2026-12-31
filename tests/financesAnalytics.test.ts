@@ -76,7 +76,7 @@ describe('finances v2 core: transfers, amountOverrides, goal history, and batch 
     assert.equal(sum.totalCents, 0);
     assert.equal(sum.transferTotalCents, 1500_00);
 
-    const portfolio = summarizeAccounts(data, occs);
+    const portfolio = summarizeAccounts(data, 2026, 11, today);
     const cc = portfolio.accounts.find((a) => a.account.id === 'cc')!;
     const res = portfolio.accounts.find((a) => a.account.id === 'res')!;
     assert.equal(cc.currentBalanceCents, 3500_00);

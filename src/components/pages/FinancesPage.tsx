@@ -15,6 +15,8 @@ import {
   contributeToGoal,
   daysInMonth,
   deleteGoalEntry,
+  MAX_FINANCE_ITEMS,
+  addFinanceItems,
   duplicateFinanceItem,
   exportFinancesToCsv,
   formatCentsForInput,
@@ -41,6 +43,7 @@ import {
   summarizeMonth,
   toggleFinanceItemActive,
   toggleOccurrencePaid,
+  updateFinanceItem,
   type BudgetRule,
   type FinanceAccount,
   type FinanceCategory,
@@ -361,7 +364,7 @@ export function FinancesPage({
     [data, viewYear, viewMonth0, todayIso],
   );
   const summary = useMemo(() => summarizeMonth(data, monthOccurrences), [data, monthOccurrences]);
-  const portfolio = useMemo(() => summarizeAccounts(data, monthOccurrences), [data, monthOccurrences]);
+  const portfolio = useMemo(() => summarizeAccounts(data, viewYear, viewMonth0, todayIso), [data, viewYear, viewMonth0, todayIso]);
   const comparison = useMemo(
     () => getMonthComparison(data, viewYear, viewMonth0, todayIso),
     [data, viewYear, viewMonth0, todayIso],
@@ -480,6 +483,23 @@ export function FinancesPage({
 
   /* ── Handlers ── */
 
+  const warnFull = () =>
+    onNotify?.(
+      `Esta página chegou ao limite de ${MAX_FINANCE_ITEMS.toLocaleString('pt-BR')} lançamentos. Crie outra página de Finanças para continuar.`,
+    );
+
+  /** Adds entries, and says so when the page has no room for them all. */
+  const addItems = (items: FinanceItem[]): number => {
+    let added = 0;
+    commit((prev) => {
+      const result = addFinanceItems(prev, items);
+      added = result.added;
+      return result.data;
+    });
+    if (added < items.length) warnFull();
+    return added;
+  };
+
   const handleOpenAdd = (
     defaultKind: FinanceKind = 'expense',
     preset?: FinanceServicePreset,
@@ -532,10 +552,9 @@ export function FinancesPage({
       ...(accountId ? { accountId, paymentMethod: accountNameMap.get(accountId) } : {}),
       active: true,
       autoPay: input.kind === 'subscription',
-      paidDates: input.kind === 'expense' || input.kind === 'income' ? [defaultDate] : [],
+      paidDates: input.kind !== 'subscription' && defaultDate <= todayIso ? [defaultDate] : [],
     };
-    commit((prev) => ({ ...prev, items: [created, ...prev.items] }));
-    onNotify?.(`Adicionado: ${cleanedName}`);
+    if (addItems([created]) > 0) onNotify?.(`Adicionado: ${cleanedName}`);
   };
 
   const handleSaveDraft = (draft: EditorDraft) => {
@@ -563,12 +582,13 @@ export function FinancesPage({
         ? Math.max(2, Math.min(48, Math.trunc(draft.installments)))
         : undefined;
 
-    commit((prev) => {
-      if (draft.editingId) {
+    if (draft.editingId) {
+      const editingId = draft.editingId;
+      commit((prev) => {
         if (draft.overrideOnly && draft.occurrenceDate) {
           const withOverride = setOccurrenceAmountOverride(
             prev,
-            draft.editingId,
+            editingId,
             draft.occurrenceDate,
             amountCents,
           );
@@ -594,35 +614,32 @@ export function FinancesPage({
           };
         }
 
-        return {
-          ...prev,
-          items: prev.items.map((it) =>
-            it.id === draft.editingId
-              ? {
-                  ...it,
-                  name: cleanedName,
-                  amountCents,
-                  kind: draft.kind,
-                  cycle: installments ? 'monthly' : draft.cycle,
-                  category: draft.category,
-                  nature: draft.nature || undefined,
-                  tags: uniqueTags.length > 0 ? uniqueTags : undefined,
-                  startDate: draft.startDate,
-                  installments,
-                  icon: cleanedIcon,
-                  color: draft.color,
-                  accountId: cleanedAccountId,
-                  toAccountId: cleanedToAccountId,
-                  paymentMethod: cleanedPayment,
-                  notes: cleanedNotes,
-                  active: draft.active,
-                  autoPay: draft.autoPay,
-                }
-              : it,
-          ),
-        };
-      }
-
+        return updateFinanceItem(
+          prev,
+          editingId,
+          {
+            name: cleanedName,
+            amountCents,
+            kind: draft.kind,
+            cycle: installments ? 'monthly' : draft.cycle,
+            category: draft.category,
+            nature: draft.nature || undefined,
+            tags: uniqueTags.length > 0 ? uniqueTags : undefined,
+            startDate: draft.startDate,
+            installments,
+            icon: cleanedIcon,
+            color: draft.color,
+            accountId: cleanedAccountId,
+            toAccountId: cleanedToAccountId,
+            paymentMethod: cleanedPayment,
+            notes: cleanedNotes,
+            active: draft.active,
+            autoPay: draft.autoPay,
+          },
+          todayIso,
+        );
+      });
+    } else {
       const created: FinanceItem = {
         id: makeFinanceItemId(),
         name: cleanedName,
@@ -642,10 +659,11 @@ export function FinancesPage({
         ...(cleanedNotes ? { notes: cleanedNotes } : {}),
         active: draft.active,
         autoPay: draft.autoPay,
-        paidDates: draft.kind === 'transfer' ? [draft.startDate] : [],
+        paidDates: draft.kind === 'transfer' && draft.startDate <= todayIso ? [draft.startDate] : [],
       };
-      return { ...prev, items: [created, ...prev.items] };
-    });
+      // With no room for it the form stays open, so what was typed is not lost.
+      if (addItems([created]) === 0) return;
+    }
 
     onNotify?.(
       draft.editingId && draft.overrideOnly
@@ -674,7 +692,7 @@ export function FinancesPage({
       return {
         ...prev,
         accounts: existed
-          ? list.map((a) => (a.id === account.id ? account : a))
+          ? list.map((a) => (a.id === account.id ? { ...account, ...(a.archived ? { archived: true } : {}) } : a))
           : [...list, account],
       };
     });
@@ -705,6 +723,10 @@ export function FinancesPage({
     note?: string;
   }) => {
     if (readOnly) return;
+    if (data.items.length >= MAX_FINANCE_ITEMS) {
+      warnFull();
+      return;
+    }
     commit((prev) => recordInvoicePayment(prev, params));
     onNotify?.(`Pagamento de fatura registrado: ${formatMoney(params.amountCents, data.currency)}`);
   };
@@ -799,22 +821,26 @@ export function FinancesPage({
 
   const handleToggleActive = (item: FinanceItem) => {
     if (readOnly) return;
-    commit((prev) => toggleFinanceItemActive(prev, item.id));
+    commit((prev) => toggleFinanceItemActive(prev, item.id, todayIso));
     onNotify?.(item.active ? `Pausado: ${item.name}` : `Reativado: ${item.name}`);
   };
 
   const handleDuplicate = (item: FinanceItem) => {
     if (readOnly) return;
+    if (data.items.length >= MAX_FINANCE_ITEMS) {
+      warnFull();
+      return;
+    }
     commit((prev) => duplicateFinanceItem(prev, item.id));
     onNotify?.(`Duplicado: ${item.name}`);
   };
 
   const handleImportItems = (items: FinanceItem[]) => {
     if (readOnly || items.length === 0) return;
-    commit((prev) => ({ ...prev, items: [...items, ...prev.items] }));
+    const added = addItems(items);
     setImportOpen(false);
     setActiveTab('ledger');
-    onNotify?.(`${items.length} lançamento(s) importado(s)`);
+    if (added === items.length) onNotify?.(`${added} lançamento(s) importado(s)`);
   };
 
   const handleExportCsv = () => {
@@ -1249,6 +1275,7 @@ export function FinancesPage({
           <FinancesOverviewTab
             data={data}
             monthName={monthNameLower}
+            isPastMonth={formatIsoDate(viewYear, viewMonth0, 1) < `${todayIso.slice(0, 7)}-01`}
             todayIso={todayIso}
             summary={summary}
             portfolio={portfolio}

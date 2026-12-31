@@ -19,7 +19,7 @@ import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary
 import { extensionOf } from '../lib/fileKinds';
 import { useFilePeek } from '../lib/filePeek';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
-import { parseMediaLibraryManifest } from '../lib/mediaLibrary';
+import { parseMediaLibraryManifest, resolveLibraryFolder } from '../lib/mediaLibrary';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { watchNear } from '../lib/onDemand';
 import { getNotePageType } from '../lib/pageTypes';
@@ -196,6 +196,12 @@ function readDragItem(e: DragEvent): DragItem | null {
 
 function hasExplorerDrag(e: DragEvent): boolean {
   return Array.from(e.dataTransfer?.types ?? []).includes(EXPLORER_DND_MIME);
+}
+
+/** The title a note goes by here. A hidden one is not shown, searched or put in order by. */
+function shownTitle(note: Note, unlockedIds: Set<string>): string {
+  if (note.lock?.hideTitle && !unlockedIds.has(note.id)) return 'Página privada';
+  return note.title.trim() || 'Sem título';
 }
 
 /** Inline input for renaming folders, notes, or files (preserves file extensions). */
@@ -674,10 +680,12 @@ function FilesPanel({
   books,
   resetKey,
   readOnly,
+  renamingId,
   canRename,
   canDrag,
   onOpenFile,
   onStartRenameFile,
+  onFinishRenameFile,
   onSelectNote,
   onOpenPage,
   onDelete,
@@ -689,10 +697,12 @@ function FilesPanel({
   books: Map<string, BookNoteSummary>;
   resetKey: string;
   readOnly: boolean;
+  renamingId: string | null;
   canRename: boolean;
   canDrag: boolean;
   onOpenFile: (id: string) => void;
   onStartRenameFile: (id: string) => void;
+  onFinishRenameFile: (item: MediaDiagnosticItem, nextName: string | null) => void;
   onSelectNote: (id: string) => void;
   onOpenPage: LibraryScreenProps['onOpenPage'];
   onDelete?: LibraryScreenProps['onDeleteLibraryMedia'];
@@ -769,11 +779,13 @@ function FilesPanel({
             book={bookOf(item)}
             picked={item.id === picked.id}
             readOnly={readOnly}
+            renaming={item.id === renamingId}
             canRename={canRename}
             canDrag={canDrag}
             onPick={setPickedId}
             onOpenFile={onOpenFile}
             onStartRenameFile={onStartRenameFile}
+            onFinishRenameFile={onFinishRenameFile}
             onSelectNote={onSelectNote}
             onOpenPage={onOpenPage}
             onDelete={onDelete}
@@ -804,11 +816,13 @@ const PanelOption = memo(function PanelOption({
   book,
   picked,
   readOnly,
+  renaming,
   canRename,
   canDrag,
   onPick,
   onOpenFile,
   onStartRenameFile,
+  onFinishRenameFile,
   onSelectNote,
   onOpenPage,
   onDelete,
@@ -820,11 +834,13 @@ const PanelOption = memo(function PanelOption({
   book: BookNoteSummary | null;
   picked: boolean;
   readOnly: boolean;
+  renaming: boolean;
   canRename: boolean;
   canDrag: boolean;
   onPick: (id: string) => void;
   onOpenFile: (id: string) => void;
   onStartRenameFile: (id: string) => void;
+  onFinishRenameFile: (item: MediaDiagnosticItem, nextName: string | null) => void;
   onSelectNote: (id: string) => void;
   onOpenPage: LibraryScreenProps['onOpenPage'];
   onDelete?: LibraryScreenProps['onDeleteLibraryMedia'];
@@ -845,6 +861,29 @@ const PanelOption = memo(function PanelOption({
     onNotify,
   });
   const menu = useContextMenu();
+  const look = <FileThumb item={item} group={group} book={book} />;
+  const meta = (
+    <span className="file-row-meta">
+      {item.encrypted && <LockIcon size={12} />}
+      {fileBadgeOf(item)} · {formatFileSize(item.size)}
+    </span>
+  );
+  if (renaming) {
+    return (
+      <div className="files-panel-option" role="option" aria-selected={picked}>
+        {look}
+        <span className="file-row-main">
+          <InlineRenameInput
+            initialValue={item.name}
+            preserveExtension
+            label="Renomear arquivo"
+            onCommit={(next) => onFinishRenameFile(item, next)}
+          />
+          {meta}
+        </span>
+      </div>
+    );
+  }
   return (
     <button
       type="button"
@@ -860,13 +899,10 @@ const PanelOption = memo(function PanelOption({
       onDoubleClick={open}
       onContextMenu={menu(entries)}
     >
-      <FileThumb item={item} group={group} book={book} />
+      {look}
       <span className="file-row-main">
         <span className="files-panel-name">{title}</span>
-        <span className="file-row-meta">
-          {item.encrypted && <LockIcon size={12} />}
-          {fileBadgeOf(item)} · {formatFileSize(item.size)}
-        </span>
+        {meta}
       </span>
     </button>
   );
@@ -1436,8 +1472,9 @@ const TreeFolderBranch = memo(function TreeFolderBranch(props: TreeFolderBranchP
         style={{ '--tree-depth': cappedDepth } as CSSProperties}
         draggable={!readOnly && !isRenaming && canMoveFolder && Boolean(onStartDrag)}
         onDragStart={onStartDrag ? (e) => onStartDrag({ kind: 'folder', id: folder.id }, e) : undefined}
-        onDoubleClick={() => {
-          if (!isRenaming) onToggleExpand(folder.id);
+        onDoubleClick={(e) => {
+          const onOwnButton = (e.target as Element).closest('.files-tree-chevron, .files-tree-more');
+          if (!isRenaming && !onOwnButton) onToggleExpand(folder.id);
         }}
         onContextMenu={menu(() => getFolderEntries(folder, 'tree'))}
         onKeyDown={(e) => {
@@ -1520,10 +1557,7 @@ const TreeFolderBranch = memo(function TreeFolderBranch(props: TreeFolderBranchP
             />
           ))}
           {shownNotes.map((note) => {
-            const title =
-              note.lock?.hideTitle && !unlockedIds.has(note.id)
-                ? 'Página privada'
-                : note.title.trim() || 'Sem título';
+            const title = shownTitle(note, unlockedIds);
             const isRenamingNote =
               renameDraft?.kind === 'note' && renameDraft.id === note.id && renameDraft.scope === 'tree';
             return (
@@ -1699,11 +1733,10 @@ const FilesTreePane = memo(function FilesTreePane(props: FilesTreePaneProps) {
       if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft'].includes(e.key)) return;
 
       const items = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]'));
-      const activeEl = document.activeElement;
-      const currentIdx = items.findIndex((item) => item === activeEl || item.contains(activeEl));
-      if (currentIdx < 0) return;
-
-      const currentItem = items[currentIdx];
+      // The nearest one: every folder around the focused row contains it too.
+      const currentItem = document.activeElement?.closest<HTMLElement>('[role="treeitem"]');
+      if (!currentItem) return;
+      const currentIdx = items.indexOf(currentItem);
       const focusItem = (el: HTMLElement | undefined) => {
         if (!el) return;
         const target = el.querySelector<HTMLElement>(':scope > .files-tree-row > .files-tree-label');
@@ -2059,16 +2092,12 @@ export function FilesScreen({
   const mediaFolderMap = useMemo(() => {
     const map = new Map<string, string | null>();
     for (const item of all ?? []) {
-      const explicit = manifest.folders[item.id];
-      if (explicit && validFolderIds.has(explicit)) {
-        map.set(item.id, explicit);
-        continue;
-      }
-      const ref = item.referencedByNotes[0];
-      map.set(item.id, ref ? noteFolderMap.get(ref.id) ?? null : null);
+      const page = item.referencedByNotes[0];
+      const pageFolder = page ? noteFolderMap.get(page.id) ?? null : null;
+      map.set(item.id, resolveLibraryFolder(manifest, item.id, validFolderIds, pageFolder));
     }
     return map;
-  }, [all, manifest.folders, noteFolderMap, validFolderIds]);
+  }, [all, manifest, noteFolderMap, validFolderIds]);
 
   const books = useMemo(() => {
     const byNote = new Map<string, BookNoteSummary>();
@@ -2207,14 +2236,16 @@ export function FilesScreen({
           ? notesByFolder.get(null) ?? []
           : notesByFolder.get(location.id) ?? [];
     const q = deferredQuery.trim();
-    const filtered = q ? base.filter((n) => matchesSearch(n.title || 'Sem título', q)) : base;
+    const filtered = q ? base.filter((n) => matchesSearch(shownTitle(n, unlockedIds), q)) : base;
     const copy = [...filtered];
     if (sort === 'name') {
-      return copy.sort((a, b) => (a.title || 'Sem título').localeCompare(b.title || 'Sem título', 'pt-BR', { sensitivity: 'base' }));
+      return copy.sort((a, b) =>
+        shownTitle(a, unlockedIds).localeCompare(shownTitle(b, unlockedIds), 'pt-BR', { sensitivity: 'base' }),
+      );
     }
     if (sort === 'oldest') return copy.sort((a, b) => a.updatedAt - b.updatedAt);
     return copy.sort((a, b) => b.updatedAt - a.updatedAt);
-  }, [deferredQuery, location, notesByFolder, sort, workspaceNotes]);
+  }, [deferredQuery, location, notesByFolder, sort, unlockedIds, workspaceNotes]);
 
   const visibleFiles = useMemo(() => {
     if (location.kind === 'notes') return [];
@@ -2327,35 +2358,24 @@ export function FilesScreen({
   const getMoveSubmenu = useCallback(
     (item: DragItem): MenuEntry | null => {
       if (readOnly) return null;
-      const canMove =
-        item.kind === 'folder'
-          ? Boolean(onMoveFolder)
-          : item.kind === 'note'
-            ? Boolean(onMoveNote)
-            : Boolean(onMoveMediaToFolder);
-      if (!canMove) return null;
-      const excluded = new Set<string>(item.kind === 'folder' ? getFolderDescendantIds(folders, item.id) : []);
       const entries: MenuEntry[] = [
-        {
-          label: 'Sem pasta (Raiz)',
+        { id: null as string | null, label: 'Sem pasta (Raiz)' },
+        ...flatFolders.map(({ folder, depth }) => ({ id: folder.id, label: `${'  '.repeat(depth)}${folder.name}` })),
+      ]
+        .filter((place) => canDropInto(item, place.id))
+        .map((place) => ({
+          label: place.label,
           icon: <FolderIcon size={14} />,
-          onSelect: () => performMove(item, null),
-        },
-        ...flatFolders
-          .filter(({ folder }) => !excluded.has(folder.id))
-          .map(({ folder, depth }) => ({
-            label: `${'  '.repeat(depth)}${folder.name}`,
-            icon: <FolderIcon size={14} />,
-            onSelect: () => performMove(item, folder.id),
-          })),
-      ];
+          onSelect: () => performMove(item, place.id),
+        }));
+      if (entries.length === 0) return null;
       return {
         label: 'Mover para pasta…',
         icon: <FolderOpenIcon size={14} />,
         submenu: entries,
       };
     },
-    [flatFolders, folders, onMoveFolder, onMoveMediaToFolder, onMoveNote, performMove, readOnly],
+    [canDropInto, flatFolders, performMove, readOnly],
   );
 
   const handleCreateFolderSubmit = useCallback(
@@ -2444,14 +2464,36 @@ export function FilesScreen({
       const created = onCreateNoteInFolder(folderId);
       if (folderId) {
         ensureExpanded(folderId);
+        setLocation({ kind: 'folder', id: folderId });
       } else if (location.kind === 'all') {
         setLocation({ kind: 'root' });
       }
-      if (created && created.id) {
-        setRenameDraft({ kind: 'note', id: created.id, scope: 'main' });
-      }
+      if (!created || !created.id) return;
+      // The panel lists files only, so there the new note opens instead of waiting for a name.
+      if (view === 'panel') onSelectNote(created.id);
+      else setRenameDraft({ kind: 'note', id: created.id, scope: 'main' });
     },
-    [ensureExpanded, location.kind, onCreateNoteInFolder],
+    [ensureExpanded, location.kind, onCreateNoteInFolder, onSelectNote, view],
+  );
+
+  /** Asks for the name of a new folder where it is going to show up. */
+  const handleStartCreateFolder = useCallback(
+    (parentId: string | null) => {
+      if (view === 'panel') {
+        // The panel lists files only: the folder is named and shown in the tree.
+        if (isNarrowPanel) setNarrowPanelTreeOpen(true);
+        else setDesktopTreeOpen(true);
+        if (parentId) for (const step of getFolderPath(folders, parentId)) ensureExpanded(step.id);
+        setCreateFolderDraft({ parentId, scope: 'tree' });
+        return;
+      }
+      setQuery('');
+      setType(null);
+      if (parentId) setLocation({ kind: 'folder', id: parentId });
+      else if (location.kind === 'notes') setLocation({ kind: 'root' });
+      setCreateFolderDraft({ parentId, scope: 'main' });
+    },
+    [ensureExpanded, folders, isNarrowPanel, location.kind, view],
   );
 
   const getFolderEntries = useCallback(
@@ -2469,7 +2511,8 @@ export function FilesScreen({
         icon: <FolderPlusIcon size={14} />,
         onSelect: () => {
           ensureExpanded(folder.id);
-          setCreateFolderDraft({ parentId: folder.id, scope });
+          if (scope === 'tree') setCreateFolderDraft({ parentId: folder.id, scope });
+          else handleStartCreateFolder(folder.id);
         },
       },
       !readOnly && Boolean(onCreateNoteInFolder) && {
@@ -2494,6 +2537,7 @@ export function FilesScreen({
       ensureExpanded,
       getMoveSubmenu,
       handleCreateNoteAction,
+      handleStartCreateFolder,
       onCreateFolder,
       onCreateNoteInFolder,
       onDeleteFolder,
@@ -2729,7 +2773,7 @@ export function FilesScreen({
                         className="library-ghost-btn"
                         title={activeFolder ? `Nova subpasta em ${activeFolder.name}` : 'Nova pasta'}
                         aria-label="Nova pasta"
-                        onClick={() => setCreateFolderDraft({ parentId: activeFolderId, scope: 'main' })}
+                        onClick={() => handleStartCreateFolder(activeFolderId)}
                       >
                         <FolderPlusIcon size={14} />
                         <span>Nova pasta</span>
@@ -2849,10 +2893,14 @@ export function FilesScreen({
                       books={books}
                       resetKey={resetKey}
                       readOnly={readOnly}
+                      renamingId={
+                        renameDraft?.kind === 'file' && renameDraft.scope === 'main' ? renameDraft.id : null
+                      }
                       canRename={canRenameMedia}
                       canDrag={canMoveMedia}
                       onOpenFile={handleOpenFile}
                       onStartRenameFile={handleStartRenameFileMain}
+                      onFinishRenameFile={handleFinishRenameFile}
                       onSelectNote={onSelectNote}
                       onOpenPage={onOpenPage}
                       onDelete={onDeleteLibraryMedia}
@@ -2903,10 +2951,7 @@ export function FilesScreen({
                           />
                         ))}
                         {shownNotes.map((note) => {
-                          const title =
-                            note.lock?.hideTitle && !unlockedIds.has(note.id)
-                              ? 'Página privada'
-                              : note.title.trim() || 'Sem título';
+                          const title = shownTitle(note, unlockedIds);
                           const folderId = noteFolderMap.get(note.id) ?? null;
                           const folderLabel = folderId ? folderById.get(folderId)?.name ?? 'Pasta' : 'Sem pasta';
                           return (
@@ -3005,10 +3050,7 @@ export function FilesScreen({
                           />
                         ))}
                         {shownNotes.map((note) => {
-                          const title =
-                            note.lock?.hideTitle && !unlockedIds.has(note.id)
-                              ? 'Página privada'
-                              : note.title.trim() || 'Sem título';
+                          const title = shownTitle(note, unlockedIds);
                           const folderId = noteFolderMap.get(note.id) ?? null;
                           const folderLabel = folderId ? folderById.get(folderId)?.name ?? 'Pasta' : 'Sem pasta';
                           return (

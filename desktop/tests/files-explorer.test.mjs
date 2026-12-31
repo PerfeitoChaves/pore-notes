@@ -147,6 +147,87 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     assert.deepEqual(errors, []);
   });
 
+  await t.test('desktop: arrows walk the tree, and every option of a menu does what it says', async () => {
+    const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 860 } });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(8_000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const note = (id, title, folderId) => ({
+      id, title, folderId, pageType: 'note', content: 'texto', parentId: null, pinned: false, archived: false, createdAt: 1, updatedAt: 1,
+    });
+    const folder = (id, name, parentId = null) => ({ id, name, parentId, collapsed: false, createdAt: 1 });
+    await page.goto(url, { waitUntil: 'load' });
+    await page.locator('input[type="file"][accept^=".json,.zip,.pore"]').first().setInputFiles({
+      name: 'copia.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        structure: { folders: [folder('a', 'Alfa'), folder('b', 'Beta', 'a'), folder('z', 'Zeta')], categories: [] },
+        notes: [note('n1', 'Nota de Beta', 'b'), note('n2', 'Nota de Zeta', 'z')],
+      })),
+    });
+    await page.locator('[role="dialog"] button', { hasText: /Restaurar|Importar/ }).last().click();
+    await page.locator('.app-rail [aria-label^="Arquivos"]').first().click();
+
+    const tree = page.locator('.files-tree-pane');
+    const input = page.locator('.explorer-rename-input');
+    const liveMenu = page.locator('[role="menu"]:not([data-ghost]):not([data-ghost] *)');
+    const label = (name) => tree.locator('.files-tree-label', { hasText: name });
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+
+    // Right opens a folder and goes in, down goes on from where the focus is, left closes that folder only.
+    await label('Alfa').focus();
+    const walk = [];
+    for (const key of ['ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowLeft']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(80);
+      walk.push(await focused());
+    }
+    assert.deepEqual(walk, ['Alfa', 'Beta', 'Beta', 'Nota de Beta', 'Zeta', 'Nota de Beta', 'Beta', 'Beta']);
+    assert.equal(await label('Alfa').isVisible() && await label('Beta').isVisible(), true, 'the folder around it stayed open');
+
+    // A new subfolder from the menu of a folder in the list.
+    await page.locator('.explorer-row--folder').getByRole('button', { name: 'Opções de Zeta' }).click();
+    await liveMenu.getByRole('menuitem', { name: 'Nova subpasta' }).click();
+    await input.fill('Dentro de Zeta');
+    await input.press('Enter');
+    await page.locator('.explorer-row--folder', { hasText: 'Dentro de Zeta' }).waitFor();
+    assert.match(await page.locator('.files-breadcrumbs').innerText(), /Zeta/);
+
+    // A folder is not offered itself, what is inside it, or the place where it already is.
+    await tree.getByRole('button', { name: /Todos os arquivos/ }).click();
+    await page.locator('.explorer-row--folder').getByRole('button', { name: 'Opções de Alfa' }).click();
+    await liveMenu.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
+    await liveMenu.getByRole('menuitem', { name: 'Zeta', exact: true }).waitFor();
+    const places = (await liveMenu.last().getByRole('menuitem').allInnerTexts()).map((text) => text.trim());
+    assert.deepEqual(places, ['Zeta', 'Dentro de Zeta']);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+
+    // The panel has the same options as the list.
+    const chooser = page.waitForEvent('filechooser');
+    await page.locator('.media-tools [aria-label="Adicionar arquivos"]').click();
+    await (await chooser).setFiles([{ name: 'dados.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2') }]);
+    await page.locator('.file-row', { hasText: 'dados.csv' }).waitFor();
+    await page.locator('.media-views').getByRole('button', { name: 'Painel', exact: true }).click();
+    const option = page.locator('.files-panel-option', { hasText: 'dados.csv' });
+    await option.click({ button: 'right' });
+    await liveMenu.getByRole('menuitem', { name: 'Renomear' }).click();
+    await input.fill('planilha');
+    await input.press('Enter');
+    await page.locator('.files-panel-option', { hasText: 'planilha.csv' }).waitFor();
+    await page.locator('.files-explorer-actions').getByRole('button', { name: 'Nova pasta' }).click();
+    await input.fill('Criada no painel');
+    await input.press('Enter');
+    await label('Criada no painel').waitFor();
+    await page.locator('.files-explorer-actions').getByRole('button', { name: 'Nova nota' }).click();
+    await page.locator('.title-input:not(.stage-ghost *)').waitFor();
+    assert.deepEqual(errors, []);
+  });
+
   await t.test('desktop: progressive batching and bounded panel height across view switches with 60+ files', async () => {
     const context = await browser.newContext({ locale: 'pt-BR', viewport: { width: 1280, height: 820 } });
     t.after(() => context.close());

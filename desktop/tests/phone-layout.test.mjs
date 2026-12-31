@@ -199,3 +199,25 @@ test('Phone layout: no screen runs off the right edge', { skip, timeout: 240000 
   assert.deepEqual(pageErrors, [], 'the page threw while walking the screens');
   assert.deepEqual(problems, [], 'something is out of place on a 412px-wide phone screen');
 });
+
+test('Phone layout: the study timer opens as a sheet inside the screen', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const context = await browser.newContext({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+  // With a session under way its button is in the header of every page.
+  await context.addInitScript(() => localStorage.setItem('pore.study.timer.v1', JSON.stringify({
+    mode: 'stopwatch', durationSec: 1500, isBreak: false, running: false, accumulatedSec: { pomodoro: 0, stopwatch: 90 }, subject: 'Redes',
+  })));
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.locator('.topbar--mobile').getByRole('button', { name: 'Timer de Estudo' }).click();
+  const panel = page.getByRole('dialog', { name: 'Timer e métricas de estudo' });
+  await panel.waitFor();
+  await page.waitForTimeout(700);
+  const box = await panel.boundingBox();
+  assert.ok(box.y >= 0 && Math.round(box.y + box.height) === 915, `the panel is at ${JSON.stringify(box)}`);
+  // It is in front of the bottom bar, and touching it does not close it.
+  await panel.getByRole('button', { name: 'Retomar' }).click();
+  assert.equal(await panel.isVisible(), true);
+  await page.keyboard.press('Escape');
+  await panel.waitFor({ state: 'detached' });
+});

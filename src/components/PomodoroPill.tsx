@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useBackLayer } from '../hooks/useBackLayer';
 import { showNativeReminderNotification } from '../lib/poreNative';
 import {
@@ -34,6 +35,8 @@ interface PomodoroPillProps {
   defaultSubject?: string;
   folderId?: string | null;
   noteId?: string | null;
+  /** On a phone the panel is a sheet of the screen, so it cannot live inside the header: its blur would hold it there. */
+  asSheet?: boolean;
   onNotify?: (msg: string) => void;
 }
 
@@ -88,6 +91,7 @@ export function PomodoroPill({
   defaultSubject = 'Estudo Geral',
   folderId = null,
   noteId = null,
+  asSheet = false,
   onNotify,
 }: PomodoroPillProps) {
   const [open, setOpen] = useState(false);
@@ -99,6 +103,7 @@ export function PomodoroPill({
   const { mode, durationSec, isBreak: isBreakPreset, running, subject } = timer;
 
   const wrapRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const notifyRef = useRef(onNotify);
   notifyRef.current = onNotify;
 
@@ -116,12 +121,18 @@ export function PomodoroPill({
     if (!open) return;
     setMetrics(getStudyMetricsSummary());
     const onOutside = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      const inside = [wrapRef, panelRef].some((ref) => ref.current?.contains(e.target as Node));
+      if (!inside) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
     };
     window.addEventListener('mousedown', onOutside);
-    return () => window.removeEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open]);
 
   const saveResult = (r: StudyTimerResult, message: string) => {
@@ -201,6 +212,146 @@ export function PomodoroPill({
     Math.round((metrics.todayMinutes / Math.max(15, metrics.dailyGoalMin)) * 100),
   );
 
+  const panel = (
+    <div
+      ref={panelRef}
+      className="fmt-popover pomodoro-popover study-timer-popover"
+      role="dialog"
+      aria-label="Timer e métricas de estudo"
+    >
+      <div className="study-timer-head">
+        <span className="fmt-popover-title">
+          <GraduationCapIcon size={14} />
+          <span>Sessão de Estudo</span>
+        </span>
+        {metrics.streakDays > 0 && (
+          <span className="study-streak-pill" title="Ofensiva de dias consecutivos estudando">
+            {metrics.streakDays} {metrics.streakDays === 1 ? 'dia' : 'dias'} seguidos
+          </span>
+        )}
+      </div>
+
+      <SegmentedControl
+        options={[
+          { value: 'pomodoro' as const, label: 'Pomodoro' },
+          { value: 'stopwatch' as const, label: 'Horas Líquidas' },
+        ]}
+        value={mode}
+        onChange={(next) => {
+          setStudyTimerMode(next);
+          setNowMs(Date.now());
+        }}
+        ariaLabel="Modo do cronômetro de estudo"
+        role="group"
+      />
+
+      <label className="study-subject-field">
+        <span>Matéria / Tópico</span>
+        <input
+          type="text"
+          value={subject}
+          placeholder="Ex.: Algoritmos, Mestrado, Inglês…"
+          onChange={(e) => setStudyTimerSubject(e.target.value, true)}
+        />
+      </label>
+
+      <div className="pomodoro-readout">{formatClock(activeSec)}</div>
+
+      <div className="pomodoro-controls">
+        <button
+          type="button"
+          className="primary-mono-btn"
+          onClick={toggleStartPause}
+        >
+          {running ? 'Pausar' : hasProgress ? 'Retomar' : 'Iniciar'}
+        </button>
+        {canLogManual && (
+          <button
+            type="button"
+            className="spec-ghost-btn"
+            onClick={saveProgress}
+            title="Registrar minutos líquidos estudados"
+          >
+            <CheckIcon size={12} />
+            <span>Salvar ({Math.round(studiedSoFarSec / 60)}m)</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="spec-ghost-btn"
+          onClick={() => {
+            resetStudyTimer();
+            setNowMs(Date.now());
+          }}
+        >
+          Zerar
+        </button>
+      </div>
+
+      {mode === 'pomodoro' && (
+        <div className="pomodoro-presets">
+          {PRESETS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`fmt-chip${
+                durationSec === p.minutes * 60 && isBreakPreset === p.isBreak
+                  ? ' is-active'
+                  : ''
+              }`}
+              onClick={() => selectPreset(p.minutes, p.isBreak)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="fmt-popover-divider" />
+
+      <div className="study-metrics-box">
+        <div className="study-goal-row">
+          <span>
+            Hoje: <strong>{formatStudyDuration(metrics.todayMinutes)}</strong> /{' '}
+            {formatStudyDuration(metrics.dailyGoalMin)}
+          </span>
+          <span className="study-week-hint">
+            7d: {formatStudyDuration(metrics.weekMinutes)}
+          </span>
+        </div>
+
+        <div className="study-progress-track" aria-hidden="true">
+          <span className="study-progress-fill" style={{ width: `${goalPct}%` }} />
+        </div>
+
+        <div className="study-goal-chips">
+          <span>Meta:</span>
+          {GOAL_CHOICES.map((g) => (
+            <button
+              key={g}
+              type="button"
+              className={`study-goal-chip${metrics.dailyGoalMin === g ? ' is-active' : ''}`}
+              onClick={() => setDailyStudyGoalMin(g)}
+            >
+              {formatStudyDuration(g)}
+            </button>
+          ))}
+        </div>
+
+        {metrics.bySubject.length > 0 && (
+          <div className="study-subject-breakdown">
+            {metrics.bySubject.slice(0, 3).map((row) => (
+              <div key={row.subject} className="study-subject-row">
+                <span className="study-subject-name">{row.subject}</span>
+                <span className="study-subject-min">{formatStudyDuration(row.minutes)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div ref={wrapRef} className="pomodoro-wrap">
       <button
@@ -215,144 +366,7 @@ export function PomodoroPill({
         {hasProgress && <span className="pomodoro-time">{formatClock(activeSec)}</span>}
       </button>
 
-      {open && (
-        <div
-          className="fmt-popover pomodoro-popover study-timer-popover"
-          role="dialog"
-          aria-label="Timer e métricas de estudo"
-        >
-          <div className="study-timer-head">
-            <span className="fmt-popover-title">
-              <GraduationCapIcon size={14} />
-              <span>Sessão de Estudo</span>
-            </span>
-            {metrics.streakDays > 0 && (
-              <span className="study-streak-pill" title="Ofensiva de dias consecutivos estudando">
-                {metrics.streakDays} {metrics.streakDays === 1 ? 'dia' : 'dias'} seguidos
-              </span>
-            )}
-          </div>
-
-          <SegmentedControl
-            options={[
-              { value: 'pomodoro' as const, label: 'Pomodoro' },
-              { value: 'stopwatch' as const, label: 'Horas Líquidas' },
-            ]}
-            value={mode}
-            onChange={(next) => {
-              setStudyTimerMode(next);
-              setNowMs(Date.now());
-            }}
-            ariaLabel="Modo do cronômetro de estudo"
-            role="group"
-          />
-
-          <label className="study-subject-field">
-            <span>Matéria / Tópico</span>
-            <input
-              type="text"
-              value={subject}
-              placeholder="Ex.: Algoritmos, Mestrado, Inglês…"
-              onChange={(e) => setStudyTimerSubject(e.target.value, true)}
-            />
-          </label>
-
-          <div className="pomodoro-readout">{formatClock(activeSec)}</div>
-
-          <div className="pomodoro-controls">
-            <button
-              type="button"
-              className="primary-mono-btn"
-              onClick={toggleStartPause}
-            >
-              {running ? 'Pausar' : hasProgress ? 'Retomar' : 'Iniciar'}
-            </button>
-            {canLogManual && (
-              <button
-                type="button"
-                className="spec-ghost-btn"
-                onClick={saveProgress}
-                title="Registrar minutos líquidos estudados"
-              >
-                <CheckIcon size={12} />
-                <span>Salvar ({Math.round(studiedSoFarSec / 60)}m)</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="spec-ghost-btn"
-              onClick={() => {
-                resetStudyTimer();
-                setNowMs(Date.now());
-              }}
-            >
-              Zerar
-            </button>
-          </div>
-
-          {mode === 'pomodoro' && (
-            <div className="pomodoro-presets">
-              {PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`fmt-chip${
-                    durationSec === p.minutes * 60 && isBreakPreset === p.isBreak
-                      ? ' is-active'
-                      : ''
-                  }`}
-                  onClick={() => selectPreset(p.minutes, p.isBreak)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="fmt-popover-divider" />
-
-          <div className="study-metrics-box">
-            <div className="study-goal-row">
-              <span>
-                Hoje: <strong>{formatStudyDuration(metrics.todayMinutes)}</strong> /{' '}
-                {formatStudyDuration(metrics.dailyGoalMin)}
-              </span>
-              <span className="study-week-hint">
-                7d: {formatStudyDuration(metrics.weekMinutes)}
-              </span>
-            </div>
-
-            <div className="study-progress-track" aria-hidden="true">
-              <span className="study-progress-fill" style={{ width: `${goalPct}%` }} />
-            </div>
-
-            <div className="study-goal-chips">
-              <span>Meta:</span>
-              {GOAL_CHOICES.map((g) => (
-                <button
-                  key={g}
-                  type="button"
-                  className={`study-goal-chip${metrics.dailyGoalMin === g ? ' is-active' : ''}`}
-                  onClick={() => setDailyStudyGoalMin(g)}
-                >
-                  {formatStudyDuration(g)}
-                </button>
-              ))}
-            </div>
-
-            {metrics.bySubject.length > 0 && (
-              <div className="study-subject-breakdown">
-                {metrics.bySubject.slice(0, 3).map((row) => (
-                  <div key={row.subject} className="study-subject-row">
-                    <span className="study-subject-name">{row.subject}</span>
-                    <span className="study-subject-min">{formatStudyDuration(row.minutes)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {open && (asSheet ? createPortal(panel, document.body) : panel)}
     </div>
   );
 }

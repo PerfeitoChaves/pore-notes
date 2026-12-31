@@ -596,8 +596,7 @@ describe('financial control center: income, accounts, goals, and category budget
       ],
     };
 
-    const occs = getOccurrencesForMonth(data, 2026, 11, today);
-    const portfolio = summarizeAccounts(data, occs);
+    const portfolio = summarizeAccounts(data, 2026, 11, today);
 
     assert.equal(portfolio.accounts.length, 2); // archived excluded
     const bank = portfolio.accounts.find((a) => a.account.id === 'acc_bank')!;

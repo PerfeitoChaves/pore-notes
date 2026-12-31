@@ -1060,6 +1060,7 @@ export function DatabasePage({
                               <input
                                 type="date"
                                 className="db-cell-input db-cell-input--date"
+                                aria-label={col.name}
                                 readOnly={readOnly}
                                 value={typeof rawVal === 'string' ? rawVal : ''}
                                 onChange={(e) => updateCell(row.id, col.id, e.target.value)}

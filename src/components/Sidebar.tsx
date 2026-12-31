@@ -69,6 +69,7 @@ import { useContextMenu, type MenuEntry } from './ContextMenu';
 import { NoteIcon } from './NoteIcon';
 import { PageTypeIcon } from './PageTypeIcon';
 import { animateSwap } from '../lib/motion/runtime';
+import { onRowKey } from '../lib/rowKeys';
 
 /** The rail's order of side views, top to bottom. */
 const SIDE_VIEW_ORDER: SideView[] = ['pages', 'search', 'books'];
@@ -694,14 +695,10 @@ export function Sidebar({
   };
 
   const handleItemKeyDown = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      if (selectionMode) {
-        toggleNoteSelection(id, e.shiftKey);
-      } else {
-        onSelectNote(id);
-      }
-    }
+    onRowKey(e, () => {
+      if (selectionMode) toggleNoteSelection(id, e.shiftKey);
+      else onSelectNote(id);
+    });
   };
 
   const exitSelectionMode = () => {
@@ -1060,7 +1057,7 @@ export function Sidebar({
           tabIndex={open ? 0 : -1}
           draggable={!selectionMode && !readOnly}
           data-opens={`note:${note.id}`}
-          aria-selected={isActive}
+          aria-current={isActive ? 'page' : undefined}
           className={`note-item${options.treeDensity ? ' note-item--tree' : ''}${
             isActive ? ' note-item--active' : ''
           }${isChecked ? ' note-item--checked' : ''}${
@@ -1285,12 +1282,7 @@ export function Sidebar({
               draggable={!selectionMode}
               className="ws-tree-select ws-tree-select--cat"
               onClick={() => onToggleCategoryCollapse(cat.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onToggleCategoryCollapse(cat.id);
-                }
-              }}
+              onKeyDown={(e) => onRowKey(e, () => onToggleCategoryCollapse(cat.id))}
               onDragStart={(e) => startDrag(e, { type: 'category', id: cat.id })}
               onDragEnd={endDrag}
               title={cat.name}
@@ -1455,12 +1447,7 @@ export function Sidebar({
               className="ws-tree-select"
               data-opens={`folder:${folder.id}`}
               onClick={() => onSelectFolder(folder.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectFolder(folder.id);
-                }
-              }}
+              onKeyDown={(e) => onRowKey(e, () => onSelectFolder(folder.id))}
               onDragStart={(e) => startDrag(e, { type: 'folder', id: folder.id })}
               onDragEnd={endDrag}
               title={`Abrir projeto ${folder.name}`}
@@ -2047,7 +2034,7 @@ export function Sidebar({
 
           <div
             className="sidebar-list"
-            role="listbox"
+            role="group"
             aria-label="Lista de notas e pastas"
             onScroll={() => {
               if (rowMenu) setRowMenu(null);
@@ -2291,12 +2278,7 @@ export function Sidebar({
                           onSelect: () => onDeleteNote(note.id),
                         },
                       ])}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectNote(note.id);
-                        }
-                      }}
+                      onKeyDown={(e) => onRowKey(e, () => onSelectNote(note.id))}
                     >
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (
@@ -2407,12 +2389,7 @@ export function Sidebar({
                           },
                         },
                       ])}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectNote(note.id);
-                        }
-                      }}
+                      onKeyDown={(e) => onRowKey(e, () => onSelectNote(note.id))}
                     >
                       <span className="sidebar-archive-item-main">
                         {!hideTitle && note.icon ? (

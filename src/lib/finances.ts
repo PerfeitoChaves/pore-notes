@@ -82,8 +82,10 @@ export interface FinanceAccount {
   cardArt?: string;
   /** Valid 6-digit hex accent color (#rrggbb). */
   color?: string;
-  /** Base/opening balance in integer cents (can be negative). */
+  /** Balance in integer cents at the start of `balanceDate` (can be negative). */
   balanceCents: number;
+  /** Day the typed balance was true. What is paid from it on is added; what came before is in it. */
+  balanceDate?: string;
   /** Credit limit in integer cents (used when type === 'credit'). */
   creditLimitCents?: number;
   /** Credit card closing day (1..31). */
@@ -158,6 +160,8 @@ export interface FinanceItem {
   notes?: string;
   /** Paused subscriptions stay listed under "Lançamentos" without future occurrences. */
   active: boolean;
+  /** When it was paused: from that day until the day it came back, which is charged again. */
+  pauses?: { from: string; to?: string }[];
   /** Optional ISO date YYYY-MM-DD after which recurrences stop. */
   endDate?: string;
   /**
@@ -305,7 +309,10 @@ export interface FinanceServicePreset {
 
 /* ─────────────────────────── Constants ─────────────────────────── */
 
-export const MAX_FINANCE_ITEMS = 2000;
+/** Some 1.8 MB of them. The cloud takes pages of up to 2 MB. */
+export const MAX_FINANCE_ITEMS = 6000;
+/** Accounts saved before balances had a date: the month this page came out in. */
+export const FIRST_BALANCE_DATE = '2026-12-01';
 export const MAX_FINANCE_ACCOUNTS = 30;
 export const MAX_FINANCE_GOALS = 30;
 export const MAX_GOAL_HISTORY = 100;
@@ -755,6 +762,18 @@ function sanitizeDateList(val: unknown): string[] {
   return Array.from(unique).sort();
 }
 
+function sanitizePauses(val: unknown): { from: string; to?: string }[] | undefined {
+  if (!Array.isArray(val)) return undefined;
+  const out: { from: string; to?: string }[] = [];
+  for (const entry of val.slice(-60)) {
+    const rec = (entry ?? {}) as Record<string, unknown>;
+    if (!isValidIsoDate(rec.from)) continue;
+    if (rec.to === undefined) out.push({ from: rec.from });
+    else if (isValidIsoDate(rec.to) && rec.to > rec.from) out.push({ from: rec.from, to: rec.to });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function sanitizeTags(val: unknown): string[] {
   if (!Array.isArray(val)) return [];
   const unique = new Set<string>();
@@ -884,6 +903,10 @@ export function parseFinancesData(raw: string): FinancesData {
         typeof rec.balanceCents === 'number' && Number.isFinite(rec.balanceCents)
           ? Math.max(-MAX_AMOUNT_CENTS, Math.min(MAX_AMOUNT_CENTS, Math.round(rec.balanceCents)))
           : 0;
+      const balanceDate =
+        isValidIsoDate(rec.balanceDate) && rec.balanceDate >= '2000-01-01' && rec.balanceDate <= '2100-12-31'
+          ? rec.balanceDate
+          : undefined;
       const creditLimitCents =
         type === 'credit' &&
         typeof rec.creditLimitCents === 'number' &&
@@ -905,6 +928,7 @@ export function parseFinancesData(raw: string): FinancesData {
         ...(cardArt ? { cardArt } : {}),
         ...(color ? { color } : {}),
         balanceCents,
+        ...(balanceDate ? { balanceDate } : {}),
         ...(creditLimitCents ? { creditLimitCents } : {}),
         ...(closingDay ? { closingDay } : {}),
         ...(dueDay ? { dueDay } : {}),
@@ -1054,6 +1078,7 @@ export function parseFinancesData(raw: string): FinancesData {
           : kind === 'subscription';
       const paidDates = sanitizeDateList(rec.paidDates);
       const unpaidDates = sanitizeDateList(rec.unpaidDates);
+      const pauses = sanitizePauses(rec.pauses);
 
       items.push({
         id,
@@ -1075,6 +1100,7 @@ export function parseFinancesData(raw: string): FinancesData {
         ...(paymentMethod ? { paymentMethod } : {}),
         ...(notes ? { notes } : {}),
         active,
+        ...(pauses ? { pauses } : {}),
         ...(endDate ? { endDate } : {}),
         autoPay,
         paidDates,
@@ -1141,6 +1167,12 @@ function buildOccurrence(
   };
 }
 
+/** Charges inside a pause do not exist, unless they were marked paid. */
+function isPausedOn(item: FinanceItem, date: string): boolean {
+  if (!item.pauses || item.paidDates.includes(date)) return false;
+  return item.pauses.some((p) => date >= p.from && (p.to ? date < p.to : !item.active));
+}
+
 /**
  * Generates all billing/expense occurrences falling in `(year, monthIndex0)`.
  * Handles monthly day clamping (e.g. Jan 31 -> Feb 28/29), weekly, quarterly,
@@ -1157,9 +1189,17 @@ export function getOccurrencesForMonth(
   const monthDays = daysInMonth(year, monthIndex0);
   const monthEndIso = formatIsoDate(year, monthIndex0, monthDays);
 
+  const push = (item: FinanceItem, date: string, index?: number, total?: number) => {
+    if (!isPausedOn(item, date)) results.push(buildOccurrence(item, date, todayIso, index, total));
+  };
+
   for (const item of data.items) {
-    if (!item.active) {
-      // Keep historical explicitly paid entries visible when looking at past months.
+    // Most entries of a long history happen once, in another month.
+    const isOnce = item.cycle === 'once' && !(item.installments && item.installments >= 2);
+    if (isOnce && (item.startDate < monthStartIso || item.startDate > monthEndIso)) continue;
+
+    if (!item.active && !item.pauses?.some((p) => !p.to)) {
+      // Paused by a version that did not write down when: only what was marked paid is known.
       for (const paidDate of item.paidDates) {
         if (paidDate >= monthStartIso && paidDate <= monthEndIso) {
           results.push(buildOccurrence(item, paidDate, todayIso));
@@ -1177,18 +1217,14 @@ export function getOccurrencesForMonth(
         const day = clampDayToMonth(year, monthIndex0, start.day);
         const occDate = formatIsoDate(year, monthIndex0, day);
         if (!item.endDate || occDate <= item.endDate) {
-          results.push(
-            buildOccurrence(item, occDate, todayIso, monthsDiff + 1, item.installments),
-          );
+          push(item, occDate, monthsDiff + 1, item.installments);
         }
       }
       continue;
     }
 
-    if (item.cycle === 'once') {
-      if (start.year === year && start.monthIndex0 === monthIndex0) {
-        results.push(buildOccurrence(item, item.startDate, todayIso));
-      }
+    if (isOnce) {
+      push(item, item.startDate);
       continue;
     }
 
@@ -1204,7 +1240,7 @@ export function getOccurrencesForMonth(
       while (cursor <= monthEndIso && guard < 6) {
         guard += 1;
         if (cursor >= monthStartIso && (!item.endDate || cursor <= item.endDate)) {
-          results.push(buildOccurrence(item, cursor, todayIso));
+          push(item, cursor);
         }
         cursor = shiftIsoDateDays(cursor, 7);
       }
@@ -1225,7 +1261,7 @@ export function getOccurrencesForMonth(
     const occDate = formatIsoDate(year, monthIndex0, day);
     if (item.endDate && occDate > item.endDate) continue;
 
-    results.push(buildOccurrence(item, occDate, todayIso));
+    push(item, occDate);
   }
 
   results.sort((a, b) => {
@@ -1255,7 +1291,7 @@ export function getOccurrencesInRange(
   let y = start.year;
   let m0 = start.monthIndex0;
   let guard = 0;
-  while ((y < end.year || (y === end.year && m0 <= end.monthIndex0)) && guard < 24) {
+  while ((y < end.year || (y === end.year && m0 <= end.monthIndex0)) && guard < 1500) {
     guard += 1;
     const monthOccs = getOccurrencesForMonth(data, y, m0, todayIso);
     for (const occ of monthOccs) {
@@ -1417,14 +1453,203 @@ export function summarizeMonth(
   };
 }
 
+/* ─────────────────────────── Balances & Card Invoices ─────────────────────────── */
+
+function balanceDateOf(account: FinanceAccount): string {
+  return account.balanceDate ?? FIRST_BALANCE_DATE;
+}
+
 /**
- * Computes balances, credit card statements, and net worth across all active accounts.
+ * What each bank account holds when `dayIso` begins: the typed balance, plus everything paid from
+ * its date until then. Before that date it goes backwards, taking out what came later.
+ */
+export function getAccountBalancesOn(
+  data: FinancesData,
+  dayIso: string,
+  todayIso: string,
+  countUnpaid = false,
+): Map<string, number> {
+  const balances = new Map<string, number>();
+  const since = new Map<string, string>();
+  let from = dayIso;
+  let to = dayIso;
+  for (const account of data.accounts ?? []) {
+    if (account.type === 'credit') continue;
+    const date = balanceDateOf(account);
+    balances.set(account.id, account.balanceCents);
+    since.set(account.id, date);
+    if (date < from) from = date;
+    if (date > to) to = date;
+  }
+  if (balances.size === 0 || from === to) return balances;
+
+  const move = (id: string | undefined, date: string, cents: number) => {
+    const start = id ? since.get(id) : undefined;
+    if (!id || !start) return;
+    if (date >= start && date < dayIso) balances.set(id, balances.get(id)! + cents);
+    else if (date >= dayIso && date < start) balances.set(id, balances.get(id)! - cents);
+  };
+  for (const occ of getOccurrencesInRange(data, from, shiftIsoDateDays(to, -1), todayIso)) {
+    if (!occ.paid && !countUnpaid) continue;
+    if (occ.item.kind === 'transfer') {
+      move(occ.item.accountId, occ.date, -occ.amountCents);
+      move(occ.item.toAccountId, occ.date, occ.amountCents);
+    } else {
+      move(occ.item.accountId, occ.date, occ.item.kind === 'income' ? occ.amountCents : -occ.amountCents);
+    }
+  }
+  return balances;
+}
+
+export interface InvoiceWindow {
+  periodStart: string;
+  closingDate: string;
+  dueDate: string;
+  hasCustomCycle: boolean;
+}
+
+/**
+ * The dates of the invoice due in `(year, monthIndex0)`.
+ * - If `closingDay < dueDay` (e.g. closes 3, due 10): period is `(prev month closing+1) .. (this month closing)`.
+ * - If `closingDay >= dueDay` (e.g. closes 28, due 5): closes in the previous month.
+ * - If `closingDay` is unset, falls back cleanly to the calendar month, and is not due before it ends.
+ */
+export function getInvoiceWindow(
+  account: FinanceAccount,
+  year: number,
+  monthIndex0: number,
+): InvoiceWindow {
+  const closeDay = account.closingDay;
+  const hasCustomCycle = Boolean(closeDay && closeDay >= 1 && closeDay <= 31);
+  const dueDay = account.dueDay ?? (hasCustomCycle ? Math.min(28, (closeDay ?? 1) + 7) : 10);
+  const dayIn = (offset: number, day: number) => {
+    const dt = new Date(year, monthIndex0 + offset, 1);
+    const y = dt.getFullYear();
+    const m0 = dt.getMonth();
+    return formatIsoDate(y, m0, clampDayToMonth(y, m0, day));
+  };
+  const dueDate = dayIn(0, dueDay);
+  if (!hasCustomCycle || !closeDay) {
+    const closingDate = dayIn(0, 31);
+    return { periodStart: dayIn(0, 1), closingDate, dueDate: closingDate, hasCustomCycle: false };
+  }
+  const closes = closeDay >= dueDay ? -1 : 0;
+  return {
+    periodStart: shiftIsoDateDays(dayIn(closes - 1, closeDay), 1),
+    closingDate: dayIn(closes, closeDay),
+    dueDate,
+    hasCustomCycle: true,
+  };
+}
+
+/** The first invoice that counts: the one still to be paid on the day the card was added. */
+export function getFirstInvoiceMonth(account: FinanceAccount): { year: number; monthIndex0: number } {
+  const since = balanceDateOf(account);
+  const { year, monthIndex0 } = parseIsoDateParts(since);
+  if (getInvoiceWindow(account, year, monthIndex0).dueDate >= since) return { year, monthIndex0 };
+  return monthIndex0 === 11 ? { year: year + 1, monthIndex0: 0 } : { year, monthIndex0: monthIndex0 + 1 };
+}
+
+export interface InvoiceMovements {
+  charges: FinanceOccurrence[];
+  /** Transfers to the card and refunds. The planned ones are listed too, and do not count yet. */
+  payments: FinanceOccurrence[];
+  /** The debt typed with the card goes into its first invoice, and into no other. */
+  openingBalanceCents: number;
+}
+
+export function getInvoiceMovements(
+  data: FinancesData,
+  account: FinanceAccount,
+  year: number,
+  monthIndex0: number,
+  todayIso: string,
+): InvoiceMovements {
+  const monthKey = `${String(year).padStart(4, '0')}-${String(monthIndex0 + 1).padStart(2, '0')}`;
+  const { periodStart, closingDate, dueDate } = getInvoiceWindow(account, year, monthIndex0);
+  const previous = new Date(year, monthIndex0 - 1, 1);
+  // A payment that names no month is of the first invoice still within ten days of its due date.
+  const paysFrom = shiftIsoDateDays(
+    getInvoiceWindow(account, previous.getFullYear(), previous.getMonth()).dueDate, 11);
+  const paysUntil = shiftIsoDateDays(dueDate, 10);
+
+  const own = data.items.filter((it) => it.accountId === account.id || it.toAccountId === account.id);
+  const found = new Map<string, FinanceOccurrence>();
+  const from = paysFrom < periodStart ? paysFrom : periodStart;
+  for (const occ of getOccurrencesInRange({ ...data, items: own }, from, paysUntil, todayIso)) {
+    found.set(occ.key, occ);
+  }
+  // One that names its invoice may be dated any time: a bill paid a month late, for one.
+  for (const item of own) {
+    if (item.billMonth !== monthKey) continue;
+    const at = parseIsoDateParts(item.startDate);
+    for (const occ of getOccurrencesForMonth({ ...data, items: [item] }, at.year, at.monthIndex0, todayIso)) {
+      found.set(occ.key, occ);
+    }
+  }
+
+  const charges: FinanceOccurrence[] = [];
+  const payments: FinanceOccurrence[] = [];
+  for (const occ of found.values()) {
+    const { item, date } = occ;
+    const inPeriod = date >= periodStart && date <= closingDate;
+    if (item.kind === 'transfer') {
+      if (item.toAccountId !== account.id) continue;
+      if (item.billMonth ? item.billMonth === monthKey : date >= paysFrom && date <= paysUntil) payments.push(occ);
+    } else if (item.accountId === account.id) {
+      if (item.billMonth ? item.billMonth !== monthKey : !inPeriod) continue;
+      (item.kind === 'income' ? payments : charges).push(occ);
+    }
+  }
+  charges.sort((a, b) => a.date.localeCompare(b.date) || b.amountCents - a.amountCents);
+  payments.sort((a, b) => a.date.localeCompare(b.date));
+
+  const first = getFirstInvoiceMonth(account);
+  const isFirst = first.year === year && first.monthIndex0 === monthIndex0;
+  return { charges, payments, openingBalanceCents: isFirst ? Math.max(0, account.balanceCents) : 0 };
+}
+
+/** What is still owed on a card with everything bought and paid until `endIso`. */
+export function getCardDebtOn(
+  data: FinancesData,
+  account: FinanceAccount,
+  endIso: string,
+  todayIso: string,
+): number {
+  let { year, monthIndex0 } = getFirstInvoiceMonth(account);
+  let owed = 0;
+  for (let guard = 0; guard < 1500; guard += 1) {
+    if (getInvoiceWindow(account, year, monthIndex0).periodStart > endIso) break;
+    const inv = getInvoiceMovements(data, account, year, monthIndex0, todayIso);
+    let left = inv.openingBalanceCents;
+    for (const occ of inv.charges) if (occ.date <= endIso) left += occ.amountCents;
+    for (const occ of inv.payments) if (occ.paid && occ.date <= endIso) left -= occ.amountCents;
+    owed += Math.max(0, left);
+    monthIndex0 += 1;
+    if (monthIndex0 > 11) {
+      monthIndex0 = 0;
+      year += 1;
+    }
+  }
+  return owed;
+}
+
+/**
+ * Balances, card debts, and net worth across all active accounts at the end of a month. What came
+ * before the month is in the balances; the inflow and outflow columns hold the month alone.
  */
 export function summarizeAccounts(
   data: FinancesData,
-  monthOccurrences: readonly FinanceOccurrence[],
+  year: number,
+  monthIndex0: number,
+  todayIso: string,
 ): AccountsPortfolioSummary {
   const accounts = (data.accounts ?? []).filter((a) => !a.archived);
+  const monthOccurrences = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
+  const monthEndIso = formatIsoDate(year, monthIndex0, daysInMonth(year, monthIndex0));
+  const nextDayIso = shiftIsoDateDays(monthEndIso, 1);
+  const balances = getAccountBalancesOn(data, nextDayIso, todayIso);
+  const expected = getAccountBalancesOn(data, nextDayIso, todayIso, true);
   const byAcc = new Map<
     string,
     {
@@ -1435,8 +1660,6 @@ export function summarizeAccounts(
       unpaidOutflowCents: number;
       transferInCents: number;
       transferOutCents: number;
-      paidTransferInCents: number;
-      paidTransferOutCents: number;
       itemCount: number;
     }
   >();
@@ -1450,8 +1673,6 @@ export function summarizeAccounts(
       unpaidOutflowCents: 0,
       transferInCents: 0,
       transferOutCents: 0,
-      paidTransferInCents: 0,
-      paidTransferOutCents: 0,
       itemCount: 0,
     });
   }
@@ -1462,13 +1683,11 @@ export function summarizeAccounts(
       if (fromStats) {
         fromStats.itemCount += 1;
         fromStats.transferOutCents += occ.amountCents;
-        if (occ.paid) fromStats.paidTransferOutCents += occ.amountCents;
       }
       const toStats = occ.item.toAccountId ? byAcc.get(occ.item.toAccountId) : undefined;
       if (toStats) {
         toStats.itemCount += 1;
         toStats.transferInCents += occ.amountCents;
-        if (occ.paid) toStats.paidTransferInCents += occ.amountCents;
       }
       continue;
     }
@@ -1494,23 +1713,9 @@ export function summarizeAccounts(
   const summaries: AccountMonthSummary[] = accounts.map((account) => {
     const st = byAcc.get(account.id)!;
     const isCredit = account.type === 'credit';
-    const statementCents = isCredit
-      ? Math.max(0, st.monthOutflowCents + account.balanceCents - st.paidTransferInCents)
-      : 0;
-    const currentBalanceCents = isCredit
-      ? -statementCents
-      : account.balanceCents +
-        st.paidInflowCents +
-        st.paidTransferInCents -
-        st.paidOutflowCents -
-        st.paidTransferOutCents;
-    const projectedBalanceCents = isCredit
-      ? -statementCents
-      : account.balanceCents +
-        st.monthInflowCents +
-        st.transferInCents -
-        st.monthOutflowCents -
-        st.transferOutCents;
+    const statementCents = isCredit ? getCardDebtOn(data, account, monthEndIso, todayIso) : 0;
+    const currentBalanceCents = isCredit ? -statementCents : balances.get(account.id)!;
+    const projectedBalanceCents = isCredit ? -statementCents : expected.get(account.id)!;
     const availableLimitCents =
       isCredit && account.creditLimitCents && account.creditLimitCents > 0
         ? Math.max(0, account.creditLimitCents - statementCents)
@@ -1814,6 +2019,13 @@ export function setCategoryBudget(
 
 /* ─────────────────────────── Workspace & Meu Dia ─────────────────────────── */
 
+/** Unpaid bills are shown from the start of the month, and for at least the last seven days. */
+function overdueSince(todayIso: string): string {
+  const monthStart = `${todayIso.slice(0, 7)}-01`;
+  const weekAgo = shiftIsoDateDays(todayIso, -7);
+  return weekAgo < monthStart ? weekAgo : monthStart;
+}
+
 export function collectUpcomingFinances(
   notes: readonly Note[],
   unlockedIds: ReadonlySet<string>,
@@ -1821,7 +2033,7 @@ export function collectUpcomingFinances(
   horizonDays = 7,
 ): MyDayFinancesOverview {
   const { year, monthIndex0 } = parseIsoDateParts(todayIso);
-  const overdueFrom = shiftIsoDateDays(todayIso, -7);
+  const overdueFrom = overdueSince(todayIso);
   const horizonEnd = shiftIsoDateDays(todayIso, Math.max(0, horizonDays));
 
   const entries: UpcomingFinanceEntry[] = [];
@@ -1848,7 +2060,7 @@ export function collectUpcomingFinances(
     remainingByCurrency[data.currency] =
       (remainingByCurrency[data.currency] ?? 0) + monthSummary.remainingCents;
 
-    // Collect overdue (up to 7 days back, unpaid) + upcoming (today..today+horizonDays) outflows.
+    // Collect overdue (unpaid) + upcoming (today..today+horizonDays) outflows.
     const windowOccs = getOccurrencesInRange(data, overdueFrom, horizonEnd, todayIso);
     for (const occ of windowOccs) {
       if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
@@ -1890,7 +2102,6 @@ export function countTodayUnpaidFinances(
   unlockedIds: ReadonlySet<string>,
   todayIso: string,
 ): number {
-  const { year, monthIndex0 } = parseIsoDateParts(todayIso);
   let count = 0;
 
   for (const n of notes) {
@@ -1899,12 +2110,9 @@ export function countTodayUnpaidFinances(
     if (n.lock && !unlockedIds.has(n.id)) continue;
 
     const data = parseFinancesData(n.content);
-    const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
-    for (const occ of monthOccs) {
+    for (const occ of getOccurrencesInRange(data, overdueSince(todayIso), todayIso, todayIso)) {
       if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
-      if (!occ.paid && occ.date <= todayIso) {
-        count += 1;
-      }
+      if (!occ.paid) count += 1;
     }
   }
 
@@ -1971,7 +2179,7 @@ export function exportFinancesToMarkdown(
   const { year, monthIndex0 } = parseIsoDateParts(todayIso);
   const occs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
   const summary = summarizeMonth(data, occs);
-  const portfolio = summarizeAccounts(data, occs);
+  const portfolio = summarizeAccounts(data, year, monthIndex0, todayIso);
   const monthLabel = `${getMonthNamePt(monthIndex0)} ${year}`;
   const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
   const outflowCount = occs.filter((o) => o.item.kind !== 'income' && o.item.kind !== 'transfer').length;
@@ -2228,11 +2436,109 @@ export function getBreakdownByKind(
   return out;
 }
 
-export function toggleFinanceItemActive(data: FinancesData, itemId: string): FinancesData {
+function withActive(item: FinanceItem, active: boolean, todayIso: string): FinanceItem {
+  if (item.active === active) return item;
+  if (!active) return { ...item, active, pauses: [...(item.pauses ?? []), { from: todayIso }] };
+  const pauses = (item.pauses ?? [])
+    .map((p) => ({ from: p.from, to: p.to ?? todayIso }))
+    .filter((p) => p.from < p.to);
+  return { ...item, active, pauses: pauses.length > 0 ? pauses : undefined };
+}
+
+/** Pauses or brings back an entry. What was charged before stays, and the pause is not charged. */
+export function setFinanceItemActive(
+  data: FinancesData,
+  itemId: string,
+  active: boolean,
+  todayIso: string,
+): FinancesData {
   return {
     ...data,
-    items: data.items.map((it) => (it.id === itemId ? { ...it, active: !it.active } : it)),
+    items: data.items.map((it) => (it.id === itemId ? withActive(it, active, todayIso) : it)),
   };
+}
+
+export function toggleFinanceItemActive(
+  data: FinancesData,
+  itemId: string,
+  todayIso = getTodayIsoLocal(),
+): FinancesData {
+  const item = data.items.find((it) => it.id === itemId);
+  return item ? setFinanceItemActive(data, itemId, !item.active, todayIso) : data;
+}
+
+const CYCLE_MONTHS: Partial<Record<BillingCycle, number>> = {
+  monthly: 1,
+  quarterly: 3,
+  semiannual: 6,
+  yearly: 12,
+};
+
+/** Where the charge that fell on a date falls once the entry has another first date. */
+function movedDate(before: FinanceItem, after: FinanceItem): (date: string) => string {
+  const old = parseIsoDateParts(before.startDate);
+  const now = parseIsoDateParts(after.startDate);
+  const monthsOf = (it: FinanceItem) =>
+    it.installments && it.installments >= 2 ? 1 : CYCLE_MONTHS[it.cycle];
+  const step = monthsOf(before);
+
+  if (before.cycle === 'weekly' && after.cycle === 'weekly') {
+    const days = ((diffIsoDays(before.startDate, after.startDate) % 7) + 7) % 7;
+    return (date) => shiftIsoDateDays(date, days > 3 ? days - 7 : days);
+  }
+  if (step && step === monthsOf(after)) {
+    const apart = (now.year - old.year) * 12 + (now.monthIndex0 - old.monthIndex0);
+    // An installment keeps its number. The others keep their month, when they still fall in it.
+    const months = after.installments ? apart : apart % step;
+    return (date) => {
+      const at = parseIsoDateParts(date);
+      const dt = new Date(at.year, at.monthIndex0 + months, 1);
+      const y = dt.getFullYear();
+      const m0 = dt.getMonth();
+      return formatIsoDate(y, m0, clampDayToMonth(y, m0, now.day));
+    };
+  }
+  return (date) => (date === before.startDate ? after.startDate : date);
+}
+
+/** Changes an entry. The months already marked keep their mark and price if the day changes. */
+export function updateFinanceItem(
+  data: FinancesData,
+  itemId: string,
+  patch: Partial<Omit<FinanceItem, 'id'>>,
+  todayIso: string,
+): FinancesData {
+  return {
+    ...data,
+    items: data.items.map((item) => {
+      if (item.id !== itemId) return item;
+      const { active = item.active, ...rest } = patch;
+      let next: FinanceItem = { ...item, ...rest };
+      if (next.startDate !== item.startDate) {
+        const move = movedDate(item, next);
+        const moveAll = (dates: string[]) => Array.from(new Set(dates.map(move))).sort();
+        next = {
+          ...next,
+          paidDates: moveAll(item.paidDates),
+          unpaidDates: item.unpaidDates && moveAll(item.unpaidDates),
+          amountOverrides:
+            item.amountOverrides &&
+            Object.fromEntries(Object.entries(item.amountOverrides).map(([d, cents]) => [move(d), cents])),
+        };
+      }
+      return withActive(next, active, todayIso);
+    }),
+  };
+}
+
+/** Puts entries at the top. With no room for all of them, says how many went in. */
+export function addFinanceItems(
+  data: FinancesData,
+  items: readonly FinanceItem[],
+): { data: FinancesData; added: number } {
+  const fits = items.slice(0, Math.max(0, MAX_FINANCE_ITEMS - data.items.length));
+  if (fits.length === 0) return { data, added: 0 };
+  return { data: { ...data, items: [...fits, ...data.items] }, added: fits.length };
 }
 
 export function duplicateFinanceItem(data: FinancesData, itemId: string): FinancesData {

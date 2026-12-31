@@ -1,5 +1,5 @@
 import { randomToken } from './randomId.ts';
-import { formatMoney, type CurrencyCode } from './finances.ts';
+import { formatMoney, parseFinancesData, type CurrencyCode } from './finances.ts';
 import type { Note } from '../types/note.ts';
 
 /* ───────────────────────────── Types ───────────────────────────── */
@@ -558,6 +558,25 @@ export function suggestEventMonogram(title: string, subtitle?: string): string {
     return chosen[0].slice(0, 2).toUpperCase();
   }
   return 'EV';
+}
+
+/**
+ * A new event from what the creation form says. What the form does not mention comes from the starter
+ * plan; what was left empty in it stays empty, a budget included.
+ */
+export function createEventFromForm(
+  form: Partial<EventData> & { includeStarterPlan?: boolean },
+  todayIso: string,
+): EventData {
+  const { includeStarterPlan = true, preset = 'wedding', eventDate, totalBudgetCents, ...typed } = form;
+  const base = createDefaultEventsData(includeStarterPlan ? preset : 'custom', eventDate, todayIso);
+  const data: EventData = { ...base, ...typed, preset };
+  if (!includeStarterPlan) data.categoryBudgets = {};
+  if (totalBudgetCents !== undefined) {
+    data.totalBudgetCents = totalBudgetCents;
+    data.categoryBudgets = updateCategoryBudgetsForTotal(data, totalBudgetCents);
+  }
+  return data;
 }
 
 export function updateCategoryBudgetsForTotal(
@@ -2012,19 +2031,39 @@ export function collectUpcomingEvents(
     return { eventCount: 0, primaryEvent: null, entries: [] };
   }
 
+  // A payment posted to Finanças is asked for there. With that page locked, or the entry deleted, it is asked for here.
+  const inFinances = new Map<string, Set<string>>();
+  const isInFinances = (p: EventVendorPayment): boolean => {
+    const { linkedFinanceNoteId: noteId, linkedFinanceItemId: itemId } = p;
+    if (!noteId || !itemId) return false;
+    let ids = inFinances.get(noteId);
+    if (!ids) {
+      const page = notes.find((n) => n.id === noteId && !n.trashedAt && !n.archived && (!n.lock || unlockedIds.has(n.id)));
+      ids = new Set(page ? parseFinancesData(page.content).items.filter((item) => item.active).map((item) => item.id) : []);
+      inFinances.set(noteId, ids);
+    }
+    return ids.has(itemId);
+  };
+
   let primaryEvent: UpcomingEventsOverview['primaryEvent'] = null;
   let primarySort = Number.POSITIVE_INFINITY;
   const entries: UpcomingEventRow[] = [];
+  let eventCount = 0;
 
   for (const n of eventNotes) {
     const data = parseEventsData(n.content);
+    const status = getEffectiveEventStatus(data);
+    if (status === 'arquivado') continue;
+    eventCount += 1;
+    // Nothing is left to prepare for an event that is over, but a bill is still a bill.
+    const isOver = status === 'concluido';
     const title = n.title.trim() || 'Eventos';
     const countdownDays =
       parseIsoUtcMs(data.eventDate) !== null ? diffDaysIso(todayIso, data.eventDate) : null;
     const score =
       countdownDays === null
         ? 100_000
-        : countdownDays >= 0
+        : countdownDays >= 0 && !isOver
           ? countdownDays
           : 50_000 + Math.abs(countdownDays);
     if (score < primarySort) {
@@ -2039,7 +2078,7 @@ export function collectUpcomingEvents(
     }
 
     for (const d of data.dates) {
-      if (d.done || d.date > limitIso) continue;
+      if (isOver || d.done || d.date > limitIso) continue;
       entries.push({
         key: `${n.id}:dt:${d.id}`,
         noteId: n.id,
@@ -2054,7 +2093,7 @@ export function collectUpcomingEvents(
     }
 
     for (const m of data.milestones) {
-      if (m.done || !m.dueDate || m.dueDate > limitIso) continue;
+      if (isOver || m.done || !m.dueDate || m.dueDate > limitIso) continue;
       entries.push({
         key: `${n.id}:ms:${m.id}`,
         noteId: n.id,
@@ -2071,7 +2110,7 @@ export function collectUpcomingEvents(
     for (const v of data.vendors) {
       if (v.status === 'descartado') continue;
       for (const p of v.payments) {
-        if (p.paid || p.dueDate > limitIso) continue;
+        if (p.paid || p.dueDate > limitIso || isInFinances(p)) continue;
         entries.push({
           key: `${n.id}:pay:${p.id}`,
           noteId: n.id,
@@ -2090,7 +2129,7 @@ export function collectUpcomingEvents(
 
   entries.sort((a, b) => a.date.localeCompare(b.date) || Number(b.overdue) - Number(a.overdue));
   return {
-    eventCount: eventNotes.length,
+    eventCount,
     primaryEvent,
     entries,
   };
@@ -2147,6 +2186,24 @@ export function getEventsSearchText(raw: string): string {
     .join('\n');
 }
 
+/**
+ * Minutes from the start of the event's day. When there is something at night, the small hours are
+ * the end of that night: 00:30 comes after 22:00.
+ */
+export function getScheduleStartMinutes(blocks: readonly EventScheduleBlock[]): (block: EventScheduleBlock) => number {
+  const hasNight = blocks.some((b) => b.startTime >= '18:00');
+  return ({ startTime }) => {
+    const [h, m] = startTime.split(':').map(Number);
+    const minutes = (h || 0) * 60 + (m || 0);
+    return hasNight && startTime < '05:00' ? minutes + 1440 : minutes;
+  };
+}
+
+export function sortScheduleBlocks(blocks: readonly EventScheduleBlock[]): EventScheduleBlock[] {
+  const startOf = getScheduleStartMinutes(blocks);
+  return [...blocks].sort((a, b) => startOf(a) - startOf(b));
+}
+
 export function exportEventScheduleMarkdown(data: EventData, title: string): string {
   const lines = [
     `# Roteiro — ${title || 'Evento'}`,
@@ -2157,7 +2214,7 @@ export function exportEventScheduleMarkdown(data: EventData, title: string): str
     lines.push(`**Local:** ${data.venueName}${data.venueAddress ? ` — ${data.venueAddress}` : ''}`);
   }
   lines.push('');
-  const sorted = [...data.schedule].sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const sorted = sortScheduleBlocks(data.schedule);
   if (sorted.length === 0) {
     lines.push('_Roteiro do dia ainda vazio._');
   } else {

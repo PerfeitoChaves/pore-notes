@@ -190,7 +190,7 @@ describe('migrations and resilience edge cases', () => {
     const summary = summarizeMonth(overridden, decOccs);
     assert.equal(summary.totalCents, 350_00);
     assert.equal(summary.incomeTotalCents, 50_00);
-    const accounts = summarizeAccounts(overridden, decOccs);
+    const accounts = summarizeAccounts(overridden, 2026, 11, '2026-12-27');
     assert.equal(accounts.accounts[0].currentBalanceCents, 700_00);
 
     // 50/30/20 rule with zero income does not divide by zero

@@ -5,7 +5,6 @@ import {
   EVENT_PHASES,
   GUEST_GROUPS,
   VENDOR_STATUS_LIST,
-  generateInstallmentPlan,
   getLocalTodayIso,
   makeEventItemId,
   sanitizeEventUrl,
@@ -33,6 +32,7 @@ import {
   SCHEDULE_TRACK_META,
   parseBulkGuestsText,
 } from '../../lib/eventsAnalytics';
+import { replanPayments } from '../../lib/eventFinances';
 import {
   formatCentsForInput,
   formatMoney,
@@ -208,23 +208,29 @@ export function VendorModal({
   const handleGenerateInstallments = () => {
     const unitCents = parseMoneyInputToCents(unitPrice);
     const computedFromUnit = pricingModel === 'per_guest' && unitCents > 0 ? unitCents * Math.max(1, expectedGuests) : 0;
-    const total = parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted) || computedFromUnit;
+    const total = computedFromUnit || parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted);
     if (total <= 0) {
       onNotify?.('Informe o valor orçado ou contratado antes de gerar parcelas.');
       return;
     }
     const downPaymentCents = parseMoneyInputToCents(genDown);
     const installmentsCount = Math.max(1, Math.min(60, Math.round(Number(genCount) || 1)));
-    const plan = generateInstallmentPlan({
+    const plan = replanPayments(payments, {
       totalCents: total,
       downPaymentCents,
       downPaymentDate: genStart || getLocalTodayIso(),
       installmentsCount,
       firstInstallmentDate: genStart || getLocalTodayIso(),
       method: genMethod.trim() || undefined,
-    }).map((p) => (genPaidBy.trim() ? { ...p, paidBy: genPaidBy.trim() } : p));
+    }).map((p) => (genPaidBy.trim() && !p.paid ? { ...p, paidBy: genPaidBy.trim() } : p));
+    const open = plan.filter((p) => !p.paid);
+    if (open.length === 0) {
+      onNotify?.('O que já foi pago cobre o valor inteiro: não há o que parcelar.');
+      return;
+    }
     setPayments(plan);
-    onNotify?.(`${plan.length} parcela(s) gerada(s) somando ${formatMoney(total, currency)}.`);
+    const openCents = open.reduce((sum, p) => sum + p.amountCents, 0);
+    onNotify?.(`${open.length} parcela(s) gerada(s) somando ${formatMoney(openCents, currency)}.`);
   };
 
   const handleUploadFile = async (files: FileList | null) => {

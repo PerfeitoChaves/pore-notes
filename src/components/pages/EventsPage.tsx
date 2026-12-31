@@ -66,6 +66,7 @@ import {
   TableConfigModal,
   VendorModal,
 } from './EventsModals';
+import { removeEventTable, renameEventTable, setPaymentPaid } from '../../lib/eventFinances';
 import { EventsOverviewTab, type EventsTabId } from './EventsOverviewTab';
 import { EventsScheduleTab } from './EventsScheduleTab';
 import { EventsStudioTab } from './EventsStudioTab';
@@ -88,6 +89,8 @@ export interface EventsPageProps {
   onSyncPaymentsToFinances?: (args: {
     eventTitle: string;
     entries: readonly { vendor: EventVendor; payment: EventVendorPayment }[];
+    /** Changes what is already in Finanças and adds nothing. */
+    onlyExisting?: boolean;
   }) => Record<string, { financeNoteId: string; financeItemId: string }> | null;
   onLockNow?: () => void;
   onOpenPinModal?: (mode: PinModalMode) => void;
@@ -340,6 +343,13 @@ export function EventsPage({
     setScheduleModal({ open: false, item: null });
   };
 
+  /** Their entries in Finanças go along, or the same bill would be paid here and overdue there. */
+  const syncPosted = (vendor: EventVendor, payments: readonly EventVendorPayment[]) => {
+    const entries = payments.filter((p) => p.linkedFinanceItemId).map((payment) => ({ vendor, payment }));
+    if (entries.length === 0 || !note) return;
+    onSyncPaymentsToFinances?.({ eventTitle: note.title.trim() || 'Evento', entries, onlyExisting: true });
+  };
+
   const handleSaveVendor = (vendor: EventVendor) => {
     commit((prev) => {
       const exists = prev.vendors.some((v) => v.id === vendor.id);
@@ -351,6 +361,14 @@ export function EventsPage({
       };
     });
     setVendorModal({ open: false, item: null });
+    const before = new Map(data.vendors.find((v) => v.id === vendor.id)?.payments.map((p) => [p.id, p]));
+    syncPosted(vendor, vendor.payments.filter((p) => before.has(p.id) && before.get(p.id)?.paid !== p.paid));
+    const left = [...before.values()].filter(
+      (p) => p.linkedFinanceItemId && !vendor.payments.some((next) => next.id === p.id),
+    );
+    if (left.length > 0) {
+      onNotify?.(`${left.length} parcela(s) que saíram daqui continuam em Finanças. Se não valem mais, exclua lá.`);
+    }
   };
 
   const handleDeleteVendor = (id: string) => {
@@ -429,25 +447,12 @@ export function EventsPage({
   };
 
   const handleTogglePaymentPaid = (vendorId: string, paymentId: string) => {
-    commit((prev) => ({
-      ...prev,
-      vendors: prev.vendors.map((v) => {
-        if (v.id !== vendorId) return v;
-        const payments = v.payments.map((p) =>
-          p.id === paymentId
-            ? { ...p, paid: !p.paid, paidDate: !p.paid ? todayIso : undefined }
-            : p,
-        );
-        const allPaid = payments.length > 0 && payments.every((p) => p.paid);
-        const nextStatus =
-          allPaid && v.status === 'contratado'
-            ? 'pago'
-            : !allPaid && v.status === 'pago'
-              ? 'contratado'
-              : v.status;
-        return { ...v, status: nextStatus, payments };
-      }),
-    }));
+    const vendor = data.vendors.find((v) => v.id === vendorId);
+    const payment = vendor?.payments.find((p) => p.id === paymentId);
+    if (!vendor || !payment) return;
+    const next = setPaymentPaid(vendor, paymentId, payment.paid ? null : todayIso);
+    commit((prev) => ({ ...prev, vendors: prev.vendors.map((v) => (v.id === vendorId ? next : v)) }));
+    syncPosted(next, next.payments.filter((p) => p.id === paymentId));
   };
 
   const handleSyncSinglePayment = (vendor: EventVendor, payment: EventVendorPayment) => {
@@ -623,22 +628,12 @@ export function EventsPage({
   };
 
   const handleSaveTable = (table: EventTableConfig) => {
-    commit((prev) => {
-      const list = prev.tables ?? [];
-      const exists = list.some((t) => t.id === table.id);
-      return {
-        ...prev,
-        tables: exists ? list.map((t) => (t.id === table.id ? table : t)) : [...list, table],
-      };
-    });
+    commit((prev) => renameEventTable(prev, table));
     setTableModal({ open: false, item: null });
   };
 
   const handleDeleteTable = (id: string) => {
-    commit((prev) => ({
-      ...prev,
-      tables: (prev.tables ?? []).filter((t) => t.id !== id),
-    }));
+    commit((prev) => removeEventTable(prev, id));
     setTableModal({ open: false, item: null });
   };
 

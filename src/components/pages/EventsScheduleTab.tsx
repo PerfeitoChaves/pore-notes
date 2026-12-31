@@ -8,6 +8,7 @@ import {
   exportEventScheduleMarkdown,
   formatEventShortDatePt,
   getEventCategoryMeta,
+  sortScheduleBlocks,
   type EventCategoryId,
   type EventData,
   type EventDateItem,
@@ -104,7 +105,7 @@ export function EventsScheduleTab({
   );
 
   const sortedSchedule = useMemo(
-    () => [...data.schedule].sort((a, b) => a.startTime.localeCompare(b.startTime)),
+    () => sortScheduleBlocks(data.schedule),
     [data.schedule],
   );
 

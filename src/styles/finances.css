@@ -1537,6 +1537,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   line-height: 1.45;
 }
 
+.fin-field-hint {
+  margin: -4px 0 0;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  line-height: 1.4;
+}
+
 .fin-quick-presets {
   display: flex;
   flex-wrap: wrap;

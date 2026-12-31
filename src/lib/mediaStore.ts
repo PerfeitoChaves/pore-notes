@@ -452,8 +452,9 @@ export async function encryptNoteMediaRecords(
   if (all.length === 0) return;
   for (const rec of all) {
     if (!rec || rec.encrypted || !rec.blob) continue;
-    const shouldEncrypt =
-      rec.ownerNoteId === noteId || (!rec.ownerNoteId && idSet.has(rec.id));
+    // 'events-draft' was the owner of a cover chosen before its event was made. No page has that id.
+    const isFree = !rec.ownerNoteId || rec.ownerNoteId === 'events-draft';
+    const shouldEncrypt = rec.ownerNoteId === noteId || (isFree && idSet.has(rec.id));
     if (!shouldEncrypt) continue;
     const plainBuf = await rec.blob.arrayBuffer();
     const { iv, ciphertext } = await encryptBytesWithSessionKey(plainBuf, sk);

@@ -128,20 +128,22 @@ import { collectCalendarPageItems } from './lib/calendar';
 import {
   countTodayUnpaidFinances,
   createDefaultFinancesData,
-  makeFinanceItemId,
   parseFinancesData,
   serializeFinancesData,
 } from './lib/finances';
 import {
   countUrgentEventItems,
-  createDefaultEventsData,
+  createEventFromForm,
   parseEventsData,
   serializeEventsData,
-  updateCategoryBudgetsForTotal,
   type EventPresetKind,
-  type EventVendor,
-  type EventVendorPayment,
 } from './lib/events';
+import {
+  applyPaidChanges,
+  findPaidChanges,
+  postPaymentsToFinances,
+  type EventPaymentEntry,
+} from './lib/eventFinances';
 import {
   duplicateEventData,
   type DuplicateEventOptions,
@@ -1986,8 +1988,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   const eventsPendingCount = useMemo(
-    () => countUrgentEventItems(allEventNotes, unlockedIds, todayIso),
-    [allEventNotes, unlockedIds, todayIso],
+    () => countUrgentEventItems([...allEventNotes, ...allFinanceNotes], unlockedIds, todayIso),
+    [allEventNotes, allFinanceNotes, unlockedIds, todayIso],
   );
 
   /** Opens the system Eventos screen (never auto-creating a blank event so the user picks wedding/preset). */
@@ -2021,41 +2023,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const handleCreateEventBook = useCallback(
     (opts?: Partial<CreateEventFormValues>) => {
       if (readOnly) return;
-      const preset = opts?.preset ?? 'wedding';
-      const useStarter = opts?.includeStarterPlan !== false;
-      const data = useStarter
-        ? createDefaultEventsData(preset, opts?.eventDate, todayIso)
-        : {
-            ...createDefaultEventsData('custom', opts?.eventDate, todayIso),
-            preset,
-            categoryBudgets: {},
-          };
-      if (opts?.subtitle !== undefined) data.subtitle = opts.subtitle;
-      if (opts?.monogram !== undefined) data.monogram = opts.monogram;
-      if (opts?.eventTime !== undefined) data.eventTime = opts.eventTime;
-      if (opts?.coverStyle !== undefined) data.coverStyle = opts.coverStyle;
-      if (opts?.coverImage !== undefined) data.coverImage = opts.coverImage;
-      if (opts?.coverFocusY !== undefined) data.coverFocusY = opts.coverFocusY;
-      if (opts?.fontStyle !== undefined) data.fontStyle = opts.fontStyle;
-      if (opts?.accentColor !== undefined) data.accentColor = opts.accentColor;
-      if (opts?.palette !== undefined) data.palette = opts.palette;
-      if (opts?.venueName !== undefined) data.venueName = opts.venueName;
-      if (opts?.venueAddress !== undefined) data.venueAddress = opts.venueAddress;
-      if (opts?.ceremonyVenueName !== undefined) data.ceremonyVenueName = opts.ceremonyVenueName;
-      if (opts?.ceremonyVenueAddress !== undefined) data.ceremonyVenueAddress = opts.ceremonyVenueAddress;
-      if (opts?.ceremonyTime !== undefined) data.ceremonyTime = opts.ceremonyTime;
-      if (opts?.dressCode !== undefined) data.dressCode = opts.dressCode;
-      if (opts?.eventStyle !== undefined) data.eventStyle = opts.eventStyle;
-      if (opts?.modules !== undefined) data.modules = opts.modules;
-      if (opts?.expectedGuests !== undefined) data.expectedGuests = opts.expectedGuests;
-      if (opts?.totalBudgetCents !== undefined && opts.totalBudgetCents > 0) {
-        data.totalBudgetCents = opts.totalBudgetCents;
-        data.categoryBudgets = updateCategoryBudgetsForTotal(data, opts.totalBudgetCents);
-      }
+      const { title, ...form } = opts ?? {};
+      const preset = form.preset ?? 'wedding';
+      const data = createEventFromForm(form, todayIso);
       const created = createNewNote(
         {
           pageType: 'events',
-          title: opts?.title?.trim() || (preset === 'wedding' ? 'Nosso Casamento' : 'Novo Evento'),
+          title: title?.trim() || (preset === 'wedding' ? 'Nosso Casamento' : 'Novo Evento'),
           icon: eventIconForPreset(preset),
           content: serializeEventsData(data),
         },
@@ -2118,106 +2092,96 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [activeEventNoteId, allEventNotes, permanentlyDeleteNote, readOnly],
   );
 
+  /** Saves a page of Finanças. A bill of an event that was paid there is paid in the event too. */
+  const handleUpdateFinanceContent = useCallback(
+    (noteId: string, content: string) => {
+      const before = notes.find((n) => n.id === noteId)?.content ?? '';
+      updateNote(noteId, { content });
+      const linked = allEventNotes.filter(
+        (n) => !n.lockedEdit && !isNoteLocked(n) && n.content.includes(noteId),
+      );
+      if (linked.length === 0) return;
+      const changes = findPaidChanges(before, content);
+      if (changes.size === 0) return;
+      for (const event of linked) {
+        const next = applyPaidChanges(parseEventsData(event.content), noteId, changes, todayIso);
+        if (next) updateNote(event.id, { content: serializeEventsData(next) });
+      }
+    },
+    [allEventNotes, isNoteLocked, notes, todayIso, updateNote],
+  );
+
   /** Atomically creates or updates linked Finanças expense items for one or more event vendor payments. */
   const handleSyncEventPaymentsToFinances = useCallback(
     ({
       eventTitle,
       entries,
+      onlyExisting = false,
     }: {
       eventTitle: string;
-      entries: readonly { vendor: EventVendor; payment: EventVendorPayment }[];
+      entries: readonly EventPaymentEntry[];
+      onlyExisting?: boolean;
     }): Record<string, { financeNoteId: string; financeItemId: string }> | null => {
       if (readOnly || entries.length === 0) return null;
-      const target = allFinanceNotes.find((n) => !isNoteLocked(n)) ?? null;
-      if (!target && allFinanceNotes.length > 0) {
-        showFeedback('Desbloqueie o caderno de Finanças para lançar parcelas.');
-        return null;
+      const canWrite = (n: Note) => !n.lockedEdit && !isNoteLocked(n);
+      const firstPage = allFinanceNotes.find(canWrite) ?? null;
+
+      // One that was posted before stays in its own page of Finanças.
+      const byPage = new Map<Note | null, EventPaymentEntry[]>();
+      for (const entry of entries) {
+        const own = allFinanceNotes.find((n) => n.id === entry.payment.linkedFinanceNoteId);
+        if (onlyExisting && !own) continue;
+        const page = own ?? firstPage;
+        byPage.set(page, [...(byPage.get(page) ?? []), entry]);
       }
 
-      const isNewFinanceNote = !target;
-      const baseData = target ? parseFinancesData(target.content) : createDefaultFinancesData();
-      const targetNoteId = target?.id ?? null;
-      const nextItems = [...baseData.items];
-      const pendingLinks: { paymentId: string; financeItemId: string }[] = [];
-      let createdCount = 0;
-      let updatedCount = 0;
-
-      for (const { vendor, payment } of entries) {
-        const itemName = `${eventTitle} · ${vendor.vendorName} (${payment.label})`;
-        const paidDate = payment.paid ? payment.paidDate || payment.dueDate : undefined;
-        const notesText = `${vendor.itemName} — ${eventTitle}`;
-        const existingIdx = payment.linkedFinanceItemId
-          ? nextItems.findIndex((it) => it.id === payment.linkedFinanceItemId)
-          : -1;
-        if (existingIdx >= 0) {
-          nextItems[existingIdx] = {
-            ...nextItems[existingIdx],
-            name: itemName,
-            amountCents: payment.amountCents,
-            startDate: payment.dueDate,
-            paymentMethod: payment.method ?? nextItems[existingIdx].paymentMethod,
-            notes: notesText,
-            paidDates: paidDate ? [paidDate] : [],
-          };
-          pendingLinks.push({ paymentId: payment.id, financeItemId: nextItems[existingIdx].id });
-          updatedCount += 1;
+      const links: Record<string, { financeNoteId: string; financeItemId: string }> = {};
+      let created = 0;
+      let updated = 0;
+      let missing = 0;
+      let locked = false;
+      for (const [page, own] of byPage) {
+        if (page ? !canWrite(page) : allFinanceNotes.length > 0) {
+          locked = true;
+          continue;
+        }
+        const base = page ? parseFinancesData(page.content) : createDefaultFinancesData();
+        const posted = postPaymentsToFinances(base, eventTitle, own, { onlyExisting });
+        if (!onlyExisting) missing += own.length - posted.created - posted.updated;
+        if (posted.created + posted.updated === 0) continue;
+        const content = serializeFinancesData(posted.data);
+        let financeNoteId = page?.id;
+        if (financeNoteId) {
+          updateNote(financeNoteId, { content });
         } else {
-          const newId = makeFinanceItemId();
-          nextItems.push({
-            id: newId,
-            name: itemName,
-            amountCents: payment.amountCents,
-            kind: 'expense',
-            cycle: 'once',
-            category: 'outros',
-            startDate: payment.dueDate,
-            paymentMethod: payment.method,
-            tags: ['evento'],
-            notes: notesText,
-            active: true,
-            autoPay: false,
-            paidDates: paidDate ? [paidDate] : [],
+          const made = createNewNote({ pageType: 'finances', title: 'Finanças', content }, undefined, {
+            activate: false,
           });
-          pendingLinks.push({ paymentId: payment.id, financeItemId: newId });
-          createdCount += 1;
+          if (!made) return null;
+          setActiveFinanceNoteId(made.id);
+          financeNoteId = made.id;
+        }
+        created += posted.created;
+        updated += posted.updated;
+        for (const [paymentId, financeItemId] of Object.entries(posted.links)) {
+          links[paymentId] = { financeNoteId, financeItemId };
         }
       }
 
-      const nextContent = serializeFinancesData({ ...baseData, items: nextItems });
-      let finalFinanceNoteId = targetNoteId;
-      if (isNewFinanceNote) {
-        const created = createNewNote(
-          {
-            pageType: 'finances',
-            title: 'Finanças',
-            content: nextContent,
-          },
-          undefined,
-          { activate: false },
-        );
-        if (!created) return null;
-        setActiveFinanceNoteId(created.id);
-        finalFinanceNoteId = created.id;
-      } else if (finalFinanceNoteId) {
-        updateNote(finalFinanceNoteId, { content: nextContent });
-      }
-      if (!finalFinanceNoteId) return null;
-
-      const links: Record<string, { financeNoteId: string; financeItemId: string }> = {};
-      for (const pl of pendingLinks) {
-        links[pl.paymentId] = { financeNoteId: finalFinanceNoteId, financeItemId: pl.financeItemId };
-      }
-
-      if (createdCount + updatedCount === 1) {
+      if (locked) {
         showFeedback(
-          createdCount === 1
-            ? 'Parcela lançada em Finanças!'
-            : 'Parcela atualizada em Finanças!',
+          onlyExisting
+            ? 'Em Finanças esta parcela não mudou: a página está bloqueada.'
+            : 'Desbloqueie o caderno de Finanças para lançar parcelas.',
         );
-      } else {
-        showFeedback(`${createdCount + updatedCount} parcela(s) sincronizada(s) com Finanças!`);
+      } else if (missing > 0) {
+        showFeedback(`A página de Finanças está cheia: ${missing} parcela(s) ficaram de fora.`);
+      } else if (created + updated === 1) {
+        showFeedback(created === 1 ? 'Parcela lançada em Finanças!' : 'Parcela atualizada em Finanças!');
+      } else if (created + updated > 1) {
+        showFeedback(`${created + updated} parcela(s) sincronizada(s) com Finanças!`);
       }
-      return links;
+      return created + updated > 0 ? links : null;
     },
     [allFinanceNotes, createNewNote, isNoteLocked, readOnly, showFeedback, updateNote],
   );
@@ -4405,7 +4369,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                   onUpdateContent={(content) =>
                     !readOnly &&
                     !activeFinanceNote.lockedEdit &&
-                    updateNote(activeFinanceNote.id, { content })
+                    handleUpdateFinanceContent(activeFinanceNote.id, content)
                   }
                   onCreateFinancePage={readOnly ? undefined : handleCreateFinanceBook}
                   onDeleteFinancePage={readOnly ? undefined : handleDeleteFinanceBook}
@@ -4464,7 +4428,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 notes={myDaySourceNotes}
                 unlockedIds={unlockedIds}
                 onSelectNote={handleSelectNote}
-                onUpdateNoteContent={(id, content) => updateNote(id, { content })}
+                onUpdateNoteContent={handleUpdateFinanceContent}
                 onCreateQuickNote={handleCreateNote}
                 onOpenCalendar={handleOpenCalendar}
                 onOpenFinances={handleOpenFinances}

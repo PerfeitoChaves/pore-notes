@@ -441,7 +441,8 @@ export function EventCreationStudioModal({
     if (!file) return;
     setUploadingCover(true);
     try {
-      const saved = await saveMediaFile(file, file.name, 'events-draft');
+      // With no page yet it has no owner: the first page that uses it and gets a PIN locks it.
+      const saved = await saveMediaFile(file, file.name);
       setCoverImage(`media:${saved.id}`);
       window.dispatchEvent(new CustomEvent('pore:media-updated', { detail: { ids: [saved.id] } }));
       onNotify?.('Foto de capa carregada.');
