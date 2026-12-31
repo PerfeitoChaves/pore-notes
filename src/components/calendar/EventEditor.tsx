@@ -5,13 +5,14 @@ import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   CALENDAR_COLORS,
   describeRepeat,
-  hhmmOf,
+  clockAt,
   isHHMM,
   isIsoDate,
   isValidCover,
   mapUrlOf,
   moveRepeatDay,
   minutesOf,
+  timedLength,
   parseIso,
   toIso,
   weekday,
@@ -680,8 +681,8 @@ export function EventEditor({
       delete next.end;
     } else {
       if (!isHHMM(next.start)) next.start = '09:00';
-      if (!isHHMM(next.end) || (next.end as string) <= (next.start as string)) {
-        next.end = hhmmOf(minutesOf(next.start as string) + 60);
+      if (!isHHMM(next.end) || next.end === next.start) {
+        next.end = clockAt(minutesOf(next.start as string) + 60);
       }
     }
     if (!next.endDate || next.endDate <= next.date) delete next.endDate;
@@ -865,9 +866,9 @@ export function EventEditor({
                       onChange={(e) => {
                         const start = e.target.value;
                         if (!isHHMM(start)) return;
-                        const oldStart = draft.start && isHHMM(draft.start) ? minutesOf(draft.start) : 540;
-                        const oldEnd = draft.end && isHHMM(draft.end) ? minutesOf(draft.end) : oldStart + 60;
-                        set({ start, end: hhmmOf(minutesOf(start) + Math.max(15, oldEnd - oldStart)) });
+                        const length =
+                          isHHMM(draft.start) && isHHMM(draft.end) ? timedLength(draft.start, draft.end) : 60;
+                        set({ start, end: clockAt(minutesOf(start) + length) });
                       }}
                       aria-label="Início"
                     />
@@ -880,6 +881,9 @@ export function EventEditor({
                       onChange={(e) => isHHMM(e.target.value) && set({ end: e.target.value })}
                       aria-label="Fim"
                     />
+                    {!multiDay && isHHMM(draft.start) && isHHMM(draft.end) && draft.end < draft.start && (
+                      <span className="cal-field-sep">do dia seguinte</span>
+                    )}
                   </>
                 )}
                 {(draft.allDay || multiDay) && !limited && (

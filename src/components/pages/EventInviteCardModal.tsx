@@ -13,6 +13,7 @@ import {
   type EventCardThemeMode,
 } from '../../lib/eventCardCanvas';
 import { buildEventInviteText, EVENT_COVER_THEMES } from '../../lib/eventsAnalytics';
+import { downloadBlob } from '../../lib/mediaStore';
 import { CopyIcon, DownloadIcon } from '../Icons';
 import { SegmentedControl } from '../SegmentedControl';
 import { EventModalShell } from './EventsModals';
@@ -78,13 +79,8 @@ export function EventInviteCardModal({
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/^-+|-+$/g, '')
           .slice(0, 40) || 'evento';
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${slug}-save-the-date-${format}.png`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      onNotify?.('Convite em PNG baixado em alta resolução!');
+      const ok = await downloadBlob(blob, `${slug}-save-the-date-${format}.png`);
+      onNotify?.(ok ? 'Convite em PNG baixado em alta resolução!' : 'Não foi possível salvar o convite.');
     } catch {
       onNotify?.('Não foi possível gerar a imagem do convite.');
     } finally {

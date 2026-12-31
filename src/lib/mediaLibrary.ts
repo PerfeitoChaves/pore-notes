@@ -11,6 +11,8 @@ export const MEDIA_LIBRARY_TITLE = 'Biblioteca de mídia';
 
 const MEDIA_ID_RE = /^[a-zA-Z0-9_-]+$/;
 const MEDIA_REF_PREFIX = 'media:';
+/** Kept in place of a folder for a file put outside all of them. No folder has this id. */
+const LIBRARY_ROOT = '/';
 
 function toCleanMediaId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
@@ -146,13 +148,21 @@ export function setLibraryMediaFolder(
   if (!id) return content;
   const manifest = parseMediaLibraryManifest(content);
   const folders = { ...manifest.folders };
-  const cleanFolder = folderId?.trim() || '';
-  if (cleanFolder) {
-    folders[id] = cleanFolder;
-  } else {
-    delete folders[id];
-  }
+  // Just taking the folder out would send a file used by a page back to the folder of that page.
+  folders[id] = folderId?.trim() || LIBRARY_ROOT;
   return serializeMediaLibraryManifest({ ...manifest, folders });
+}
+
+/** The folder a file shows up in: the one chosen for it, or else the one of the page that uses it. */
+export function resolveLibraryFolder(
+  manifest: MediaLibraryManifest,
+  mediaId: string,
+  validFolderIds: ReadonlySet<string>,
+  pageFolderId: string | null,
+): string | null {
+  const chosen = manifest.folders[mediaId];
+  if (chosen === LIBRARY_ROOT) return null;
+  return chosen && validFolderIds.has(chosen) ? chosen : pageFolderId;
 }
 
 export function setLibraryMediaName(

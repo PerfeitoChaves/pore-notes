@@ -7,6 +7,7 @@ import {
   collectUpcomingEvents,
   countUrgentEventItems,
   createDefaultEventsData,
+  createEventFromForm,
   diffDaysIso,
   exportEventBudgetCsv,
   exportEventGuestsCsv,
@@ -22,9 +23,11 @@ import {
   resolveEventModules,
   sanitizeEventUrl,
   serializeEventsData,
+  sortScheduleBlocks,
   suggestEventMonogram,
   summarizeEvent,
   updateCategoryBudgetsForTotal,
+  type EventStatus,
 } from '../src/lib/events.ts';
 import type { Note } from '../src/types/note.ts';
 
@@ -661,3 +664,89 @@ test('rescheduleEventDates, duplicateEventData, and buildEventInviteText handle 
   assert.ok(inviteText.includes('Nos vemos lá!'));
 });
 
+
+test('an event that is over asks for nothing but what is still to be paid', () => {
+  const today = '2026-12-31';
+  const page = (id: string, status: EventStatus, eventDate: string): Note => {
+    const data = createDefaultEventsData('custom', eventDate, today);
+    data.status = status;
+    data.dates.push({ id: 'd', title: 'Prova do vestido', date: '2026-12-20', done: false });
+    data.milestones.push({ id: 'm', title: 'Fechar convites', phase: '6m', dueDate: '2026-12-10', done: false });
+    data.vendors.push({
+      id: 'v',
+      itemName: 'Fotografia',
+      category: 'foto_video',
+      vendorName: 'Estúdio',
+      status: 'contratado',
+      quotedCents: 100_00,
+      contractedCents: 100_00,
+      payments: [{ id: 'p', label: 'Última parcela', amountCents: 100_00, dueDate: '2026-12-28', paid: false }],
+    });
+    return {
+      id,
+      title: id,
+      content: serializeEventsData(data),
+      pageType: 'events',
+      pinned: false,
+      parentId: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+  };
+  const kinds = (status: EventStatus) =>
+    collectUpcomingEvents([page('n', status, '2027-03-01')], new Set(), today)
+      .entries.map((e) => e.kind)
+      .sort();
+
+  assert.deepEqual(kinds('planejando'), ['date', 'milestone', 'payment']);
+  assert.deepEqual(kinds('concluido'), ['payment']);
+  assert.deepEqual(kinds('arquivado'), []);
+  assert.equal(countUrgentEventItems([page('n', 'arquivado', '2027-03-01')], new Set(), today), 0);
+
+  // The countdown at the top belongs to an event that is still ahead.
+  const both = collectUpcomingEvents(
+    [page('past', 'arquivado', '2027-01-05'), page('done', 'concluido', '2027-01-06'), page('next', 'planejando', '2027-06-01')],
+    new Set(),
+    today,
+  );
+  assert.equal(both.primaryEvent?.noteId, 'next');
+});
+
+test('what happens after midnight comes at the end of the day script, not at its top', async () => {
+  const { computeScheduleMetrics } = await import('../src/lib/eventsAnalytics.ts');
+  const block = (id: string, startTime: string, endTime?: string) => ({ id, startTime, endTime, title: id, done: false });
+  const party = [block('fim', '00:30'), block('festa', '22:00', '01:00'), block('making', '09:00')];
+  assert.deepEqual(sortScheduleBlocks(party).map((b) => b.id), ['making', 'festa', 'fim']);
+  // A day that starts early and has no night keeps its order.
+  const race = [block('largada', '07:00'), block('entrega de kits', '04:30')];
+  assert.deepEqual(sortScheduleBlocks(race).map((b) => b.id), ['entrega de kits', 'largada']);
+
+  const data = createDefaultEventsData('custom', '2027-06-12', '2026-12-28');
+  data.schedule = party;
+  const md = exportEventScheduleMarkdown(data, 'Festa');
+  assert.ok(md.indexOf('fim') > md.indexOf('festa'));
+  assert.deepEqual([...computeScheduleMetrics(party).overlaps].sort(), ['festa', 'fim']);
+});
+
+test('moving the event keeps the deadlines that were set by hand, moved by as many days', async () => {
+  const { recalculateWeddingMilestoneDates, rescheduleEventDates } = await import('../src/lib/eventsAnalytics.ts');
+  const data = createDefaultEventsData('custom', '2027-06-12', '2026-12-28');
+  data.milestones = [
+    ...recalculateWeddingMilestoneDates([{ id: 'auto', phase: '3-6m', title: 'Automático', done: false }], '2027-06-12'),
+    { id: 'mine', phase: '3-6m', title: 'Do meu jeito', dueDate: '2027-01-20', done: false },
+    { id: 'none', phase: '3-6m', title: 'Sem prazo', done: false },
+  ];
+  const due = Object.fromEntries(rescheduleEventDates(data, '2027-06-13').milestones.map((m) => [m.id, m.dueDate]));
+  assert.deepEqual(due, { auto: '2027-02-13', mine: '2027-01-21', none: undefined });
+});
+
+test('what was left empty in the creation form stays empty', () => {
+  const form = { preset: 'wedding' as const, eventDate: '2027-06-12', subtitle: undefined, dressCode: undefined, totalBudgetCents: 0 };
+  const event = createEventFromForm(form, '2026-12-31');
+  assert.deepEqual([event.totalBudgetCents, event.categoryBudgets, event.subtitle, event.dressCode], [0, {}, undefined, undefined]);
+  assert.ok(event.milestones.length > 0);
+  // With no form, the starter plan as it is.
+  assert.equal(createEventFromForm({}, '2026-12-31').totalBudgetCents, 6_000_000);
+  const bare = createEventFromForm({ preset: 'party', includeStarterPlan: false, totalBudgetCents: 500_000 }, '2026-12-31');
+  assert.deepEqual([bare.preset, bare.milestones.length, bare.totalBudgetCents], ['party', 0, 500_000]);
+});

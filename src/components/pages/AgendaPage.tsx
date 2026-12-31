@@ -269,7 +269,7 @@ export function AgendaPage({
               ))}
             </div>
 
-            <div className="agenda-cal-grid" role="grid">
+            <div className="agenda-cal-grid" role="group" aria-label="Dias do mês">
               {calendarCells.map((cell) => {
                 const isSelected = cell.iso === selectedDate;
                 const isToday = cell.iso === todayIso;
@@ -288,6 +288,8 @@ export function AgendaPage({
                       if (view === 'upcoming') setView('day');
                     }}
                     aria-pressed={isSelected}
+                    aria-current={isToday ? 'date' : undefined}
+                    aria-label={`${formatDateHeading(cell.iso, todayIso)}${hasEvent ? ', com eventos' : ''}`}
                   >
                     <span>{cell.day}</span>
                     {hasEvent && <span className="agenda-cal-dot" aria-hidden="true" />}

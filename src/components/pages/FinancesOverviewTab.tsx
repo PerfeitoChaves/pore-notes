@@ -68,6 +68,7 @@ function DeltaBadge({
 export function FinancesOverviewTab({
   data,
   monthName,
+  isPastMonth,
   todayIso,
   summary,
   portfolio,
@@ -90,6 +91,7 @@ export function FinancesOverviewTab({
 }: {
   data: FinancesData;
   monthName: string;
+  isPastMonth: boolean;
   todayIso: string;
   summary: MonthFinanceSummary;
   portfolio: AccountsPortfolioSummary;
@@ -118,9 +120,8 @@ export function FinancesOverviewTab({
   const hasAccounts = portfolio.accounts.length > 0;
 
   const availableTodayCents = hasAccounts ? portfolio.totalAssetsCents : summary.realizedBalanceCents;
-  const projectedFreeCents = hasAccounts
-    ? portfolio.totalAssetsCents + summary.incomePendingCents - summary.remainingCents
-    : summary.netBalanceCents;
+  // The same end the chart below shows, with the cards' invoices already taken out.
+  const projectedFreeCents = cashflow.projectedMonthEndFreeCents;
 
   const pendingBills = monthOccurrences
     .filter((o) => !o.paid && o.item.kind !== 'income' && o.item.kind !== 'transfer')
@@ -223,7 +224,7 @@ export function FinancesOverviewTab({
       <section className="fin-clarity-panel fin-exec-kpis" aria-label="Indicadores principais do mês">
         <div className="fin-clarity-primary">
           <div className="fin-clarity-cell">
-            <span className="fin-kpi-label">Disponível hoje</span>
+            <span className="fin-kpi-label">{isPastMonth ? 'Saldo no fim do mês' : 'Disponível hoje'}</span>
             <strong className={`fin-clarity-val${availableTodayCents < 0 ? ' is-neg' : ''}`}>
               {formatDisplayMoney(availableTodayCents, cur, hide)}
             </strong>

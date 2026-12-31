@@ -5,7 +5,6 @@ import {
   useState,
   type DragEvent,
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
 } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
@@ -18,6 +17,7 @@ import {
   type StreamData,
   type StreamFolder,
 } from '../../lib/pageTypes';
+import { onRowKey } from '../../lib/rowKeys';
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -253,13 +253,6 @@ export function StreamSidebar({
     setDropTargetKey(null);
   };
 
-  const handleRowKeySelect = (e: KeyboardEvent<HTMLDivElement>, action: () => void) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      action();
-    }
-  };
-
   const readDragPayload = (e: DragEvent): DragPayload | null => {
     if (dragItemRef.current) return dragItemRef.current;
     try {
@@ -367,7 +360,7 @@ export function StreamSidebar({
               className="stream-tree-select"
               onClick={() => onSelectScope({ kind: 'channel', id: ch.id })}
               onKeyDown={(e) =>
-                handleRowKeySelect(e, () => onSelectScope({ kind: 'channel', id: ch.id }))
+                onRowKey(e, () => onSelectScope({ kind: 'channel', id: ch.id }))
               }
               aria-current={isActive ? 'page' : undefined}
             >
@@ -476,7 +469,7 @@ export function StreamSidebar({
                 className="stream-tree-select stream-tree-select--cat"
                 onClick={() => onSelectScope({ kind: 'category', id: cat.id })}
                 onKeyDown={(e) =>
-                  handleRowKeySelect(e, () =>
+                  onRowKey(e, () =>
                     onSelectScope({ kind: 'category', id: cat.id }),
                   )
                 }
@@ -612,7 +605,7 @@ export function StreamSidebar({
                 className="stream-tree-select"
                 onClick={() => onSelectScope({ kind: 'folder', id: folder.id })}
                 onKeyDown={(e) =>
-                  handleRowKeySelect(e, () =>
+                  onRowKey(e, () =>
                     onSelectScope({ kind: 'folder', id: folder.id }),
                   )
                 }
@@ -715,7 +708,7 @@ export function StreamSidebar({
     <aside
       className={`stream-rail${open ? '' : ' stream-rail--closed'}`}
       aria-label="Estrutura de pastas, categorias e canais"
-      aria-hidden={!open}
+      inert={!open}
     >
       <div className="stream-rail-inner">
         <div className="stream-rail-create-bar">

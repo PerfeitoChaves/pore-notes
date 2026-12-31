@@ -45,7 +45,8 @@ export interface CalItem {
   endDate?: string;
   allDay: boolean;
   start?: string; // HH:mm
-  end?: string; // HH:mm
+  /** HH:mm. Before `start`, it is on the next day (22:00–02:00). */
+  end?: string;
   location?: string;
   /** Address line under the place name, when picked from suggestions. */
   locationAddress?: string;
@@ -314,6 +315,17 @@ export function minutesOf(hhmm: string): number {
 export function hhmmOf(minutes: number): string {
   const clamped = Math.max(0, Math.min(24 * 60 - 1, Math.round(minutes)));
   return `${String(Math.floor(clamped / 60)).padStart(2, '0')}:${String(clamped % 60).padStart(2, '0')}`;
+}
+
+/** The clock at so many minutes from midnight, going round to the next day. */
+export function clockAt(minutes: number): string {
+  return hhmmOf(((Math.round(minutes) % 1440) + 1440) % 1440);
+}
+
+/** Minutes from start to end. An end that is not after the start is on the next day. */
+export function timedLength(start: string, end: string): number {
+  const length = minutesOf(end) - minutesOf(start);
+  return length > 0 ? length : length + 1440;
 }
 
 export const WEEKDAY_SHORT = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -812,7 +824,7 @@ function normalizeItem(raw: unknown, calendarIds: Set<string>): CalItem | null {
   if (isIsoDate(r.endDate) && r.endDate > r.date) item.endDate = r.endDate;
   if (!allDay) {
     item.start = r.start as string;
-    if (isHHMM(r.end) && r.end > item.start) item.end = r.end;
+    if (isHHMM(r.end) && r.end !== item.start) item.end = r.end;
   }
   if (typeof r.location === 'string' && r.location.trim()) item.location = r.location.slice(0, 300);
   if (item.location && typeof r.locationAddress === 'string' && r.locationAddress.trim()) {
@@ -1502,7 +1514,9 @@ export function layoutTimedDay(items: CalOccurrence[]): PlacedOccurrence[] {
     .filter((o) => !o.allDay && o.start)
     .map((occ) => {
       const startMin = minutesOf(occ.start as string);
-      const endMin = occ.end ? Math.max(minutesOf(occ.end), startMin + 15) : startMin + 60;
+      const length = occ.end ? timedLength(occ.start as string, occ.end) : 60;
+      // What goes past midnight is drawn down to the end of its day.
+      const endMin = Math.max(startMin + 15, Math.min(1440, startMin + length));
       return { occ, startMin, endMin, col: 0, cols: 1 };
     })
     .sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin);

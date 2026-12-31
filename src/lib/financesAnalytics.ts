@@ -1,23 +1,25 @@
 import {
   DEFAULT_BUDGET_RULE,
   FINANCE_CATEGORIES,
-  clampDayToMonth,
+  addFinanceItems,
   diffIsoDays,
   formatIsoDate,
   formatMoney,
+  getAccountBalancesOn,
   getCategoryMeta,
   getFinanceBrand,
+  getFirstInvoiceMonth,
+  getInvoiceMovements,
+  getInvoiceWindow,
   getItemNature,
   matchFinanceBrandByName,
   getMonthNamePt,
   getMonthlyEquivalentCents,
   getNextOccurrenceDate,
   getOccurrencesForMonth,
-  getOccurrencesInRange,
   isValidIsoDate,
   makeFinanceItemId,
   parseIsoDateParts,
-  shiftIsoDateDays,
   summarizeAccounts,
   summarizeMonth,
   type BudgetRule,
@@ -80,12 +82,7 @@ export interface CreditCardInvoice {
   hasCustomCycle: boolean;
 }
 
-/**
- * Computes the exact Brazilian credit card invoice for a given due month `(year, monthIndex0)`.
- * - If `closingDay < dueDay` (e.g. closes 3, due 10): period is `(prev month closing+1) .. (this month closing)`.
- * - If `closingDay >= dueDay` (e.g. closes 28, due 5): closes in the previous month.
- * - If `closingDay` is unset, falls back cleanly to the calendar month.
- */
+/** The Brazilian credit card invoice due in `(year, monthIndex0)`: its dates, purchases and payments. */
 export function getCreditCardInvoice(
   data: FinancesData,
   account: FinanceAccount,
@@ -95,83 +92,16 @@ export function getCreditCardInvoice(
 ): CreditCardInvoice {
   const invoiceMonthKey = monthKeyFromParts(year, monthIndex0);
   const invoiceLabel = `${getMonthNamePt(monthIndex0)} ${year}`;
-  const hasCustomCycle = Boolean(account.closingDay && account.closingDay >= 1 && account.closingDay <= 31);
-
-  let closingDate: string;
-  let periodStart: string;
-
-  const dueDay = account.dueDay ?? (hasCustomCycle ? Math.min(28, (account.closingDay ?? 1) + 7) : 10);
-  const dueDate = formatIsoDate(year, monthIndex0, clampDayToMonth(year, monthIndex0, dueDay));
-
-  if (hasCustomCycle && account.closingDay) {
-    const closeDay = account.closingDay;
-    const closesPrevMonth = closeDay >= dueDay;
-    const closeDateObj = closesPrevMonth
-      ? new Date(year, monthIndex0 - 1, 1)
-      : new Date(year, monthIndex0, 1);
-    const cy = closeDateObj.getFullYear();
-    const cm0 = closeDateObj.getMonth();
-    closingDate = formatIsoDate(cy, cm0, clampDayToMonth(cy, cm0, closeDay));
-
-    const prevCloseMonthObj = new Date(cy, cm0 - 1, 1);
-    const py = prevCloseMonthObj.getFullYear();
-    const pm0 = prevCloseMonthObj.getMonth();
-    const prevCloseIso = formatIsoDate(py, pm0, clampDayToMonth(py, pm0, closeDay));
-    periodStart = shiftIsoDateDays(prevCloseIso, 1);
-  } else {
-    periodStart = formatIsoDate(year, monthIndex0, 1);
-    closingDate = formatIsoDate(year, monthIndex0, clampDayToMonth(year, monthIndex0, 31));
-  }
-
+  const { periodStart, closingDate, dueDate, hasCustomCycle } = getInvoiceWindow(account, year, monthIndex0);
   const periodEnd = closingDate;
-
-  // Gather occurrences in the billing window, plus any explicitly tagged `billMonth === invoiceMonthKey`.
-  const windowOccs = getOccurrencesInRange(data, periodStart, periodEnd, todayIso);
-  const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
-  const seenKeys = new Set<string>();
-  const candidates: FinanceOccurrence[] = [];
-  for (const occ of [...windowOccs, ...monthOccs]) {
-    if (seenKeys.has(occ.key)) continue;
-    seenKeys.add(occ.key);
-    candidates.push(occ);
-  }
-
-  const charges: FinanceOccurrence[] = [];
-  const payments: FinanceOccurrence[] = [];
-
-  for (const occ of candidates) {
-    if (occ.item.kind === 'transfer' && occ.item.toAccountId === account.id) {
-      if (occ.item.billMonth) {
-        if (occ.item.billMonth === invoiceMonthKey) payments.push(occ);
-      } else if (occ.date >= periodStart && occ.date <= shiftIsoDateDays(dueDate, 10)) {
-        payments.push(occ);
-      }
-      continue;
-    }
-
-    if (occ.item.accountId !== account.id) continue;
-    if (occ.item.kind === 'income' || occ.item.kind === 'transfer') continue;
-
-    if (occ.item.billMonth) {
-      if (occ.item.billMonth === invoiceMonthKey) charges.push(occ);
-    } else if (occ.date >= periodStart && occ.date <= periodEnd) {
-      charges.push(occ);
-    }
-  }
-
-  charges.sort((a, b) => a.date.localeCompare(b.date) || b.amountCents - a.amountCents);
-  payments.sort((a, b) => a.date.localeCompare(b.date));
+  const { charges, payments, openingBalanceCents } = getInvoiceMovements(data, account, year, monthIndex0, todayIso);
 
   const totalChargesCents = charges.reduce((sum, o) => sum + o.amountCents, 0);
   const installmentsTotalCents = charges.reduce(
     (sum, o) => sum + (o.installmentTotal ? o.amountCents : 0),
     0,
   );
-  const totalPaymentsCents = payments.reduce((sum, o) => sum + o.amountCents, 0);
-
-  // Only include account.balanceCents adjustment on the invoice containing today
-  const todayInWindow = todayIso >= periodStart && todayIso <= dueDate;
-  const openingBalanceCents = todayInWindow && account.balanceCents > 0 ? account.balanceCents : 0;
+  const totalPaymentsCents = payments.reduce((sum, o) => sum + (o.paid ? o.amountCents : 0), 0);
 
   const grossCents = totalChargesCents + openingBalanceCents;
   const remainingCents = Math.max(0, grossCents - totalPaymentsCents);
@@ -224,8 +154,11 @@ export function getActiveInvoiceForCard(
   todayIso: string,
 ): CreditCardInvoice {
   const { year, monthIndex0 } = parseIsoDateParts(todayIso);
-  for (let offset = 0; offset <= 2; offset += 1) {
+  // Nothing is owed of the invoices from before the card was here.
+  const first = getFirstInvoiceMonth(account);
+  for (let offset = -1; offset <= 2; offset += 1) {
     const dt = new Date(year, monthIndex0 + offset, 1);
+    if (dt < new Date(first.year, first.monthIndex0, 1)) continue;
     const inv = getCreditCardInvoice(data, account, dt.getFullYear(), dt.getMonth(), todayIso);
     if ((inv.status === 'closed' || inv.status === 'overdue') && inv.remainingCents > 0) {
       return inv;
@@ -277,10 +210,7 @@ export function recordInvoicePayment(
     paidDates: [params.date],
   };
 
-  return {
-    ...data,
-    items: [paymentItem, ...data.items],
-  };
+  return addFinanceItems(data, [paymentItem]).data;
 }
 
 /* ───────────────────── Account Ledger (Extrato por conta) ───────────────────── */
@@ -306,7 +236,12 @@ export function getAccountLedger(
 
   const accMap = new Map((data.accounts ?? []).map((a) => [a.id, a.name]));
   const monthOccs = getOccurrencesForMonth(data, year, monthIndex0, todayIso);
-  const openingCents = account.type === 'credit' ? 0 : account.balanceCents;
+  const monthStart = formatIsoDate(year, monthIndex0, 1);
+  // A month ahead opens with what is expected by then, not with what is there today.
+  const openingCents =
+    account.type === 'credit'
+      ? 0
+      : getAccountBalancesOn(data, monthStart, todayIso, monthStart > todayIso).get(accountId)!;
   let running = openingCents;
   const rows: AccountLedgerRow[] = [];
 
@@ -464,6 +399,39 @@ export interface DailyCashflowOverview {
   usesAccountsBase: boolean;
 }
 
+/**
+ * What there was in the accounts, less what was owed on the cards, when a month began. It is found
+ * from the end: what there is now, without what already moved. So the line of the month passes by
+ * today's real balance, even with entries that name no account. A month ahead starts where the one
+ * before it is expected to end.
+ */
+function getOpeningNetWorth(
+  data: FinancesData,
+  year: number,
+  monthIndex0: number,
+  todayIso: string,
+): number {
+  const today = parseIsoDateParts(todayIso);
+  const ahead = Math.max(0, (year - today.year) * 12 + (monthIndex0 - today.monthIndex0));
+  const from = ahead > 0 ? today : { year, monthIndex0 };
+  const cards = new Set((data.accounts ?? []).filter((a) => a.type === 'credit').map((a) => a.id));
+
+  let cents = summarizeAccounts(data, from.year, from.monthIndex0, todayIso).netWorthCents;
+  for (const occ of getOccurrencesForMonth(data, from.year, from.monthIndex0, todayIso)) {
+    const { kind, accountId } = occ.item;
+    if (kind === 'transfer') continue;
+    // A purchase on a card is owed from the day it is made.
+    const moved = occ.paid || (kind !== 'income' && accountId !== undefined && cards.has(accountId));
+    if (moved) cents -= kind === 'income' ? occ.amountCents : -occ.amountCents;
+  }
+  for (let i = 0; i < ahead; i += 1) {
+    const dt = new Date(from.year, from.monthIndex0 + i, 1);
+    const occs = getOccurrencesForMonth(data, dt.getFullYear(), dt.getMonth(), todayIso);
+    cents += summarizeMonth(data, occs).netBalanceCents;
+  }
+  return cents;
+}
+
 export function getDailyCashflowSeries(
   data: FinancesData,
   year: number,
@@ -479,7 +447,7 @@ export function getDailyCashflowSeries(
   const nonCreditAccounts = (data.accounts ?? []).filter((a) => !a.archived && a.type !== 'credit');
   const usesAccountsBase = nonCreditAccounts.length > 0;
   const startingBalanceCents = usesAccountsBase
-    ? nonCreditAccounts.reduce((s, a) => s + a.balanceCents, 0)
+    ? getOpeningNetWorth(data, year, monthIndex0, todayIso)
     : 0;
 
   const dayIn = new Map<number, number>();
@@ -575,9 +543,8 @@ export function getYearlyProjection(
   todayIso: string,
   monthsCount = 12,
 ): YearlyProjectionPoint[] {
-  const curOccs = getOccurrencesForMonth(data, anchorYear, anchorMonth0, todayIso);
-  const portfolio = summarizeAccounts(data, curOccs);
-  let runningNetWorth = portfolio.accounts.length > 0 ? portfolio.netWorthCents : 0;
+  const hasAccounts = (data.accounts ?? []).some((a) => !a.archived);
+  let runningNetWorth = hasAccounts ? getOpeningNetWorth(data, anchorYear, anchorMonth0, todayIso) : 0;
 
   const points: YearlyProjectionPoint[] = [];
 
@@ -601,9 +568,7 @@ export function getYearlyProjection(
     }
     const reliefCents = finishingInstallments.reduce((s, f) => s + f.amountCents, 0);
 
-    if (i > 0 || portfolio.accounts.length === 0) {
-      runningNetWorth += sum.netBalanceCents;
-    }
+    runningNetWorth += sum.netBalanceCents;
 
     points.push({
       year: y,
@@ -1029,22 +994,16 @@ export function guessCategoryFromMerchant(rawName: string, isIncome: boolean): F
 
 function parseFlexibleDate(raw: string): string | null {
   const s = raw.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return isValidIsoDate(s) ? s : null;
-  // YYYYMMDD (OFX DTPOSTED)
-  const ofxMatch = s.match(/^(\d{4})(\d{2})(\d{2})/);
-  if (ofxMatch) {
-    const iso = `${ofxMatch[1]}-${ofxMatch[2]}-${ofxMatch[3]}`;
-    return isValidIsoDate(iso) ? iso : null;
-  }
-  // DD/MM/YYYY or DD-MM-YYYY (Brazilian banks)
-  const brMatch = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
-  if (brMatch) {
-    const d = brMatch[1].padStart(2, '0');
-    const m = brMatch[2].padStart(2, '0');
-    const iso = `${brMatch[3]}-${m}-${d}`;
-    return isValidIsoDate(iso) ? iso : null;
-  }
-  return null;
+  // YYYY-MM-DD, alone or with a time, and YYYYMMDD (OFX DTPOSTED)
+  const ymd = s.match(/^(\d{4})-(\d{2})-(\d{2})(?=$|[T\s])/) ?? s.match(/^(\d{4})(\d{2})(\d{2})/);
+  // DD/MM/YYYY, DD-MM-YY or DD.MM.YYYY (Brazilian banks), alone or with a time
+  const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?=$|[T\s])/);
+  const iso = ymd
+    ? `${ymd[1]}-${ymd[2]}-${ymd[3]}`
+    : dmy
+      ? `${dmy[3].padStart(4, '20')}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`
+      : '';
+  return isValidIsoDate(iso) ? iso : null;
 }
 
 function parseSignedAmountFlexible(raw: string): number {

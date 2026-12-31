@@ -81,7 +81,7 @@ describe('finances money formatting and parsing', () => {
     assert.equal(brl.symbol, 'R$');
     assert.equal(brl.whole, '1.249');
     assert.equal(brl.decimal, ',90');
-    assert.equal(brl.formatted, 'R$ 1.249,90');
+    assert.equal(brl.formatted, 'R$\u00a01.249,90');
 
     const usd = formatMoneyParts(3198, 'USD');
     assert.equal(usd.symbol, '$');
@@ -89,8 +89,8 @@ describe('finances money formatting and parsing', () => {
     assert.equal(usd.decimal, '.98');
     assert.equal(usd.formatted, '$31.98');
 
-    assert.equal(formatMoney(500, 'EUR'), '€ 5,00');
-    assert.equal(formatMoney(0, 'BRL'), 'R$ 0,00');
+    assert.equal(formatMoney(500, 'EUR'), '€\u00a05,00');
+    assert.equal(formatMoney(0, 'BRL'), 'R$\u00a00,00');
   });
 
   it('parses pt-BR and en-US currency inputs into exact integer cents', () => {
@@ -363,7 +363,7 @@ describe('defensive parsing, search text, excerpt, and markdown export', () => {
     });
 
     const excerpt = getFinancesExcerpt(raw, '2026-12-26');
-    assert.match(excerpt, /R\$ 44,90 restante/);
+    assert.match(excerpt, /R\$\u00a044,90 restante/);
 
     const searchText = getFinancesSearchText(raw);
     assert.match(searchText, /Netflix/);
@@ -373,6 +373,9 @@ describe('defensive parsing, search text, excerpt, and markdown export', () => {
     const md = exportFinancesToMarkdown(raw, '2026-12-26');
     assert.match(md, /## Resumo — Dezembro 2026/);
     assert.match(md, /Orçamento mensal/);
+    // Out of the app, the sums have a space like any other.
+    assert.match(md, /Restante a pagar:\*\* R\$ \d/);
+    assert.doesNotMatch(md, /\u00a0/);
     assert.match(md, /\*\*Netflix\*\*/);
   });
 });
@@ -596,8 +599,7 @@ describe('financial control center: income, accounts, goals, and category budget
       ],
     };
 
-    const occs = getOccurrencesForMonth(data, 2026, 11, today);
-    const portfolio = summarizeAccounts(data, occs);
+    const portfolio = summarizeAccounts(data, 2026, 11, today);
 
     assert.equal(portfolio.accounts.length, 2); // archived excluded
     const bank = portfolio.accounts.find((a) => a.account.id === 'acc_bank')!;

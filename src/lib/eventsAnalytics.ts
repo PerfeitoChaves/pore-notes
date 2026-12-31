@@ -12,6 +12,7 @@ import {
   getEventPhaseMeta,
   getGuestGroupLabel,
   getLocalTodayIso,
+  getScheduleStartMinutes,
   getVendorEffectiveCents,
   isVendorContracted,
   makeEventItemId,
@@ -30,7 +31,7 @@ import {
   type GuestPriority,
   type ScheduleTrack,
 } from './events.ts';
-import { formatMoney } from './finances.ts';
+import { formatMoney, withPlainSpaces } from './finances.ts';
 
 /* ─────────────────────────── Catalogs ──────────────────────────── */
 
@@ -698,10 +699,12 @@ export function computeScheduleMetrics(blocks: readonly EventScheduleBlock[]): {
   const intervals: { id: string; start: number; end: number }[] = [];
   let totalMinutes = 0;
 
+  const startOf = getScheduleStartMinutes(blocks);
+
   for (const b of blocks) {
-    const start = toMinutes(b.startTime);
+    const start = startOf(b);
     let end = b.endTime ? toMinutes(b.endTime) : start + 30;
-    if (end <= start) end += 1440; // handles midnight rollover e.g. 23:30–00:00
+    while (end <= start) end += 1440; // handles midnight rollover e.g. 23:30–00:00
     const dur = Math.max(0, end - start);
     durationsById.set(b.id, dur);
     if (b.endTime) totalMinutes += dur;
@@ -1146,7 +1149,7 @@ export function exportEventDossierMarkdown(data: EventData, title: string): stri
     lines.push('## Observações Gerais', '', data.notes, '');
   }
 
-  return lines.join('\n').trim();
+  return withPlainSpaces(lines.join('\n').trim());
 }
 
 /* ──────────────── Smart Reschedule, Duplicate & Invite ─────────── */
@@ -1157,7 +1160,13 @@ export function rescheduleEventDates(data: EventData, nextEventDate: string): Ev
   const nextDates = data.dates.map((d) =>
     d.done ? d : { ...d, date: addDaysIso(d.date, deltaDays) },
   );
-  const nextMilestones = recalculateWeddingMilestoneDates(data.milestones, nextEventDate);
+  // A deadline that came from its phase is worked out again; one set by hand moves by as many days.
+  const fromPhase = recalculateWeddingMilestoneDates(data.milestones, data.eventDate);
+  const recalculated = recalculateWeddingMilestoneDates(data.milestones, nextEventDate);
+  const nextMilestones = data.milestones.map((m, i) => {
+    if (m.done || !m.dueDate) return m;
+    return m.dueDate === fromPhase[i].dueDate ? recalculated[i] : { ...m, dueDate: addDaysIso(m.dueDate, deltaDays) };
+  });
   return {
     ...data,
     eventDate: nextEventDate,

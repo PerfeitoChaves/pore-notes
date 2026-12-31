@@ -296,3 +296,60 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   assert.deepEqual(problems, [], `mobile layout issues:\n${problems.join('\n')}`);
   assert.deepEqual(errors, []);
 });
+
+test('A bill of an event in Finanças is one bill: asked for once, and paid on both sides', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  page.setDefaultTimeout(8000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  const note = (id, title, pageType, content) => ({
+    id, title, pageType, content: JSON.stringify(content), folderId: null, parentId: null, pinned: false, archived: false, createdAt: 1, updatedAt: 1,
+  });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.locator('input[type="file"][accept^=".json,.zip,.pore"]').first().setInputFiles({
+    name: 'copia.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({
+      version: 1,
+      exportedAt: now.toISOString(),
+      structure: { folders: [], categories: [] },
+      notes: [
+        note('fin', 'Finanças', 'finances', { version: 1, currency: 'BRL', items: [], monthlyBudgetCents: 0 }),
+        note('party', 'Festa', 'events', {
+          version: 3, preset: 'custom', eventDate: today, currency: 'BRL', dates: [], milestones: [], schedule: [], guests: [],
+          vendors: [{
+            id: 'v1', itemName: 'Jantar', category: 'buffet', vendorName: 'Buffet Sol', status: 'contratado', quotedCents: 40000, contractedCents: 40000,
+            payments: [{ id: 'p1', label: 'Sinal', dueDate: today, amountCents: 40000, paid: false }],
+          }],
+        }),
+      ],
+    })),
+  });
+  await page.locator('[role="dialog"] button', { hasText: /Restaurar|Importar/ }).last().click();
+  const go = async (screen) => {
+    await page.locator(`[data-opens="screen:${screen}"]:visible:not(.stage-ghost *)`).first().click();
+    await page.waitForTimeout(900);
+  };
+  const live = (selector) => page.locator(`${selector}:not(.stage-ghost *)`);
+  const bills = () => live('.workspace').getByText(/Buffet Sol/).count();
+
+  await go('events');
+  await page.getByRole('tab', { name: /Orçamento/ }).click();
+  await page.getByRole('button', { name: 'Lançar em Finanças' }).click();
+  await page.getByRole('button', { name: 'Em Finanças ✓' }).waitFor();
+  await go('myday');
+  assert.equal(await bills(), 1, 'the same bill was asked for twice');
+
+  // Paid on Meu Dia, where it stands as an entry of Finanças: the event knows.
+  await live('.workspace').getByRole('button', { name: /Marcar.*pag/i }).first().click();
+  await go('events');
+  await page.getByRole('tab', { name: /Orçamento/ }).click();
+  await page.getByRole('button', { name: 'Desmarcar Sinal' }).click();
+  await page.getByRole('button', { name: 'Marcar Sinal como pago' }).waitFor();
+
+  // The mark taken off in the event, Finanças asks for it again.
+  await go('myday');
+  assert.equal(await live('.workspace').getByRole('button', { name: /Marcar.*pag/i }).count(), 1);
+});

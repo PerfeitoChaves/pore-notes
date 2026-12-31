@@ -361,7 +361,7 @@ export function FinancesPlanningTab({
 
         <YearlyProjectionChart points={yearlyProjection} currency={cur} hideValues={hide} />
 
-        <div className="fin-proj-table-wrap">
+        <div className="fin-proj-table-wrap" role="region" aria-label="Projeção mês a mês" tabIndex={0}>
           <table className="fin-proj-table">
             <thead>
               <tr>

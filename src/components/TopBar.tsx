@@ -154,7 +154,7 @@ export function TopBar({
 }: TopBarProps) {
   // The Matrix page has its own focus timer, but a study session in progress stays visible.
   const studyTimer = useSyncExternalStore(subscribeStudyTimer, getStudyTimerState);
-  const studyTimerActive = studyTimer.running || studyTimer.accumulatedSec[studyTimer.mode] > 0;
+  const studyTimerActive = studyTimer.running || Object.values(studyTimer.accumulatedSec).some((sec) => sec > 0);
   const [pinMenuOpen, setPinMenuOpen] = useState(false);
   const pinMenuRef = useRef<HTMLDivElement>(null);
   // Android's back closes the PIN menu (shown only for a protected note) before it can leave the page.
@@ -273,6 +273,7 @@ export function TopBar({
 
           {showMobilePomodoro && (
             <PomodoroPill
+              asSheet
               defaultSubject={pomodoroDefaultSubject}
               folderId={activeFolder?.id ?? folderPath[folderPath.length - 1]?.id ?? null}
               noteId={activeNote?.lock?.hideTitle ? null : (activeNote?.id ?? null)}

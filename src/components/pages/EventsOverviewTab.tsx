@@ -432,7 +432,7 @@ export function EventsOverviewTab({
                       </span>
                     </div>
                     {c.contracted ? (
-                      <span className="ev-essential-done" aria-label="Fechado">
+                      <span className="ev-essential-done" role="img" aria-label="Fechado">
                         <CheckIcon size={12} />
                       </span>
                     ) : !readOnly ? (

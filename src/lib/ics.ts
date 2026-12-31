@@ -121,7 +121,11 @@ function eventLines(item: CalItem, tz: string, stamp: string, recurrenceId?: { d
   if (recurrenceId) lines.push(timeLines('RECURRENCE-ID', recurrenceId.date, recurrenceId.series.start, recurrenceId.series.allDay, tz));
   lines.push(timeLines('DTSTART', item.date, item.start, item.allDay, tz));
   if (item.allDay) lines.push(`DTEND;VALUE=DATE:${compactDate(addDays(item.endDate ?? item.date, 1))}`);
-  else if (item.end) lines.push(timeLines('DTEND', item.endDate ?? item.date, item.end, false, tz));
+  else if (item.end) {
+    const nextDay = !item.endDate && item.start && item.end < item.start;
+    const last = nextDay ? addDays(item.date, 1) : (item.endDate ?? item.date);
+    lines.push(timeLines('DTEND', last, item.end, false, tz));
+  }
   lines.push(`SUMMARY:${escapeText(item.title || 'Sem título')}`);
   if (!recurrenceId) {
     const rrule = rruleOf(item, tz);
@@ -387,7 +391,8 @@ export function parseIcs(text: string, calendarId: string): IcsImport {
     } else {
       item.start = start.time;
       if (end?.time) {
-        if (end.date === start.date && end.time > (start.time as string)) item.end = end.time;
+        const nextDay = end.date === addDays(start.date, 1) && end.time < (start.time as string);
+        if (nextDay || (end.date === start.date && end.time > (start.time as string))) item.end = end.time;
         else if (end.date > start.date) item.end = '23:59';
       }
       if (!item.end) item.end = hhmmOf(Math.min(1439, minutesOf(start.time as string) + 60));

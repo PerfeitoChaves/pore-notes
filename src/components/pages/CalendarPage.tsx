@@ -13,6 +13,7 @@ import type { Note } from '../../types/note';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import {
   addDays,
+  clockAt,
   addMonths,
   CALENDAR_COLORS,
   collectOccurrences,
@@ -25,6 +26,7 @@ import {
   layoutTimedDay,
   listSources,
   minutesOf,
+  timedLength,
   MONTH_LONG,
   MONTH_SHORT,
   parseCalendarData,
@@ -61,6 +63,7 @@ import { downloadText, exportIcs, mergeImported, parseIcs, slugForFile, type Ics
 import { fetchIcsFeed } from '../../lib/icsFeed';
 import { GoalRow, PeriodView, type GoalWithProgress } from '../calendar/PeriodView';
 import { getNotePageType, makePageItemId, parseAgendaData, parseRoutineData } from '../../lib/pageTypes';
+import { onRowKey } from '../../lib/rowKeys';
 import { useContextMenu, type MenuEntry } from '../ContextMenu';
 import {
   CalendarGridIcon,
@@ -257,16 +260,11 @@ function OccChip({
     <div
       className={`cal-chip${solid ? ' cal-chip--solid' : ''}${occ.done ? ' is-done' : ''}${dragging ? ' is-dragging' : ''}${compact ? ' cal-chip--compact' : ''}`}
       style={{ '--cal-color': occ.color } as React.CSSProperties}
-      role="button"
-      tabIndex={0}
       title={`${occ.title || 'Sem título'} · ${timeLabel(occ)}`}
       onPointerDown={onPointerDown}
       onClick={(e) => {
         e.stopPropagation();
         onOpen();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') onOpen();
       }}
       onContextMenu={onContextMenu}
     >
@@ -287,7 +285,8 @@ function OccChip({
         !solid && <span className="cal-chip-dot" aria-hidden="true" />
       )}
       {!solid && occ.start && <span className="cal-chip-time">{occ.start}</span>}
-      <span className="cal-chip-title">{occ.title || 'Sem título'}</span>
+      {/* The whole chip opens it. This is its button for the keyboard. */}
+      <button type="button" className="cal-chip-title">{occ.title || 'Sem título'}</button>
     </div>
   );
 }
@@ -408,7 +407,8 @@ function TimeGrid({
     const column = (e.currentTarget as HTMLElement).closest<HTMLElement>('[data-cal-col]');
     if (!column) return;
     const startMin = minutesOf(occ.start as string);
-    const endMin = occ.end ? minutesOf(occ.end) : startMin + 60;
+    // Past midnight there is nothing to hold: the block ends with its day.
+    const endMin = Math.min(1440, startMin + (occ.end ? timedLength(occ.start as string, occ.end) : 60));
     const isResize = (e.target as HTMLElement).classList.contains('cal-block-resize');
     (column.parentElement as HTMLElement).setPointerCapture(e.pointerId);
     if (isResize && occ.movable && !readOnly) {
@@ -600,9 +600,6 @@ function TimeGrid({
                       }
                       onPointerDown={(e) => handleBlockPointerDown(e, p.occ)}
                       onContextMenu={(e) => onOccMenu(e, p.occ)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => e.key === 'Enter' && onOpen(p.occ)}
                       title={`${p.occ.title || 'Sem título'} · ${p.occ.start}${p.occ.end ? `–${p.occ.end}` : ''}`}
                     >
                       {p.occ.cover && height >= 72 && <CoverView cover={p.occ.cover} className="cal-block-cover" />}
@@ -621,7 +618,15 @@ function TimeGrid({
                             {p.occ.done && <CheckIcon size={12} />}
                           </button>
                         )}
-                        <span className="cal-block-title">{p.occ.title || 'Sem título'}</span>
+                        {/* The pointer opens and drags the whole block. This is its button for the keyboard. */}
+                        <button
+                          type="button"
+                          className="cal-block-title"
+                          aria-label={`${p.occ.title || 'Sem título'}, ${p.occ.start}${p.occ.end ? ` até ${p.occ.end}` : ''}`}
+                          onClick={(e) => e.detail === 0 && onOpen(p.occ)}
+                        >
+                          {p.occ.title || 'Sem título'}
+                        </button>
                         {short && <span className="cal-block-time">{p.occ.start}</span>}
                       </div>
                       {!short && (
@@ -832,7 +837,7 @@ function ListView({
       role="button"
       tabIndex={0}
       onClick={() => onOpen(occ)}
-      onKeyDown={(e) => e.key === 'Enter' && onOpen(occ)}
+      onKeyDown={(e) => onRowKey(e, () => onOpen(occ))}
       onContextMenu={(e) => onOccMenu(e, occ)}
     >
       <span className="cal-list-time">
@@ -1319,9 +1324,8 @@ export function CalendarPage({
         const edited: CalItem = { ...view, date };
         if (view.endDate) edited.endDate = addDays(date, diffDays(view.date, view.endDate));
         if (startMin !== null && !view.allDay && view.start) {
-          const dur = view.end ? minutesOf(view.end) - minutesOf(view.start) : 60;
           edited.start = hhmmOf(startMin);
-          edited.end = hhmmOf(Math.min(24 * 60 - 1, startMin + dur));
+          edited.end = clockAt(startMin + (view.end ? timedLength(view.start, view.end) : 60));
         }
         void askScope('Mover evento recorrente', 'Mover').then((scope) => {
           if (!scope) return;
@@ -1342,9 +1346,8 @@ export function CalendarPage({
               updatedAt: Date.now(),
             };
             if (startMin !== null && !i.allDay && i.start) {
-              const dur = i.end ? minutesOf(i.end) - minutesOf(i.start) : 60;
               next.start = hhmmOf(startMin);
-              next.end = hhmmOf(Math.min(24 * 60 - 1, startMin + dur));
+              next.end = clockAt(startMin + (i.end ? timedLength(i.start, i.end) : 60));
             }
             return next;
           }),
@@ -1358,9 +1361,8 @@ export function CalendarPage({
           if (!ev) return c;
           const patch: Parameters<typeof updateAgendaEvent>[2] = { date };
           if (startMin !== null) {
-            const dur = ev.endTime ? minutesOf(ev.endTime) - minutesOf(ev.startTime) : 0;
             patch.startTime = hhmmOf(startMin);
-            patch.endTime = dur > 0 ? hhmmOf(Math.min(24 * 60 - 1, startMin + dur)) : undefined;
+            patch.endTime = ev.endTime ? clockAt(startMin + timedLength(ev.startTime, ev.endTime)) : undefined;
           }
           return JSON.stringify(updateAgendaEvent(agenda, occ.itemId, patch));
         });

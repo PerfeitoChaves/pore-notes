@@ -113,7 +113,8 @@ export function FinancesAccountsTab({
     (s, inv) => s + inv.remainingCents,
     0,
   );
-  const totalAvailableLimit = Math.max(0, totalCardLimit - totalOpenInvoices);
+  // Everything still owed takes room, not only the invoice on screen.
+  const totalAvailableLimit = creditEntries.reduce((s, c) => s + (c.availableLimitCents ?? 0), 0);
 
   const effectiveSelectedId =
     selectedId && portfolio.accounts.some((a) => a.account.id === selectedId)
@@ -240,8 +241,7 @@ export function FinancesAccountsTab({
                 {creditEntries.map((entry) => {
                   const inv = cardInvoicesMap.get(entry.account.id)!;
                   const accent = entry.account.color || '#7C3AED';
-                  const limit = entry.account.creditLimitCents ?? 0;
-                  const pct = limit > 0 ? Math.round((inv.remainingCents / limit) * 100) : null;
+                  const pct = entry.limitPercent;
                   const isSel = effectiveSelectedId === entry.account.id;
                   return (
                     <article
@@ -249,14 +249,6 @@ export function FinancesAccountsTab({
                       className={`fin-vcard${isSel ? ' is-selected' : ''}`}
                       style={{ '--fin-vcard-accent': accent } as React.CSSProperties}
                       onClick={() => setSelectedId(entry.account.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedId(entry.account.id);
-                        }
-                      }}
                     >
                       <div className="fin-vcard-media">
                         <FinanceCardArt account={entry.account} variant="full" />
@@ -270,7 +262,10 @@ export function FinancesAccountsTab({
                               <div className="fin-vcard-inst">
                                 {entry.account.institution || 'Cartão de crédito'}
                               </div>
-                              <div className="fin-vcard-name">{entry.account.name}</div>
+                              {/* What it does is what a click on the card does. */}
+                              <button type="button" className="fin-vcard-name fin-card-pick" aria-pressed={isSel}>
+                                {entry.account.name}
+                              </button>
                             </div>
                           </div>
                           <div className="fin-vcard-head-actions">
@@ -313,7 +308,7 @@ export function FinancesAccountsTab({
                             <div className="fin-vcard-meta">
                               <span>{pct}% usado</span>
                               <span>
-                                Disp.: {formatDisplayMoney(Math.max(0, limit - inv.remainingCents), cur, hide)}
+                                Disp.: {formatDisplayMoney(entry.availableLimitCents ?? 0, cur, hide)}
                               </span>
                             </div>
                           </div>
@@ -368,20 +363,14 @@ export function FinancesAccountsTab({
                       className={`fin-account-card fin-account-card--interactive${isSel ? ' is-selected' : ''}`}
                       style={{ '--fin-acc-accent': account.color || '#2563EB' } as React.CSSProperties}
                       onClick={() => setSelectedId(account.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          setSelectedId(account.id);
-                        }
-                      }}
                     >
                       <div className="fin-account-head">
                         <div className="fin-account-id">
                           <FinanceBankBadge account={account} size="lg" />
                           <div>
-                            <div className="fin-account-name">{account.name}</div>
+                            <button type="button" className="fin-account-name fin-card-pick" aria-pressed={isSel}>
+                              {account.name}
+                            </button>
                             <div className="fin-account-type">
                               {account.institution ? `${account.institution} · ` : ''}
                               {typeMeta.label}
@@ -601,7 +590,9 @@ export function FinancesAccountsTab({
                       >
                         <span className="fin-row-title-line">
                           <span className="fin-row-title">{pay.item.name}</span>
-                          <span className="fin-row-tag fin-row-tag--income">Pagamento</span>
+                          <span className="fin-row-tag fin-row-tag--income">
+                            {!pay.paid ? 'Agendado' : pay.item.kind === 'income' ? 'Estorno' : 'Pagamento'}
+                          </span>
                         </span>
                         <span className="fin-row-sub">
                           {formatShortDateLabelPt(pay.date, todayIso)}
@@ -625,7 +616,7 @@ export function FinancesAccountsTab({
                     Extrato · {selectedEntry.account.name} ({monthName})
                   </h3>
                   <span className="fin-card-subtitle">
-                    Saldo base: {formatDisplayMoney(selectedBankLedger.openingCents, cur, hide)} →
+                    No começo do mês: {formatDisplayMoney(selectedBankLedger.openingCents, cur, hide)} →
                     Fechamento previsto: {formatDisplayMoney(selectedBankLedger.closingCents, cur, hide)}
                   </span>
                 </div>

@@ -287,6 +287,11 @@
 }
 .cal-chip-time { color: var(--ink-muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .cal-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A chip and a block are opened by the button that holds their title. */
+.cal-chip, .cal-block { user-select: none; }
+button:is(.cal-chip-title, .cal-block-title) { font-size: inherit; line-height: inherit; text-align: left; }
+button:is(.cal-chip-title, .cal-block-title):focus-visible { outline: none; }
+:is(.cal-chip, .cal-block):has(button:is(.cal-chip-title, .cal-block-title):focus-visible) { outline: 2px solid var(--ink-primary); outline-offset: 1px; }
 .cal-chip.is-dragging { opacity: 0.4; }
 
 .cal-check-dot {

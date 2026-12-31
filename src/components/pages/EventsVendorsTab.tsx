@@ -19,7 +19,7 @@ import {
 } from '../../lib/events';
 import { getEssentialCoverage, groupVendorComparisons } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
-import { getMediaBlobUrl } from '../../lib/mediaStore';
+import { downloadMediaSrc } from '../../lib/mediaStore';
 import { SegmentedControl } from '../SegmentedControl';
 import { EventCategoryBadge, EventCategoryIcon } from './EventIcons';
 import {
@@ -155,15 +155,11 @@ export function EventsVendorsTab({
   };
 
   const handleDownloadAttachment = async (att: EventAttachment) => {
-    const url = await getMediaBlobUrl(att.mediaId);
-    if (!url) {
+    try {
+      await downloadMediaSrc(`media:${att.mediaId}`, att.name);
+    } catch {
       onNotify?.('Arquivo indisponível neste dispositivo. Sincronize com o Google Drive.');
-      return;
     }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = att.name;
-    a.click();
   };
 
   const handleCopyPix = async (pixKey: string, vendorName: string) => {

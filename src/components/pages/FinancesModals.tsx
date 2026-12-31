@@ -11,6 +11,7 @@ import {
   FINANCE_CURRENCIES,
   FINANCE_CYCLES,
   FINANCE_SERVICE_PRESETS,
+  FIRST_BALANCE_DATE,
   formatCentsForInput,
   formatMoney,
   formatSignedCentsForInput,
@@ -18,6 +19,7 @@ import {
   getCategoryMeta,
   getDefaultNatureForCategory,
   getFinanceBrand,
+  getTodayIsoLocal,
   getFinanceCardsForBank,
   makeFinanceAccountId,
   makeFinanceGoalId,
@@ -1182,6 +1184,7 @@ export interface AccountDraft {
   type: AccountType;
   color: string;
   balanceText: string;
+  balanceDate: string;
   limitText: string;
   closingDayText: string;
   dueDayText: string;
@@ -1202,6 +1205,7 @@ export function createAccountDraft(
       type: account.type,
       color: account.color ?? getAccountTypeMeta(account.type).color,
       balanceText: formatSignedCentsForInput(account.balanceCents, currency),
+      balanceDate: account.balanceDate ?? FIRST_BALANCE_DATE,
       limitText: account.creditLimitCents
         ? formatCentsForInput(account.creditLimitCents, currency)
         : '',
@@ -1219,6 +1223,7 @@ export function createAccountDraft(
       type: preset.type,
       color: preset.color,
       balanceText: '',
+      balanceDate: getTodayIsoLocal(),
       limitText: preset.creditLimitCents
         ? formatCentsForInput(preset.creditLimitCents, currency)
         : '',
@@ -1235,6 +1240,7 @@ export function createAccountDraft(
     type: 'checking',
     color: '#2563EB',
     balanceText: '',
+    balanceDate: getTodayIsoLocal(),
     limitText: '',
     closingDayText: '',
     dueDayText: '',
@@ -1366,6 +1372,7 @@ export function FinanceAccountModal({
       ...(cardArt ? { cardArt } : {}),
       color: draft.color,
       balanceCents,
+      balanceDate: draft.balanceDate || getTodayIsoLocal(),
       ...(creditLimitCents > 0 ? { creditLimitCents } : {}),
       ...(closingDay ? { closingDay } : {}),
       ...(dueDay ? { dueDay } : {}),
@@ -1622,6 +1629,9 @@ export function FinanceAccountModal({
                   />
                 </div>
               </div>
+              <p className="fin-field-hint">
+                As compras deste cartão entram na conta a partir da fatura que ainda não venceu.
+              </p>
 
               <div className="fin-form-row">
                 <div className="fin-form-field">
@@ -1688,18 +1698,36 @@ export function FinanceAccountModal({
                 </div>
               </div>
 
-              <div className="fin-form-field">
-                <label htmlFor="fin-acc-bal">Saldo inicial / base ({currencySymbol})</label>
-                <input
-                  id="fin-acc-bal"
-                  type="text"
-                  inputMode="decimal"
-                  className="fin-input"
-                  placeholder="Ex.: 2500,00"
-                  value={draft.balanceText}
-                  onChange={(e) => setDraft((p) => ({ ...p, balanceText: e.target.value }))}
-                />
+              <div className="fin-form-row">
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-bal">Saldo ({currencySymbol})</label>
+                  <input
+                    id="fin-acc-bal"
+                    type="text"
+                    inputMode="decimal"
+                    className="fin-input"
+                    placeholder="Ex.: 2500,00"
+                    value={draft.balanceText}
+                    // Someone correcting the balance types what the bank shows today.
+                    onChange={(e) =>
+                      setDraft((p) => ({ ...p, balanceText: e.target.value, balanceDate: getTodayIsoLocal() }))
+                    }
+                  />
+                </div>
+                <div className="fin-form-field">
+                  <label htmlFor="fin-acc-bal-date">Saldo do dia</label>
+                  <input
+                    id="fin-acc-bal-date"
+                    type="date"
+                    className="fin-input"
+                    value={draft.balanceDate}
+                    onChange={(e) => setDraft((p) => ({ ...p, balanceDate: e.target.value }))}
+                  />
+                </div>
               </div>
+              <p className="fin-field-hint">
+                O que for pago ou recebido a partir desse dia entra na conta sozinho, mês após mês.
+              </p>
             </>
           )}
 

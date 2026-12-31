@@ -29,7 +29,7 @@ import {
   reencryptNoteMediaRecords,
   revokeNoteMediaBlobUrls,
 } from '../lib/mediaStore';
-import { extractAllMediaIdsFromText, mediaInUse } from '../lib/mediaRefs';
+import { extractAllMediaIdsFromText, mediaInUse, replaceMediaIds } from '../lib/mediaRefs';
 import {
   decryptNoteVersionSnapshotsToPlain,
   encryptNoteVersionSnapshots,
@@ -1823,10 +1823,8 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         } else item.blob = record.blob;
         media.push(item);
       }
-      const remap = (raw: string) => raw.replace(/media:([a-zA-Z0-9_-]+)/g,
-        (token, source) => replacements.has(source) ? 'media:' + replacements.get(source) : token);
-      copy.content = remap(copy.content);
-      copy.icon = copy.icon && remap(copy.icon);
+      copy.content = replaceMediaIds(copy.content, replacements);
+      copy.icon = copy.icon && replaceMediaIds(copy.icon, replacements);
       if (original.lock && key) {
         copy.lock = await encryptWithSessionKey(copy, key);
         copy.content = '';

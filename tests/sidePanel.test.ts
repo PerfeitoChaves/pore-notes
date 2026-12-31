@@ -7,6 +7,7 @@ import {
   pruneLibraryFolderIds,
   removeLibraryMediaIds,
   serializeMediaLibraryIds,
+  resolveLibraryFolder,
   setLibraryMediaFolder,
   setLibraryMediaName,
 } from '../src/lib/mediaLibrary.ts';
@@ -231,5 +232,17 @@ describe('system media library manifest', () => {
     assert.deepEqual(afterRemove.ids, ['m2', 'm3']);
     assert.deepEqual(afterRemove.names, {});
     assert.deepEqual(afterRemove.folders, { m_note: 'folder_b' });
+  });
+
+  it('keeps a file out of every folder when the user puts it there, even if its page is in one', () => {
+    const valid = new Set(['folder_a', 'folder_b']);
+    const place = (text: string) => resolveLibraryFolder(parseMediaLibraryManifest(text), 'm1', valid, 'folder_a');
+    const start = serializeMediaLibraryIds(['m1']);
+    assert.equal(place(start), 'folder_a');
+    const moved = setLibraryMediaFolder(start, 'm1', 'folder_b');
+    assert.equal(place(moved), 'folder_b');
+    assert.equal(place(setLibraryMediaFolder(moved, 'm1', null)), null);
+    // A folder that is gone gives the file back to its page.
+    assert.equal(place(setLibraryMediaFolder(start, 'm1', 'folder_gone')), 'folder_a');
   });
 });

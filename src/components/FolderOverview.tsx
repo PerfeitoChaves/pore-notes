@@ -19,6 +19,7 @@ import { computeProjectProgress } from '../lib/projectProgress';
 import { matchesSearch } from '../lib/search';
 import { formatRelativeTime, getNotesInFolder } from '../lib/storage';
 import { STUDY_UPDATED_EVENT } from '../lib/studySystem';
+import { onRowKey } from '../lib/rowKeys';
 import type {
   Note,
   PageType,
@@ -346,12 +347,7 @@ export function FolderOverview({
         className={`folder-page-card${bookInfo ? ' folder-page-card--book' : ''}`}
         data-opens={`note:${note.id}`}
         onClick={() => onSelectNote(note.id)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelectNote(note.id);
-          }
-        }}
+        onKeyDown={(e) => onRowKey(e, () => onSelectNote(note.id))}
       >
         <div className="folder-page-card-top">
           <span className="folder-page-card-type">

@@ -5,7 +5,6 @@ import {
   EVENT_PHASES,
   GUEST_GROUPS,
   VENDOR_STATUS_LIST,
-  generateInstallmentPlan,
   getLocalTodayIso,
   makeEventItemId,
   sanitizeEventUrl,
@@ -33,13 +32,14 @@ import {
   SCHEDULE_TRACK_META,
   parseBulkGuestsText,
 } from '../../lib/eventsAnalytics';
+import { replanPayments } from '../../lib/eventFinances';
 import {
   formatCentsForInput,
   formatMoney,
   parseMoneyInputToCents,
   type CurrencyCode,
 } from '../../lib/finances';
-import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
+import { downloadMediaSrc, saveMediaFile } from '../../lib/mediaStore';
 import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
@@ -208,23 +208,29 @@ export function VendorModal({
   const handleGenerateInstallments = () => {
     const unitCents = parseMoneyInputToCents(unitPrice);
     const computedFromUnit = pricingModel === 'per_guest' && unitCents > 0 ? unitCents * Math.max(1, expectedGuests) : 0;
-    const total = parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted) || computedFromUnit;
+    const total = computedFromUnit || parseMoneyInputToCents(contracted) || parseMoneyInputToCents(quoted);
     if (total <= 0) {
       onNotify?.('Informe o valor orçado ou contratado antes de gerar parcelas.');
       return;
     }
     const downPaymentCents = parseMoneyInputToCents(genDown);
     const installmentsCount = Math.max(1, Math.min(60, Math.round(Number(genCount) || 1)));
-    const plan = generateInstallmentPlan({
+    const plan = replanPayments(payments, {
       totalCents: total,
       downPaymentCents,
       downPaymentDate: genStart || getLocalTodayIso(),
       installmentsCount,
       firstInstallmentDate: genStart || getLocalTodayIso(),
       method: genMethod.trim() || undefined,
-    }).map((p) => (genPaidBy.trim() ? { ...p, paidBy: genPaidBy.trim() } : p));
+    }).map((p) => (genPaidBy.trim() && !p.paid ? { ...p, paidBy: genPaidBy.trim() } : p));
+    const open = plan.filter((p) => !p.paid);
+    if (open.length === 0) {
+      onNotify?.('O que já foi pago cobre o valor inteiro: não há o que parcelar.');
+      return;
+    }
     setPayments(plan);
-    onNotify?.(`${plan.length} parcela(s) gerada(s) somando ${formatMoney(total, currency)}.`);
+    const openCents = open.reduce((sum, p) => sum + p.amountCents, 0);
+    onNotify?.(`${open.length} parcela(s) gerada(s) somando ${formatMoney(openCents, currency)}.`);
   };
 
   const handleUploadFile = async (files: FileList | null) => {
@@ -252,15 +258,11 @@ export function VendorModal({
   };
 
   const handleOpenAttachment = async (att: EventAttachment) => {
-    const url = await getMediaBlobUrl(att.mediaId);
-    if (!url) {
+    try {
+      await downloadMediaSrc(`media:${att.mediaId}`, att.name);
+    } catch {
       onNotify?.('Arquivo indisponível neste dispositivo. Sincronize com o Google Drive.');
-      return;
     }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = att.name;
-    a.click();
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -756,6 +758,7 @@ export function VendorModal({
               type="date"
               className="ev-input"
               style={{ flex: '0 0 145px' }}
+              aria-label="Vencimento"
               value={newPayDate}
               onChange={(e) => setNewPayDate(e.target.value)}
             />

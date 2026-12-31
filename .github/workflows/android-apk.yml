@@ -1,18 +1,15 @@
 name: CI Completo & Build (APK + EXE)
 
 on:
+  # A work branch is built and tried on both systems by its pull request, already joined to main.
+  # Listed below too, it went through everything twice.
   pull_request:
   workflow_dispatch:
   push:
     branches:
+      # Only main publishes.
       - main
       - CI-TESTES
-      - 'feat/**'
-      # Fix branches touch the Java too; the release step below still runs only for main.
-      - 'fix/**'
-      - 'claude/**'
-      # Built and tried on both systems before the merge; only main publishes.
-      - 'main-*'
 
 # A newer push to a work branch leaves the older build with nothing to say. On main, every
 # build is a release of its own.
@@ -34,10 +31,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install dependencies
@@ -63,10 +60,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install dependencies
@@ -90,7 +87,8 @@ jobs:
     timeout-minutes: 10
     services:
       postgres:
-        image: postgres:16
+        # The version that Supabase runs.
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: ci_local_password_only
           POSTGRES_DB: pore_test
@@ -119,14 +117,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -165,10 +163,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install dependencies
@@ -212,7 +210,7 @@ jobs:
           fetch-depth: 0
 
       - name: Scan repository for secrets
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -224,10 +222,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Audit runtime dependencies
@@ -243,7 +241,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Check new dependencies for high CVEs
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@v5.0.1
         with:
           fail-on-severity: high
 
@@ -304,14 +302,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -452,10 +450,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install dependencies
@@ -552,10 +550,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: 'npm'
 
       - name: Install dependencies
@@ -641,8 +639,7 @@ jobs:
           # download may fail without stopping the release: that is another site's trouble.
           $voice = 'http://127.0.0.1:45771/__pore_voice'
           Invoke-RestMethod "$voice/install" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"faber"}' | Out-Null
-          $pack = $null
-          for ($i = 0; $i -lt 90 -and -not $pack; $i++) {
+          for ($i = 0; $i -lt 240; $i++) {
             Start-Sleep -Seconds 1
             $pack = (Invoke-RestMethod "$voice/packs" -Headers $h).packs | Where-Object { $_.id -eq 'faber' }
             if (-not $pack) { throw 'O app instalado nao tem a biblioteca de vozes' }
@@ -653,9 +650,9 @@ jobs:
             Invoke-WebRequest "$voice/say" -Method Post -Headers $h -ContentType 'application/json' -Body '{"id":"pore|faber/faber","text":"Clara fechou o livro devagar."}' -OutFile $wav
             if ((Get-Item $wav).Length -lt 30000) { throw 'A voz do app falou curto demais' }
             Write-Host "Voz do app: ok, $([math]::Round($pack.speed, 1))x o tempo da fala"
-          } elseif ($pack.error -in 'network','' ) {
+          } elseif ($pack.error -eq 'network' -or $pack.state -eq 'downloading') {
             Write-Host "::warning::Nao deu para baixar a voz de teste ($($pack.state) $($pack.error))"
-          } else { throw "A voz do app nao funcionou: $($pack.error)" }
+          } else { throw "A voz do app nao funcionou: $($pack.state) $($pack.error)" }
 
           # Clipboard history: every copy is kept, encrypted on disk; copies a
           # password manager marks as private are left out.

@@ -15,6 +15,8 @@ import {
   contributeToGoal,
   daysInMonth,
   deleteGoalEntry,
+  MAX_FINANCE_ITEMS,
+  addFinanceItems,
   duplicateFinanceItem,
   exportFinancesToCsv,
   formatCentsForInput,
@@ -41,6 +43,7 @@ import {
   summarizeMonth,
   toggleFinanceItemActive,
   toggleOccurrencePaid,
+  updateFinanceItem,
   type BudgetRule,
   type FinanceAccount,
   type FinanceCategory,
@@ -63,6 +66,7 @@ import {
   recordInvoicePayment,
   type FinanceInsightTarget,
 } from '../../lib/financesAnalytics';
+import { downloadBlob } from '../../lib/mediaStore';
 import type { Note } from '../../types/note';
 import { FinanceBadge } from '../FinanceBadge';
 import {
@@ -361,7 +365,7 @@ export function FinancesPage({
     [data, viewYear, viewMonth0, todayIso],
   );
   const summary = useMemo(() => summarizeMonth(data, monthOccurrences), [data, monthOccurrences]);
-  const portfolio = useMemo(() => summarizeAccounts(data, monthOccurrences), [data, monthOccurrences]);
+  const portfolio = useMemo(() => summarizeAccounts(data, viewYear, viewMonth0, todayIso), [data, viewYear, viewMonth0, todayIso]);
   const comparison = useMemo(
     () => getMonthComparison(data, viewYear, viewMonth0, todayIso),
     [data, viewYear, viewMonth0, todayIso],
@@ -480,6 +484,23 @@ export function FinancesPage({
 
   /* ── Handlers ── */
 
+  const warnFull = () =>
+    onNotify?.(
+      `Esta página chegou ao limite de ${MAX_FINANCE_ITEMS.toLocaleString('pt-BR')} lançamentos. Crie outra página de Finanças para continuar.`,
+    );
+
+  /** Adds entries, and says so when the page has no room for them all. */
+  const addItems = (items: FinanceItem[]): number => {
+    let added = 0;
+    commit((prev) => {
+      const result = addFinanceItems(prev, items);
+      added = result.added;
+      return result.data;
+    });
+    if (added < items.length) warnFull();
+    return added;
+  };
+
   const handleOpenAdd = (
     defaultKind: FinanceKind = 'expense',
     preset?: FinanceServicePreset,
@@ -532,10 +553,9 @@ export function FinancesPage({
       ...(accountId ? { accountId, paymentMethod: accountNameMap.get(accountId) } : {}),
       active: true,
       autoPay: input.kind === 'subscription',
-      paidDates: input.kind === 'expense' || input.kind === 'income' ? [defaultDate] : [],
+      paidDates: input.kind !== 'subscription' && defaultDate <= todayIso ? [defaultDate] : [],
     };
-    commit((prev) => ({ ...prev, items: [created, ...prev.items] }));
-    onNotify?.(`Adicionado: ${cleanedName}`);
+    if (addItems([created]) > 0) onNotify?.(`Adicionado: ${cleanedName}`);
   };
 
   const handleSaveDraft = (draft: EditorDraft) => {
@@ -563,12 +583,13 @@ export function FinancesPage({
         ? Math.max(2, Math.min(48, Math.trunc(draft.installments)))
         : undefined;
 
-    commit((prev) => {
-      if (draft.editingId) {
+    if (draft.editingId) {
+      const editingId = draft.editingId;
+      commit((prev) => {
         if (draft.overrideOnly && draft.occurrenceDate) {
           const withOverride = setOccurrenceAmountOverride(
             prev,
-            draft.editingId,
+            editingId,
             draft.occurrenceDate,
             amountCents,
           );
@@ -594,35 +615,32 @@ export function FinancesPage({
           };
         }
 
-        return {
-          ...prev,
-          items: prev.items.map((it) =>
-            it.id === draft.editingId
-              ? {
-                  ...it,
-                  name: cleanedName,
-                  amountCents,
-                  kind: draft.kind,
-                  cycle: installments ? 'monthly' : draft.cycle,
-                  category: draft.category,
-                  nature: draft.nature || undefined,
-                  tags: uniqueTags.length > 0 ? uniqueTags : undefined,
-                  startDate: draft.startDate,
-                  installments,
-                  icon: cleanedIcon,
-                  color: draft.color,
-                  accountId: cleanedAccountId,
-                  toAccountId: cleanedToAccountId,
-                  paymentMethod: cleanedPayment,
-                  notes: cleanedNotes,
-                  active: draft.active,
-                  autoPay: draft.autoPay,
-                }
-              : it,
-          ),
-        };
-      }
-
+        return updateFinanceItem(
+          prev,
+          editingId,
+          {
+            name: cleanedName,
+            amountCents,
+            kind: draft.kind,
+            cycle: installments ? 'monthly' : draft.cycle,
+            category: draft.category,
+            nature: draft.nature || undefined,
+            tags: uniqueTags.length > 0 ? uniqueTags : undefined,
+            startDate: draft.startDate,
+            installments,
+            icon: cleanedIcon,
+            color: draft.color,
+            accountId: cleanedAccountId,
+            toAccountId: cleanedToAccountId,
+            paymentMethod: cleanedPayment,
+            notes: cleanedNotes,
+            active: draft.active,
+            autoPay: draft.autoPay,
+          },
+          todayIso,
+        );
+      });
+    } else {
       const created: FinanceItem = {
         id: makeFinanceItemId(),
         name: cleanedName,
@@ -642,10 +660,11 @@ export function FinancesPage({
         ...(cleanedNotes ? { notes: cleanedNotes } : {}),
         active: draft.active,
         autoPay: draft.autoPay,
-        paidDates: draft.kind === 'transfer' ? [draft.startDate] : [],
+        paidDates: draft.kind === 'transfer' && draft.startDate <= todayIso ? [draft.startDate] : [],
       };
-      return { ...prev, items: [created, ...prev.items] };
-    });
+      // With no room for it the form stays open, so what was typed is not lost.
+      if (addItems([created]) === 0) return;
+    }
 
     onNotify?.(
       draft.editingId && draft.overrideOnly
@@ -674,7 +693,7 @@ export function FinancesPage({
       return {
         ...prev,
         accounts: existed
-          ? list.map((a) => (a.id === account.id ? account : a))
+          ? list.map((a) => (a.id === account.id ? { ...account, ...(a.archived ? { archived: true } : {}) } : a))
           : [...list, account],
       };
     });
@@ -705,6 +724,10 @@ export function FinancesPage({
     note?: string;
   }) => {
     if (readOnly) return;
+    if (data.items.length >= MAX_FINANCE_ITEMS) {
+      warnFull();
+      return;
+    }
     commit((prev) => recordInvoicePayment(prev, params));
     onNotify?.(`Pagamento de fatura registrado: ${formatMoney(params.amountCents, data.currency)}`);
   };
@@ -799,41 +822,39 @@ export function FinancesPage({
 
   const handleToggleActive = (item: FinanceItem) => {
     if (readOnly) return;
-    commit((prev) => toggleFinanceItemActive(prev, item.id));
+    commit((prev) => toggleFinanceItemActive(prev, item.id, todayIso));
     onNotify?.(item.active ? `Pausado: ${item.name}` : `Reativado: ${item.name}`);
   };
 
   const handleDuplicate = (item: FinanceItem) => {
     if (readOnly) return;
+    if (data.items.length >= MAX_FINANCE_ITEMS) {
+      warnFull();
+      return;
+    }
     commit((prev) => duplicateFinanceItem(prev, item.id));
     onNotify?.(`Duplicado: ${item.name}`);
   };
 
   const handleImportItems = (items: FinanceItem[]) => {
     if (readOnly || items.length === 0) return;
-    commit((prev) => ({ ...prev, items: [...items, ...prev.items] }));
+    const added = addItems(items);
     setImportOpen(false);
     setActiveTab('ledger');
-    onNotify?.(`${items.length} lançamento(s) importado(s)`);
+    if (added === items.length) onNotify?.(`${added} lançamento(s) importado(s)`);
   };
 
   const handleExportCsv = () => {
     const csv = exportFinancesToCsv(data, viewYear, viewMonth0, todayIso);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeTitle = (note.title.trim() || 'financas')
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/gi, '-')
       .replace(/^-+|-+$/g, '');
-    a.href = url;
-    a.download = `${safeTitle || 'financas'}-${monthKey}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setPageMenuOpen(false);
-    onNotify?.('Planilha CSV exportada');
+    void downloadBlob(blob, `${safeTitle || 'financas'}-${monthKey}.csv`).then((ok) =>
+      onNotify?.(ok ? 'Planilha CSV exportada' : 'Não foi possível salvar a planilha'),
+    );
   };
 
   const handleSaveMenuBudget = (e: FormEvent) => {
@@ -1049,8 +1070,6 @@ export function FinancesPage({
               {pageMenuOpen && (
                 <div
                   className="cascade-menu cascade-menu--right"
-                  role="menu"
-                  aria-label="Opções de Finanças"
                   style={{ width: 264 }}
                 >
                   {!readOnly && (
@@ -1090,8 +1109,12 @@ export function FinancesPage({
                           </button>
                         </div>
                       </form>
-                      <div className="fin-menu-divider" />
+                      <div className="fin-menu-divider" role="separator" />
+                    </>
+                  )}
 
+                  <div className="fin-menu-list" role="menu" aria-label="Opções de Finanças">
+                    {!readOnly && (
                       <button
                         type="button"
                         role="menuitem"
@@ -1104,111 +1127,111 @@ export function FinancesPage({
                         <UploadIcon size={14} />
                         <span>Importar extrato (CSV / OFX)</span>
                       </button>
-                    </>
-                  )}
+                    )}
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="cascade-item"
-                    onClick={handleExportCsv}
-                  >
-                    <DownloadIcon size={14} />
-                    <span>Exportar CSV ({monthName})</span>
-                  </button>
-
-                  {!readOnly && onCreateFinancePage && (
                     <button
                       type="button"
                       role="menuitem"
                       className="cascade-item"
-                      onClick={() => {
-                        setPageMenuOpen(false);
-                        onCreateFinancePage();
-                      }}
+                      onClick={handleExportCsv}
                     >
-                      <PlusIcon size={14} />
-                      <span>Novo caderno financeiro</span>
+                      <DownloadIcon size={14} />
+                      <span>Exportar CSV ({monthName})</span>
                     </button>
-                  )}
 
-                  {!readOnly && onOpenPinModal && (
-                    <>
-                      <div className="fin-menu-divider" />
-                      {isProtected ? (
-                        <>
-                          {onLockNow && (
+                    {!readOnly && onCreateFinancePage && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setPageMenuOpen(false);
+                          onCreateFinancePage();
+                        }}
+                      >
+                        <PlusIcon size={14} />
+                        <span>Novo caderno financeiro</span>
+                      </button>
+                    )}
+
+                    {!readOnly && onOpenPinModal && (
+                      <>
+                        <div className="fin-menu-divider" role="separator" />
+                        {isProtected ? (
+                          <>
+                            {onLockNow && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="cascade-item"
+                                onClick={() => {
+                                  setPageMenuOpen(false);
+                                  onLockNow();
+                                }}
+                              >
+                                <LockIcon size={14} />
+                                <span>Trancar agora</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               role="menuitem"
                               className="cascade-item"
                               onClick={() => {
                                 setPageMenuOpen(false);
-                                onLockNow();
+                                onOpenPinModal('change');
                               }}
                             >
-                              <LockIcon size={14} />
-                              <span>Trancar agora</span>
+                              <UnlockIcon size={14} />
+                              <span>Alterar PIN</span>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="cascade-item"
+                              onClick={() => {
+                                setPageMenuOpen(false);
+                                onOpenPinModal('remove');
+                              }}
+                            >
+                              <span>Remover PIN</span>
+                            </button>
+                          </>
+                        ) : (
                           <button
                             type="button"
                             role="menuitem"
                             className="cascade-item"
                             onClick={() => {
                               setPageMenuOpen(false);
-                              onOpenPinModal('change');
+                              onOpenPinModal('set');
                             }}
                           >
-                            <UnlockIcon size={14} />
-                            <span>Alterar PIN</span>
+                            <LockIcon size={14} />
+                            <span>Proteger Finanças com PIN…</span>
                           </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="cascade-item"
-                            onClick={() => {
-                              setPageMenuOpen(false);
-                              onOpenPinModal('remove');
-                            }}
-                          >
-                            <span>Remover PIN</span>
-                          </button>
-                        </>
-                      ) : (
+                        )}
+                      </>
+                    )}
+
+                    {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
+                      <>
+                        <div className="fin-menu-divider" role="separator" />
                         <button
                           type="button"
                           role="menuitem"
-                          className="cascade-item"
+                          className="cascade-item cascade-item--danger"
                           onClick={() => {
                             setPageMenuOpen(false);
-                            onOpenPinModal('set');
+                            handleRemoveFinanceBook(note, currentBookCount);
                           }}
                         >
-                          <LockIcon size={14} />
-                          <span>Proteger Finanças com PIN…</span>
+                          <TrashIcon size={14} />
+                          <span>Excluir este caderno</span>
                         </button>
-                      )}
-                    </>
-                  )}
-
-                  {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
-                    <>
-                      <div className="fin-menu-divider" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cascade-item cascade-item--danger"
-                        onClick={() => {
-                          setPageMenuOpen(false);
-                          handleRemoveFinanceBook(note, currentBookCount);
-                        }}
-                      >
-                        <TrashIcon size={14} />
-                        <span>Excluir este caderno</span>
-                      </button>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1249,6 +1272,7 @@ export function FinancesPage({
           <FinancesOverviewTab
             data={data}
             monthName={monthNameLower}
+            isPastMonth={formatIsoDate(viewYear, viewMonth0, 1) < `${todayIso.slice(0, 7)}-01`}
             todayIso={todayIso}
             summary={summary}
             portfolio={portfolio}
@@ -1425,7 +1449,7 @@ export function FinancesPage({
                         ))}
                       </div>
 
-                      <div className="fin-cal-grid" role="grid">
+                      <div className="fin-cal-grid" role="group" aria-label={`Dias de ${monthName}`}>
                         {calendarCells.map((cell) => {
                           const occs = cell.inCurrentMonth ? occurrencesByDate.get(cell.iso) ?? [] : [];
                           const isToday = cell.iso === todayIso;

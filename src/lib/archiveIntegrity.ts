@@ -4,13 +4,10 @@ export async function sha256(bytes: Uint8Array | ArrayBuffer) {
 }
 
 export async function verifyArchive(files: Record<string, Uint8Array>): Promise<boolean> {
-  if (
-    !files ||
-    Object.getPrototypeOf(files) !== Object.prototype ||
-    Object.prototype.hasOwnProperty.call(files, '__proto__')
-  ) {
-    return false;
-  }
+  if (!files || Object.prototype.hasOwnProperty.call(files, '__proto__')) return false;
+  // An object with no prototype has nothing that a file name could change: fflate gives one.
+  const prototype = Object.getPrototypeOf(files) as unknown;
+  if (prototype !== null && prototype !== Object.prototype) return false;
   const checksum = Object.prototype.hasOwnProperty.call(files, 'checksums.json')
     ? files['checksums.json']
     : undefined;

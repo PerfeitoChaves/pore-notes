@@ -85,6 +85,8 @@ interface PoreNativePluginContract {
   setFrame(options: { color: string; dark: boolean }): Promise<void>;
   // Field names must match PoreNativePlugin.setSecureScreen (checked by tests/nativeBridge.test.ts).
   setSecureScreen(options: { enabled: boolean }): Promise<void>;
+  // Field names must match PoreNativePlugin.printPage (checked by tests/nativeBridge.test.ts).
+  printPage(options: { title: string }): Promise<void>;
   addListener(
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
@@ -138,6 +140,18 @@ export function setNativeSecureScreen(enabled: boolean): void {
   PoreNative.setSecureScreen({ enabled }).catch(() => {
     reportedSecureScreen = null;
   });
+}
+
+/** Opens the print window of the system, where a page can also be saved as PDF. */
+export async function printPage(title: string): Promise<boolean> {
+  if (!isNativeAndroid()) {
+    window.print();
+    return true;
+  }
+  return PoreNative.printPage({ title: title.trim() || 'pore.' }).then(
+    () => true,
+    () => false,
+  );
 }
 
 export async function ensureNativeAudioPermission(): Promise<boolean> {

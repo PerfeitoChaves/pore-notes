@@ -426,6 +426,15 @@ describe('The app on an Android', () => {
     await until('the note is there', async () => (await page.locator('.title-input').first().inputValue()) === 'Escrito no telefone');
   });
 
+  step('prints a page through Android, that can also save it as PDF', async () => {
+    await command('bem-vindo', 'Bem-vindo ao pore.');
+    await command('exportar imprimir', 'Exportar nota como PDF (Imprimir)');
+    await until('the print window is open', async () => (await front()).includes('com.android.printspooler') || assert.fail(await front()), 40);
+    await shoot('2-imprimir');
+    await press('BACK');
+    await until('the app is back', isInFront);
+  }, { anew: true });
+
   step('opens each of its places, and rests there', async () => {
     for (const [words, label, place] of [
       // With an animated emoji in its text.

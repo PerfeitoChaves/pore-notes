@@ -153,3 +153,30 @@ describe('CSV into a database', () => {
     assert.deepEqual(table('n,obs\na,"x; y; z"').rows, [['a', 'x; y; z']]);
   });
 });
+
+describe('an event that ends after midnight', () => {
+  const party = () => cal.createCalItem({ date: '2026-12-31', title: 'Virada', start: '22:00', end: '02:00' });
+
+  it('keeps the end it was given', () => {
+    const data = { ...cal.createDefaultCalendarData(), items: [party()] };
+    const item = cal.parseCalendarData(cal.serializeCalendarData(data)).items[0];
+    assert.equal(item.end, '02:00');
+    assert.equal(cal.timedLength('22:00', '02:00'), 240);
+    assert.equal(cal.timedLength('09:00', '10:30'), 90);
+  });
+
+  it('is drawn down to the end of its day', () => {
+    const data = { ...cal.createDefaultCalendarData(), items: [party()] };
+    const sources = [{ id: 'native:principal', kind: 'native' as const, name: '', color: '#000000', hidden: false, calendarId: 'principal' }];
+    const [placed] = cal.layoutTimedDay(cal.collectOccurrences(data, sources, [], '2026-12-31', '2026-12-31'));
+    assert.deepEqual([placed.startMin, placed.endMin], [22 * 60, 24 * 60]);
+  });
+
+  it('goes to other calendars and back with the same end', () => {
+    const data = { ...cal.createDefaultCalendarData(), items: [party()] };
+    const text = ics.exportIcs(data);
+    assert.match(text, /DTEND[^\r\n]*20270101T020000/);
+    const back = ics.parseIcs(text, 'c').items[0];
+    assert.deepEqual([back.date, back.start, back.end, back.endDate], ['2026-12-31', '22:00', '02:00', undefined]);
+  });
+});

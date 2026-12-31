@@ -25,7 +25,7 @@ import {
   type ImageAnnotationTool,
   type ImageTransformState,
 } from '../lib/imageTransform';
-import { resolveSrcToBlob } from '../lib/mediaStore';
+import { downloadBlob, resolveSrcToBlob } from '../lib/mediaStore';
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -421,16 +421,9 @@ export function ImageStudioModal({
     if (!sourceImg || !target) return;
     try {
       const { blob } = await renderFinalBlob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
       const base = (target.alt || 'imagem').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 32) || 'imagem';
-      a.download = `${base}-editada.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-      onNotify('PNG editado baixado');
+      const ok = await downloadBlob(blob, `${base}-editada.png`);
+      onNotify(ok ? 'PNG editado baixado' : 'Falha ao exportar PNG');
     } catch {
       onNotify('Falha ao exportar PNG');
     }

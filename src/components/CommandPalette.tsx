@@ -146,6 +146,7 @@ interface CommandPaletteProps {
   onUnarchiveNote: (id: string) => void;
   onDuplicateNote: (id: string) => void;
   onExportNote: () => void;
+  onPrintNote: () => void;
   onImportNote: () => void;
   onDeleteNote: (id: string) => void;
   onOpenMyDay: () => void;
@@ -307,6 +308,7 @@ export function CommandPalette({
   onUnarchiveNote,
   onDuplicateNote,
   onExportNote,
+  onPrintNote,
   onImportNote,
   onDeleteNote,
   onOpenMyDay,
@@ -1027,7 +1029,7 @@ export function CommandPalette({
             label: 'Exportar nota como PDF (Imprimir)',
             keywords: 'exportar imprimir salvar pdf',
             icon: 'pdf',
-            run: () => window.print(),
+            run: onPrintNote,
           },
         );
       }
@@ -1556,6 +1558,7 @@ export function CommandPalette({
     onUnarchiveNote,
     onDuplicateNote,
     onExportNote,
+    onPrintNote,
     onDeleteNote,
     onOpenMyDay,
     onOpenLibrary,
