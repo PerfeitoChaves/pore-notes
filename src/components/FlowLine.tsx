@@ -1,5 +1,5 @@
 import '../styles/flow-line.css';
-import { useCallback, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from 'react';
 import { useTapOutside } from '../hooks/useTapOutside';
 
 export interface FlowPoint {
@@ -92,6 +92,16 @@ export function FlowLine({
     return () => watcher.disconnect();
   }, []);
 
+  // It is drawn when it is looked at: it can be far down the page.
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    const box = boxRef.current;
+    if (!box || seen) return;
+    const watcher = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { threshold: 0.5 });
+    watcher.observe(box);
+    return () => watcher.disconnect();
+  }, [seen]);
+
   const clear = useCallback(() => onActive(null), [onActive]);
   useTapOutside(boxRef, active !== null, clear);
 
@@ -127,7 +137,7 @@ export function FlowLine({
   };
 
   return (
-    <div ref={boxRef} className="flow-line" style={{ height }}>
+    <div ref={boxRef} className={`flow-line${seen ? ' is-seen' : ''}`} style={{ height }}>
       {width > 0 && spots.length > 0 && (
         <svg
           width={width}

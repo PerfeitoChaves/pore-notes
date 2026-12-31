@@ -80,11 +80,15 @@
 }
 
 /* It is drawn once, from left to right, when it comes to the screen. */
-.flow-ink {
+.flow-line:not(.is-seen) :is(.flow-ink, .flow-mark) {
+  opacity: 0;
+}
+
+.is-seen .flow-ink {
   animation: flow-draw 900ms var(--ease-out-expo) backwards;
 }
 
-.flow-mark {
+.is-seen .flow-mark {
   animation: flow-mark 200ms ease 620ms backwards;
 }
 
@@ -105,12 +109,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .flow-ink,
-  .flow-mark {
+  .is-seen :is(.flow-ink, .flow-mark) {
     animation: none;
   }
 }
 
-:root[data-motion='minimal'] :is(.flow-ink, .flow-mark) {
+:root[data-motion='minimal'] .is-seen :is(.flow-ink, .flow-mark) {
   animation: none;
+}
+
+@media print {
+  .flow-line:not(.is-seen) :is(.flow-ink, .flow-mark) {
+    opacity: 1;
+  }
 }

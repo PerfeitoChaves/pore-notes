@@ -478,9 +478,12 @@ test('The line of the money and the dots of the guests say what they show, with 
   await page.getByText(/^Dia 1 de dezembro:/).waitFor();
 
   // What a finger chose stays after it is lifted, the line does not move, and a tap elsewhere lets it go.
-  const phone = await open('events', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await open('events', { viewport: { width: 390, height: 640 }, isMobile: true, hasTouch: true });
   await openView(phone, ['Orçamento']);
   const small = phone.locator('.ev-flow svg');
+  assert.equal(await phone.locator('.ev-flow .is-seen').count(), 0, 'it was drawn while it was out of sight');
+  await small.scrollIntoViewIfNeeded();
+  await phone.locator('.ev-flow .is-seen').waitFor();
   const middle = await spot(small, 0.5);
   await phone.touchscreen.tap(middle.x, middle.y);
   await phone.locator('.ev-flow-said').getByText('Sem parcelas').waitFor();

@@ -3078,8 +3078,9 @@ button.ev-item-text:hover .ev-item-title,
   border-bottom: 0;
 }
 
-.ev-vendor.is-discarded .ev-vendor-row {
-  opacity: 0.62;
+/* Quiet, and still to be read: a colour of the text, and not a veil over it. */
+.ev-vendor.is-discarded .ev-vendor-row :is(.ev-item-title, .ev-vendor-status, .ev-item-side) {
+  color: var(--ink-muted);
 }
 
 .ev-vendor-row {
@@ -3327,8 +3328,8 @@ a.ev-btn {
   border-bottom: 0;
 }
 
-.ev-compare-row.is-discarded {
-  opacity: 0.62;
+.ev-compare-row.is-discarded :is(.ev-item-title, strong) {
+  color: var(--ink-muted);
 }
 
 .ev-compare-price {
