@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { guardPage, openApp, skip } from './app.mjs';
+import { EVENT_VIEWS, FINANCE_VIEWS, HUBS_NOW, openHubs, openView } from './hubs.mjs';
 
 const require = createRequire(import.meta.url);
 const axeSource = readFileSync(require.resolve('axe-core/axe.min.js'), 'utf8');
@@ -141,4 +142,45 @@ test('axe-core WCAG audit & desktop/mobile light/dark visual captures', { skip, 
   assert.deepEqual(critical, [], `Critical WCAG violations found:\n${critical.join('\n')}`);
 
   await guard.check();
+});
+
+// With little in them, these screens do not show most of what they have.
+test('Finanças and Eventos with something of everything in them, in each view', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const look = async (device, options) => {
+    const page = await browser.newPage(options);
+    const guard = guardPage(t, page);
+    await page.clock.setFixedTime(new Date(HUBS_NOW));
+    await page.goto(url, { waitUntil: 'load' });
+    await page.locator('.title-input').first().waitFor();
+    await openHubs(page);
+    const faults = [];
+    const audit = async (where) => {
+      // What is opening or closing is seen through for a moment.
+      await page.evaluate(() => Promise.all(document.getAnimations()
+        .filter((it) => it.effect.getComputedTiming().endTime !== Infinity).map((it) => it.finished.catch(() => {}))));
+      const { severe } = await auditPage(page, where);
+      faults.push(...severe.map((v) => `${device}, ${where}: ${v.id} in ${v.nodes.map((n) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+    };
+    for (const [screen, views] of [['finances', FINANCE_VIEWS], ['events', EVENT_VIEWS]]) {
+      await page.evaluate((id) => document.querySelector(`[data-opens="${id}"]:not(.stage-ghost *)`).click(), `screen:${screen}`);
+      await page.locator(screen === 'finances' ? '.fin-page:not(.stage-ghost *)' : '.ev-page:not(.stage-ghost *)').waitFor();
+      for (const names of views) {
+        await openView(page, names);
+        await audit(names.at(-1));
+      }
+      if (screen !== 'finances') continue;
+      await page.getByRole('button', { name: 'Opções de Finanças' }).click();
+      await page.getByRole('menu', { name: 'Opções de Finanças' }).waitFor();
+      await audit('the menu');
+      await page.getByRole('button', { name: 'Opções de Finanças' }).click();
+    }
+    await guard.check();
+    return faults;
+  };
+  const faults = await Promise.all([
+    look('computer', { viewport: { width: 1440, height: 900 } }),
+    look('phone', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }),
+  ]);
+  assert.deepEqual(faults.flat(), []);
 });

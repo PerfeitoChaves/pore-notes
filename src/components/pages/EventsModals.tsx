@@ -39,7 +39,7 @@ import {
   parseMoneyInputToCents,
   type CurrencyCode,
 } from '../../lib/finances';
-import { getMediaBlobUrl, saveMediaFile } from '../../lib/mediaStore';
+import { downloadMediaSrc, saveMediaFile } from '../../lib/mediaStore';
 import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
@@ -258,15 +258,11 @@ export function VendorModal({
   };
 
   const handleOpenAttachment = async (att: EventAttachment) => {
-    const url = await getMediaBlobUrl(att.mediaId);
-    if (!url) {
+    try {
+      await downloadMediaSrc(`media:${att.mediaId}`, att.name);
+    } catch {
       onNotify?.('Arquivo indisponível neste dispositivo. Sincronize com o Google Drive.');
-      return;
     }
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = att.name;
-    a.click();
   };
 
   const handleSubmit = (e: FormEvent) => {
@@ -762,6 +758,7 @@ export function VendorModal({
               type="date"
               className="ev-input"
               style={{ flex: '0 0 145px' }}
+              aria-label="Vencimento"
               value={newPayDate}
               onChange={(e) => setNewPayDate(e.target.value)}
             />

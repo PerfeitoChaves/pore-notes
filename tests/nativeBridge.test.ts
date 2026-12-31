@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 // The Capacitor bridge is untyped across the language boundary: a field renamed on one side
@@ -173,5 +173,24 @@ describe('Android reading-aloud bridge', () => {
       assert.match(manifest, new RegExp(`android\\.permission\\.${permission}"`), permission);
     }
     assert.match(manifest, /<queries>[\s\S]*android\.intent\.action\.TTS_SERVICE/);
+  });
+});
+
+describe('What leaves the app', () => {
+  it('goes through the ways that work on a phone', () => {
+    // An Android WebView has no downloads for a link to a blob, and window.print() does nothing in it.
+    const alone: string[] = [];
+    for (const name of readdirSync(new URL('../src', import.meta.url), { recursive: true, encoding: 'utf8' })) {
+      const file = name.replaceAll('\\', '/');
+      if (!/\.tsx?$/.test(file) || file === 'lib/mediaStore.ts' || file === 'lib/poreNative.ts') continue;
+      if (/\.download = |window\.print\(/.test(read(`../src/${file}`))) alone.push(file);
+    }
+    assert.deepEqual(alone, []);
+  });
+
+  it('prints with the title that the app gives', () => {
+    assert.match(ts, /PoreNative\.printPage\(\{ title/);
+    assert.ok(javaReads('printPage').has('title'));
+    assert.match(javaMethod('printPage'), /createPrintDocumentAdapter/);
   });
 });

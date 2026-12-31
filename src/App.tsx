@@ -168,6 +168,7 @@ import {
   base64ToBlob,
   drainInboundNativeActions,
   isNativeAndroid,
+  printPage,
   setNativeSecureScreen,
   subscribeInboundNativeActions,
   syncNativeHomeWidgets,
@@ -2091,6 +2092,11 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     },
     [activeEventNoteId, allEventNotes, permanentlyDeleteNote, readOnly],
   );
+
+  const handlePrintNote = async (noteId: string | null) => {
+    const title = notes.find((n) => n.id === noteId)?.title ?? '';
+    if (!(await printPage(title))) showFeedback('Este aparelho não abriu a impressão.');
+  };
 
   /** Saves a page of Finanças. A bill of an event that was paid there is paid in the event too. */
   const handleUpdateFinanceContent = useCallback(
@@ -4937,6 +4943,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           void duplicateNote(id).catch(err => showFeedback(err instanceof Error ? err.message : 'Falha ao duplicar'));
         }}
         onExportNote={handleExportNote}
+        onPrintNote={() => void handlePrintNote(activeNoteId)}
         onImportNote={handleTriggerImport}
         onDeleteNote={deleteNote}
         onOpenMyDay={handleOpenMyDay}
@@ -5494,9 +5501,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onPrintNote={(targetNoteId) => {
           if (activeNoteId !== targetNoteId) {
             handleSelectNote(targetNoteId);
-            window.setTimeout(() => window.print(), 140);
+            window.setTimeout(() => void handlePrintNote(targetNoteId), 140);
           } else {
-            window.print();
+            void handlePrintNote(targetNoteId);
           }
         }}
             onOpenGraph={() => setGraphOpen(true)}

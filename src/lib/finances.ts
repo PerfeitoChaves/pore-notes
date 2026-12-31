@@ -628,7 +628,8 @@ export function formatMoneyParts(cents: number, currency: CurrencyCode = 'BRL'):
   const wholeStr = String(wholeInt).replace(/\B(?=(\d{3})+(?!\d))/g, meta.thousandsSep);
   const decimalStr = `${meta.decimalSep}${String(decInt).padStart(2, '0')}`;
   const sign = negative ? '-' : '';
-  const sep = meta.spaceAfterSymbol ? ' ' : '';
+  // One that a line does not break at: the symbol stays with its sum.
+  const sep = meta.spaceAfterSymbol ? '\u00a0' : '';
   const formatted = `${sign}${meta.symbol}${sep}${wholeStr}${decimalStr}`;
 
   return {
@@ -642,6 +643,11 @@ export function formatMoneyParts(cents: number, currency: CurrencyCode = 'BRL'):
 
 export function formatMoney(cents: number, currency: CurrencyCode = 'BRL'): string {
   return formatMoneyParts(cents, currency).formatted;
+}
+
+/** Text that leaves the app, where a space that looks like the others and is not would get in the way. */
+export function withPlainSpaces(text: string): string {
+  return text.replace(/\u00a0/g, ' ');
 }
 
 /**
@@ -1128,16 +1134,32 @@ export function serializeFinancesData(data: FinancesData): string {
 
 /* ─────────────────────────── Recurrence Engine ─────────────────────────── */
 
+function getCardIds(data: FinancesData): ReadonlySet<string> {
+  return new Set((data.accounts ?? []).filter((a) => a.type === 'credit').map((a) => a.id));
+}
+
+/**
+ * Whether a charge needs nobody to mark it as paid. What is bought with a card is paid on the
+ * spot, by the card: what can be late is the card's invoice.
+ */
+function paysItself(item: FinanceItem, date: string, todayIso: string, cardIds: ReadonlySet<string>): boolean {
+  if (item.kind === 'expense' || item.kind === 'subscription') {
+    if (item.accountId && cardIds.has(item.accountId)) return date <= todayIso;
+  }
+  return Boolean(item.autoPay) && date < todayIso;
+}
+
 function buildOccurrence(
   item: FinanceItem,
   date: string,
   todayIso: string,
+  cardIds: ReadonlySet<string>,
   installmentIndex?: number,
   installmentTotal?: number,
 ): FinanceOccurrence {
   const isExplicitPaid = item.paidDates.includes(date);
   const isExplicitUnpaid = (item.unpaidDates ?? []).includes(date);
-  const isAutoPaid = Boolean(item.autoPay) && date < todayIso && !isExplicitUnpaid;
+  const isAutoPaid = !isExplicitUnpaid && paysItself(item, date, todayIso, cardIds);
   const paid = isExplicitPaid || isAutoPaid;
 
   let status: OccurrenceStatus;
@@ -1185,12 +1207,13 @@ export function getOccurrencesForMonth(
   todayIso: string,
 ): FinanceOccurrence[] {
   const results: FinanceOccurrence[] = [];
+  const cardIds = getCardIds(data);
   const monthStartIso = formatIsoDate(year, monthIndex0, 1);
   const monthDays = daysInMonth(year, monthIndex0);
   const monthEndIso = formatIsoDate(year, monthIndex0, monthDays);
 
   const push = (item: FinanceItem, date: string, index?: number, total?: number) => {
-    if (!isPausedOn(item, date)) results.push(buildOccurrence(item, date, todayIso, index, total));
+    if (!isPausedOn(item, date)) results.push(buildOccurrence(item, date, todayIso, cardIds, index, total));
   };
 
   for (const item of data.items) {
@@ -1202,7 +1225,7 @@ export function getOccurrencesForMonth(
       // Paused by a version that did not write down when: only what was marked paid is known.
       for (const paidDate of item.paidDates) {
         if (paidDate >= monthStartIso && paidDate <= monthEndIso) {
-          results.push(buildOccurrence(item, paidDate, todayIso));
+          results.push(buildOccurrence(item, paidDate, todayIso, cardIds));
         }
       }
       continue;
@@ -1823,7 +1846,7 @@ export function getNextOccurrenceDate(item: FinanceItem, fromIso: string): strin
 
 /**
  * Toggles paid/unpaid state for a specific item occurrence date, cleanly
- * respecting `autoPay` for past dates via `paidDates` and `unpaidDates`.
+ * respecting what pays itself for past dates via `paidDates` and `unpaidDates`.
  */
 export function toggleOccurrencePaid(
   data: FinancesData,
@@ -1831,23 +1854,25 @@ export function toggleOccurrencePaid(
   dateIso: string,
   todayIso: string,
 ): FinancesData {
+  const cardIds = getCardIds(data);
   return {
     ...data,
     items: data.items.map((item) => {
       if (item.id !== itemId) return item;
+      const isAutomatic = paysItself(item, dateIso, todayIso, cardIds);
       const paidSet = new Set(item.paidDates);
       const unpaidSet = new Set(item.unpaidDates ?? []);
-      const isAutoPaid = Boolean(item.autoPay) && dateIso < todayIso && !unpaidSet.has(dateIso);
+      const isAutoPaid = isAutomatic && !unpaidSet.has(dateIso);
       const currentlyPaid = paidSet.has(dateIso) || isAutoPaid;
 
       if (currentlyPaid) {
         paidSet.delete(dateIso);
-        if (item.autoPay && dateIso < todayIso) {
+        if (isAutomatic) {
           unpaidSet.add(dateIso);
         }
       } else {
         unpaidSet.delete(dateIso);
-        if (!(item.autoPay && dateIso < todayIso)) {
+        if (!isAutomatic) {
           paidSet.add(dateIso);
         }
       }
@@ -2258,7 +2283,7 @@ export function exportFinancesToMarkdown(
     }
   }
 
-  return lines.join('\n');
+  return withPlainSpaces(lines.join('\n'));
 }
 
 /* ─────────────────────────── Analytics, Installments & CSV ─────────────────────────── */

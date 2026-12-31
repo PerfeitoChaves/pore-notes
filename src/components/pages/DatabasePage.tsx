@@ -26,6 +26,7 @@ import {
   type DatabaseSummaryKind,
   type DatabaseViewMode,
 } from '../../lib/pageTypes';
+import { downloadBlob } from '../../lib/mediaStore';
 import type { Note } from '../../types/note';
 import { EmptyStateArt } from '../EmptyStateArt';
 import {
@@ -499,16 +500,12 @@ export function DatabasePage({
   const handleExportCsv = () => {
     const csv = exportDatabaseToCsv(data);
     const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeName = (note.title.trim() || 'base-de-dados')
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/gi, '-');
-    a.href = url;
-    a.download = `${safeName}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    onNotify?.('CSV exportado com sucesso');
+    void downloadBlob(blob, `${safeName}.csv`).then((ok) =>
+      onNotify?.(ok ? 'CSV exportado com sucesso' : 'Não foi possível salvar o CSV'),
+    );
   };
 
   const handleImportCsv = async (e: ChangeEvent<HTMLInputElement>) => {

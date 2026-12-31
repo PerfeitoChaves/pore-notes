@@ -5,12 +5,15 @@ import {
   addFinanceItems,
   collectUpcomingFinances,
   countTodayUnpaidFinances,
+  getCardDebtOn,
   getOccurrencesForMonth,
   MAX_FINANCE_ITEMS,
   parseFinancesData,
   serializeFinancesData,
   setFinanceItemActive,
   summarizeAccounts,
+  summarizeMonth,
+  toggleOccurrencePaid,
   updateFinanceItem,
   type FinanceAccount,
   type FinanceItem,
@@ -302,5 +305,32 @@ describe('a card with no closing day', () => {
     assert.equal(inv.invoiceMonthKey, '2027-01');
     assert.equal(inv.remainingCents, 130_00);
     assert.equal(of(data, 'card', 2026, 11, '2026-12-31').statementCents, 130_00);
+  });
+});
+
+describe('what is bought with a card', () => {
+  const today = '2026-12-22';
+  const data = book([bank, card], [
+    item({ id: 'laptop', cycle: 'monthly', installments: 10, startDate: '2026-11-21', accountId: 'card' }),
+    item({ id: 'now', startDate: today, accountId: 'card' }),
+    item({ id: 'rent', cycle: 'monthly', startDate: '2026-12-12', accountId: 'bank' }),
+  ]);
+  const page = { id: 'n', title: 'Finanças', pageType: 'finances', content: serializeFinancesData(data) } as Note;
+  const status = (d: FinancesData) => Object.fromEntries(getOccurrencesForMonth(d, 2026, 11, today).map((o) => [o.item.id, o.status]));
+
+  it('is not late: the card has paid it, and its invoice is what has a date', () => {
+    assert.deepEqual(status(data), { laptop: 'paid', now: 'paid', rent: 'overdue' });
+    assert.equal(summarizeMonth(data, getOccurrencesForMonth(data, 2026, 11, today)).overdueCount, 1);
+    assert.equal(countTodayUnpaidFinances([page], new Set(), today), 1);
+    assert.equal(collectUpcomingFinances([page], new Set(), today).overdueCount, 1);
+    // The next ones are still to come, and what is owed on the card is the same.
+    assert.equal(getOccurrencesForMonth(data, 2027, 0, today).find((o) => o.item.id === 'laptop')!.status, 'upcoming');
+    assert.equal(getCardDebtOn(data, card, today, today), 300_00);
+  });
+
+  it('can still be marked by hand, and back', () => {
+    const off = toggleOccurrencePaid(data, 'laptop', '2026-12-21', today);
+    assert.equal(status(off).laptop, 'overdue');
+    assert.deepEqual(toggleOccurrencePaid(off, 'laptop', '2026-12-21', today).items[0], { ...data.items[0], unpaidDates: undefined });
   });
 });

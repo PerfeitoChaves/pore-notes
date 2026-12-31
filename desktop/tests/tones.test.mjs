@@ -7,6 +7,7 @@ import { ICON_ACCENT_OPTIONS, PAGE_THEME_OPTIONS, SURFACE_THEME_OPTIONS } from '
 import { TEXT_COLORS } from '../../src/data/mediaCatalog.ts';
 import { openApp, skip } from './app.mjs';
 import { openBook } from './book.mjs';
+import { EVENT_VIEWS, FINANCE_VIEWS, HUBS_NOW, openHubs, openView } from './hubs.mjs';
 import { newPage } from './new-page.mjs';
 
 /** Every tone, light and dark, and every theme that a page can have of its own, in a light and in a dark app. */
@@ -262,6 +263,20 @@ test('the background tones', { skip, timeout: 120000 }, async (t) => {
       await reads(page, DRESSED);
     }
   });
+
+  for (const [where, screen, views] of [['the money', 'finances', FINANCE_VIEWS], ['an event', 'events', EVENT_VIEWS]]) {
+    await t.test(`let ${where} be read, in each of its views`, async () => {
+      const page = await open({ now: HUBS_NOW });
+      await openHubs(page);
+      await page.locator(`.app-rail [data-opens="screen:${screen}"]`).click();
+      const faults = [];
+      for (const names of views) {
+        await openView(page, names);
+        await reads(page, [...TONES, ...PAGES]).catch((e) => faults.push(...(e.actual ?? [e.message]).map((it) => `${names.at(-1)}: ${it}`)));
+      }
+      assert.deepEqual(faults, []);
+    });
+  }
 
   await t.test('let the bar of a phone be read, whatever the accent', async () => {
     const page = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });

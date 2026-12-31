@@ -1,5 +1,5 @@
 import { randomToken } from './randomId.ts';
-import { formatMoney, parseFinancesData, type CurrencyCode } from './finances.ts';
+import { formatMoney, parseFinancesData, withPlainSpaces, type CurrencyCode } from './finances.ts';
 import type { Note } from '../types/note.ts';
 
 /* ───────────────────────────── Types ───────────────────────────── */
@@ -2275,7 +2275,7 @@ export function exportEventToMarkdown(data: EventData, title: string): string {
     lines.push('## Observações', '', data.notes, '');
   }
 
-  return lines.join('\n').trim();
+  return withPlainSpaces(lines.join('\n').trim());
 }
 
 export function exportEventBudgetCsv(data: EventData): string {

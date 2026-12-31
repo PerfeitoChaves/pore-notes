@@ -66,6 +66,7 @@ import {
   recordInvoicePayment,
   type FinanceInsightTarget,
 } from '../../lib/financesAnalytics';
+import { downloadBlob } from '../../lib/mediaStore';
 import type { Note } from '../../types/note';
 import { FinanceBadge } from '../FinanceBadge';
 import {
@@ -846,20 +847,14 @@ export function FinancesPage({
   const handleExportCsv = () => {
     const csv = exportFinancesToCsv(data, viewYear, viewMonth0, todayIso);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
     const safeTitle = (note.title.trim() || 'financas')
       .toLowerCase()
       .replace(/[^a-z0-9-_]+/gi, '-')
       .replace(/^-+|-+$/g, '');
-    a.href = url;
-    a.download = `${safeTitle || 'financas'}-${monthKey}.csv`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setPageMenuOpen(false);
-    onNotify?.('Planilha CSV exportada');
+    void downloadBlob(blob, `${safeTitle || 'financas'}-${monthKey}.csv`).then((ok) =>
+      onNotify?.(ok ? 'Planilha CSV exportada' : 'Não foi possível salvar a planilha'),
+    );
   };
 
   const handleSaveMenuBudget = (e: FormEvent) => {
@@ -1075,8 +1070,6 @@ export function FinancesPage({
               {pageMenuOpen && (
                 <div
                   className="cascade-menu cascade-menu--right"
-                  role="menu"
-                  aria-label="Opções de Finanças"
                   style={{ width: 264 }}
                 >
                   {!readOnly && (
@@ -1116,8 +1109,12 @@ export function FinancesPage({
                           </button>
                         </div>
                       </form>
-                      <div className="fin-menu-divider" />
+                      <div className="fin-menu-divider" role="separator" />
+                    </>
+                  )}
 
+                  <div className="fin-menu-list" role="menu" aria-label="Opções de Finanças">
+                    {!readOnly && (
                       <button
                         type="button"
                         role="menuitem"
@@ -1130,111 +1127,111 @@ export function FinancesPage({
                         <UploadIcon size={14} />
                         <span>Importar extrato (CSV / OFX)</span>
                       </button>
-                    </>
-                  )}
+                    )}
 
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="cascade-item"
-                    onClick={handleExportCsv}
-                  >
-                    <DownloadIcon size={14} />
-                    <span>Exportar CSV ({monthName})</span>
-                  </button>
-
-                  {!readOnly && onCreateFinancePage && (
                     <button
                       type="button"
                       role="menuitem"
                       className="cascade-item"
-                      onClick={() => {
-                        setPageMenuOpen(false);
-                        onCreateFinancePage();
-                      }}
+                      onClick={handleExportCsv}
                     >
-                      <PlusIcon size={14} />
-                      <span>Novo caderno financeiro</span>
+                      <DownloadIcon size={14} />
+                      <span>Exportar CSV ({monthName})</span>
                     </button>
-                  )}
 
-                  {!readOnly && onOpenPinModal && (
-                    <>
-                      <div className="fin-menu-divider" />
-                      {isProtected ? (
-                        <>
-                          {onLockNow && (
+                    {!readOnly && onCreateFinancePage && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="cascade-item"
+                        onClick={() => {
+                          setPageMenuOpen(false);
+                          onCreateFinancePage();
+                        }}
+                      >
+                        <PlusIcon size={14} />
+                        <span>Novo caderno financeiro</span>
+                      </button>
+                    )}
+
+                    {!readOnly && onOpenPinModal && (
+                      <>
+                        <div className="fin-menu-divider" role="separator" />
+                        {isProtected ? (
+                          <>
+                            {onLockNow && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="cascade-item"
+                                onClick={() => {
+                                  setPageMenuOpen(false);
+                                  onLockNow();
+                                }}
+                              >
+                                <LockIcon size={14} />
+                                <span>Trancar agora</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               role="menuitem"
                               className="cascade-item"
                               onClick={() => {
                                 setPageMenuOpen(false);
-                                onLockNow();
+                                onOpenPinModal('change');
                               }}
                             >
-                              <LockIcon size={14} />
-                              <span>Trancar agora</span>
+                              <UnlockIcon size={14} />
+                              <span>Alterar PIN</span>
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="cascade-item"
+                              onClick={() => {
+                                setPageMenuOpen(false);
+                                onOpenPinModal('remove');
+                              }}
+                            >
+                              <span>Remover PIN</span>
+                            </button>
+                          </>
+                        ) : (
                           <button
                             type="button"
                             role="menuitem"
                             className="cascade-item"
                             onClick={() => {
                               setPageMenuOpen(false);
-                              onOpenPinModal('change');
+                              onOpenPinModal('set');
                             }}
                           >
-                            <UnlockIcon size={14} />
-                            <span>Alterar PIN</span>
+                            <LockIcon size={14} />
+                            <span>Proteger Finanças com PIN…</span>
                           </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="cascade-item"
-                            onClick={() => {
-                              setPageMenuOpen(false);
-                              onOpenPinModal('remove');
-                            }}
-                          >
-                            <span>Remover PIN</span>
-                          </button>
-                        </>
-                      ) : (
+                        )}
+                      </>
+                    )}
+
+                    {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
+                      <>
+                        <div className="fin-menu-divider" role="separator" />
                         <button
                           type="button"
                           role="menuitem"
-                          className="cascade-item"
+                          className="cascade-item cascade-item--danger"
                           onClick={() => {
                             setPageMenuOpen(false);
-                            onOpenPinModal('set');
+                            handleRemoveFinanceBook(note, currentBookCount);
                           }}
                         >
-                          <LockIcon size={14} />
-                          <span>Proteger Finanças com PIN…</span>
+                          <TrashIcon size={14} />
+                          <span>Excluir este caderno</span>
                         </button>
-                      )}
-                    </>
-                  )}
-
-                  {!readOnly && onDeleteFinancePage && allFinanceNotes && allFinanceNotes.length > 1 && (
-                    <>
-                      <div className="fin-menu-divider" />
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="cascade-item cascade-item--danger"
-                        onClick={() => {
-                          setPageMenuOpen(false);
-                          handleRemoveFinanceBook(note, currentBookCount);
-                        }}
-                      >
-                        <TrashIcon size={14} />
-                        <span>Excluir este caderno</span>
-                      </button>
-                    </>
-                  )}
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1452,7 +1449,7 @@ export function FinancesPage({
                         ))}
                       </div>
 
-                      <div className="fin-cal-grid" role="grid">
+                      <div className="fin-cal-grid" role="group" aria-label={`Dias de ${monthName}`}>
                         {calendarCells.map((cell) => {
                           const occs = cell.inCurrentMonth ? occurrencesByDate.get(cell.iso) ?? [] : [];
                           const isToday = cell.iso === todayIso;

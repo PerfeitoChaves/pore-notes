@@ -268,7 +268,7 @@ export function EventHeroBanner({
               <span>Novo evento</span>
             </button>
           )}
-          <button type="button" className="ev-btn ev-btn--sm" onClick={onOpenInviteCard}>
+          <button type="button" className="ev-btn ev-btn--sm ev-top-invite" onClick={onOpenInviteCard}>
             <SparklesIcon size={14} />
             <span>Convite</span>
           </button>

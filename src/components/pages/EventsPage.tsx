@@ -67,6 +67,7 @@ import {
   VendorModal,
 } from './EventsModals';
 import { removeEventTable, renameEventTable, setPaymentPaid } from '../../lib/eventFinances';
+import { downloadBlob } from '../../lib/mediaStore';
 import { EventsOverviewTab, type EventsTabId } from './EventsOverviewTab';
 import { EventsScheduleTab } from './EventsScheduleTab';
 import { EventsStudioTab } from './EventsStudioTab';
@@ -107,13 +108,7 @@ const ALL_TABS: readonly { id: EventsTabId; label: string }[] = [
 ];
 
 function triggerDownload(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  void downloadBlob(new Blob([content], { type: mime }), filename);
 }
 
 function safeSlug(raw: string): string {

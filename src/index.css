@@ -6457,8 +6457,11 @@ html[data-theme='dark'] .kanban-card {
 }
 
 .pore-meter--bar {
+  /* It grows along a row; in a column that would be its height. */
   flex: 1;
   height: 8px;
+  min-height: 8px;
+  max-height: 8px;
   border-radius: 999px;
   background-color: var(--bg-active);
   overflow: hidden;

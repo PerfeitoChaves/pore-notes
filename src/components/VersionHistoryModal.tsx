@@ -18,6 +18,7 @@ import {
   type DecodedVersionSnapshot,
   type VersionSnapshotReason,
 } from '../lib/versionHistory';
+import { downloadBlob } from '../lib/mediaStore';
 import type { Note } from '../types/note';
 import {
   ActivityLogIcon,
@@ -233,14 +234,7 @@ export function VersionHistoryModal({
       }),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `pore-log-${new Date().toISOString().slice(0, 10)}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    void downloadBlob(blob, `pore-log-${new Date().toISOString().slice(0, 10)}.md`);
   };
 
   const currentWords = note ? getTextStats(note.title, note.content).words : 0;

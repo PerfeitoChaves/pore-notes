@@ -31,7 +31,7 @@ import {
   type GuestPriority,
   type ScheduleTrack,
 } from './events.ts';
-import { formatMoney } from './finances.ts';
+import { formatMoney, withPlainSpaces } from './finances.ts';
 
 /* ─────────────────────────── Catalogs ──────────────────────────── */
 
@@ -1149,7 +1149,7 @@ export function exportEventDossierMarkdown(data: EventData, title: string): stri
     lines.push('## Observações Gerais', '', data.notes, '');
   }
 
-  return lines.join('\n').trim();
+  return withPlainSpaces(lines.join('\n').trim());
 }
 
 /* ──────────────── Smart Reschedule, Duplicate & Invite ─────────── */

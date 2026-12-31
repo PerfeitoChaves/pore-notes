@@ -17,7 +17,6 @@ import {
   getCreditCardInvoice,
   type CreditCardInvoice,
 } from '../../lib/financesAnalytics';
-import { onRowKey } from '../../lib/rowKeys';
 import { FinanceBadge, FinanceBankBadge, FinanceCardArt } from '../FinanceBadge';
 import {
   ArrowLeftRightIcon,
@@ -250,9 +249,6 @@ export function FinancesAccountsTab({
                       className={`fin-vcard${isSel ? ' is-selected' : ''}`}
                       style={{ '--fin-vcard-accent': accent } as React.CSSProperties}
                       onClick={() => setSelectedId(entry.account.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => onRowKey(e, () => setSelectedId(entry.account.id))}
                     >
                       <div className="fin-vcard-media">
                         <FinanceCardArt account={entry.account} variant="full" />
@@ -266,7 +262,10 @@ export function FinancesAccountsTab({
                               <div className="fin-vcard-inst">
                                 {entry.account.institution || 'Cartão de crédito'}
                               </div>
-                              <div className="fin-vcard-name">{entry.account.name}</div>
+                              {/* What it does is what a click on the card does. */}
+                              <button type="button" className="fin-vcard-name fin-card-pick" aria-pressed={isSel}>
+                                {entry.account.name}
+                              </button>
                             </div>
                           </div>
                           <div className="fin-vcard-head-actions">
@@ -364,15 +363,14 @@ export function FinancesAccountsTab({
                       className={`fin-account-card fin-account-card--interactive${isSel ? ' is-selected' : ''}`}
                       style={{ '--fin-acc-accent': account.color || '#2563EB' } as React.CSSProperties}
                       onClick={() => setSelectedId(account.id)}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => onRowKey(e, () => setSelectedId(account.id))}
                     >
                       <div className="fin-account-head">
                         <div className="fin-account-id">
                           <FinanceBankBadge account={account} size="lg" />
                           <div>
-                            <div className="fin-account-name">{account.name}</div>
+                            <button type="button" className="fin-account-name fin-card-pick" aria-pressed={isSel}>
+                              {account.name}
+                            </button>
                             <div className="fin-account-type">
                               {account.institution ? `${account.institution} · ` : ''}
                               {typeMeta.label}

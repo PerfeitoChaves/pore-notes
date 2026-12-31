@@ -9,14 +9,15 @@
   --ev-card-subtle: var(--bg-sidebar);
   --ev-border: color-mix(in srgb, var(--ink-primary) 10%, transparent);
   --ev-shadow: var(--shadow-floating);
-  --ev-ok: #1f7a55;
-  --ev-ok-soft: color-mix(in srgb, #1f7a55 12%, transparent);
-  --ev-warn: #b4690e;
-  --ev-warn-soft: color-mix(in srgb, #b4690e 13%, transparent);
-  --ev-danger: #b42336;
-  --ev-danger-soft: color-mix(in srgb, #b42336 12%, transparent);
-  --ev-info: #2d5c8f;
-  --ev-info-soft: color-mix(in srgb, #2d5c8f 12%, transparent);
+  /* The app's own, which can be read in every tone and in every theme of a page. */
+  --ev-ok: var(--ok);
+  --ev-ok-soft: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
+  --ev-warn: var(--warn);
+  --ev-warn-soft: color-mix(in srgb, var(--warn) 12%, var(--bg-canvas));
+  --ev-danger: var(--danger);
+  --ev-danger-soft: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
+  --ev-info: var(--tc-azul);
+  --ev-info-soft: color-mix(in srgb, var(--tc-azul) 12%, var(--bg-canvas));
   --ev-hero-accent: #8b5e3c;
   --ev-banner-bg: var(--bg-sidebar);
 }
@@ -53,15 +54,21 @@
   --ev-shadow:
     0 1px 2px rgba(0, 0, 0, 0.34),
     0 16px 34px -16px rgba(0, 0, 0, 0.5);
-  --ev-ok: #4cc38a;
-  --ev-ok-soft: rgba(76, 195, 138, 0.16);
-  --ev-warn: #f0b254;
-  --ev-warn-soft: rgba(240, 178, 84, 0.16);
-  --ev-danger: #f27484;
-  --ev-danger-soft: rgba(242, 116, 132, 0.16);
-  --ev-info: #78aee8;
-  --ev-info-soft: rgba(120, 174, 232, 0.16);
+  /* The cards are a little lighter than the page here. */
+  --ink-muted: var(--ink-muted-strong);
   --ev-hero-accent: #c9976f;
+}
+
+/* What is done or given up steps back in a fainter ink: seen through, it could not be read. */
+.ev-row.is-done,
+.ev-vendor-card.is-discarded,
+.ev-timeline-item.is-done,
+.ev-dlv-item.is-done,
+.ev-essential-row.is-done,
+.ev-hub-card.is-archived {
+  --ink-primary: var(--ink-muted);
+  --ink-secondary: var(--ink-muted);
+  color: var(--ink-muted);
 }
 
 /* Mobile-safe non-selectable controls */
@@ -130,7 +137,6 @@
 
 .ev-book-pill-meta {
   font-size: 0.72rem;
-  opacity: 0.78;
 }
 
 .ev-book-pill--add {
@@ -697,10 +703,6 @@
   min-width: 0;
 }
 
-.ev-row.is-done {
-  opacity: 0.68;
-}
-
 .ev-row-body {
   display: flex;
   flex-direction: column;
@@ -742,7 +744,7 @@
   border-radius: 6px;
   border: 1.5px solid color-mix(in srgb, var(--ink-primary) 28%, transparent);
   background: var(--ev-card-bg);
-  color: #fff;
+  color: var(--bg-canvas);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1010,10 +1012,6 @@
   border-color: color-mix(in srgb, var(--ev-ok) 35%, var(--ev-border));
 }
 
-.ev-vendor-card.is-discarded {
-  opacity: 0.62;
-}
-
 .ev-vendor-head {
   display: flex;
   align-items: flex-start;
@@ -1134,10 +1132,6 @@
   border: 1px solid var(--ev-border);
   background: var(--ev-card-bg);
   min-width: 0;
-}
-
-.ev-timeline-item.is-done {
-  opacity: 0.66;
 }
 
 .ev-timeline-time {
@@ -1345,7 +1339,7 @@
 }
 
 .ev-stars {
-  color: #d99a26;
+  color: var(--ev-warn);
   font-size: 0.8rem;
   letter-spacing: 0.04em;
 }
@@ -2178,7 +2172,6 @@
 }
 
 .ev-dlv-item.is-done {
-  opacity: 0.62;
   text-decoration: line-through;
 }
 
@@ -3302,10 +3295,6 @@
   min-width: 0;
 }
 
-.ev-essential-row.is-done {
-  opacity: 0.72;
-}
-
 .ev-essential-copy {
   flex: 1;
   min-width: 0;
@@ -3446,6 +3435,7 @@
 }
 
 .ev-theme-card.is-selected {
+  --ink-muted: var(--ink-muted-strong);
   border-color: var(--ink-primary);
   background: var(--bg-active);
 }
@@ -3774,6 +3764,13 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+/* On a phone the four do not fit in a line: the invite is also in the menu. */
+@media (max-width: 767px) {
+  .ev-top-invite {
+    display: none;
+  }
 }
 
 .ev-back-btn {
@@ -4402,8 +4399,8 @@
   min-width: 0;
 }
 
-.ev-hub-card.is-archived {
-  opacity: 0.72;
+.ev-hub-card.is-archived .ev-hub-card-cover {
+  filter: saturate(0.35);
 }
 
 .ev-hub-card-cover-btn {

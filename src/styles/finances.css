@@ -83,6 +83,12 @@
   color: var(--ink-muted);
 }
 
+.fin-menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .fin-menu-divider {
   height: 1px;
   background: var(--border-hairline);
@@ -458,7 +464,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 .fin-cal-weekday {
   font-size: 0.72rem;
   font-weight: 550;
-  color: var(--ink-faint);
+  color: var(--ink-muted);
   padding: 4px 0;
   user-select: none;
 }
@@ -492,12 +498,11 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-day--outside {
-  color: var(--ink-faint);
-  opacity: 0.45;
+  color: var(--ink-muted);
 }
 
-.fin-day--outside:hover {
-  opacity: 0.85;
+.fin-day--outside .fin-day-num {
+  font-weight: 400;
 }
 
 .fin-day--selected {
@@ -613,7 +618,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 
 .fin-day-pill--overdue {
   background: var(--danger);
-  color: #ffffff;
+  color: var(--bg-canvas);
 }
 
 .fin-day-pill--future {
@@ -997,13 +1002,16 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
   border-color: var(--border-strong);
 }
 
-.fin-row.is-paid .fin-row-body,
-.fin-row.is-paid .fin-row-right {
-  opacity: 0.74;
-}
-
-.fin-row.is-paused {
-  opacity: 0.56;
+/* What is paid or paused steps back in a fainter ink: seen through, it could not be read. */
+.fin-row.is-paid,
+.fin-row.is-paused,
+.fin-flat-row.is-paid,
+.fin-sub-card.is-paused,
+.fin-imp-row.is-dup,
+.day-fin-item.is-paid {
+  --ink-primary: var(--ink-muted);
+  --ink-secondary: var(--ink-muted);
+  color: var(--ink-muted);
 }
 
 .fin-row-body {
@@ -1047,7 +1055,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-row-tag--overdue {
-  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
   color: var(--danger);
 }
 
@@ -1123,7 +1131,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 .fin-pay-toggle.is-paid {
   background: var(--ok);
   border-color: var(--ok);
-  color: #ffffff;
+  color: var(--bg-canvas);
 }
 
 html:not([data-springs='on']) .fin-pay-toggle:active {
@@ -1835,10 +1843,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-color: var(--border-strong);
 }
 
-.day-fin-item.is-paid {
-  opacity: 0.65;
-}
-
 .day-fin-item-main {
   flex: 1;
   min-width: 0;
@@ -1942,7 +1946,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-book-pill-meta {
   font-size: 0.68rem;
   font-weight: 600;
-  opacity: 0.72;
   padding: 0 5px;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 12%, transparent);
@@ -1997,7 +2000,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-income-quick-btn:hover {
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   color: var(--ok);
   border-color: color-mix(in srgb, var(--ok) 50%, var(--border-hairline));
 }
@@ -2026,7 +2029,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-cashflow-pill--in {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   border-color: color-mix(in srgb, var(--ok) 26%, transparent);
 }
 
@@ -2036,21 +2039,21 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-cashflow-pill--net-pos {
   color: var(--ok);
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   border-color: color-mix(in srgb, var(--ok) 34%, transparent);
   font-weight: 700;
 }
 
 .fin-cashflow-pill--net-neg {
   color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
   border-color: color-mix(in srgb, var(--danger) 30%, transparent);
   font-weight: 700;
 }
 
 .fin-day-pill--income {
   background: var(--ok);
-  color: #ffffff;
+  color: var(--bg-canvas);
 }
 
 .fin-pos-text {
@@ -2073,23 +2076,23 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-row-tag--income {
-  background: color-mix(in srgb, var(--ok) 14%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   color: var(--ok);
 }
 
 .fin-row-tag--done {
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   color: var(--ok);
   margin-left: 6px;
 }
 
 .fin-cat-cap-tag.is-warn {
-  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-canvas));
   color: var(--warn);
 }
 
 .fin-cat-cap-tag.is-over {
-  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
   color: var(--danger);
 }
 
@@ -2228,6 +2231,17 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   justify-content: center;
   font-size: 1.05rem;
   flex-shrink: 0;
+}
+
+/* The name of a card or an account is the button that chooses it, and looks like the text it is. */
+.fin-card-pick {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
 .fin-account-name {
@@ -2571,7 +2585,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--danger);
-  color: #fff;
+  color: var(--bg-canvas);
   font-size: 0.65rem;
   font-weight: 700;
   display: inline-flex;
@@ -2729,17 +2743,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-delta-pill.is-good {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
+  color: var(--ok);
 }
 
 .fin-delta-pill.is-bad {
-  background: rgba(220, 38, 38, 0.12);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
   color: var(--danger);
-}
-
-[data-theme='dark'] .fin-delta-pill.is-good {
-  color: #4ade80;
 }
 
 .fin-budget-fill--income {
@@ -2747,11 +2757,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-trans-text {
-  color: #4f46e5;
-}
-
-[data-theme='dark'] .fin-trans-text {
-  color: #818cf8;
+  color: var(--tc-roxo);
 }
 
 /* Smart Insights Strip */
@@ -3220,23 +3226,23 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-inv-badge--open {
-  background: rgba(37, 99, 235, 0.14);
-  color: #1d4ed8;
+  background: color-mix(in srgb, var(--tc-azul) 12%, var(--bg-canvas));
+  color: var(--tc-azul);
 }
 
 .fin-inv-badge--closed {
-  background: rgba(217, 119, 6, 0.15);
-  color: #b45309;
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-canvas));
+  color: var(--warn);
 }
 
 .fin-inv-badge--overdue {
-  background: rgba(220, 38, 38, 0.15);
+  background: color-mix(in srgb, var(--danger) 12%, var(--bg-canvas));
   color: var(--danger);
 }
 
 .fin-inv-badge--paid {
-  background: rgba(22, 163, 74, 0.15);
-  color: #15803d;
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
+  color: var(--ok);
 }
 
 /* Real Credit Card Artwork Component */
@@ -3722,13 +3728,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-row-tag--transfer {
-  background: rgba(79, 70, 229, 0.14);
-  color: #4f46e5;
+  background: color-mix(in srgb, var(--tc-roxo) 12%, var(--bg-canvas));
+  color: var(--tc-roxo);
 }
 
 .fin-row-tag--override {
-  background: rgba(217, 119, 6, 0.15);
-  color: #b45309;
+  background: color-mix(in srgb, var(--warn) 12%, var(--bg-canvas));
+  color: var(--warn);
 }
 
 .fin-row-amount-btn {
@@ -3821,11 +3827,11 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-rule-status--ok {
-  color: #15803d;
+  color: var(--ok);
 }
 
 .fin-rule-status--warn {
-  color: #b45309;
+  color: var(--warn);
 }
 
 .fin-rule-status--over {
@@ -3966,10 +3972,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-imp-row:hover {
   background: var(--bg-hover);
-}
-
-.fin-imp-row.is-dup {
-  opacity: 0.72;
 }
 
 .fin-imp-date {
@@ -4409,10 +4411,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   transition: border-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 
-.fin-sub-card.is-paused {
-  opacity: 0.65;
-}
-
 .fin-sub-card.is-sim-cut {
   border-style: dashed;
   border-color: var(--danger);
@@ -4480,7 +4478,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-sub-cut-btn.is-active {
   background: var(--danger);
   border-color: var(--danger);
-  color: #ffffff;
+  color: var(--bg-canvas);
 }
 
 @media (max-width: 760px) {
@@ -4960,11 +4958,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-radius: 8px;
 }
 
-.fin-flat-row.is-paid .fin-row-body,
-.fin-flat-row.is-paid .fin-row-amount {
-  opacity: 0.56;
-}
-
 .fin-section-divider {
   margin-top: 14px;
   padding-top: 14px;
@@ -5148,7 +5141,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, var(--bg-canvas));
   color: var(--ok);
   flex-shrink: 0;
 }

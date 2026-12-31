@@ -19,7 +19,7 @@ export function formatDisplayMoney(
 ): string {
   if (hideValues) {
     const sym = FINANCE_CURRENCIES.find((c) => c.code === currency)?.symbol ?? 'R$';
-    return `${sym} ••••`;
+    return `${sym}\u00a0••••`;
   }
   return formatMoney(cents, currency);
 }

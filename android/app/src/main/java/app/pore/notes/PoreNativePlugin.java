@@ -14,6 +14,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
@@ -382,6 +385,27 @@ public class PoreNativePlugin extends Plugin {
             });
         }
         call.resolve();
+    }
+
+    /** Android's own print window, "Save as PDF" included: window.print() does nothing in a WebView. */
+    @PluginMethod
+    public void printPage(PluginCall call) {
+        final String title = call.getString("title", "pore.");
+        final AppCompatActivity activity = getActivity();
+        if (activity == null) {
+            call.reject("O app não está em primeiro plano.");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                PrintManager printer = (PrintManager) activity.getSystemService(Context.PRINT_SERVICE);
+                PrintDocumentAdapter page = getBridge().getWebView().createPrintDocumentAdapter(title);
+                printer.print(title, page, new PrintAttributes.Builder().build());
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Este aparelho não tem impressão."));
+            }
+        });
     }
 
     /**

@@ -221,7 +221,7 @@ export function EventCashflowBarChart({
         )}
       </div>
 
-      <div className="ev-bars-grid" role="img" aria-label="Gráfico de barras do fluxo mensal de pagamentos">
+      <div className="ev-bars-grid" role="group" aria-label="Gráfico de barras do fluxo mensal de pagamentos">
         {visible.map((m, i) => {
           const paidH = Math.round((m.paidCents / maxTotal) * 100);
           const futureCents = Math.max(0, m.pendingCents - m.overdueCents);
