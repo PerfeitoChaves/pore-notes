@@ -101,10 +101,10 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
       await press(card, 'Sair');
       // Not while something here has no copy elsewhere.
       await page.context().setOffline(true);
-      await press(card, 'Sair e tirar as notas');
+      await press(card, /Sair e tirar as notas/);
       await has(card, 'Nem tudo subiu');
       await page.context().setOffline(false);
-      await Promise.all([page.waitForEvent('load'), press(card, 'Sair e tirar as notas')]);
+      await Promise.all([page.waitForEvent('load'), press(card, /Sair e tirar as notas/)]);
       await openWindow();
       cloud.email = BIA;
       await google(card).click();
@@ -121,7 +121,7 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
       await has(card, 'Tudo em dia');
       const hers = cloud.of(ANA).length;
       await press(card, 'Sair');
-      await press(card, 'Sair e deixar as notas');
+      await press(card, /Sair e deixar as notas/);
       cloud.email = BIA;
       wroteElsewhere(cloud, BIA, 'Da Bia');
       await google(card).click();
@@ -145,7 +145,7 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
       await has(card, 'Tudo em dia');
       const mine = cloud.of(ANA).length;
       await press(card, 'Sair');
-      await press(card, 'Sair e deixar as notas');
+      await press(card, /Sair e deixar as notas/);
       cloud.email = BIA;
       await google(card).click();
       await press(card, /As duas contas são minhas/);

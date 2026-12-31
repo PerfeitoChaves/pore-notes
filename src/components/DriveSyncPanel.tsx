@@ -393,12 +393,10 @@ export function DriveSyncPanel({
               </>
             )}
           </div>
-          {status.phase === 'idle' && status.lastSyncAt && (
+          {status.phase === 'idle' && status.lastSyncAt && !mediaOnly && (
             <span className="drive-ok">
               <CheckIcon size={12} />{' '}
-              {mediaOnly
-                ? 'Fotos, vídeos, PDFs e áudios'
-                : `Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
+              {`Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
             </span>
           )}
         </div>

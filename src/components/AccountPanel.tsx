@@ -219,21 +219,23 @@ export function AccountPanel({
 
       {asking === 'leave' && (
         <>
-          <p className="drive-text">
-            Se só você usa este aparelho, deixe as notas aqui. Se ele é de mais gente, leve-as: elas continuam na sua
-            conta.
-            {driveStatus.phase === 'off' && ' As fotos e os arquivos não estão no Drive, e se perdem.'}
-          </p>
+          <div className="account-choices">
+            <button type="button" className="account-choice" disabled={busy} onClick={() => leave(false)}>
+              <strong>Sair e deixar as notas aqui</strong>
+              <span>Para quando só você usa este aparelho. Elas param de sincronizar.</span>
+            </button>
+            <button type="button" className="account-choice" disabled={busy} onClick={() => leave(true)}>
+              <strong>Sair e tirar as notas daqui</strong>
+              <span>
+                Para aparelho de mais gente. Elas continuam na sua conta.
+                {driveStatus.phase === 'off' && ' As fotos e os arquivos não estão no Drive, e se perdem.'}
+              </span>
+            </button>
+          </div>
           {failure}
           <div className="drive-actions">
             <button type="button" className="drive-btn" disabled={busy} onClick={() => setAsking(null)}>
               Cancelar
-            </button>
-            <button type="button" className="drive-btn drive-btn--danger" disabled={busy} onClick={() => leave(true)}>
-              Sair e tirar as notas
-            </button>
-            <button type="button" className="drive-btn drive-btn--primary" disabled={busy} onClick={() => leave(false)}>
-              Sair e deixar as notas
             </button>
           </div>
         </>

@@ -70,6 +70,7 @@ export function DesktopSyncModal({
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [vaultInfo, setVaultInfo] = useState<NativeVaultInfo>(() => getNativeVaultInfo());
   const [accounts, setAccounts] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
   const [newcomer, setNewcomer] = useState<Newcomer | null>(() => getArrival()?.newcomer ?? null);
   const [arrivalError, setArrivalError] = useState<Error | null>(() => getArrival()?.error ?? null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -97,6 +98,7 @@ export function DesktopSyncModal({
       arrivalTold();
     } else {
       setArrivalError(null);
+      setAdvanced(false);
     }
   }, [open, refreshFolder]);
 
@@ -235,10 +237,15 @@ export function DesktopSyncModal({
           {showsDrive && drivePanel}
 
           {(!showsDrive || !signedIn) && !newcomer && (
-            <details className="account-advanced">
+            // Drawn only once open, or a password manager would fill in a form that nobody sees.
+            <details
+              className="account-advanced"
+              open={advanced}
+              onToggle={(e) => setAdvanced(e.currentTarget.open)}
+            >
               <summary>Avançado</summary>
-              {!showsDrive && drivePanel}
-              {!signedIn && (
+              {advanced && !showsDrive && drivePanel}
+              {advanced && !signedIn && (
                 <SupabaseSyncPanel
                   status={supabaseStatus}
                   onSyncNow={onSupabaseSyncNow}
@@ -249,7 +256,7 @@ export function DesktopSyncModal({
             </details>
           )}
 
-          {!isAndroidRuntime && !isDesktopRuntime && (
+          {!isAndroidRuntime && !isDesktopRuntime && !supabaseActive && driveStatus.phase === 'off' && (
             <div className="desktop-sync-card">
               <p className="desktop-sync-hint">
                 O pore. está aberto no navegador, e as notas ficam guardadas nele. Para ter uma cópia fora daqui, entre
