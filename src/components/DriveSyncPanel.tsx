@@ -7,6 +7,7 @@ import {
   loadDriveState,
   signInWithGoogle,
 } from '../lib/driveSync';
+import { accountsOpen, entersByPage, goToGoogle } from '../lib/account';
 import type { StuckFile } from '../lib/driveFiles';
 import { formatRelativeTime } from '../lib/storage';
 import type { DriveStatus } from '../hooks/useDriveSync';
@@ -154,6 +155,7 @@ export function DriveSyncPanel({
   /** The session ended with the sync on: the notes here are of that account, and no other will do. */
   const comeBack = () =>
     void guard(async () => {
+      if (mediaOnly && (await accountsOpen()) && (await entersByPage())) return goToGoogle(status.accountEmail);
       await signIn(false);
       onChanged();
       await onSyncNow({ forceFull: true });
@@ -183,7 +185,7 @@ export function DriveSyncPanel({
         <span className={`drive-dot drive-dot--${status.phase}`} aria-hidden="true" />
         <h3>Google Drive</h3>
         {mediaOnly ? (
-          <span className="drive-badge">Imagens & arquivos</span>
+          <span className="drive-badge">Fotos e arquivos</span>
         ) : (
           enabled && <span className="drive-badge">Tempo real</span>
         )}
@@ -193,7 +195,7 @@ export function DriveSyncPanel({
         <div className="drive-form">
           <p className="drive-text">
             {mediaOnly
-              ? 'Entre com o Google para sincronizar imagens, vídeos, PDFs, EPUBs e áudios (os textos seguem pelo Supabase).'
+              ? 'Falta o Google Drive: sem ele, fotos, vídeos, PDFs e áudios ficam só neste aparelho.'
               : 'Entre com a sua conta e as notas ficam iguais no PC e no celular.'}
           </p>
           <GoogleSignIn
@@ -341,7 +343,7 @@ export function DriveSyncPanel({
 
               <p className="drive-hint">
                 {mediaOnly
-                  ? 'Modo híbrido ativo: imagens, vídeos, PDFs, EPUBs e áudios sincronizam no Google Drive enquanto os textos sincronizam pelo Supabase.'
+                  ? 'Fotos, vídeos, PDFs e áudios vão para uma pasta do seu Drive que só o pore. enxerga.'
                   : 'Cada mudança sobe em segundos. Se a mesma nota mudar em dois aparelhos, fica a edição mais recente, e a outra vai para o comparador de conflitos e histórico de versões.'}
               </p>
               {error && (
@@ -391,12 +393,10 @@ export function DriveSyncPanel({
               </>
             )}
           </div>
-          {status.phase === 'idle' && status.lastSyncAt && (
+          {status.phase === 'idle' && status.lastSyncAt && !mediaOnly && (
             <span className="drive-ok">
               <CheckIcon size={12} />{' '}
-              {mediaOnly
-                ? 'Imagens, vídeos, PDFs e arquivos · textos via Supabase'
-                : `Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
+              {`Notas, pastas${status.stuck.length ? ' e calendário' : ', calendário e arquivos'}`}
             </span>
           )}
         </div>

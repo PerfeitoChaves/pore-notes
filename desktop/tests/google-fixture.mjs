@@ -28,6 +28,8 @@ function pretendGoogle() {
   const google = {
     clients: { [APP.id]: APP.secret, [MINE.id]: MINE.secret },
     email: 'ana@exemplo.com',
+    /** Whether the person ticks the box of the Drive, when Google shows one. */
+    drive: true,
     revoked: [],
     renewed: [],
   };
@@ -40,6 +42,7 @@ function pretendGoogle() {
       return answer(200, {});
     }
     if (pathname === '/drive/v3/about') {
+      if (!google.drive) return answer(403, { error: { message: 'Insufficient Permission' } });
       return answer(200, { user: { emailAddress: init.headers.Authorization.replace('Bearer de ', '') } });
     }
     assert.equal(hostname + pathname, 'oauth2.googleapis.com/token');
@@ -56,8 +59,11 @@ function pretendGoogle() {
     const asked = codes.get(ask.code);
     assert.equal(createHash('sha256').update(ask.code_verifier).digest('base64url'), asked.code_challenge);
     assert.equal(ask.redirect_uri, asked.redirect_uri);
+    const scopes = asked.scope.split(' ').filter((scope) => google.drive || !scope.includes('drive'));
+    const proof = scopes.includes('openid')
+      && { id_token: `x.${Buffer.from(JSON.stringify({ aud: ask.client_id, email: google.email, nonce: asked.nonce })).toString('base64url')}.x` };
     return answer(200, {
-      access_token: `de ${google.email}`, expires_in: 3600, refresh_token: `sessao de ${ask.client_id}`, scope: asked.scope,
+      access_token: `de ${google.email}`, expires_in: 3600, refresh_token: `sessao de ${ask.client_id}`, scope: scopes.join(' '), ...proof,
     });
   };
   /** The person picks the account and says yes: the browser goes back to the PC. Tells what was asked. */

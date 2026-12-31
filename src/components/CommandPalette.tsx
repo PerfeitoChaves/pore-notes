@@ -172,7 +172,7 @@ interface CommandPaletteProps {
   onOpenAiSettings?: () => void;
   onOpenDesktopSync?: () => void;
   /** The notes are already on someone's Google Drive. */
-  driveOn?: boolean;
+  signedIn?: boolean;
   onExportBackup: () => void;
   onImportBackup: () => void;
   onImportProject?: () => void;
@@ -329,7 +329,7 @@ export function CommandPalette({
   onOpenAiStudio,
   onOpenAiSettings,
   onOpenDesktopSync,
-  driveOn = false,
+  signedIn = false,
   onExportBackup,
   onImportBackup,
   onImportProject,
@@ -742,7 +742,7 @@ export function CommandPalette({
             {
               id: 'action-google-drive',
               section: 'Ações' as const,
-              label: driveOn ? 'Google Drive' : 'Entrar com o Google',
+              label: signedIn ? 'Sua conta' : 'Entrar com o Google',
               shortcut: 'Ctrl+Shift+S',
               keywords: 'entrar conta login google drive sincronização sincronizar nuvem cloud backup celular pc',
               icon: 'cloud' as const,
@@ -1571,7 +1571,7 @@ export function CommandPalette({
     onRedo,
     onOpenWorkspaceSearch,
     onOpenDesktopSync,
-    driveOn,
+    signedIn,
     onExportBackup,
     onImportBackup,
     onImportProject,

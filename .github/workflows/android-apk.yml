@@ -336,6 +336,7 @@ jobs:
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run android:sync
 
@@ -354,6 +355,20 @@ jobs:
             echo "PORE_KEYSTORE_PASSWORD=$PORE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
             echo "PORE_KEY_ALIAS=${PORE_KEY_ALIAS:-pore}" >> "$GITHUB_ENV"
             echo "PORE_KEY_PASSWORD=$PORE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # GitHub gives a Dependabot PR no secrets. A key made here and thrown away is enough to
+            # build the APK and try it on the emulator. Nothing is published from a PR, and anywhere
+            # else a missing key still stops the build: phones refuse an update signed by another.
+            KS_PATH="$RUNNER_TEMP/throwaway.keystore"
+            keytool -genkeypair -keystore "$KS_PATH" -storetype PKCS12 -storepass throwaway \
+              -alias pore -keyalg RSA -keysize 2048 -validity 7 -dname "CN=Pore PR build"
+            {
+              echo "PORE_KEYSTORE_PATH=$KS_PATH"
+              echo "PORE_KEYSTORE_PASSWORD=throwaway"
+              echo "PORE_KEY_ALIAS=pore"
+              echo "PORE_KEY_PASSWORD=throwaway"
+              echo "PORE_THROWAWAY_KEY=1"
+            } >> "$GITHUB_ENV"
           fi
 
       - name: Build signed APK
@@ -386,7 +401,11 @@ jobs:
             echo "- **Versão:** \`1.0.${GITHUB_RUN_NUMBER}\` (versionCode ${GITHUB_RUN_NUMBER}) · commit \`${GITHUB_SHA::7}\` em \`${GITHUB_REF_NAME}\`"
             echo "- **SHA-1 deste APK:** \`${SHA1:-verifique dentro do app em Sincronização}\`"
             echo ""
-            echo "O **Entrar com o Google** só funciona com esse pacote e esse SHA-1 registrados, uma vez só, em https://console.cloud.google.com/auth/clients, no mesmo projeto usado no PC."
+            if [ -n "$PORE_THROWAWAY_KEY" ]; then
+              echo "**Só para teste:** assinado com uma chave descartável, porque este PR não recebe a chave do app. Não instala por cima do pore. que já está no celular."
+            else
+              echo "O **Entrar com o Google** só funciona com esse pacote e esse SHA-1 registrados, uma vez só, em https://console.cloud.google.com/auth/clients, no mesmo projeto usado no PC."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Pore.apk artifact
@@ -554,6 +573,7 @@ jobs:
           VITE_PORE_BUILD: ${{ github.run_number }}
           VITE_PORE_COMMIT: ${{ github.sha }}
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY || secrets.VITE_SUPABASE_PUBLISHABLE_KEY || vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run desktop:build
 

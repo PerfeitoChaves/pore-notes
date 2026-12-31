@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 // Alone, it is one screen to accept. With 'email' too, Google shows another, with a box to tick
 // for the Drive, and whoever leaves it unticked comes in without the permission.
 const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+/** What says who the person is. Only asked for to open an account, never for the Drive alone. */
+const WHO = 'openid email';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
@@ -413,8 +415,22 @@ async function exchangeAuthCode({ clientId, clientSecret, code, codeVerifier, re
   return data;
 }
 
-/** `chooseAccount`: shows every account of the browser, instead of going back to the last one. */
-async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
+/** The e-mail in the proof. It came from Google itself, so there is nothing to check in it. */
+function emailInProof(idToken) {
+  try {
+    const { email } = JSON.parse(Buffer.from(idToken.split('.')[1], 'base64url').toString('utf8'));
+    return typeof email === 'string' && email.includes('@') ? email : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `chooseAccount`: shows every account of the browser, instead of going back to the last one.
+ * `nonce`: brings back the proof of who it is too, with this number in it.
+ */
+async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {}) {
+  const proves = typeof nonce === 'string' && /^[0-9a-f]{64}$/.test(nonce);
   const stored = readStoredCredentials(vaultDir);
   const client = clientFor(stored);
   if (!client) throw new SignInError('Falta registrar o pore. no Google.', 'unregistered');
@@ -437,6 +453,10 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
     server: null,
     port: 0,
     timer: null,
+    /** Only here, in memory, until the page takes it. */
+    idToken: undefined,
+    drive: true,
+    accountEmail: undefined,
     waiters: new Set(),
   };
 
@@ -506,6 +526,26 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
         redirectUri,
       });
 
+      if (proves) {
+        if (!tokenData.id_token) throw new SignInError('O Google não disse qual é a conta. Tente entrar de novo.');
+        flow.idToken = tokenData.id_token;
+        flow.accountEmail = emailInProof(tokenData.id_token);
+        // With more than one thing asked for, Google lets the person leave the Drive out.
+        flow.drive = String(tokenData.scope ?? '').split(' ').includes(SCOPE);
+        if (!flow.drive) {
+          // What is kept is of whoever was in before.
+          if (stored && !stored.builtIn) saveStoredCredentials(vaultDir, client);
+          else removeStoredCredentials(vaultDir);
+          flow.status = 'done';
+          sendCallbackHtml(res, 200, {
+            ok: true,
+            title: 'Você entrou no pore.',
+            subtitle: 'As fotos e os arquivos ficam só neste PC, porque o Drive não foi permitido. Você já pode fechar esta aba.',
+          });
+          return;
+        }
+      }
+
       // The old one only serves the account and the registration it was given to.
       const same = !chooseAccount && stored?.clientId === client.clientId;
       const refreshToken = tokenData.refresh_token || (same && stored.refreshToken);
@@ -516,7 +556,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
         );
       }
 
-      const email = (await fetchAccountEmail(tokenData.access_token)) || (same ? stored.accountEmail : undefined);
+      const email = flow.accountEmail || (await fetchAccountEmail(tokenData.access_token)) || (same ? stored.accountEmail : undefined);
 
       const expiresIn = Number(tokenData.expires_in) || 3600;
       saveStoredCredentials(vaultDir, {
@@ -585,7 +625,8 @@ async function startConnectFlow(vaultDir, { chooseAccount = false } = {}) {
     client_id: client.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: SCOPE,
+    scope: proves ? `${WHO} ${SCOPE}` : SCOPE,
+    ...(proves ? { nonce } : {}),
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
     access_type: 'offline',
@@ -809,13 +850,17 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
 
     if (res.writableEnded || res.destroyed) return true;
     const stored = readStoredCredentials(vaultDir);
+    const { idToken } = flow;
+    flow.idToken = undefined;
     sendJson(res, 200, {
       ok: true,
       status: flow.status,
       error: flow.error || null,
       code: flow.code,
       connected: Boolean(stored?.refreshToken),
-      accountEmail: stored?.accountEmail || null,
+      accountEmail: flow.accountEmail || stored?.accountEmail || null,
+      drive: flow.drive,
+      idToken,
     });
     return true;
   }

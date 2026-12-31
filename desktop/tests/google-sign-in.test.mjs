@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openApp, skip } from './app.mjs';
-import { makeDriveFixture } from './drive-fixture.mjs';
+import { manyDrives } from './drive-fixture.mjs';
 import { APP, download, MINE, startPc } from './google-fixture.mjs';
 import { lockFolder } from '../../tests/browser/oldLock.ts';
 
@@ -13,35 +13,15 @@ const SHA1 = 'AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD';
 /** What only someone registering the app has any use for. */
 const TECHNICAL = /SHA-1|JSON|app\.pore\.notes|chave secreta|ID do cliente|Google Cloud|console/i;
 
-/** One Drive for each account, told apart by the token that the page shows. */
+/** One Drive for each account. */
 function drives() {
-  const all = { [ANA]: makeDriveFixture('ana'), [BIA]: makeDriveFixture('bia') };
-  const asked = [];
-  /** What the Drive of `who` answers to one request. */
-  const call = async (who, method, url, body) => {
-    const incoming = Object.assign((async function* () { if (body) yield body; })(), { method, url });
-    const res = { status: 200, writeHead: (status, headers) => Object.assign(res, { status, headers }) };
-    await new Promise((resolve) => {
-      res.end = (sent) => resolve(Object.assign(res, { body: sent }));
-      void all[who](incoming, res);
-    });
-    return res;
-  };
-  const answer = async (route) => {
-    const req = route.request();
-    const who = (await req.headerValue('authorization')).replace('Bearer de ', '');
-    const { pathname, search } = new URL(req.url());
-    asked.push({ who, method: req.method(), sent: req.postData() ?? '' });
-    if (answer.off) return route.fulfill({ status: 403, json: answer.off });
-    const res = await call(who, req.method(), pathname + search, req.postDataBuffer());
-    await route.fulfill({ status: res.status, headers: res.headers, body: res.body && Buffer.from(res.body) });
-  };
+  const all = manyDrives([ANA, BIA]);
   /** Leaves the folder as versions up to 1.0.101 did, with a passphrase. */
   const lock = (who, passphrase) => lockFolder(
-    async (method, path, body) => new Uint8Array(Buffer.from((await call(who, method, path, body && Buffer.from(body))).body ?? '')),
+    async (method, path, body) => new Uint8Array(Buffer.from((await all.call(who, method, path, body && Buffer.from(body))).body ?? '')),
     passphrase,
   );
-  return Object.assign(answer, { asked, lock, pagesOf: (who) => asked.filter((a) => a.who === who && a.sent.includes('"k":"note"')).length });
+  return Object.assign(all, { lock });
 }
 
 const signIn = (page) => page.locator('.drive-panel').getByRole('button', { name: 'Entrar com o Google' });
@@ -176,7 +156,7 @@ test('Entrar com o Google', { skip, timeout: 240_000 }, async (t) => {
     await page.locator('.drive-panel').waitFor({ state: 'detached' });
     await page.keyboard.press('Control+,');
     await page.getByRole('button', { name: /Dados/ }).first().tap();
-    const name = page.getByRole('button', { name: BIA }).getByText('Google Drive');
+    const name = page.getByRole('button', { name: BIA }).getByText('Sua conta');
     assert.ok(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), 'a long account hides what the row is');
     await context.close();
   });

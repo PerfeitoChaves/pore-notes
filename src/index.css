@@ -2957,8 +2957,9 @@ a:focus-visible {
 }
 
 .pore-table-input {
-  width: 100%;
-  /* Grows the column to its longest cell, so nothing is cut mid-word. */
+  /* Grows the column to its longest cell, so nothing is cut mid-word.
+     Not a percentage: a table squeezes those to make room for the next column. */
+  width: auto;
   field-sizing: content;
   min-width: 100%;
   max-width: 34ch;
@@ -2971,6 +2972,32 @@ a:focus-visible {
 
 .pore-table-input:focus-visible {
   outline: none;
+}
+
+/* The formatted text lies over the field, which keeps the clicks and the typing.
+   Both share one grid square, so the cell grows to fit whichever is larger. */
+.pore-table-cell {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr);
+  align-items: center;
+}
+
+.pore-table-cell > * {
+  grid-area: 1 / 1;
+}
+
+.pore-table-shown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.pore-table-input:focus + .pore-table-shown {
+  visibility: hidden;
+}
+
+.pore-table-input:not(:focus):has(+ .pore-table-shown) {
+  color: transparent;
 }
 
 .pore-table-input--head {
@@ -14840,9 +14867,26 @@ html[data-theme='dark'] .google-btn { background: #131314; border-color: #8e918f
 .google-fields summary { cursor: pointer; }
 .google-fields form { margin-top: 10px; align-items: flex-start; }
 .google-fields .drive-field { align-self: stretch; }
+.account-panel strong { overflow-wrap: anywhere; }
+.account-start { align-self: center; margin-right: auto; }
+.account-choices { display: flex; flex-direction: column; gap: 8px; }
+.account-choice {
+  display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: 10px;
+  border: 1px solid var(--border-hairline); background: transparent; font: inherit; text-align: left;
+  color: var(--ink-secondary); cursor: pointer;
+}
+.account-choice strong { font-size: 13px; font-weight: 600; color: var(--ink-primary); }
+.account-choice span { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.account-choice:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--border-strong); }
+.account-choice:disabled { opacity: 0.55; cursor: default; }
+.account-advanced > summary { font-size: 12.5px; color: var(--ink-secondary); cursor: pointer; padding: 4px 2px; }
+.account-advanced > section { margin-top: 10px; }
 @media (pointer: coarse) {
   .google-btn { width: 100%; font-size: 17px; }
-  .google-registration .drive-btn, .drive-copy-btn { min-height: 40px; padding-inline: 14px; }
+  .google-registration .drive-btn, .account-panel .drive-btn, .drive-copy-btn { min-height: 40px; padding-inline: 14px; }
+  .account-panel .drive-link, .account-advanced > summary { min-height: 40px; display: flex; align-items: center; }
+  .account-advanced > summary::before { content: '▸'; margin-right: 6px; }
+  .account-advanced[open] > summary::before { content: '▾'; }
 }
 
 /* ───────────────────────── pore. Proprietary Icon System ───────────────────────── */

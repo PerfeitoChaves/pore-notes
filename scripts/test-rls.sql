@@ -151,4 +151,70 @@ BEGIN
 END $$;
 COMMIT;
 
+-- 6. One person cannot fill the database, and who is over the limit can still shrink.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+DO $$
+DECLARE
+  bob uuid := '22222222-2222-2222-2222-222222222222';
+BEGIN
+  INSERT INTO public.pore_notes (user_id, id, content, content_hash, created_at, updated_at)
+  SELECT bob, 'big-' || i, repeat('x', 2000000), 'h', 1, 1 FROM generate_series(1, 10) i;
+  BEGIN
+    INSERT INTO public.pore_notes (user_id, id, content, content_hash, created_at, updated_at)
+    VALUES (bob, 'one-too-many', repeat('x', 2000000), 'h', 1, 1);
+    RAISE EXCEPTION 'FAIL: the quota let 22 MB in';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'pore_quota_exceeded' THEN RAISE; END IF;
+  END;
+  -- As the app writes: insert, or update what is there.
+  BEGIN
+    INSERT INTO public.pore_notes (user_id, id, content, content_hash, created_at, updated_at)
+    SELECT bob, 'small-' || i, repeat('x', 100), 'h', 1, 1 FROM generate_series(1, 20000) i
+    ON CONFLICT (user_id, id) DO UPDATE SET content = excluded.content;
+    RAISE EXCEPTION 'FAIL: the quota let 20 thousand pages in';
+  EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM <> 'pore_quota_exceeded' THEN RAISE; END IF;
+  END;
+END $$;
+COMMIT;
+-- Over the limit without going through the check, as if the limit had been lowered.
+INSERT INTO public.pore_notes (user_id, id, content, content_hash, created_at, updated_at)
+VALUES ('22222222-2222-2222-2222-222222222222', 'over', repeat('x', 2000000), 'h', 1, 1);
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+UPDATE public.pore_notes SET content = '', deleted_at = 2 WHERE id = 'big-1';
+COMMIT;
+
+-- 7. Deleting the account takes all of it, and nothing of anyone else.
+BEGIN;
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  BEGIN
+    PERFORM public.pore_delete_account();
+    RAISE EXCEPTION 'FAIL: anon could call pore_delete_account';
+  EXCEPTION WHEN insufficient_privilege THEN
+    NULL;
+  END;
+END $$;
+COMMIT;
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+SELECT public.pore_delete_account();
+COMMIT;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM auth.users WHERE email = 'bob@example.test')
+    OR EXISTS (SELECT 1 FROM public.pore_notes WHERE user_id = '22222222-2222-2222-2222-222222222222') THEN
+    RAISE EXCEPTION 'FAIL: something of Bob was left behind';
+  END IF;
+  IF (SELECT count(*) FROM public.pore_notes WHERE user_id = '11111111-1111-1111-1111-111111111111') <> 2 THEN
+    RAISE EXCEPTION 'FAIL: deleting Bob touched Alice';
+  END IF;
+END $$;
+
 SELECT 'RLS & schema constraints verified successfully.' AS result;

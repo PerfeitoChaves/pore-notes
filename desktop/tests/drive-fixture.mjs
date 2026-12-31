@@ -73,3 +73,31 @@ export function makeDriveFixture(name = 'fixture') {
     return json({ id: keep(fileId, descriptor, bytes) });
   };
 }
+
+/** One Drive for each account, told apart by the token that the page shows: `de ana@exemplo.com`. Goes in `route`. */
+export function manyDrives(emails) {
+  const all = Object.fromEntries(emails.map((email) => [email, makeDriveFixture(email.split('@')[0])]));
+  const asked = [];
+  /** What the Drive of `who` answers to one request. */
+  const call = async (who, method, url, body) => {
+    const incoming = Object.assign((async function* () { if (body) yield body; })(), { method, url });
+    const res = { status: 200, writeHead: (status, headers) => Object.assign(res, { status, headers }) };
+    await new Promise((resolve) => {
+      res.end = (sent) => resolve(Object.assign(res, { body: sent }));
+      void all[who](incoming, res);
+    });
+    return res;
+  };
+  const answer = async (route) => {
+    const req = route.request();
+    const who = (await req.headerValue('authorization')).replace('Bearer de ', '');
+    const { pathname, search } = new URL(req.url());
+    asked.push({ who, method: req.method(), sent: req.postData() ?? '' });
+    if (answer.off) return route.fulfill({ status: 403, json: answer.off });
+    const res = await call(who, req.method(), pathname + search, req.postDataBuffer());
+    await route.fulfill({ status: res.status, headers: res.headers, body: res.body && Buffer.from(res.body) });
+  };
+  return Object.assign(answer, {
+    asked, call, pagesOf: (who) => asked.filter((a) => a.who === who && a.sent.includes('"k":"note"')).length,
+  });
+}

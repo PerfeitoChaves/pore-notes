@@ -69,7 +69,9 @@ test('axe-core WCAG audit & desktop/mobile light/dark visual captures', { skip, 
   const reports = [];
 
   // 1. Meu Dia (light)
-  await page.keyboard.press('Alt+h');
+  // By its button, which the click waits for. The network rests before a slow machine has drawn the
+  // app, and a key pressed by then reaches nobody.
+  await page.locator('.app-rail .app-rail-btn[data-opens="screen:myday"]').click();
   await live('.myday-view').waitFor({ state: 'visible' });
   await page.waitForTimeout(250);
   await maybeShot(page, 'a11y-myday-light-desktop.png');

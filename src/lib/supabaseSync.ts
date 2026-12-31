@@ -27,6 +27,23 @@ import {
 export class SupabaseAuthError extends Error {}
 export class SupabaseConfigError extends Error {}
 
+/**
+ * Someone else signed in on a device that has the notes of another account. Nothing was joined:
+ * only the person knows if both are theirs. `adoptSession` goes on, with the session kept here.
+ */
+export class OtherAccountError extends Error {
+  readonly session: SupabaseSession;
+  /** The account the notes of this device belong to, when its address is known. */
+  readonly owner?: string;
+  /** What Google gave for the Drive, when it came through the browser. */
+  driveToken?: string;
+  constructor(session: SupabaseSession, owner?: string) {
+    super(`As notas deste aparelho são de ${owner ?? 'outra conta'}.`);
+    this.session = session;
+    this.owner = owner;
+  }
+}
+
 export interface SupabaseConfig {
   url: string;
   anonKey: string;
@@ -81,6 +98,10 @@ export interface SupabaseSignUpResult {
 const CONFIG_KEY = 'pore.supabase.config.v1';
 const SESSION_KEY = 'pore.supabase.session.v1';
 const STATE_KEY = 'pore.supabase.state.v1';
+/** Whose notes are on this device. It outlives the sign-out, as the notes do. */
+const OWNER_KEY = 'pore.supabase.owner.v1';
+/** The proof that whoever comes back from Google's page is who left from here. */
+const VERIFIER_KEY = 'pore.supabase.verifier.v1';
 const FETCH_TIMEOUT_MS = 18_000;
 const TOKEN_REFRESH_MARGIN_MS = 90_000;
 /** Mirrors the 2 MB CHECK constraint in `supabase/schema.sql`. */
@@ -285,6 +306,14 @@ export function saveSupabaseState(state: SupabaseSyncState): void {
   storageSet(STATE_KEY, JSON.stringify(state));
 }
 
+/**
+ * Forgets what was last agreed with the cloud, as on a device that just connected. Without this, a
+ * device that lost its pages and kept this record would erase every one of them from the cloud.
+ */
+export function forgetSupabaseBaseline(): void {
+  saveSupabaseState({ ...loadSupabaseState(), notes: {}, structure: undefined, study: undefined });
+}
+
 export function isSupabaseTextSyncActive(): boolean {
   return loadSupabaseState().enabled && Boolean(loadSupabaseConfig());
 }
@@ -392,6 +421,22 @@ function translateSupabaseError(status: number, body: Record<string, unknown> | 
   if (code === '42P01' || /relation .* does not exist/i.test(msg)) {
     return 'Tabelas ainda não criadas no Supabase. Copie e execute o SQL no SQL Editor do projeto.';
   }
+  const reason = String(body?.error_code ?? '');
+  if (reason === 'signup_disabled' || /signups? not allowed/i.test(msg)) {
+    return 'O pore. não está aceitando contas novas agora.';
+  }
+  if (reason === 'provider_disabled' || /provider .*not enabled/i.test(msg)) {
+    return 'O login com o Google ainda não foi ligado no servidor do pore.';
+  }
+  if (/audience/i.test(msg)) {
+    return 'Este app entra no Google com um registro que o servidor do pore. não conhece.';
+  }
+  if (body?.code === 'PGRST202') {
+    return 'Este servidor ainda não sabe apagar contas: falta rodar nele o SQL novo do pore.';
+  }
+  if (/pore_quota_exceeded/.test(msg)) {
+    return 'Sua conta chegou ao limite de espaço para textos. Esvazie a lixeira ou apague páginas grandes.';
+  }
   if (/invalid login credentials/i.test(msg)) {
     return 'E-mail ou senha incorretos.';
   }
@@ -431,7 +476,7 @@ async function sbFetch(
   path: string,
   init: RequestInit & { accessToken?: string } = {},
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; status: number; data: unknown }> {
+): Promise<{ ok: boolean; status: number; data: unknown; total?: number }> {
   const { accessToken, headers, ...rest } = init;
   const reqHeaders: Record<string, string> = {
     apikey: config.anonKey,
@@ -455,7 +500,77 @@ async function sbFetch(
   }
 
   const data = await parseJsonSafe(res);
-  return { ok: res.ok, status: res.status, data };
+  // "0-999/2300": how many there are in all, when it was asked with `count=exact`.
+  const total = Number(res.headers.get('Content-Range')?.split('/')[1] || NaN);
+  return { ok: res.ok, status: res.status, data, total: Number.isFinite(total) ? total : undefined };
+}
+
+/** The rows a request brought. Throws what to tell the person if it was refused. */
+function rowsOf<T>(res: { ok: boolean; status: number; data: unknown }): T[] {
+  if (res.ok) return Array.isArray(res.data) ? (res.data as T[]) : [];
+  if (res.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
+  throw new Error(translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null));
+}
+
+/** What tells one version of a note from another, without its text. */
+type NoteIndexRow = Pick<SupabaseNoteRow, 'id' | 'content_hash' | 'updated_at' | 'deleted_at'>;
+
+const PAGE_ROWS = 1000;
+
+/**
+ * Every note of the account, without the text. The server cuts an answer at 1000 rows and says
+ * nothing about it: whoever took the first page for all would erase from the device the notes that
+ * did not come.
+ */
+async function listRemoteNotes(
+  config: SupabaseConfig,
+  accessToken: string,
+  fetchImpl: typeof fetch,
+): Promise<Map<string, NoteIndexRow>> {
+  const all = new Map<string, NoteIndexRow>();
+  let last = '';
+  for (;;) {
+    const after = last ? `&id=gt.${encodeURIComponent(last)}` : '';
+    const res = await sbFetch(
+      config,
+      `/rest/v1/pore_notes?select=id,content_hash,updated_at,deleted_at&order=id.asc&limit=${PAGE_ROWS}${after}`,
+      { method: 'GET', accessToken, headers: { Prefer: 'count=exact' } },
+      fetchImpl,
+    );
+    const rows = rowsOf<NoteIndexRow>(res);
+    const before = all.size;
+    for (const row of rows) {
+      if (row && typeof row.id === 'string' && row.id) {
+        all.set(row.id, row);
+        last = row.id;
+      }
+    }
+    // The total counts from `last` on. Without it, only a page with nothing new is the end.
+    if (all.size === before || (res.total !== undefined && rows.length >= res.total)) return all;
+  }
+}
+
+/** These notes, whole. One that was deleted meanwhile does not come. */
+async function fetchRemoteNotes(
+  config: SupabaseConfig,
+  accessToken: string,
+  ids: string[],
+  fetchImpl: typeof fetch,
+): Promise<Map<string, SupabaseNoteRow>> {
+  const found = new Map<string, SupabaseNoteRow>();
+  const batches: string[][] = [];
+  for (let i = 0; i < ids.length; i += 50) batches.push(ids.slice(i, i + 50));
+  await pool(batches, 4, async (batch) => {
+    const list = batch.map((id) => `"${id.replace(/[\\"]/g, '\\$&')}"`).join(',');
+    const res = await sbFetch(
+      config,
+      `/rest/v1/pore_notes?select=user_id,id,title,content,page_type,meta,content_hash,created_at,updated_at,deleted_at&id=in.(${encodeURIComponent(list)})`,
+      { method: 'GET', accessToken },
+      fetchImpl,
+    );
+    for (const row of rowsOf<SupabaseNoteRow>(res)) if (row.deleted_at == null) found.set(row.id, row);
+  });
+  return found;
 }
 
 function parseSessionPayload(
@@ -482,6 +597,178 @@ function parseSessionPayload(
 }
 
 /* ───────────────────────────── Auth Operations ───────────────────────────── */
+
+function localOwner(): { id?: string; email?: string } | null {
+  try {
+    const raw = JSON.parse(storageGet(OWNER_KEY) ?? 'null') as { id?: string; email?: string } | null;
+    if (raw && typeof raw.id === 'string') return raw;
+  } catch {
+    // Ignore corrupt JSON
+  }
+  // Signed in before the owner was kept.
+  const session = loadSupabaseSession();
+  if (session) return { id: session.userId, email: session.email };
+  const email = loadSupabaseState().accountEmail;
+  return email ? { email } : null;
+}
+
+/** This account is the one of this device from here on. `join`: with the notes of another in it. */
+export function adoptSession(session: SupabaseSession, join = true): void {
+  const owner = localOwner();
+  const same =
+    !owner || (owner.id ? owner.id === session.userId : owner.email?.toLowerCase() === session.email.toLowerCase());
+  if (!same && !join) throw new OtherAccountError(session, owner.email);
+  const prev = loadSupabaseState();
+  saveSupabaseSession(session);
+  storageSet(OWNER_KEY, JSON.stringify({ id: session.userId, email: session.email }));
+  saveSupabaseState({
+    ...(same ? prev : { notes: {} }),
+    enabled: true,
+    accountEmail: session.email,
+    lastError: undefined,
+  });
+}
+
+/** The account is of nobody on this device any more: whoever comes next is not asked about it. */
+export function forgetOwner(): void {
+  storageRemove(OWNER_KEY);
+}
+
+/** Signs in, and makes the account if there is none, with what `body` proves. */
+async function enterWith(
+  grant: 'id_token' | 'pkce',
+  body: Record<string, unknown>,
+  fetchImpl: typeof fetch,
+): Promise<{ session: SupabaseSession; data: Record<string, unknown> }> {
+  const config = loadSupabaseConfig();
+  if (!config) throw new SupabaseConfigError('Supabase não configurado.');
+  const res = await sbFetch(
+    config,
+    `/auth/v1/token?grant_type=${grant}`,
+    { method: 'POST', body: JSON.stringify(body) },
+    fetchImpl,
+  );
+  const data = (res.data as Record<string, unknown>) ?? {};
+  if (!res.ok) throw new SupabaseAuthError(translateSupabaseError(res.status, data));
+  const session = parseSessionPayload(data, '');
+  if (!session) throw new SupabaseAuthError('Resposta de login inválida do Supabase.');
+  return { session, data };
+}
+
+const randomText = () =>
+  btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+
+const sha256 = async (text: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)));
+
+/**
+ * A number used once. Google writes `hashed` in the proof it gives, and only who has `raw` can use
+ * it: a proof that leaks is worth nothing.
+ */
+export async function createNonce(): Promise<{ raw: string; hashed: string }> {
+  const raw = randomText();
+  const hashed = Array.from(await sha256(raw), (b) => b.toString(16).padStart(2, '0')).join('');
+  return { raw, hashed };
+}
+
+/** Enters with the proof that Google gave to the app: on the PC and on the phone. */
+export async function enterWithGoogleProof(
+  idToken: string,
+  nonce: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SupabaseSession> {
+  const { session } = await enterWith('id_token', { provider: 'google', id_token: idToken, nonce }, fetchImpl);
+  adoptSession(session, false);
+  return session;
+}
+
+/** In a browser: the address to go to, which comes back to `returnTo`. */
+export async function googlePageUrl(returnTo: string, scope: string, email?: string): Promise<string> {
+  const config = loadSupabaseConfig();
+  if (!config) throw new SupabaseConfigError('Supabase não configurado.');
+  const verifier = randomText() + randomText();
+  storageSet(VERIFIER_KEY, verifier);
+  const challenge = btoa(String.fromCharCode(...(await sha256(verifier))))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  const ask = new URLSearchParams({
+    provider: 'google',
+    redirect_to: returnTo,
+    scopes: scope,
+    code_challenge: challenge,
+    code_challenge_method: 's256',
+    // The one who is in already only goes back for the Drive, whose key lasts an hour in a browser.
+    ...(email ? { login_hint: email } : { prompt: 'select_account' }),
+  });
+  return `${config.url}/auth/v1/authorize?${ask}`;
+}
+
+/** Whether this page is the way back from Google's. */
+export function isBackFromGoogle(search: string): boolean {
+  const q = new URLSearchParams(search);
+  return Boolean(storageGet(VERIFIER_KEY)) && (q.has('code') || q.has('error'));
+}
+
+/** What the browser brought back from Google's page: the account, and the key to the Drive folder. */
+export async function finishGooglePage(
+  search: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ session: SupabaseSession; driveToken?: string }> {
+  const q = new URLSearchParams(search);
+  const verifier = storageGet(VERIFIER_KEY) ?? '';
+  storageRemove(VERIFIER_KEY);
+  const code = q.get('code');
+  if (!code) {
+    if (q.get('error') === 'access_denied') throw new SupabaseAuthError('Você saiu da página do Google antes de entrar.');
+    throw new SupabaseAuthError(
+      translateSupabaseError(400, { error_code: q.get('error_code'), msg: q.get('error_description') }),
+    );
+  }
+  const { session, data } = await enterWith('pkce', { auth_code: code, code_verifier: verifier }, fetchImpl);
+  const driveToken = typeof data.provider_token === 'string' ? data.provider_token : undefined;
+  try {
+    adoptSession(session, false);
+  } catch (err) {
+    if (err instanceof OtherAccountError) err.driveToken = driveToken;
+    throw err;
+  }
+  return { session, driveToken };
+}
+
+/**
+ * Whether the server takes whoever comes with Google. It is asked, because it is switched on in its
+ * panel, and a button that only ends in a refusal is worse than none.
+ */
+export async function takesGoogle(fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const config = loadSupabaseConfig();
+  if (!config) return false;
+  const res = await sbFetch(config, '/auth/v1/settings', { method: 'GET' }, fetchImpl).catch(() => null);
+  const external = (res?.data as { external?: { google?: boolean } } | null)?.external;
+  return external?.google === true;
+}
+
+/** Waits for a sync that is still going, so that it writes nothing after what comes next. */
+export async function supabaseSettled(): Promise<void> {
+  await activeSyncPromise?.catch(() => {});
+}
+
+/** Erases the account and every text of it from the cloud. What is on this device stays. */
+export async function deleteSupabaseAccount(fetchImpl: typeof fetch = fetch): Promise<void> {
+  const { config, session } = await ensureSupabaseSession(fetchImpl);
+  const res = await sbFetch(
+    config,
+    '/rest/v1/rpc/pore_delete_account',
+    { method: 'POST', accessToken: session.accessToken, body: '{}' },
+    fetchImpl,
+  );
+  if (!res.ok) throw new Error(translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null));
+  saveSupabaseSession(null);
+  storageRemove(OWNER_KEY);
+  saveSupabaseState({ enabled: false, notes: {} });
+}
 
 export async function signInWithSupabase(
   configInput: SupabaseConfig,
@@ -514,15 +801,7 @@ export async function signInWithSupabase(
   if (!session) {
     throw new SupabaseAuthError('Resposta de login inválida do Supabase.');
   }
-  saveSupabaseSession(session);
-  const prevState = loadSupabaseState();
-  const sameUser = !prevState.accountEmail || prevState.accountEmail === session.email;
-  saveSupabaseState({
-    ...(sameUser ? prevState : { enabled: true, notes: {} }),
-    enabled: true,
-    accountEmail: session.email,
-    lastError: undefined,
-  });
+  adoptSession(session, false);
   return session;
 }
 
@@ -556,12 +835,7 @@ export async function signUpWithSupabase(
 
   const session = parseSessionPayload(res.data, cleanEmail);
   if (session) {
-    saveSupabaseSession(session);
-    saveSupabaseState({
-      enabled: true,
-      accountEmail: session.email,
-      notes: {},
-    });
+    adoptSession(session, false);
     return { signedIn: true, email: session.email, needsEmailConfirmation: false };
   }
   return { signedIn: false, email: cleanEmail, needsEmailConfirmation: true };
@@ -731,46 +1005,26 @@ async function runSupabaseSyncPass(
   let needsFollowUp = false;
 
   try {
-    // 1. Pull remote notes & workspace/study state in parallel
-    const [notesRes, stateRes] = await Promise.all([
+    // 1. What the cloud has, by its hashes: the text only comes for what changed.
+    const [remoteMap, stateRes] = await Promise.all([
+      listRemoteNotes(config, session.accessToken, fetchImpl),
       sbFetch(
         config,
-        '/rest/v1/pore_notes?select=user_id,id,title,content,page_type,meta,content_hash,created_at,updated_at,deleted_at',
-        { method: 'GET', accessToken: session.accessToken },
-        fetchImpl,
-      ),
-      sbFetch(
-        config,
-        '/rest/v1/pore_state?select=user_id,key,payload,content_hash,updated_at',
+        '/rest/v1/pore_state?select=key,content_hash,updated_at',
         { method: 'GET', accessToken: session.accessToken },
         fetchImpl,
       ),
     ]);
-
-    if (!notesRes.ok) {
-      if (notesRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
-      throw new Error(
-        translateSupabaseError(notesRes.status, (notesRes.data as Record<string, unknown>) ?? null),
+    const remoteStateRows = rowsOf<Omit<SupabaseStateRow, 'payload' | 'user_id'>>(stateRes);
+    const remotePayload = async (key: SupabaseStateRow['key']): Promise<unknown> => {
+      const res = await sbFetch(
+        config,
+        `/rest/v1/pore_state?select=payload&key=eq.${key}`,
+        { method: 'GET', accessToken: session.accessToken },
+        fetchImpl,
       );
-    }
-    if (!stateRes.ok) {
-      if (stateRes.status === 401) throw new SupabaseAuthError(translateSupabaseError(401, null));
-      throw new Error(
-        translateSupabaseError(stateRes.status, (stateRes.data as Record<string, unknown>) ?? null),
-      );
-    }
-
-    const remoteRows = Array.isArray(notesRes.data) ? (notesRes.data as SupabaseNoteRow[]) : [];
-    const remoteStateRows = Array.isArray(stateRes.data)
-      ? (stateRes.data as SupabaseStateRow[])
-      : [];
-
-    const remoteMap = new Map<string, SupabaseNoteRow>();
-    for (const row of remoteRows) {
-      if (row && typeof row.id === 'string' && row.id) {
-        remoteMap.set(row.id, row);
-      }
-    }
+      return rowsOf<{ payload: unknown }>(res)[0]?.payload;
+    };
 
     const snap0 = await adapter.getSnapshot();
     const { notes, structure } = snap0;
@@ -789,12 +1043,31 @@ async function runSupabaseSyncPass(
     const pendingUpserts: Array<{ note: Note; rh: string }> = [];
     const pendingDeletes: string[] = [];
 
+    const localHashes = new Map(notes.map((n) => [n.id, computeNoteSyncHash(n, adapter.normalize)]));
+    const changedThere = [...remoteMap.values()].filter(
+      (row) =>
+        row.deleted_at == null &&
+        row.content_hash !== localHashes.get(row.id) &&
+        row.content_hash !== ownNoteState(row.id)?.h,
+    );
+    const texts = await fetchRemoteNotes(config, session.accessToken, changedThere.map((row) => row.id), fetchImpl);
+    for (const { id } of changedThere) {
+      const row = texts.get(id);
+      if (row) {
+        remoteMap.set(id, row);
+      } else {
+        // Deleted between the list and the text: the next pass sees it as it is.
+        allIds.delete(id);
+        needsFollowUp = true;
+      }
+    }
+
     for (const id of allIds) {
       const L = localMap.get(id);
-      const R = remoteMap.get(id);
+      const R = remoteMap.get(id) as SupabaseNoteRow | undefined;
       const remoteActive = Boolean(R && R.deleted_at == null);
       const S = ownNoteState(id);
-      const lh = L ? computeNoteSyncHash(L, adapter.normalize) : '';
+      const lh = localHashes.get(id) ?? '';
       const rh = remoteActive && R ? R.content_hash : '';
       const localChanged = !S || lh !== S.h;
       const remoteChanged = !S || rh !== S.h;
@@ -821,8 +1094,9 @@ async function runSupabaseSyncPass(
           }
         }
       } else if (L && !remoteActive) {
-        if (S && !localChanged) {
-          // Deleted remotely while untouched locally -> remove local copy.
+        if (R && S && !localChanged) {
+          // Deleted remotely while untouched locally -> remove local copy. A deletion always leaves
+          // its mark there: with no row at all, it was the cloud that was emptied, and the note goes up again.
           pendingDeletes.push(id);
         } else if (R && R.deleted_at != null && Number(R.deleted_at) > L.updatedAt && !S) {
           // Remote tombstone is newer than untouched local install -> honor deletion.
@@ -947,7 +1221,7 @@ async function runSupabaseSyncPass(
         await pushStateRow('workspace', structure, lsh, u);
         state.structure = { h: lsh, u };
       } else {
-        const remoteStructure = adapter.normalizeStructure(remoteWsRow.payload);
+        const remoteStructure = adapter.normalizeStructure(await remotePayload('workspace'));
         if (remoteStructure) {
           if (localChanged) {
             const merge = <T extends { id: string }>(a: T[], b: T[]) => {
@@ -998,7 +1272,7 @@ async function runSupabaseSyncPass(
         await pushStateRow('study', localStudy, lsth, Date.now());
         state.study = { h: lsth };
       } else {
-        const remoteStudy = normalizeStudySyncData(remoteStudyRow.payload);
+        const remoteStudy = normalizeStudySyncData(await remotePayload('study'));
         if (remoteStudy) {
           const current = readStudySyncData();
           const merged = mergeStudySyncData(current, remoteStudy);

@@ -10,6 +10,10 @@ import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialUnknownException;
+import androidx.credentials.exceptions.NoCredentialException;
+
 import com.google.android.gms.auth.api.identity.AuthorizationClient;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
@@ -20,6 +24,7 @@ import com.google.android.gms.common.api.Status;
 import com.google.android.gms.common.internal.safeparcel.SafeParcelableSerializer;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -129,6 +134,25 @@ public class PoreGoogleAuthTest {
         assertEquals("ana@exemplo.com", again.getAccount().name);
         assertEquals("com.google", again.getAccount().type);
         assertEquals(AuthorizationRequest.Prompt.NOT_SET, again.getPrompt());
+    }
+
+    @Test
+    public void provesWhoItIsToTheServerAlone() {
+        GetSignInWithGoogleOption asked = (GetSignInWithGoogleOption)
+            PoreGoogleAuthPlugin.whoRequest("servidor.apps.googleusercontent.com", "um-numero").getCredentialOptions().get(0);
+        assertEquals("servidor.apps.googleusercontent.com", asked.getServerClientId());
+        assertEquals("um-numero", asked.getNonce());
+    }
+
+    @Test
+    public void saysWhyThePhoneDidNotLetIn() {
+        assertEquals("cancelled", PoreGoogleAuthPlugin.refusal(new GetCredentialCancellationException("activity is cancelled by the user.")).code);
+        assertEquals("unregistered", PoreGoogleAuthPlugin.refusal(
+            new GetCredentialUnknownException("[28444] Developer console is not set up correctly.")).code);
+        PoreGoogleAuthPlugin.Refusal reauth = PoreGoogleAuthPlugin.refusal(new GetCredentialCancellationException("[16] Account reauth failed."));
+        assertNull(reauth.code);
+        assertTrue(reauth.getMessage().contains("reauth"));
+        assertTrue(PoreGoogleAuthPlugin.refusal(new NoCredentialException("none")).getMessage().contains("Não há conta"));
     }
 
     /** Google's side of the phone: knows one account, and notes whose Drive was asked for. */

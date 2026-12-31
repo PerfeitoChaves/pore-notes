@@ -316,7 +316,7 @@ describe('The app on an Android', () => {
     });
 
   const command = async (words, label) => {
-    await tap(page.getByRole('button', { name: 'Buscar páginas e comandos' }));
+    await tap(page.getByRole('button', { name: 'Pesquisar páginas e comandos' }));
     await page.locator('.palette-dialog input').fill(words);
     await tap(page.locator('.palette-dialog').getByText(label).first());
     await page.locator('.palette-dialog').waitFor({ state: 'detached' });

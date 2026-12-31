@@ -68,6 +68,31 @@ describe('signing in with Google on the PC', () => {
     assert.equal((await pc.call('token', {})).accessToken, 'de bia@exemplo.com');
   });
 
+  it('proves who it is, once, to whoever asks for an account', async () => {
+    pc.ship(APP);
+    const { authUrl, flowId } = await pc.call('connect', { chooseAccount: true, nonce: 'a1'.repeat(32) });
+    const asked = await pc.google.sayYes(authUrl);
+    assert.deepEqual(asked.scope.split(' ').sort(), ['email', 'https://www.googleapis.com/auth/drive.appdata', 'openid']);
+    const end = await pc.call(`wait?flowId=${flowId}`);
+    const { email, nonce } = JSON.parse(Buffer.from(end.idToken.split('.')[1], 'base64url'));
+    assert.deepEqual([end.status, end.drive, email, nonce], ['done', true, 'ana@exemplo.com', 'a1'.repeat(32)]);
+    assert.equal((await pc.call(`wait?flowId=${flowId}`)).idToken, undefined);
+    assert.ok(!readFileSync(record(), 'utf8').includes(end.idToken));
+  });
+
+  it('lets in whoever does not tick the Drive, and keeps nothing that opens it', async () => {
+    pc.ship(APP);
+    await signIn();
+    pc.google.drive = false;
+    pc.google.email = 'bia@exemplo.com';
+    const { authUrl, flowId } = await pc.call('connect', { chooseAccount: true, nonce: 'a1'.repeat(32) });
+    await pc.google.sayYes(authUrl);
+    const end = await pc.call(`wait?flowId=${flowId}`);
+    assert.deepEqual([end.status, end.drive, end.accountEmail], ['done', false, 'bia@exemplo.com']);
+    assert.ok(end.idToken);
+    assert.deepEqual([(await pc.call('status')).connected, (await pc.call('token', {})).needsAuth], [false, true]);
+  });
+
   it('says that the registration is missing when there is none', async () => {
     assert.equal((await pc.call('status')).configured, false);
     const refused = await pc.call('connect', {});

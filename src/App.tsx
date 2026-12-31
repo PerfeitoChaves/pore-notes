@@ -84,6 +84,7 @@ import { usePrefs } from './hooks/usePrefs';
 import { useKeySound } from './hooks/useKeySound';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
+import { hasArrival } from './lib/account';
 import { createDefaultBookData, parseBookData } from './lib/bookData';
 import {
   createAttachmentBlock,
@@ -501,7 +502,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyTargetId, setHistoryTargetId] = useState<string | null>(null);
-  const [desktopSyncOpen, setDesktopSyncOpen] = useState(false);
+  // Back from Google's page, the window that sent the person there is what they expect to see.
+  const [desktopSyncOpen, setDesktopSyncOpen] = useState(hasArrival);
   const [appSettingsOpen, setAppSettingsOpen] = useState(false);
   const [appSettingsSection, setAppSettingsSection] = useState<AppSettingsSection>('appearance');
   const [graphOpen, setGraphOpen] = useState(false);
@@ -1567,6 +1569,12 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     setSidebarOpen,
     showFeedback,
   });
+
+  /** For whoever leaves the account and takes the notes along. */
+  const emptyWorkspace = useCallback(
+    () => restoreWorkspaceBackup({ notes: [], structure: { folders: [], categories: [] }, mediaRecords: [] }),
+    [restoreWorkspaceBackup],
+  );
 
   useEffect(() => {
     if (backupModal) setLazyLoaded((p) => (p.backup ? p : { ...p, backup: true }));
@@ -4992,7 +5000,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenWorkspaceSearch={() => setWorkspaceSearchOpen(true)}
         onOpenReviewer={() => setReviewerOpen(true)}
         onOpenDesktopSync={() => setDesktopSyncOpen(true)}
-        driveOn={driveStatus.phase !== 'off'}
+        signedIn={driveStatus.phase !== 'off' || supabaseStatus.phase !== 'off'}
         onExportBackup={handleExportBackup}
         onImportBackup={handleTriggerImportBackup}
         onImportProject={readOnly ? undefined : () => handleTriggerImportProject()}
@@ -5366,6 +5374,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             supabaseStatus={supabaseStatus}
             onSupabaseSyncNow={supabaseSyncNow}
             onSupabaseChanged={refreshSupabase}
+            onEmptyWorkspace={emptyWorkspace}
+            onExportBackup={handleExportBackup}
             onOpenConflictResolver={() => openConflictResolver()}
           />
         </Suspense>

@@ -15,6 +15,16 @@ import android.os.Build;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.content.ContextCompat;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialCancellationException;
+import androidx.credentials.exceptions.GetCredentialException;
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException;
+import androidx.credentials.exceptions.NoCredentialException;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -30,6 +40,8 @@ import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.CommonStatusCodes;
 import com.google.android.gms.common.api.Scope;
 import com.google.android.gms.tasks.Task;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import org.json.JSONObject;
 
@@ -191,6 +203,71 @@ public class PoreGoogleAuthPlugin extends Plugin {
     /** To show every account of the phone, instead of going back to the last one. */
     private static boolean choosesAccount(PluginCall call) {
         return Boolean.TRUE.equals(call.getBoolean("chooseAccount", false));
+    }
+
+    /** Who the person is, proved to {@code serverClientId} alone, and with this number in the proof. */
+    static GetCredentialRequest whoRequest(String serverClientId, String nonce) {
+        return new GetCredentialRequest.Builder()
+            .addCredentialOption(new GetSignInWithGoogleOption.Builder(serverClientId).setNonce(nonce).build())
+            .build();
+    }
+
+    static Refusal refusal(GetCredentialException e) {
+        String said = String.valueOf(e.getMessage());
+        if (said.contains("Developer console") || said.contains("28444")) {
+            return new Refusal("unregistered", "O Google não reconheceu este app (" + said + ").");
+        }
+        // Google closes its window under this name for reasons of its own too, and then tells them.
+        if (e instanceof GetCredentialCancellationException && (e.getMessage() == null || said.matches("(?is).*cancel.*"))) {
+            return new Refusal("cancelled", "Você saiu da janela do Google antes de entrar.");
+        }
+        if (e instanceof NoCredentialException) {
+            return new Refusal(null, "Não há conta do Google neste aparelho. Adicione uma nas configurações do Android.");
+        }
+        if (e instanceof GetCredentialProviderConfigurationException) {
+            return new Refusal(null, "Quem faz o login é o Google Play Services, e o deste aparelho falta ou está desatualizado.");
+        }
+        return new Refusal(null, "O Google respondeu com o erro: " + said);
+    }
+
+    /** The phone's list of accounts. {@code connect} then goes on with the one chosen here. */
+    @PluginMethod
+    public void signIn(PluginCall call) {
+        Activity activity = getActivity();
+        String serverClientId = call.getString("serverClientId", "");
+        String nonce = call.getString("nonce", "");
+        if (activity == null || serverClientId.isEmpty() || nonce.isEmpty()) {
+            call.reject("Não foi possível abrir a janela do Google.");
+            return;
+        }
+        CredentialManager.create(activity).getCredentialAsync(
+            activity, whoRequest(serverClientId, nonce), null, ContextCompat.getMainExecutor(activity),
+            new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                @Override
+                public void onResult(GetCredentialResponse response) {
+                    Credential credential = response.getCredential();
+                    GoogleIdTokenCredential google;
+                    try {
+                        google = GoogleIdTokenCredential.createFrom(credential.getData());
+                    } catch (RuntimeException e) {
+                        call.reject("O Google não disse qual é a conta.");
+                        return;
+                    }
+                    // What is kept opens the Drive of whoever was in before.
+                    cachedAccessToken = null;
+                    prefs().edit().putBoolean(KEY_CONNECTED, false).putString(KEY_EMAIL, google.getId()).apply();
+                    JSObject ret = new JSObject();
+                    ret.put("idToken", google.getIdToken());
+                    ret.put("accountEmail", google.getId());
+                    call.resolve(ret);
+                }
+
+                @Override
+                public void onError(GetCredentialException e) {
+                    Refusal no = refusal(e);
+                    call.reject(no.getMessage(), no.code);
+                }
+            });
     }
 
     @PluginMethod

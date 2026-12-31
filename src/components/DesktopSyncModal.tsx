@@ -19,7 +19,9 @@ import {
 import { formatRelativeTime } from '../lib/storage';
 import { CheckIcon, CloseIcon, CloudIcon, FolderIcon } from './Icons';
 import { DriveSyncPanel } from './DriveSyncPanel';
+import { AccountPanel } from './AccountPanel';
 import { SupabaseSyncPanel } from './SupabaseSyncPanel';
+import { accountsOpen, arrivalTold, getArrival, type Newcomer } from '../lib/account';
 import type { DriveStatus } from '../hooks/useDriveSync';
 import type { SupabaseStatus } from '../hooks/useSupabaseSync';
 
@@ -38,6 +40,9 @@ interface DesktopSyncModalProps {
   onSupabaseSyncNow: () => Promise<boolean>;
   onSupabaseChanged: () => void;
   onOpenConflictResolver?: () => void;
+  /** Takes every page and file from this device. The sync has to be off. */
+  onEmptyWorkspace: () => Promise<void>;
+  onExportBackup: () => void;
 }
 
 export function DesktopSyncModal({
@@ -55,6 +60,8 @@ export function DesktopSyncModal({
   onSupabaseSyncNow,
   onSupabaseChanged,
   onOpenConflictResolver,
+  onEmptyWorkspace,
+  onExportBackup,
 }: DesktopSyncModalProps) {
   const { mounted, stage } = usePresence(open, 210);
   const [folderName, setFolderName] = useState<string | null>(null);
@@ -62,6 +69,10 @@ export function DesktopSyncModal({
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [vaultInfo, setVaultInfo] = useState<NativeVaultInfo>(() => getNativeVaultInfo());
+  const [accounts, setAccounts] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [newcomer, setNewcomer] = useState<Newcomer | null>(() => getArrival()?.newcomer ?? null);
+  const [arrivalError, setArrivalError] = useState<Error | null>(() => getArrival()?.error ?? null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useFocusTrap(dialogRef, open);
 
@@ -83,6 +94,11 @@ export function DesktopSyncModal({
     if (open) {
       setStatusMsg(null);
       void refreshFolder();
+      void accountsOpen().then(setAccounts);
+      arrivalTold();
+    } else {
+      setArrivalError(null);
+      setAdvanced(false);
     }
   }, [open, refreshFolder]);
 
@@ -151,6 +167,25 @@ export function DesktopSyncModal({
   };
 
   const supabaseActive = supabaseStatus.phase !== 'off';
+  const signedIn = supabaseActive && supabaseStatus.phase !== 'needs-auth';
+  // With an account, it comes along. Without one, whoever only wants the Drive finds it under the rest.
+  const showsDrive = !newcomer && (supabaseActive || driveStatus.phase !== 'off' || !accounts);
+  const resolveConflicts = onOpenConflictResolver
+    ? () => {
+        onClose();
+        onOpenConflictResolver();
+      }
+    : undefined;
+  const drivePanel = !newcomer && (
+    <DriveSyncPanel
+      status={driveStatus}
+      mediaOnly={supabaseActive}
+      pendingConflictsCount={supabaseActive ? 0 : pendingConflictsCount}
+      onSyncNow={onDriveSyncNow}
+      onChanged={onDriveChanged}
+      onOpenConflictResolver={resolveConflicts}
+    />
+  );
 
   return (
     <div
@@ -179,38 +214,49 @@ export function DesktopSyncModal({
         </div>
 
         <div className="backup-modal-body">
-          <SupabaseSyncPanel
+          <AccountPanel
             status={supabaseStatus}
+            driveStatus={driveStatus}
+            open={accounts}
+            newcomer={newcomer}
+            onNewcomer={setNewcomer}
+            arrivalError={arrivalError}
             pendingConflictsCount={pendingConflictsCount}
+            onOpenConflictResolver={resolveConflicts}
             onSyncNow={onSupabaseSyncNow}
+            onDriveSyncNow={onDriveSyncNow}
             onChanged={onSupabaseChanged}
-            onOpenConflictResolver={
-              onOpenConflictResolver
-                ? () => {
-                    onClose();
-                    onOpenConflictResolver();
-                  }
-                : undefined
-            }
+            onDriveChanged={onDriveChanged}
+            onEmptyWorkspace={onEmptyWorkspace}
+            onExportBackup={() => {
+              onClose();
+              onExportBackup();
+            }}
           />
 
-          <DriveSyncPanel
-            status={driveStatus}
-            mediaOnly={supabaseActive}
-            pendingConflictsCount={supabaseActive ? 0 : pendingConflictsCount}
-            onSyncNow={onDriveSyncNow}
-            onChanged={onDriveChanged}
-            onOpenConflictResolver={
-              onOpenConflictResolver
-                ? () => {
-                    onClose();
-                    onOpenConflictResolver();
-                  }
-                : undefined
-            }
-          />
+          {showsDrive && drivePanel}
 
-          {!isAndroidRuntime && !isDesktopRuntime && (
+          {(!showsDrive || !signedIn) && !newcomer && (
+            // Drawn only once open, or a password manager would fill in a form that nobody sees.
+            <details
+              className="account-advanced"
+              open={advanced}
+              onToggle={(e) => setAdvanced(e.currentTarget.open)}
+            >
+              <summary>Avançado</summary>
+              {advanced && !showsDrive && drivePanel}
+              {advanced && !signedIn && (
+                <SupabaseSyncPanel
+                  status={supabaseStatus}
+                  onSyncNow={onSupabaseSyncNow}
+                  onChanged={onSupabaseChanged}
+                  onNewcomer={setNewcomer}
+                />
+              )}
+            </details>
+          )}
+
+          {!isAndroidRuntime && !isDesktopRuntime && !supabaseActive && driveStatus.phase === 'off' && (
             <div className="desktop-sync-card">
               <p className="desktop-sync-hint">
                 O pore. está aberto no navegador, e as notas ficam guardadas nele. Para ter uma cópia fora daqui, entre

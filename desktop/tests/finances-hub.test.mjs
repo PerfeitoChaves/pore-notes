@@ -297,3 +297,23 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
 
   await guard.check();
 });
+
+test('The button that saves an expense is in sight on a low screen, without scrolling', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  for (const viewport of [{ width: 1366, height: 640 }, { width: 393, height: 740 }]) {
+    const page = await browser.newPage({ viewport });
+    await page.goto(url);
+    await page.locator('.title-input').first().waitFor();
+    await page.keyboard.press('Alt+f');
+    await page.locator('.fin-page:not(.stage-ghost *) .fin-add-expense-btn').first().click();
+    const save = page.locator('.fin-modal .fin-modal-foot button[type="submit"]');
+    await save.waitFor();
+    await page.waitForTimeout(500);
+    const { button, modal, onTop } = await save.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { button: r.bottom, modal: el.closest('.fin-modal').getBoundingClientRect().bottom, onTop: document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el };
+    });
+    assert.ok(onTop && button <= modal - 8, `${viewport.width}: button ends at ${button}, window at ${modal}`);
+    await page.close();
+  }
+});
