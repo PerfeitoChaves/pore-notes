@@ -32,6 +32,7 @@ import {
   type ScheduleTrack,
 } from './events.ts';
 import { formatMoney, withPlainSpaces } from './finances.ts';
+import { plural } from './plural.ts';
 
 /* ─────────────────────────── Catalogs ──────────────────────────── */
 
@@ -310,14 +311,14 @@ export function computeEventReadiness(
       finances: {
         score: financeScore,
         label: 'Finanças',
-        detail: sum.overdueCount > 0 ? `${sum.overdueCount} vencida(s)` : 'Em dia',
+        detail: sum.overdueCount > 0 ? plural(sum.overdueCount, 'parcela vencida', 'parcelas vencidas') : 'Em dia',
       },
       guests: {
         score: guestScore,
         label: 'Convidados',
         detail:
           sum.guestsTotalPeople > 0
-            ? `${sum.guestsConfirmedPeople}/${sum.guestsTotalPeople} RSVP`
+            ? `${sum.guestsConfirmedPeople}/${sum.guestsTotalPeople} confirmados`
             : 'Lista vazia',
       },
     },
@@ -356,7 +357,7 @@ export function generateEventInsights(
     insights.push({
       id: 'overdue-payments',
       severity: 'danger',
-      title: `${sum.overdueCount} parcela(s) vencida(s)`,
+      title: plural(sum.overdueCount, 'parcela vencida', 'parcelas vencidas'),
       detail: `${formatMoney(sum.overdueCents, data.currency)} aguardando baixa no fluxo mensal.`,
       targetTab: 'finances',
       actionLabel: 'Revisar parcelas',
@@ -399,7 +400,7 @@ export function generateEventInsights(
     insights.push({
       id: 'due-soon-payments',
       severity: 'warn',
-      title: `${dueSoon.length} parcela(s) nos próximos 10 dias`,
+      title: `${plural(dueSoon.length, 'parcela', 'parcelas')} nos próximos 10 dias`,
       detail: `Total de ${formatMoney(amount, data.currency)} com vencimento próximo.`,
       targetTab: 'finances',
       actionLabel: 'Ver fluxo',
@@ -410,8 +411,8 @@ export function generateEventInsights(
     insights.push({
       id: 'unsigned-contracts',
       severity: 'warn',
-      title: `${sum.contractsUnsignedCount} fornecedor(es) sem contrato assinado`,
-      detail: 'Marque a assinatura e anexe o PDF para manter segurança jurídica.',
+      title: `${plural(sum.contractsUnsignedCount, 'fornecedor', 'fornecedores')} sem contrato assinado`,
+      detail: 'Marque a assinatura e anexe o PDF do contrato.',
       targetTab: 'vendors',
       actionLabel: 'Conferir contratos',
     });
@@ -423,8 +424,11 @@ export function generateEventInsights(
     insights.push({
       id: 'overdue-schedule',
       severity: 'warn',
-      title: `${overdueTasks.length + overdueDates.length} prazo(s) em atraso no cronograma`,
-      detail: `${overdueTasks.length} tarefa(s) e ${overdueDates.length} data(s) passaram do prazo.`,
+      title: `${plural(overdueTasks.length + overdueDates.length, 'prazo atrasado', 'prazos atrasados')} no cronograma`,
+      detail: `${[
+        overdueTasks.length > 0 && plural(overdueTasks.length, 'tarefa', 'tarefas'),
+        overdueDates.length > 0 && plural(overdueDates.length, 'data', 'datas'),
+      ].filter(Boolean).join(' e ')} em aberto depois do dia marcado.`,
       targetTab: 'schedule',
       actionLabel: 'Abrir cronograma',
     });
@@ -435,7 +439,7 @@ export function generateEventInsights(
     insights.push({
       id: 'schedule-overlap',
       severity: 'info',
-      title: `${schMetrics.overlaps.size} bloco(s) com horário sobreposto`,
+      title: `${plural(schMetrics.overlaps.size, 'bloco', 'blocos')} com horário sobreposto`,
       detail: 'Verifique se os momentos acontecem em paralelo (ex.: montagem e making of).',
       targetTab: 'schedule',
       actionLabel: 'Ver roteiro',
@@ -461,7 +465,7 @@ export function generateEventInsights(
     insights.push({
       id: 'tables-overbooked',
       severity: 'danger',
-      title: `${overbooked.length} mesa(s) acima da capacidade`,
+      title: `${plural(overbooked.length, 'mesa', 'mesas')} acima da capacidade`,
       detail: `Excesso detectado em: ${overbooked.map((t) => t.name).slice(0, 3).join(', ')}.`,
       targetTab: 'guests',
       actionLabel: 'Organizar mesas',
@@ -470,7 +474,7 @@ export function generateEventInsights(
     insights.push({
       id: 'guests-unseated',
       severity: 'info',
-      title: `${confirmedWithoutTable} confirmado(s) sem mesa definida`,
+      title: `${plural(confirmedWithoutTable, 'confirmado', 'confirmados')} sem mesa definida`,
       detail: 'Aloque os convidados confirmados no mapa visual de mesas.',
       targetTab: 'guests',
       actionLabel: 'Abrir mesas',
@@ -486,7 +490,7 @@ export function generateEventInsights(
       insights.push({
         id: 'missing-critical-vendors',
         severity: 'info',
-        title: `${missingCritical.length} item(ns) essencial(is) pendente(s)`,
+        title: plural(missingCritical.length, 'item essencial pendente', 'itens essenciais pendentes'),
         detail: `Priorize: ${missingCritical.slice(0, 3).map((m) => m.slot.itemName).join(', ')}.`,
         targetTab: 'vendors',
         actionLabel: 'Cotar itens',

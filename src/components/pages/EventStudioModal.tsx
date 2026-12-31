@@ -36,19 +36,14 @@ import {
 } from '../../lib/finances';
 import { saveMediaFile } from '../../lib/mediaStore';
 import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
   CalendarIcon,
-  CheckIcon,
-  CopyIcon,
   CoverBannerIcon,
   MapPinIcon,
   PlusIcon,
-  SparklesIcon,
   TrashIcon,
 } from '../Icons';
 import { SegmentedControl } from '../SegmentedControl';
-import type { CustomizeSectionId } from './EventHeroBanner';
+import type { CustomizeSectionId } from './EventHeader';
 import { EventPresetBadge, EventPresetIcon } from './EventIcons';
 import { EventModalShell } from './EventsModals';
 
@@ -89,38 +84,46 @@ export interface CustomizeEventSavePayload {
 
 const FONT_OPTIONS = EVENT_FONT_STYLES.map((f) => ({ value: f.id, label: f.label }));
 
+type CreateStep = 'kind' | 'look' | 'size';
+
+const CREATE_STEPS: { value: CreateStep; label: string }[] = [
+  { value: 'kind', label: 'Tipo e data' },
+  { value: 'look', label: 'Aparência' },
+  { value: 'size', label: 'Tamanho e local' },
+];
+
 const CUSTOMIZE_TABS: { value: CustomizeSectionId; label: string }[] = [
   { value: 'identity', label: 'Identidade' },
-  { value: 'schedule_venue', label: 'Data & Locais' },
-  { value: 'budget', label: 'Orçamento & Escala' },
-  { value: 'modules', label: 'Módulos & Controle' },
+  { value: 'schedule_venue', label: 'Data e local' },
+  { value: 'budget', label: 'Orçamento' },
+  { value: 'modules', label: 'Partes do evento' },
 ];
 
 const MODULE_ITEMS: { key: keyof EventModulesConfig; label: string; description: string }[] = [
   {
     key: 'guests',
-    label: 'Convidados & RSVP',
-    description: 'Lista de convidados, confirmação de presença, prioridades e restrições.',
+    label: 'Convidados',
+    description: 'Lista, respostas e restrições alimentares.',
   },
   {
     key: 'tables',
-    label: 'Mapa de Mesas',
-    description: 'Organização de mesas, formatos e lugares por convidado.',
+    label: 'Mesas',
+    description: 'Quem senta onde.',
   },
   {
     key: 'ceremony',
     label: 'Cerimônia separada',
-    description: 'Local, endereço e horário independentes para a cerimônia.',
+    description: 'Outro endereço e horário para a cerimônia.',
   },
   {
     key: 'music',
-    label: 'Trilha Sonora',
-    description: 'Lista de músicas por momento e playlist para DJ/banda.',
+    label: 'Músicas',
+    description: 'O que toca em cada momento.',
   },
   {
     key: 'packing',
-    label: 'Kit do Dia & Compras',
-    description: 'Checklist de documentos, itens DIY, envelopes e responsáveis.',
+    label: 'Documentos e kit do dia',
+    description: 'O que levar, comprar e assinar.',
   },
 ];
 
@@ -153,6 +156,7 @@ function makeThemePalette(themeId: EventCoverTheme): EventColorSwatch[] {
 /* ───────────────────── Mini Live Preview Card ───────────────────── */
 
 function StudioLivePreview({
+  onlyWide,
   preset,
   title,
   subtitle,
@@ -172,6 +176,8 @@ function StudioLivePreview({
   totalBudgetCents,
   currency,
 }: {
+  /** On a phone it is only there while what it looks like is being chosen. */
+  onlyWide: boolean;
   preset: EventPresetKind;
   title: string;
   subtitle?: string;
@@ -219,8 +225,7 @@ function StudioLivePreview({
     : undefined;
 
   return (
-    <aside className="ev-studio-preview-col" aria-label="Prévia ao vivo do evento">
-      <div className="ev-studio-preview-label">Prévia ao vivo</div>
+    <aside className={`ev-studio-preview-col${onlyWide ? ' is-only-wide' : ''}`} aria-label="Prévia do evento">
       <div
         className={`ev-studio-preview-card${hasPhoto ? ' has-photo' : ''}`}
         data-cover={coverStyle}
@@ -289,20 +294,10 @@ function StudioLivePreview({
         </div>
         <div>
           <span className="ev-kpi-label">Por pessoa</span>
-          <strong>{costPerGuest > 0 ? `~${formatMoney(costPerGuest, currency)}` : '—'}</strong>
+          <strong>{costPerGuest > 0 ? formatMoney(costPerGuest, currency) : '—'}</strong>
         </div>
       </div>
 
-      {palette.length > 0 && (
-        <div className="ev-studio-preview-palette">
-          {palette.slice(0, 6).map((sw) => (
-            <span key={sw.id} className="ev-studio-palette-chip">
-              <i style={{ background: sw.hex }} />
-              <span>{sw.name}</span>
-            </span>
-          ))}
-        </div>
-      )}
     </aside>
   );
 }
@@ -323,7 +318,7 @@ export function EventCreationStudioModal({
   const initialTheme = PRESET_DEFAULT_THEME[initialPreset];
   const initialMeta = EVENT_PRESETS.find((p) => p.id === initialPreset);
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<CreateStep>('kind');
   const [preset, setPreset] = useState<EventPresetKind>(initialPreset);
   const [title, setTitle] = useState(initialMeta?.defaultTitle ?? 'Nosso Casamento');
   const [subtitle, setSubtitle] = useState('');
@@ -486,31 +481,15 @@ export function EventCreationStudioModal({
   };
 
   return (
-    <EventModalShell title="Estúdio de Criação" wide className="ev-modal--studio" onClose={onClose}>
+    <EventModalShell title="Novo evento" wide className="ev-modal--studio" onClose={onClose}>
       <div className="ev-studio-layout">
         <form className="ev-studio-form-col" onSubmit={handleSubmit}>
-          <div className="ev-studio-stepper" role="tablist" aria-label="Etapas de criação">
-            {[
-              { id: 1 as const, label: '1. Essência' },
-              { id: 2 as const, label: '2. Identidade' },
-              { id: 3 as const, label: '3. Escala & Módulos' },
-            ].map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                role="tab"
-                aria-selected={step === s.id}
-                className={`ev-studio-step${step === s.id ? ' is-active' : ''}${step > s.id ? ' is-done' : ''}`}
-                onClick={() => setStep(s.id)}
-              >
-                {step > s.id && <CheckIcon size={12} />}
-                <span>{s.label}</span>
-              </button>
-            ))}
+          <div className="ev-studio-tabs-wrap">
+            <SegmentedControl options={CREATE_STEPS} value={step} onChange={setStep} ariaLabel="Etapas de criação" />
           </div>
 
           <div className="ev-studio-step-body">
-            {step === 1 && (
+            {step === 'kind' && (
               <>
                 <div className="ev-preset-grid" role="radiogroup" aria-label="Modelo de evento">
                   {EVENT_PRESETS.map((p) => (
@@ -540,17 +519,16 @@ export function EventCreationStudioModal({
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
                       placeholder="Ex.: Nosso Casamento"
-                      autoFocus
                     />
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-create-sub">Subtítulo / casal</label>
+                    <label className="ev-field-label" htmlFor="ev-create-sub">Subtítulo</label>
                     <input
                       id="ev-create-sub"
                       className="ev-input"
                       value={subtitle}
                       onChange={(e) => setSubtitle(e.target.value)}
-                      placeholder="Ex.: Ana & Gustavo"
+                      placeholder="Ex.: Ana e Pedro"
                     />
                   </div>
                   <div className="ev-field">
@@ -591,10 +569,10 @@ export function EventCreationStudioModal({
               </>
             )}
 
-            {step === 2 && (
+            {step === 'look' && (
               <>
                 <div className="ev-field">
-                  <span className="ev-field-label">Foto de capa (opcional)</span>
+                  <span className="ev-field-label">Foto de capa</span>
                   <div className="ev-cover-upload-row">
                     <input
                       ref={fileRef}
@@ -610,7 +588,7 @@ export function EventCreationStudioModal({
                       onClick={() => fileRef.current?.click()}
                     >
                       <CoverBannerIcon size={14} />
-                      <span>{uploadingCover ? 'Enviando…' : coverImage ? 'Trocar foto' : 'Enviar foto panorâmica'}</span>
+                      <span>{uploadingCover ? 'Enviando…' : coverImage ? 'Trocar foto' : 'Escolher foto'}</span>
                     </button>
                     {coverImage && (
                       <button
@@ -639,16 +617,16 @@ export function EventCreationStudioModal({
 
                 <div className="ev-field">
                   <div className="ev-cat-top">
-                    <span className="ev-field-label">Tema editorial</span>
+                    <span className="ev-field-label">Tema</span>
                     <button
                       type="button"
                       className="ev-link-action"
                       onClick={() => setPalette(makeThemePalette(coverStyle))}
                     >
-                      Aplicar paleta do tema
+                      Usar as cores do tema
                     </button>
                   </div>
-                  <div className="ev-theme-grid ev-theme-grid--compact" role="radiogroup" aria-label="Tema visual">
+                  <div className="ev-theme-grid ev-theme-grid--compact" role="radiogroup" aria-label="Tema">
                     {EVENT_COVER_THEMES.map((t) => {
                       const active = coverStyle === t.id;
                       return (
@@ -668,7 +646,6 @@ export function EventCreationStudioModal({
                             <i style={{ background: t.swatch }} />
                           </span>
                           <strong>{t.label}</strong>
-                          <small>{t.description}</small>
                         </button>
                       );
                     })}
@@ -676,12 +653,12 @@ export function EventCreationStudioModal({
                 </div>
 
                 <div className="ev-field">
-                  <span className="ev-field-label">Tipografia do convite</span>
+                  <span className="ev-field-label">Letra do convite</span>
                   <SegmentedControl
                     options={FONT_OPTIONS}
                     value={fontStyle}
                     onChange={setFontStyle}
-                    ariaLabel="Tipografia do evento"
+                    ariaLabel="Letra do convite"
                   />
                 </div>
 
@@ -717,13 +694,14 @@ export function EventCreationStudioModal({
               </>
             )}
 
-            {step === 3 && (
+            {step === 'size' && (
               <>
                 <div className="ev-form-grid">
                   <div className="ev-field">
                     <label className="ev-field-label" htmlFor="ev-create-budget">Orçamento total (R$)</label>
                     <input
                       id="ev-create-budget"
+                      inputMode="decimal"
                       className="ev-input"
                       value={budget}
                       onChange={(e) => setBudget(e.target.value)}
@@ -743,7 +721,7 @@ export function EventCreationStudioModal({
                     </div>
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-create-guests">Previsão de convidados</label>
+                    <label className="ev-field-label" htmlFor="ev-create-guests">Convidados previstos</label>
                     <input
                       id="ev-create-guests"
                       type="number"
@@ -754,12 +732,12 @@ export function EventCreationStudioModal({
                     />
                     {expectedGuests > 0 && totalBudgetCents > 0 && (
                       <span className="ev-kpi-sub">
-                        ~{formatMoney(Math.round(totalBudgetCents / expectedGuests), 'BRL')} por pessoa
+                        {formatMoney(Math.round(totalBudgetCents / expectedGuests), 'BRL')} por pessoa
                       </span>
                     )}
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-create-venue">Local principal</label>
+                    <label className="ev-field-label" htmlFor="ev-create-venue">Local</label>
                     <input
                       id="ev-create-venue"
                       className="ev-input"
@@ -769,7 +747,7 @@ export function EventCreationStudioModal({
                     />
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-create-dress">Dress code / traje</label>
+                    <label className="ev-field-label" htmlFor="ev-create-dress">Traje</label>
                     <input
                       id="ev-create-dress"
                       className="ev-input"
@@ -779,7 +757,7 @@ export function EventCreationStudioModal({
                     />
                   </div>
                   <div className="ev-field ev-field--full">
-                    <label className="ev-field-label" htmlFor="ev-create-addr">Endereço do local</label>
+                    <label className="ev-field-label" htmlFor="ev-create-addr">Endereço</label>
                     <input
                       id="ev-create-addr"
                       className="ev-input"
@@ -826,7 +804,7 @@ export function EventCreationStudioModal({
                 )}
 
                 <div className="ev-field">
-                  <span className="ev-field-label">Módulos ativos neste evento</span>
+                  <span className="ev-field-label">O que este evento tem</span>
                   <div className="ev-module-list">
                     {MODULE_ITEMS.map((m) => (
                       <label key={m.key} className="ev-module-toggle">
@@ -869,23 +847,23 @@ export function EventCreationStudioModal({
               Cancelar
             </button>
             <div className="ev-studio-foot-nav">
-              {step > 1 && (
+              {step !== 'kind' && (
                 <button
                   type="button"
                   className="ev-btn"
-                  onClick={() => setStep((prev) => (prev === 3 ? 2 : 1))}
+                  onClick={() => setStep(step === 'size' ? 'look' : 'kind')}
                 >
                   Voltar
                 </button>
               )}
-              {step < 3 ? (
+              {step !== 'size' ? (
                 <button
                   key="studio-next"
                   type="button"
                   className="ev-btn ev-btn--primary"
                   onClick={(e) => {
                     e.preventDefault();
-                    setStep((prev) => (prev === 1 ? 2 : 3));
+                    setStep(step === 'kind' ? 'look' : 'size');
                   }}
                 >
                   Continuar
@@ -900,6 +878,7 @@ export function EventCreationStudioModal({
         </form>
 
         <StudioLivePreview
+          onlyWide={step !== 'look'}
           preset={preset}
           title={title}
           subtitle={subtitle}
@@ -932,9 +911,6 @@ export function EventCustomizeModal({
   data,
   initialSection = 'identity',
   onSave,
-  onOpenInviteCard,
-  onOpenDuplicate,
-  onDeleteEvent,
   onNotify,
   onClose,
 }: {
@@ -943,9 +919,6 @@ export function EventCustomizeModal({
   data: EventData;
   initialSection?: CustomizeSectionId;
   onSave: (payload: CustomizeEventSavePayload) => void;
-  onOpenInviteCard: () => void;
-  onOpenDuplicate?: () => void;
-  onDeleteEvent?: () => void;
   onNotify?: (msg: string) => void;
   onClose: () => void;
 }) {
@@ -1087,17 +1060,16 @@ export function EventCustomizeModal({
                       className="ev-input"
                       value={title}
                       onChange={(e) => setTitle(e.target.value)}
-                      autoFocus
                     />
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-set-sub">Subtítulo / casal</label>
+                    <label className="ev-field-label" htmlFor="ev-set-sub">Subtítulo</label>
                     <input
                       id="ev-set-sub"
                       className="ev-input"
                       value={subtitle}
                       onChange={(e) => setSubtitle(e.target.value)}
-                      placeholder="Ex.: Ana & Gustavo"
+                      placeholder="Ex.: Ana e Pedro"
                     />
                   </div>
                   <div className="ev-field">
@@ -1135,7 +1107,7 @@ export function EventCustomizeModal({
                 </div>
 
                 <div className="ev-field">
-                  <span className="ev-field-label">Foto de capa panorâmica</span>
+                  <span className="ev-field-label">Foto de capa</span>
                   <div className="ev-cover-upload-row">
                     <input
                       ref={fileRef}
@@ -1151,7 +1123,7 @@ export function EventCustomizeModal({
                       onClick={() => fileRef.current?.click()}
                     >
                       <CoverBannerIcon size={14} />
-                      <span>{uploadingCover ? 'Enviando…' : coverImage ? 'Trocar foto' : 'Enviar foto'}</span>
+                      <span>{uploadingCover ? 'Enviando…' : coverImage ? 'Trocar foto' : 'Escolher foto'}</span>
                     </button>
                     {coverImage && (
                       <button
@@ -1180,16 +1152,16 @@ export function EventCustomizeModal({
 
                 <div className="ev-field">
                   <div className="ev-cat-top">
-                    <span className="ev-field-label">Tema visual</span>
+                    <span className="ev-field-label">Tema</span>
                     <button
                       type="button"
                       className="ev-link-action"
                       onClick={() => setPalette(makeThemePalette(coverStyle))}
                     >
-                      Aplicar paleta do tema
+                      Usar as cores do tema
                     </button>
                   </div>
-                  <div className="ev-theme-grid ev-theme-grid--compact" role="radiogroup" aria-label="Tema visual">
+                  <div className="ev-theme-grid ev-theme-grid--compact" role="radiogroup" aria-label="Tema">
                     {EVENT_COVER_THEMES.map((t) => {
                       const active = coverStyle === t.id;
                       return (
@@ -1208,7 +1180,6 @@ export function EventCustomizeModal({
                             <i style={{ background: t.swatch }} />
                           </span>
                           <strong>{t.label}</strong>
-                          <small>{t.description}</small>
                         </button>
                       );
                     })}
@@ -1216,12 +1187,12 @@ export function EventCustomizeModal({
                 </div>
 
                 <div className="ev-field">
-                  <span className="ev-field-label">Tipografia</span>
+                  <span className="ev-field-label">Letra do convite</span>
                   <SegmentedControl
                     options={FONT_OPTIONS}
                     value={fontStyle}
                     onChange={setFontStyle}
-                    ariaLabel="Tipografia do evento"
+                    ariaLabel="Letra do convite"
                   />
                 </div>
 
@@ -1315,7 +1286,7 @@ export function EventCustomizeModal({
                     />
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-set-time">Horário principal / recepção</label>
+                    <label className="ev-field-label" htmlFor="ev-set-time">Horário</label>
                     <input
                       id="ev-set-time"
                       type="time"
@@ -1342,7 +1313,7 @@ export function EventCustomizeModal({
                 <div className="ev-form-grid">
                   <div className="ev-field ev-field--full">
                     <div className="ev-cat-top">
-                      <label className="ev-field-label" htmlFor="ev-set-venue">Local principal / recepção</label>
+                      <label className="ev-field-label" htmlFor="ev-set-venue">Local</label>
                       {receptionMaps && (
                         <a className="ev-inline-link" href={receptionMaps} target="_blank" rel="noopener noreferrer">
                           <MapPinIcon size={12} /> Ver no Maps
@@ -1358,7 +1329,7 @@ export function EventCustomizeModal({
                     />
                   </div>
                   <div className="ev-field ev-field--full">
-                    <label className="ev-field-label" htmlFor="ev-set-addr">Endereço da recepção</label>
+                    <label className="ev-field-label" htmlFor="ev-set-addr">Endereço</label>
                     <input
                       id="ev-set-addr"
                       className="ev-input"
@@ -1425,7 +1396,7 @@ export function EventCustomizeModal({
                     />
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-set-dress">Dress code / traje</label>
+                    <label className="ev-field-label" htmlFor="ev-set-dress">Traje</label>
                     <input
                       id="ev-set-dress"
                       className="ev-input"
@@ -1445,6 +1416,7 @@ export function EventCustomizeModal({
                     <label className="ev-field-label" htmlFor="ev-set-budget">Orçamento total</label>
                     <input
                       id="ev-set-budget"
+                      inputMode="decimal"
                       className="ev-input"
                       value={totalBudget}
                       onChange={(e) => setTotalBudget(e.target.value)}
@@ -1492,12 +1464,12 @@ export function EventCustomizeModal({
                     />
                     {parsedGuests > 0 && parsedBudgetCents > 0 && (
                       <span className="ev-kpi-sub">
-                        ~{formatMoney(Math.round(parsedBudgetCents / parsedGuests), currency)} por convidado
+                        {formatMoney(Math.round(parsedBudgetCents / parsedGuests), currency)} por convidado
                       </span>
                     )}
                   </div>
                   <div className="ev-field">
-                    <label className="ev-field-label" htmlFor="ev-set-cont">Reserva de contingência (%)</label>
+                    <label className="ev-field-label" htmlFor="ev-set-cont">Reserva para imprevistos (%)</label>
                     <input
                       id="ev-set-cont"
                       type="number"
@@ -1511,7 +1483,7 @@ export function EventCustomizeModal({
                 </div>
 
                 <div className="ev-field">
-                  <span className="ev-field-label">Pagadores / centros de custo</span>
+                  <span className="ev-field-label">Quem paga</span>
                   <div className="ev-chip-row">
                     {payers.map((p) => (
                       <span key={p} className="ev-chip ev-chip--removable">
@@ -1541,7 +1513,7 @@ export function EventCustomizeModal({
                 </div>
 
                 <div className="ev-field">
-                  <label className="ev-field-label" htmlFor="ev-set-notes">Observações gerais</label>
+                  <label className="ev-field-label" htmlFor="ev-set-notes">Observações</label>
                   <textarea
                     id="ev-set-notes"
                     className="ev-textarea"
@@ -1557,7 +1529,7 @@ export function EventCustomizeModal({
             {section === 'modules' && (
               <>
                 <div className="ev-field">
-                  <span className="ev-field-label">Módulos visíveis neste evento</span>
+                  <span className="ev-field-label">O que este evento tem</span>
                   <div className="ev-module-list">
                     {MODULE_ITEMS.map((m) => (
                       <label key={m.key} className="ev-module-toggle">
@@ -1580,61 +1552,6 @@ export function EventCustomizeModal({
                     ))}
                   </div>
                 </div>
-
-                <div className="ev-field">
-                  <span className="ev-field-label">Ações do evento</span>
-                  <div className="ev-control-grid">
-                    <button
-                      type="button"
-                      className="ev-dossier-card"
-                      onClick={() => {
-                        onClose();
-                        onOpenInviteCard();
-                      }}
-                    >
-                      <SparklesIcon size={16} />
-                      <strong>Cartão Convite (PNG)</strong>
-                      <span>Exportar Save the Date</span>
-                    </button>
-                    {onOpenDuplicate && (
-                      <button
-                        type="button"
-                        className="ev-dossier-card"
-                        onClick={() => {
-                          onClose();
-                          onOpenDuplicate();
-                        }}
-                      >
-                        <CopyIcon size={16} />
-                        <strong>Duplicar evento</strong>
-                        <span>Usar como modelo</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="ev-dossier-card"
-                      onClick={() => setStatus(status === 'arquivado' ? 'planejando' : 'arquivado')}
-                    >
-                      {status === 'arquivado' ? <ArchiveRestoreIcon size={16} /> : <ArchiveIcon size={16} />}
-                      <strong>{status === 'arquivado' ? 'Restaurar evento' : 'Arquivar evento'}</strong>
-                      <span>{status === 'arquivado' ? 'Voltar para ativos' : 'Ocultar dos ativos'}</span>
-                    </button>
-                    {onDeleteEvent && (
-                      <button
-                        type="button"
-                        className="ev-dossier-card ev-dossier-card--danger"
-                        onClick={() => {
-                          onClose();
-                          onDeleteEvent();
-                        }}
-                      >
-                        <TrashIcon size={16} />
-                        <strong>Excluir evento</strong>
-                        <span>Remover permanentemente</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
               </>
             )}
           </div>
@@ -1644,12 +1561,13 @@ export function EventCustomizeModal({
               Cancelar
             </button>
             <button type="submit" className="ev-btn ev-btn--primary">
-              Salvar personalização
+              Salvar
             </button>
           </div>
         </form>
 
         <StudioLivePreview
+          onlyWide={section !== 'identity'}
           preset={data.preset}
           title={title}
           subtitle={subtitle}
@@ -1746,7 +1664,7 @@ export function DuplicateEventModal({
               checked={resetProgress}
               onChange={(e) => setResetProgress(e.target.checked)}
             />
-            <span>Zerar progresso (tarefas, pagamentos, RSVP e checklists)</span>
+            <span>Zerar progresso (tarefas, pagamentos, respostas e listas)</span>
           </label>
           <label className="ev-switch-row">
             <input

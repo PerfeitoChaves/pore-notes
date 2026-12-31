@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { openApp, skip } from './app.mjs';
+import { HUBS_NOW, openHubs, openView } from './hubs.mjs';
 
 function findOverflow() {
   const vw = document.documentElement.clientWidth;
@@ -65,15 +66,15 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await page.locator('.app-rail [aria-label^="Eventos"]').click();
   await page.locator('.ev-hub-empty-hero').waitFor({ timeout: 10000 });
   await page.getByRole('button', { name: 'Planejar Casamento' }).click();
-  await page.locator('.ev-banner').waitFor({ timeout: 10000 });
-  await page.locator('.ev-hero').waitFor({ timeout: 10000 });
+  await page.locator('.ev-head').waitFor({ timeout: 10000 });
+  await page.locator('.ev-lead').waitFor({ timeout: 10000 });
 
-  // Inline banner status switcher & date popover
-  await page.locator('.ev-banner .ev-status-pill').click();
+  // The status and the date, changed where they are read
+  await page.locator('.ev-head .ev-fact--status').click();
   await page.getByRole('menuitem', { name: 'Confirmado' }).click();
-  await page.locator('.ev-banner .ev-status-pill', { hasText: 'Confirmado' }).waitFor();
+  await page.locator('.ev-head .ev-fact--status', { hasText: 'Confirmado' }).waitFor();
 
-  await page.locator('.ev-banner-chip').first().click();
+  await page.locator('.ev-head-date .ev-fact').click();
   await page.locator('#ev-pop-date').fill('2028-06-15');
   await page.getByText('Recalcular prazos das tarefas pendentes').waitFor();
   await page.getByRole('button', { name: 'Aplicar' }).click();
@@ -82,7 +83,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   // Add 2 competing vendors for "Fotógrafo"
   await page.getByRole('tab', { name: /Fornecedores/ }).click();
   const addVendor = async (name, quote) => {
-    await page.getByRole('button', { name: 'Fornecedor / cotação' }).click();
+    await page.getByRole('button', { name: 'Novo fornecedor' }).click();
     const dlg = page.getByRole('dialog');
     await dlg.locator('#ev-vnd-item').fill('Fotógrafo');
     await dlg.locator('#ev-vnd-name').fill(name);
@@ -95,10 +96,11 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await addVendor('Atelier Foto', '5200,00');
 
   // Close contract on Studio Luz and discard competitor
-  const winnerCard = page.locator('.ev-vendor-card', { hasText: 'Studio Luz' });
+  const winnerCard = page.locator('.ev-vendor', { hasText: 'Studio Luz' });
+  await winnerCard.locator('.ev-vendor-row').click();
   await winnerCard.getByRole('button', { name: 'Fechar contrato' }).click();
   await page.getByRole('button', { name: 'Descartar concorrentes' }).click();
-  await page.locator('.ev-vendor-card', { hasText: 'Atelier Foto' }).getByText('Descartado').waitFor();
+  await page.locator('.ev-vendor', { hasText: 'Atelier Foto' }).getByText('Descartado').waitFor();
 
   // Generate 3 installments on Studio Luz, mark first paid, save
   await winnerCard.getByRole('button', { name: 'Editar' }).click();
@@ -121,7 +123,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
 
   // Return to Eventos via Alt+E shortcut
   await page.keyboard.press('Alt+e');
-  await page.locator('.ev-hero').waitFor({ timeout: 10000 });
+  await page.locator('.ev-lead').waitFor({ timeout: 10000 });
 
   // Datas & Cronograma workflow
   await page.getByRole('tab', { name: /Cronograma/ }).click();
@@ -149,7 +151,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
 
   // Convidados & mesas workflow
   await page.getByRole('tab', { name: /Convidados/ }).click();
-  await page.getByRole('button', { name: 'Convidado' }).click();
+  await page.getByRole('button', { name: 'Novo convidado' }).click();
   const gstDlg = page.getByRole('dialog');
   await gstDlg.locator('#ev-gst-name').fill('Mariana & João');
   await gstDlg.locator('#ev-gst-adults').fill('2');
@@ -191,9 +193,7 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
 
   // Studio / Dossiê tab
   await page.locator('.ev-tabs [role="tab"]', { hasText: 'Dossiê' }).click();
-  await page.getByRole('radio', { name: /Botânico/ }).click();
-  await page.locator('.ev-page[data-cover="botanical"]').waitFor();
-  await page.getByRole('button', { name: /Dossiê Completo/ }).waitFor();
+  await page.getByRole('button', { name: /Dossiê completo/ }).waitFor();
 
   // Personalizar modal (4 tabs + smart actions + module toggle)
   await page.getByRole('button', { name: 'Personalizar', exact: true }).click();
@@ -201,25 +201,28 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await cusDlg.locator('#ev-set-sub').fill('Ana & Pedro');
   await cusDlg.getByRole('button', { name: 'Sugerir' }).click();
   assert.equal(await cusDlg.locator('#ev-set-mono').inputValue(), 'A & P');
-  await cusDlg.getByRole('tab', { name: 'Data & Locais' }).click();
+  await cusDlg.getByRole('radio', { name: /Botânico/ }).click();
+  await cusDlg.locator('.ev-studio-preview-card[data-cover="botanical"]').waitFor();
+  await cusDlg.getByRole('tab', { name: 'Data e local' }).click();
   await cusDlg.locator('#ev-set-venue').fill('Fazenda Imperial');
   await cusDlg.locator('#ev-set-date').fill('2028-09-20');
   await cusDlg.getByText(/Recalcular/).waitFor();
-  await cusDlg.getByRole('tab', { name: 'Orçamento & Escala' }).click();
+  await cusDlg.getByRole('tab', { name: 'Orçamento' }).click();
   await cusDlg.locator('#ev-set-budget').fill('80000,00');
   await cusDlg.getByText(/Redistribuir/).waitFor();
-  await cusDlg.getByRole('tab', { name: 'Módulos & Controle' }).click();
-  await cusDlg.getByLabel(/Convidados & RSVP/).uncheck();
-  await cusDlg.getByRole('button', { name: 'Salvar personalização' }).click();
+  await cusDlg.getByRole('tab', { name: 'Partes do evento' }).click();
+  await cusDlg.getByRole('checkbox', { name: /^Convidados/ }).uncheck();
+  await cusDlg.getByRole('button', { name: 'Salvar', exact: true }).click();
   await cusDlg.waitFor({ state: 'detached' });
   assert.equal(await page.locator('.ev-tabs [role="tab"]', { hasText: /Convidados/ }).count(), 0);
+  await page.locator('.ev-seal[data-cover="botanical"]').waitFor();
 
-  // Re-enable Convidados & RSVP
+  // Re-enable Convidados
   await page.getByRole('button', { name: 'Personalizar', exact: true }).click();
   const cusDlg2 = page.getByRole('dialog');
-  await cusDlg2.getByRole('tab', { name: 'Módulos & Controle' }).click();
-  await cusDlg2.getByLabel(/Convidados & RSVP/).check();
-  await cusDlg2.getByRole('button', { name: 'Salvar personalização' }).click();
+  await cusDlg2.getByRole('tab', { name: 'Partes do evento' }).click();
+  await cusDlg2.getByRole('checkbox', { name: /^Convidados/ }).check();
+  await cusDlg2.getByRole('button', { name: 'Salvar', exact: true }).click();
   await cusDlg2.waitFor({ state: 'detached' });
   await page.locator('.ev-tabs [role="tab"]', { hasText: /Convidados/ }).waitFor();
 
@@ -247,25 +250,29 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   await wizDlg.getByRole('button', { name: 'Continuar' }).click();
   await wizDlg.getByRole('button', { name: 'Criar evento' }).click();
   await wizDlg.waitFor({ state: 'detached' });
-  await page.locator('.ev-banner[data-cover="lavender"]').waitFor();
+  await page.locator('.ev-seal[data-cover="lavender"]').waitFor();
 
   await page.getByRole('button', { name: /Todos os eventos/ }).click();
   assert.equal(await page.locator('.ev-hub-card').count(), 2);
-  await page.getByRole('button', { name: 'Duplicar Aniversário 30 Anos' }).click();
+  const inMenu = async (name, action) => {
+    await page.locator('.ev-hub-card:not([data-ghost])').getByRole('button', { name: `Mais ações de ${name}`, exact: true }).click();
+    await page.getByRole('menuitem', { name: action }).click();
+  };
+  await inMenu('Aniversário 30 Anos', 'Duplicar');
   const dupDlg = page.getByRole('dialog');
   await dupDlg.getByRole('button', { name: 'Duplicar evento' }).click();
   await dupDlg.waitFor({ state: 'detached' });
-  await page.locator('.ev-banner').waitFor();
+  await page.locator('.ev-head').waitFor();
 
   await page.getByRole('button', { name: /Todos os eventos/ }).click();
   assert.equal(await page.locator('.ev-hub-card').count(), 3);
-  await page.getByRole('button', { name: 'Arquivar Aniversário 30 Anos (Cópia)' }).click();
+  await inMenu('Aniversário 30 Anos (Cópia)', 'Arquivar');
   await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 2);
   assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 2);
   await page.getByRole('tab', { name: 'Arquivados' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 1);
   assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 1);
-  await page.getByRole('button', { name: 'Restaurar Aniversário 30 Anos (Cópia)' }).click();
+  await inMenu('Aniversário 30 Anos (Cópia)', 'Restaurar');
   await page.getByRole('tab', { name: 'Ativos' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.ev-hub-card:not([data-ghost])').length === 3);
   assert.equal(await page.locator('.ev-hub-card:not([data-ghost])').count(), 3);
@@ -282,6 +289,18 @@ test('Eventos hub: wedding workflow, Finanças sync, and mobile layout', { skip,
   const problems = [];
   for (const line of await page.evaluate(findOverflow)) problems.push(`Galeria: ${line}`);
   for (const line of await page.evaluate(findLabelsToSelect)) problems.push(`Galeria: ${line}`);
+
+  // The window of a new event opens at its top, from side to side, with its button in sight.
+  await page.getByRole('button', { name: 'Novo evento', exact: true }).click();
+  await page.waitForTimeout(600);
+  const sheet = await page.getByRole('dialog').evaluate((box) => {
+    const at = box.getBoundingClientRect();
+    const next = [...box.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continuar').getBoundingClientRect();
+    return { left: at.left, right: at.right, scrolled: box.scrollTop, button: next.top > 0 && next.bottom <= window.innerHeight };
+  });
+  assert.deepEqual(sheet, { left: 0, right: 412, scrolled: 0, button: true });
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
 
   await page.locator('.ev-hub-card', { hasText: 'Nosso Casamento' }).getByRole('button', { name: 'Abrir' }).click();
   await page.locator('.ev-tabs [role="tab"]').first().waitFor({ timeout: 5000 });
@@ -352,4 +371,142 @@ test('A bill of an event in Finanças is one bill: asked for once, and paid on b
   // The mark taken off in the event, Finanças asks for it again.
   await go('myday');
   assert.equal(await live('.workspace').getByRole('button', { name: /Marcar.*pag/i }).count(), 1);
+});
+
+test('The window of a supplier: what is folded away is kept, and what matters now is open', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await openHubs(page);
+  await page.locator('[data-opens="screen:events"]:visible:not(.stage-ghost *)').first().click();
+  await openView(page, ['Fornecedores']);
+
+  // A new one asks for little: the rest is folded, and tells what is in it.
+  await page.getByRole('button', { name: 'Novo fornecedor' }).click();
+  const dlg = page.getByRole('dialog');
+  const group = (name) => dlg.locator('details').filter({ has: page.locator('summary', { hasText: name }) });
+  assert.equal(await dlg.locator('details[open]').count(), 0);
+  await dlg.locator('#ev-vnd-item').fill('Bolo');
+  await dlg.locator('#ev-vnd-name').fill('Doce Lar');
+  await dlg.locator('#ev-vnd-quoted').fill('900,00');
+  await group('Contato').locator('summary').click();
+  await dlg.locator('#ev-vnd-contact').fill('Lia');
+  await group('Contato').locator('summary').click();
+  await dlg.locator('#ev-vnd-contact').waitFor({ state: 'hidden' });
+  await group('Contato').getByText('Lia').waitFor();
+  await group('Entregas').locator('summary').click();
+  await dlg.getByLabel('Nova entrega').fill('Bolo de três andares');
+
+  // An instalment on its own. What is typed and was not added yet is saved with the rest.
+  await group('Parcelas').locator('summary').click();
+  await dlg.getByRole('button', { name: 'Uma parcela avulsa' }).click();
+  await dlg.locator('#ev-pay-label').fill('Sinal do bolo');
+  await dlg.locator('#ev-pay-amount').fill('300,00');
+  await dlg.getByRole('button', { name: 'Adicionar parcela' }).click();
+  await group('Parcelas').getByText('0 de 1 pagas').waitFor();
+  await dlg.getByRole('button', { name: 'Uma parcela avulsa' }).click();
+  await dlg.locator('#ev-pay-label').fill('Entrega do bolo');
+  await dlg.locator('#ev-pay-amount').fill('600,00');
+  await dlg.getByRole('button', { name: 'Salvar fornecedor' }).click();
+  await dlg.waitFor({ state: 'detached' });
+
+  const card = page.locator('.ev-vendor', { hasText: 'Doce Lar' });
+  await card.locator('.ev-vendor-row').click();
+  for (const text of ['Lia', 'Bolo de três andares', 'Sinal do bolo', 'Entrega do bolo']) await card.getByText(text).first().waitFor();
+
+  // Opened again, its instalments are what is in sight.
+  await card.getByRole('button', { name: 'Editar', exact: true }).click();
+  await dlg.locator('#ev-vnd-item').waitFor();
+  assert.deepEqual(await dlg.locator('details[open] summary > span:first-child').allTextContents(), ['Parcelas']);
+});
+
+test('The line of the money and the dots of the guests say what they show, with a mouse and with a finger', { skip, timeout: 120000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const open = async (screen, look) => {
+    const page = await browser.newPage(look);
+    page.setDefaultTimeout(8000);
+    await page.clock.setFixedTime(new Date(HUBS_NOW));
+    await page.goto(url, { waitUntil: 'networkidle' });
+    await openHubs(page);
+    await page.locator(`[data-opens="screen:${screen}"]`).first().evaluate((el) => el.click());
+    return page;
+  };
+  /** The place of the line at a part of its width, and where it is on the screen. */
+  const spot = async (line, part) => {
+    await line.scrollIntoViewIfNeeded();
+    const box = await line.boundingBox();
+    return { x: box.x + 12 + (box.width - 24) * part, y: box.y + box.height / 2, top: box.y };
+  };
+
+  // Tall enough for the line and its instalments to be in sight together.
+  const page = await open('events', { viewport: { width: 1280, height: 1400 } });
+  await openView(page, ['Orçamento']);
+  const line = page.locator('.ev-flow svg');
+  const said = page.locator('.ev-flow-said');
+  assert.match(await line.getAttribute('aria-label'), /^Pagamentos ao longo do tempo: R\$\s3\.000,00 pagos de R\$\s7\.500,00$/);
+  await said.getByText('vencidos').waitFor();
+
+  // At the end of it everything is paid.
+  const end = await spot(line, 1);
+  await page.mouse.move(end.x, end.y);
+  await said.getByText('19 de jun').waitFor();
+  assert.match(await said.innerText(), /R\$\s7\.500,00/);
+
+  // An instalment under the mouse shows where it falls, and the line points back at its instalments.
+  await page.locator('.ev-item', { hasText: 'Parcela 3' }).hover();
+  await said.getByText('Parcela 3 de Fornecedor de Salão').waitFor();
+  const dot = await line.locator('.flow-dot').last().boundingBox();
+  await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+  await page.locator('.ev-item.is-pointed', { hasText: 'Parcela 3' }).waitFor();
+  await page.mouse.move(5, 5);
+  await said.getByText('Pago até hoje').waitFor();
+
+  // Each person of an invitation is a dot, and they light up together.
+  await openView(page, ['Convidados']);
+  const people = page.locator('.ev-people');
+  assert.equal(await people.getByRole('img').getAttribute('aria-label'), '4 pessoas confirmadas, 1 sem resposta, 115 lugares livres');
+  await people.locator('.ev-people-dots i').first().hover();
+  await people.getByText('Convidado um').waitFor();
+  assert.equal(await people.locator('.is-lit').count(), 3);
+
+  // The same line in Finanças.
+  await page.locator('[data-opens="screen:finances"]').first().evaluate((el) => el.click());
+  const balance = page.getByRole('img', { name: /^Fluxo de caixa diário/ });
+  const first = await spot(balance, 0);
+  await page.mouse.move(first.x, first.y);
+  await page.getByText(/^Dia 1 de dezembro:/).waitFor();
+
+  // What a finger chose stays after it is lifted, the line does not move, and a tap elsewhere lets it go.
+  const phone = await open('events', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await openView(phone, ['Orçamento']);
+  const small = phone.locator('.ev-flow svg');
+  const middle = await spot(small, 0.5);
+  await phone.touchscreen.tap(middle.x, middle.y);
+  await phone.locator('.ev-flow-said').getByText('Sem parcelas').waitFor();
+  await phone.waitForTimeout(300);
+  assert.equal(await phone.locator('.ev-flow-said').getByText('Sem parcelas').count(), 1);
+  assert.equal((await small.boundingBox()).y, middle.top);
+  await phone.getByRole('heading', { name: 'Até o dia do evento' }).tap();
+  await phone.locator('.ev-flow-said').getByText('Pago até hoje').waitFor();
+});
+
+test('The invite is shown as the picture that goes out, whatever the theme of the app', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await openHubs(page);
+  await page.locator('[data-opens="screen:events"]:visible:not(.stage-ghost *)').first().click();
+  await page.getByRole('button', { name: 'Convite', exact: true }).click();
+  const card = page.getByRole('dialog').locator('.ev-invite-preview');
+  await card.waitFor();
+  const looks = (theme) => card.evaluate((el, name) => {
+    document.documentElement.dataset.theme = name;
+    const { backgroundImage, color } = getComputedStyle(el);
+    return { backgroundImage, color };
+  }, theme);
+  const light = await looks('light');
+  assert.match(light.backgroundImage, /gradient/);
+  assert.deepEqual(await looks('dark'), light);
 });

@@ -5,6 +5,7 @@ import {
   EVENT_PHASES,
   GUEST_GROUPS,
   VENDOR_STATUS_LIST,
+  formatEventDatePt,
   getLocalTodayIso,
   makeEventItemId,
   sanitizeEventUrl,
@@ -40,7 +41,9 @@ import {
   type CurrencyCode,
 } from '../../lib/finances';
 import { downloadMediaSrc, saveMediaFile } from '../../lib/mediaStore';
-import { CheckIcon, CloseIcon, DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
+import { plural } from '../../lib/plural';
+import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
+import { EventCheck, EventRow } from './EventsParts';
 
 /* ────────────────────── Shared Modal Shell ──────────────────────── */
 
@@ -58,6 +61,12 @@ export function EventModalShell({
   children: ReactNode;
 }) {
   const stage = useModalStage();
+  const boxRef = useRef<HTMLDivElement>(null);
+  // Where no field takes the focus by itself (on a phone it would call the keyboard), the window does.
+  useEffect(() => {
+    const box = boxRef.current;
+    if (box && !box.contains(document.activeElement)) box.focus();
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -79,6 +88,8 @@ export function EventModalShell({
       }}
     >
       <div
+        ref={boxRef}
+        tabIndex={-1}
         className={`ev-modal${wide ? ' ev-modal--wide' : ''}${className ? ` ${className}` : ''}`}
         data-motion={stage}
         role="dialog"
@@ -99,6 +110,29 @@ export function EventModalShell({
         {children}
       </div>
     </div>
+  );
+}
+
+function EventField({ label, id, full = false, children }: { label: string; id: string; full?: boolean; children: ReactNode }) {
+  return (
+    <div className={`ev-field${full ? ' ev-field--full' : ''}`}>
+      <label className="ev-field-label" htmlFor={id}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+/** Fields that few need at first, folded under a line that tells what is in them. */
+function EventGroup({ title, hint, open = false, children }: { title: string; hint: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="ev-group" open={open}>
+      <summary>
+        <span>{title}</span>
+        <span>{hint}</span>
+        <ChevronDownIcon size={14} />
+      </summary>
+      <div className="ev-group-body">{children}</div>
+    </details>
   );
 }
 
@@ -164,6 +198,7 @@ export function VendorModal({
   const [payments, setPayments] = useState<EventVendorPayment[]>(initial?.payments ?? []);
 
   // Inline payment add state
+  const [addingPayment, setAddingPayment] = useState(false);
   const [newPayLabel, setNewPayLabel] = useState('');
   const [newPayDate, setNewPayDate] = useState(getLocalTodayIso());
   const [newPayAmount, setNewPayAmount] = useState('');
@@ -179,30 +214,42 @@ export function VendorModal({
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleAddDeliverable = () => {
-    const clean = newDeliverable.trim();
-    if (!clean) return;
-    setDeliverables((prev) => [...prev, { id: makeEventItemId('dlv'), text: clean, done: false }]);
-    setNewDeliverable('');
+  // Saving also keeps what is typed in the two forms below and was not added yet. Adding it when
+  // the field loses the focus would move the window under the very click that takes the focus.
+  const withTypedDeliverable = () => {
+    const text = newDeliverable.trim();
+    return text ? [...deliverables, { id: makeEventItemId('dlv'), text, done: false }] : deliverables;
   };
 
-  const handleAddManualPayment = () => {
-    const amountCents = parseMoneyInputToCents(newPayAmount);
-    if (amountCents <= 0) return;
-    setPayments((prev) => [
-      ...prev,
+  const withTypedPayment = () => {
+    const amountCents = addingPayment ? parseMoneyInputToCents(newPayAmount) : 0;
+    if (amountCents <= 0) return payments;
+    return [
+      ...payments,
       {
         id: makeEventItemId('pay'),
-        label: newPayLabel.trim() || `Pagamento ${prev.length + 1}`,
+        label: newPayLabel.trim() || `Pagamento ${payments.length + 1}`,
         dueDate: newPayDate || getLocalTodayIso(),
         amountCents,
         paid: false,
         method: newPayMethod.trim() || undefined,
         paidBy: newPayBy.trim() || undefined,
       },
-    ]);
+    ];
+  };
+
+  const handleAddDeliverable = () => {
+    setDeliverables(withTypedDeliverable());
+    setNewDeliverable('');
+  };
+
+  const handleAddManualPayment = () => {
+    const next = withTypedPayment();
+    if (next === payments) return;
+    setPayments(next);
     setNewPayLabel('');
     setNewPayAmount('');
+    setAddingPayment(false);
   };
 
   const handleGenerateInstallments = () => {
@@ -230,7 +277,7 @@ export function VendorModal({
     }
     setPayments(plan);
     const openCents = open.reduce((sum, p) => sum + p.amountCents, 0);
-    onNotify?.(`${open.length} parcela(s) gerada(s) somando ${formatMoney(openCents, currency)}.`);
+    onNotify?.(`${plural(open.length, 'parcela gerada', 'parcelas geradas')} somando ${formatMoney(openCents, currency)}.`);
   };
 
   const handleUploadFile = async (files: FileList | null) => {
@@ -247,7 +294,7 @@ export function VendorModal({
         window.dispatchEvent(
           new CustomEvent('pore:media-updated', { detail: { ids: added.map((a) => a.mediaId) } }),
         );
-        onNotify?.(`${added.length} anexo(s) salvo(s).`);
+        onNotify?.(`${plural(added.length, 'anexo salvo', 'anexos salvos')}.`);
       }
     } catch {
       onNotify?.('Não foi possível salvar o anexo.');
@@ -284,6 +331,7 @@ export function VendorModal({
           ? quotedCents
           : 0;
     const parsedRating = Number(rating);
+    const included = withTypedDeliverable();
 
     onSave({
       id: initial?.id ?? makeEventItemId('vnd'),
@@ -297,7 +345,7 @@ export function VendorModal({
       unitPriceCents: pricingModel === 'per_guest' && unitPriceCents > 0 ? unitPriceCents : undefined,
       contractSigned: contractSigned || undefined,
       pixKey: pixKey.trim() || undefined,
-      deliverables: deliverables.length > 0 ? deliverables : undefined,
+      deliverables: included.length > 0 ? included : undefined,
       rating:
         Number.isFinite(parsedRating) && parsedRating >= 1 && parsedRating <= 5
           ? Math.round(parsedRating)
@@ -313,32 +361,31 @@ export function VendorModal({
       cons: cons.trim() || undefined,
       notes: notes.trim() || undefined,
       attachments: attachments.length > 0 ? attachments : undefined,
-      payments,
+      payments: withTypedPayment(),
     });
   };
 
+  const paidCount = payments.filter((p) => p.paid).length;
+  const doneCount = deliverables.filter((d) => d.done).length;
+  const unitCents = parseMoneyInputToCents(unitPrice);
+  const signed = initial?.status === 'contratado' || initial?.status === 'pago';
+
   return (
-    <EventModalShell
-      title={initial ? 'Editar fornecedor / cotação' : 'Novo fornecedor / cotação'}
-      wide
-      onClose={onClose}
-    >
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <EventModalShell title={initial ? 'Editar fornecedor' : 'Novo fornecedor'} wide onClose={onClose}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-item">Item / serviço</label>
+          <EventField label="O que é" id="ev-vnd-item">
             <input
               id="ev-vnd-item"
               className="ev-input"
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
-              placeholder="Ex.: Fotógrafo, Buffet, Bolo"
+              placeholder="Ex.: Fotógrafo, buffet, bolo"
               autoFocus
               required
             />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-name">Fornecedor</label>
+          </EventField>
+          <EventField label="Fornecedor" id="ev-vnd-name">
             <input
               id="ev-vnd-name"
               className="ev-input"
@@ -347,520 +394,318 @@ export function VendorModal({
               placeholder="Ex.: Studio Luz"
               required
             />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-cat">Categoria</label>
-            <select
-              id="ev-vnd-cat"
-              className="ev-select"
-              value={category}
-              onChange={(e) => setCategory(e.target.value as EventCategoryId)}
-            >
+          </EventField>
+          <EventField label="Categoria" id="ev-vnd-cat">
+            <select id="ev-vnd-cat" className="ev-select" value={category} onChange={(e) => setCategory(e.target.value as EventCategoryId)}>
               {EVENT_CATEGORIES.map((c) => (
                 <option key={c.id} value={c.id}>{c.label}</option>
               ))}
             </select>
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-status">Status</label>
-            <select
-              id="ev-vnd-status"
-              className="ev-select"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as VendorStatus)}
-            >
+          </EventField>
+          <EventField label="Status" id="ev-vnd-status">
+            <select id="ev-vnd-status" className="ev-select" value={status} onChange={(e) => setStatus(e.target.value as VendorStatus)}>
               {VENDOR_STATUS_LIST.map((s) => (
                 <option key={s.id} value={s.id}>{s.label}</option>
               ))}
             </select>
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-quoted">Valor orçado</label>
+          </EventField>
+          <EventField label="Valor orçado" id="ev-vnd-quoted">
             <input
               id="ev-vnd-quoted"
               className="ev-input"
+              inputMode="decimal"
               value={quoted}
               onChange={(e) => setQuoted(e.target.value)}
-              placeholder="0,00"
+              placeholder={pricingModel === 'per_guest' ? 'Calculado por pessoa' : '0,00'}
             />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-contracted">Valor contratado</label>
+          </EventField>
+          <EventField label="Valor contratado" id="ev-vnd-contracted">
             <input
               id="ev-vnd-contracted"
               className="ev-input"
+              inputMode="decimal"
               value={contracted}
               onChange={(e) => setContracted(e.target.value)}
               placeholder="Igual ao orçado se fechar"
             />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-rating">Avaliação (1–5)</label>
-            <select
-              id="ev-vnd-rating"
-              className="ev-select"
-              value={rating}
-              onChange={(e) => setRating(e.target.value)}
-            >
-              <option value="">Sem nota</option>
-              <option value="5">5 ★ — Excelente</option>
-              <option value="4">4 ★ — Muito bom</option>
-              <option value="3">3 ★ — Bom</option>
-              <option value="2">2 ★ — Regular</option>
-              <option value="1">1 ★ — Baixo</option>
-            </select>
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-cdate">Data do contrato</label>
+          </EventField>
+          <label className="ev-switch-row">
             <input
-              id="ev-vnd-cdate"
-              type="date"
-              className="ev-input"
-              value={contractDate}
-              onChange={(e) => setContractDate(e.target.value)}
+              type="checkbox"
+              checked={pricingModel === 'per_guest'}
+              onChange={(e) => setPricingModel(e.target.checked ? 'per_guest' : 'fixed')}
             />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-pricing">Modelo de cobrança</label>
-            <select
-              id="ev-vnd-pricing"
-              className="ev-select"
-              value={pricingModel}
-              onChange={(e) => setPricingModel(e.target.value as 'fixed' | 'per_guest')}
-            >
-              <option value="fixed">Valor fixo</option>
-              <option value="per_guest">Por convidado</option>
-            </select>
-          </div>
-          {pricingModel === 'per_guest' ? (
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-vnd-unit">Valor por pessoa</label>
+            <span>Cobra por convidado</span>
+          </label>
+          {pricingModel === 'per_guest' && (
+            <EventField label="Valor por pessoa" id="ev-vnd-unit">
               <input
                 id="ev-vnd-unit"
                 className="ev-input"
+                inputMode="decimal"
                 value={unitPrice}
                 onChange={(e) => setUnitPrice(e.target.value)}
                 placeholder="Ex.: 220,00"
               />
-              {parseMoneyInputToCents(unitPrice) > 0 && (
-                <small className="ev-kpi-sub">
-                  ≈ {formatMoney(parseMoneyInputToCents(unitPrice) * Math.max(1, expectedGuests), currency)} para {expectedGuests} convidados
-                </small>
+              {unitCents > 0 && (
+                <span className="ev-kpi-sub">
+                  {formatMoney(unitCents * Math.max(1, expectedGuests), currency)} para {plural(expectedGuests, 'convidado', 'convidados')}
+                </span>
+              )}
+            </EventField>
+          )}
+        </div>
+
+        <div className="ev-groups">
+          <EventGroup
+            title="Parcelas"
+            hint={payments.length > 0 ? `${paidCount} de ${payments.length} pagas` : 'Nenhuma ainda'}
+            open={signed || payments.length > 0}
+          >
+            <datalist id="ev-payers-list">
+              {payers.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+
+            {payments.length > 0 && (
+              <ul className="ev-list">
+                {payments.map((p) => (
+                  <EventRow
+                    key={p.id}
+                    name={p.label}
+                    done={p.paid}
+                    check={
+                      <EventCheck
+                        done={p.paid}
+                        label={p.paid ? `Desmarcar ${p.label}` : `Marcar ${p.label} como pago`}
+                        onToggle={() =>
+                          setPayments((prev) =>
+                            prev.map((row) =>
+                              row.id === p.id
+                                ? { ...row, paid: !row.paid, paidDate: !row.paid ? getLocalTodayIso() : undefined }
+                                : row,
+                            ),
+                          )
+                        }
+                      />
+                    }
+                    title={p.label}
+                    meta={
+                      <>
+                        <span>{formatEventDatePt(p.dueDate)}</span>
+                        {p.method && <span>{p.method}</span>}
+                        {p.paidBy && <span>{p.paidBy}</span>}
+                      </>
+                    }
+                    side={<strong>{formatMoney(p.amountCents, currency)}</strong>}
+                    onDelete={() => setPayments((prev) => prev.filter((row) => row.id !== p.id))}
+                  />
+                ))}
+              </ul>
+            )}
+
+            <div className="ev-form-grid ev-form-grid--three">
+              <EventField label="Entrada (opcional)" id="ev-gen-down">
+                <input id="ev-gen-down" className="ev-input" inputMode="decimal" value={genDown} onChange={(e) => setGenDown(e.target.value)} placeholder="0,00" />
+              </EventField>
+              <EventField label="Nº de parcelas" id="ev-gen-count">
+                <input id="ev-gen-count" type="number" min="1" max="60" className="ev-input" value={genCount} onChange={(e) => setGenCount(e.target.value)} />
+              </EventField>
+              <EventField label="1º vencimento" id="ev-gen-start">
+                <input id="ev-gen-start" type="date" className="ev-input" value={genStart} onChange={(e) => setGenStart(e.target.value)} />
+              </EventField>
+              <EventField label="Forma de pagamento" id="ev-gen-method">
+                <input id="ev-gen-method" className="ev-input" value={genMethod} onChange={(e) => setGenMethod(e.target.value)} placeholder="Pix, cartão, boleto" />
+              </EventField>
+              <EventField label="Quem paga" id="ev-gen-paidby">
+                <input id="ev-gen-paidby" list="ev-payers-list" className="ev-input" value={genPaidBy} onChange={(e) => setGenPaidBy(e.target.value)} placeholder="Opcional" />
+              </EventField>
+            </div>
+            <div className="ev-section-foot">
+              <button type="button" className="ev-btn" onClick={handleGenerateInstallments}>
+                Gerar parcelas automaticamente
+              </button>
+              {!addingPayment && (
+                <button type="button" className="ev-link-action" onClick={() => setAddingPayment(true)}>
+                  <PlusIcon size={14} />
+                  Uma parcela avulsa
+                </button>
               )}
             </div>
-          ) : (
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-vnd-pix">Chave Pix</label>
-              <input
-                id="ev-vnd-pix"
-                className="ev-input"
-                value={pixKey}
-                onChange={(e) => setPixKey(e.target.value)}
-                placeholder="CNPJ, e-mail, telefone ou aleatória"
-              />
-            </div>
-          )}
-          {pricingModel === 'per_guest' && (
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-vnd-pix">Chave Pix</label>
-              <input
-                id="ev-vnd-pix"
-                className="ev-input"
-                value={pixKey}
-                onChange={(e) => setPixKey(e.target.value)}
-                placeholder="CNPJ, e-mail, telefone ou aleatória"
-              />
-            </div>
-          )}
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={contractSigned}
-                onChange={(e) => setContractSigned(e.target.checked)}
-              />
-              <span>Contrato formal assinado</span>
-            </label>
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-contact">Pessoa de contato</label>
-            <input
-              id="ev-vnd-contact"
-              className="ev-input"
-              value={contactName}
-              onChange={(e) => setContactName(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-phone">Telefone / WhatsApp</label>
-            <input
-              id="ev-vnd-phone"
-              className="ev-input"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="(11) 99999-9999"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-ig">Instagram</label>
-            <input
-              id="ev-vnd-ig"
-              className="ev-input"
-              value={instagram}
-              onChange={(e) => setInstagram(e.target.value)}
-              placeholder="@fornecedor"
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-site">Site / portfólio</label>
-            <input
-              id="ev-vnd-site"
-              className="ev-input"
-              value={website}
-              onChange={(e) => setWebsite(e.target.value)}
-              placeholder="https://..."
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-email">E-mail</label>
-            <input
-              id="ev-vnd-email"
-              type="email"
-              className="ev-input"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-addr">Endereço</label>
-            <input
-              id="ev-vnd-addr"
-              className="ev-input"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-pros">Pontos fortes</label>
-            <textarea
-              id="ev-vnd-pros"
-              className="ev-textarea"
-              value={pros}
-              onChange={(e) => setPros(e.target.value)}
-              placeholder="O que chamou atenção..."
-            />
-          </div>
-          <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-vnd-cons">Ressalvas / dúvidas</label>
-            <textarea
-              id="ev-vnd-cons"
-              className="ev-textarea"
-              value={cons}
-              onChange={(e) => setCons(e.target.value)}
-              placeholder="Pontos de atenção..."
-            />
-          </div>
-          <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-vnd-notes">Observações</label>
-            <textarea
-              id="ev-vnd-notes"
-              className="ev-textarea"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Escopo, horas contratadas, entregas incluídas..."
-            />
-          </div>
-        </div>
 
-        {/* Deliverables / Scope Checklist */}
-        <div className="ev-modal-section">
-          <div className="ev-card-head">
-            <h3 className="ev-modal-section-title">Entregáveis & Escopo ({deliverables.length})</h3>
-          </div>
-          {deliverables.length > 0 && (
-            <ul className="ev-row-list">
-              {deliverables.map((d) => (
-                <li key={d.id} className="ev-payment-row" style={{ padding: '6px 10px' }}>
-                  <button
-                    type="button"
-                    className={`ev-check ev-check--sm${d.done ? ' is-checked' : ''}`}
-                    aria-label={d.done ? `Reabrir ${d.text}` : `Concluir ${d.text}`}
-                    onClick={() =>
-                      setDeliverables((prev) =>
-                        prev.map((row) => (row.id === d.id ? { ...row, done: !row.done } : row)),
-                      )
-                    }
-                  >
-                    {d.done && <CheckIcon size={12} />}
-                  </button>
-                  <span style={{ flex: 1, fontSize: '0.82rem', textDecoration: d.done ? 'line-through' : 'none' }}>
-                    {d.text}
-                  </span>
-                  <button
-                    type="button"
-                    className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
-                    aria-label={`Remover entregável ${d.text}`}
-                    onClick={() => setDeliverables((prev) => prev.filter((row) => row.id !== d.id))}
-                  >
-                    <TrashIcon size={12} />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="ev-inline-add">
-            <input
-              className="ev-input"
-              placeholder="Ex.: Álbum impresso 30x30, cobertura 10h, drone..."
-              value={newDeliverable}
-              onChange={(e) => setNewDeliverable(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddDeliverable();
-                }
-              }}
-            />
-            <button type="button" className="ev-btn ev-btn--sm" onClick={handleAddDeliverable}>
-              <PlusIcon size={12} />
-              <span>Adicionar</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Payments & Installment generator */}
-        <div className="ev-modal-section">
-          <div className="ev-card-head">
-            <h3 className="ev-modal-section-title">Parcelas & Pagamentos ({payments.length})</h3>
-          </div>
-
-          <datalist id="ev-payers-list">
-            {payers.map((p) => (
-              <option key={p} value={p} />
-            ))}
-          </datalist>
-
-          <div className="ev-form-grid">
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-gen-down">Entrada / Sinal (opcional)</label>
-              <input
-                id="ev-gen-down"
-                className="ev-input"
-                value={genDown}
-                onChange={(e) => setGenDown(e.target.value)}
-                placeholder="0,00"
-              />
-            </div>
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-gen-count">Nº de parcelas</label>
-              <input
-                id="ev-gen-count"
-                type="number"
-                min="1"
-                max="60"
-                className="ev-input"
-                value={genCount}
-                onChange={(e) => setGenCount(e.target.value)}
-              />
-            </div>
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-gen-start">1º vencimento</label>
-              <input
-                id="ev-gen-start"
-                type="date"
-                className="ev-input"
-                value={genStart}
-                onChange={(e) => setGenStart(e.target.value)}
-              />
-            </div>
-            <div className="ev-field">
-              <label className="ev-field-label" htmlFor="ev-gen-method">Forma</label>
-              <input
-                id="ev-gen-method"
-                className="ev-input"
-                value={genMethod}
-                onChange={(e) => setGenMethod(e.target.value)}
-                placeholder="Pix, Cartão, Boleto..."
-              />
-            </div>
-            <div className="ev-field ev-field--full">
-              <label className="ev-field-label" htmlFor="ev-gen-paidby">Quem paga (rateio opcional)</label>
-              <input
-                id="ev-gen-paidby"
-                list="ev-payers-list"
-                className="ev-input"
-                value={genPaidBy}
-                onChange={(e) => setGenPaidBy(e.target.value)}
-                placeholder="Ex.: Noiva, Noivo, Fundo do casal"
-              />
-            </div>
-          </div>
-          <div>
-            <button
-              type="button"
-              className="ev-btn ev-btn--sm"
-              onClick={handleGenerateInstallments}
-            >
-              Gerar parcelas automaticamente
-            </button>
-          </div>
-
-          {payments.length > 0 && (
-            <div className="ev-row-list">
-              {payments.map((p) => (
-                <div key={p.id} className="ev-payment-row">
-                  <button
-                    type="button"
-                    className={`ev-check${p.paid ? ' is-checked' : ''}`}
-                    aria-label={p.paid ? `Desmarcar ${p.label}` : `Marcar ${p.label} como pago`}
-                    onClick={() =>
-                      setPayments((prev) =>
-                        prev.map((row) =>
-                          row.id === p.id
-                            ? { ...row, paid: !row.paid, paidDate: !row.paid ? getLocalTodayIso() : undefined }
-                            : row,
-                        ),
-                      )
-                    }
-                  >
-                    {p.paid ? '✓' : ''}
-                  </button>
-                  <div className="ev-payment-main">
-                    <span style={{ fontWeight: 600 }}>{p.label}</span>
-                    <span style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>
-                      {p.dueDate}
-                      {p.method ? ` · ${p.method}` : ''}
-                      {p.paidBy ? ` · ${p.paidBy}` : ''}
-                    </span>
-                  </div>
-                  <span className="ev-payment-amount">{formatMoney(p.amountCents, currency)}</span>
-                  <button
-                    type="button"
-                    className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
-                    aria-label={`Remover ${p.label}`}
-                    onClick={() => setPayments((prev) => prev.filter((row) => row.id !== p.id))}
-                  >
-                    <TrashIcon size={14} />
+            {addingPayment && (
+              <div className="ev-form-grid ev-form-grid--three">
+                <EventField label="Descrição" id="ev-pay-label">
+                  <input id="ev-pay-label" className="ev-input" value={newPayLabel} onChange={(e) => setNewPayLabel(e.target.value)} placeholder="Ex.: Sinal" autoFocus />
+                </EventField>
+                <EventField label="Valor" id="ev-pay-amount">
+                  <input id="ev-pay-amount" className="ev-input" inputMode="decimal" value={newPayAmount} onChange={(e) => setNewPayAmount(e.target.value)} placeholder="0,00" />
+                </EventField>
+                <EventField label="Vencimento" id="ev-pay-date">
+                  <input id="ev-pay-date" type="date" className="ev-input" value={newPayDate} onChange={(e) => setNewPayDate(e.target.value)} />
+                </EventField>
+                <EventField label="Forma" id="ev-pay-method">
+                  <input id="ev-pay-method" className="ev-input" value={newPayMethod} onChange={(e) => setNewPayMethod(e.target.value)} placeholder="Opcional" />
+                </EventField>
+                <EventField label="Quem paga" id="ev-pay-by">
+                  <input id="ev-pay-by" list="ev-payers-list" className="ev-input" value={newPayBy} onChange={(e) => setNewPayBy(e.target.value)} placeholder="Opcional" />
+                </EventField>
+                <div className="ev-field ev-field--end">
+                  <button type="button" className="ev-btn" disabled={parseMoneyInputToCents(newPayAmount) <= 0} onClick={handleAddManualPayment}>
+                    Adicionar parcela
                   </button>
                 </div>
-              ))}
-            </div>
-          )}
+              </div>
+            )}
+          </EventGroup>
 
-          <div className="ev-inline-add">
-            <input
-              className="ev-input"
-              placeholder="Descrição (ex.: Sinal)"
-              value={newPayLabel}
-              onChange={(e) => setNewPayLabel(e.target.value)}
-            />
-            <input
-              type="date"
-              className="ev-input"
-              style={{ flex: '0 0 145px' }}
-              aria-label="Vencimento"
-              value={newPayDate}
-              onChange={(e) => setNewPayDate(e.target.value)}
-            />
-            <input
-              className="ev-input"
-              style={{ flex: '0 0 110px' }}
-              placeholder="Valor"
-              value={newPayAmount}
-              onChange={(e) => setNewPayAmount(e.target.value)}
-            />
-            <input
-              className="ev-input"
-              style={{ flex: '0 0 100px' }}
-              placeholder="Forma"
-              value={newPayMethod}
-              onChange={(e) => setNewPayMethod(e.target.value)}
-            />
-            <input
-              list="ev-payers-list"
-              className="ev-input"
-              style={{ flex: '0 0 120px' }}
-              placeholder="Pagador"
-              value={newPayBy}
-              onChange={(e) => setNewPayBy(e.target.value)}
-            />
-            <button type="button" className="ev-btn ev-btn--sm" onClick={handleAddManualPayment}>
+          <EventGroup title="Contato" hint={contactName.trim() || phone.trim() || 'Telefone, site, endereço'}>
+            <div className="ev-form-grid">
+              <EventField label="Pessoa de contato" id="ev-vnd-contact">
+                <input id="ev-vnd-contact" className="ev-input" value={contactName} onChange={(e) => setContactName(e.target.value)} />
+              </EventField>
+              <EventField label="WhatsApp" id="ev-vnd-phone">
+                <input id="ev-vnd-phone" type="tel" className="ev-input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(11) 99999-9999" />
+              </EventField>
+              <EventField label="Instagram" id="ev-vnd-ig">
+                <input id="ev-vnd-ig" className="ev-input" value={instagram} onChange={(e) => setInstagram(e.target.value)} placeholder="@fornecedor" />
+              </EventField>
+              <EventField label="Site" id="ev-vnd-site">
+                <input id="ev-vnd-site" className="ev-input" inputMode="url" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://" />
+              </EventField>
+              <EventField label="E-mail" id="ev-vnd-email">
+                <input id="ev-vnd-email" type="email" className="ev-input" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </EventField>
+              <EventField label="Endereço" id="ev-vnd-addr">
+                <input id="ev-vnd-addr" className="ev-input" value={address} onChange={(e) => setAddress(e.target.value)} />
+              </EventField>
+            </div>
+          </EventGroup>
+
+          <EventGroup
+            title="Contrato e anexos"
+            hint={
+              contractSigned
+                ? 'Assinado'
+                : attachments.length > 0
+                  ? plural(attachments.length, 'anexo', 'anexos')
+                  : 'Data, Pix, arquivos'
+            }
+          >
+            <div className="ev-form-grid">
+              <EventField label="Data do contrato" id="ev-vnd-cdate">
+                <input id="ev-vnd-cdate" type="date" className="ev-input" value={contractDate} onChange={(e) => setContractDate(e.target.value)} />
+              </EventField>
+              <EventField label="Chave Pix" id="ev-vnd-pix">
+                <input id="ev-vnd-pix" className="ev-input" value={pixKey} onChange={(e) => setPixKey(e.target.value)} placeholder="CNPJ, e-mail, telefone ou aleatória" />
+              </EventField>
+              <label className="ev-switch-row ev-field--full">
+                <input type="checkbox" checked={contractSigned} onChange={(e) => setContractSigned(e.target.checked)} />
+                <span>Contrato assinado</span>
+              </label>
+            </div>
+            {attachments.length > 0 && (
+              <ul className="ev-list">
+                {attachments.map((att) => (
+                  <EventRow
+                    key={att.mediaId}
+                    name={att.name}
+                    title={att.name}
+                    onOpen={() => void handleOpenAttachment(att)}
+                    onDelete={() => setAttachments((prev) => prev.filter((a) => a.mediaId !== att.mediaId))}
+                  />
+                ))}
+              </ul>
+            )}
+            <input ref={fileRef} type="file" multiple hidden onChange={(e) => void handleUploadFile(e.target.files)} />
+            <div className="ev-section-foot">
+              <button type="button" className="ev-btn" disabled={uploading} onClick={() => fileRef.current?.click()}>
+                <UploadIcon size={14} />
+                <span>{uploading ? 'Salvando…' : 'Anexar arquivo'}</span>
+              </button>
+              <span className="ev-kpi-sub">Contratos e orçamentos vão junto para o seu Drive.</span>
+            </div>
+          </EventGroup>
+
+          <EventGroup title="Entregas" hint={deliverables.length > 0 ? `${doneCount} de ${deliverables.length}` : 'O que está incluído'}>
+            {deliverables.length > 0 && (
+              <ul className="ev-list">
+                {deliverables.map((d) => (
+                  <EventRow
+                    key={d.id}
+                    name={d.text}
+                    done={d.done}
+                    check={
+                      <EventCheck
+                        done={d.done}
+                        label={d.done ? `Reabrir ${d.text}` : `Concluir ${d.text}`}
+                        onToggle={() =>
+                          setDeliverables((prev) => prev.map((row) => (row.id === d.id ? { ...row, done: !row.done } : row)))
+                        }
+                      />
+                    }
+                    title={d.text}
+                    onDelete={() => setDeliverables((prev) => prev.filter((row) => row.id !== d.id))}
+                  />
+                ))}
+              </ul>
+            )}
+            <label className="ev-add-line">
               <PlusIcon size={14} />
-              <span>Adicionar</span>
-            </button>
-          </div>
-        </div>
+              <input
+                aria-label="Nova entrega"
+                placeholder="Nova entrega, como “Álbum impresso 30x30”"
+                value={newDeliverable}
+                onChange={(e) => setNewDeliverable(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddDeliverable();
+                  }
+                }}
+              />
+            </label>
+          </EventGroup>
 
-        {/* Attachments */}
-        <div className="ev-modal-section">
-          <div className="ev-card-head">
-            <h3 className="ev-modal-section-title">Contratos & Orçamentos anexos</h3>
-            <input
-              ref={fileRef}
-              type="file"
-              multiple
-              hidden
-              onChange={(e) => void handleUploadFile(e.target.files)}
-            />
-            <button
-              type="button"
-              className="ev-btn ev-btn--sm"
-              disabled={uploading}
-              onClick={() => fileRef.current?.click()}
-            >
-              <UploadIcon size={14} />
-              <span>{uploading ? 'Enviando...' : 'Anexar arquivo'}</span>
-            </button>
-          </div>
-          {attachments.length > 0 ? (
-            <div className="ev-vendor-links">
-              {attachments.map((att) => (
-                <span key={att.mediaId} className="ev-link-pill" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    style={{ border: 0, background: 'transparent', color: 'inherit', padding: 0, display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer' }}
-                    onClick={() => void handleOpenAttachment(att)}
-                  >
-                    <DownloadIcon size={12} />
-                    <span>{att.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    style={{ border: 0, background: 'transparent', color: 'var(--ev-danger)', padding: 0, cursor: 'pointer' }}
-                    aria-label={`Remover anexo ${att.name}`}
-                    onClick={() => setAttachments((prev) => prev.filter((a) => a.mediaId !== att.mediaId))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
+          <EventGroup title="Avaliação e notas" hint={rating ? `Nota ${rating} de 5` : 'Nota, prós e ressalvas'}>
+            <div className="ev-form-grid">
+              <EventField label="Nota" id="ev-vnd-rating" full>
+                <select id="ev-vnd-rating" className="ev-select" value={rating} onChange={(e) => setRating(e.target.value)}>
+                  <option value="">Sem nota</option>
+                  <option value="5">5, excelente</option>
+                  <option value="4">4, muito bom</option>
+                  <option value="3">3, bom</option>
+                  <option value="2">2, regular</option>
+                  <option value="1">1, ruim</option>
+                </select>
+              </EventField>
+              <EventField label="Prós" id="ev-vnd-pros">
+                <textarea id="ev-vnd-pros" className="ev-textarea" value={pros} onChange={(e) => setPros(e.target.value)} placeholder="O que chamou atenção" />
+              </EventField>
+              <EventField label="Ressalvas" id="ev-vnd-cons">
+                <textarea id="ev-vnd-cons" className="ev-textarea" value={cons} onChange={(e) => setCons(e.target.value)} placeholder="O que preocupa ou falta perguntar" />
+              </EventField>
+              <EventField label="Observações" id="ev-vnd-notes" full>
+                <textarea id="ev-vnd-notes" className="ev-textarea" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Escopo, horas contratadas, o que combinaram" />
+              </EventField>
             </div>
-          ) : (
-            <span style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-              Nenhum contrato ou PDF anexado. Anexos sincronizam com o Google Drive.
-            </span>
-          )}
+          </EventGroup>
         </div>
 
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
-            <button
-              type="button"
-              className="ev-btn ev-btn--danger"
-              onClick={() => onDelete(initial.id)}
-            >
+            <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>
-              Cancelar
-            </button>
-            <button type="submit" className="ev-btn ev-btn--primary">
-              Salvar fornecedor
-            </button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>
+            Cancelar
+          </button>
+          <button type="submit" className="ev-btn ev-btn--primary">
+            Salvar fornecedor
+          </button>
         </div>
       </form>
     </EventModalShell>
@@ -907,8 +752,8 @@ export function MilestoneModal({
   };
 
   return (
-    <EventModalShell title={initial ? 'Editar tarefa' : 'Nova tarefa do cronograma'} onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <EventModalShell title={initial ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
             <label className="ev-field-label" htmlFor="ev-ms-title">Tarefa</label>
@@ -992,17 +837,15 @@ export function MilestoneModal({
             />
           </div>
         </div>
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
             <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
-            <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
         </div>
       </form>
     </EventModalShell>
@@ -1048,10 +891,10 @@ export function ImportantDateModal({
 
   return (
     <EventModalShell title={initial ? 'Editar data importante' : 'Nova data importante'} onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-dt-title">Compromisso / marco</label>
+            <label className="ev-field-label" htmlFor="ev-dt-title">O que é</label>
             <input
               id="ev-dt-title"
               className="ev-input"
@@ -1093,7 +936,7 @@ export function ImportantDateModal({
             />
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-dt-vendor">Fornecedor vinculado</label>
+            <label className="ev-field-label" htmlFor="ev-dt-vendor">Fornecedor</label>
             <select
               id="ev-dt-vendor"
               className="ev-select"
@@ -1102,7 +945,7 @@ export function ImportantDateModal({
             >
               <option value="">Nenhum</option>
               {vendors.filter((v) => v.status !== 'descartado').map((v) => (
-                <option key={v.id} value={v.id}>{v.itemName} · {v.vendorName}</option>
+                <option key={v.id} value={v.id}>{v.itemName}, {v.vendorName}</option>
               ))}
             </select>
           </div>
@@ -1116,17 +959,15 @@ export function ImportantDateModal({
             />
           </div>
         </div>
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
             <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
-            <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
         </div>
       </form>
     </EventModalShell>
@@ -1177,8 +1018,8 @@ export function ScheduleBlockModal({
   };
 
   return (
-    <EventModalShell title={initial ? 'Editar bloco do roteiro' : 'Novo bloco no roteiro do dia'} onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <EventModalShell title={initial ? 'Editar bloco do roteiro' : 'Novo bloco do roteiro'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
           <div className="ev-field">
             <label className="ev-field-label" htmlFor="ev-sch-start">Início</label>
@@ -1227,7 +1068,7 @@ export function ScheduleBlockModal({
             </select>
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-sch-music">Música / cue</label>
+            <label className="ev-field-label" htmlFor="ev-sch-music">Música</label>
             <input
               id="ev-sch-music"
               className="ev-input"
@@ -1257,7 +1098,7 @@ export function ScheduleBlockModal({
             />
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-sch-vendor">Fornecedor vinculado</label>
+            <label className="ev-field-label" htmlFor="ev-sch-vendor">Fornecedor</label>
             <select
               id="ev-sch-vendor"
               className="ev-select"
@@ -1266,12 +1107,12 @@ export function ScheduleBlockModal({
             >
               <option value="">Nenhum</option>
               {vendors.filter((v) => v.status !== 'descartado').map((v) => (
-                <option key={v.id} value={v.id}>{v.itemName} · {v.vendorName}</option>
+                <option key={v.id} value={v.id}>{v.itemName}, {v.vendorName}</option>
               ))}
             </select>
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-sch-notes">Detalhes / orientações</label>
+            <label className="ev-field-label" htmlFor="ev-sch-notes">Observações</label>
             <textarea
               id="ev-sch-notes"
               className="ev-textarea"
@@ -1280,17 +1121,15 @@ export function ScheduleBlockModal({
             />
           </div>
         </div>
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
             <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
-            <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
         </div>
       </form>
     </EventModalShell>
@@ -1353,8 +1192,8 @@ export function GuestModal({
   };
 
   return (
-    <EventModalShell title={initial ? 'Editar convidado' : 'Novo convidado / família'} onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <EventModalShell title={initial ? 'Editar convidado' : 'Novo convidado'} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <datalist id="ev-tables-datalist">
           {tableNames.map((tn) => (
             <option key={tn} value={tn} />
@@ -1362,13 +1201,13 @@ export function GuestModal({
         </datalist>
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-gst-name">Nome / família</label>
+            <label className="ev-field-label" htmlFor="ev-gst-name">Nome ou família</label>
             <input
               id="ev-gst-name"
               className="ev-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ex.: Mariana & João Silva"
+              placeholder="Ex.: Mariana e João Silva"
               autoFocus
               required
             />
@@ -1400,7 +1239,7 @@ export function GuestModal({
             </select>
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-gst-rsvp">RSVP</label>
+            <label className="ev-field-label" htmlFor="ev-gst-rsvp">Resposta</label>
             <select
               id="ev-gst-rsvp"
               className="ev-select"
@@ -1424,7 +1263,7 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-gst-kids">Crianças (meia)</label>
+            <label className="ev-field-label" htmlFor="ev-gst-kids">Crianças</label>
             <input
               id="ev-gst-kids"
               type="number"
@@ -1435,7 +1274,7 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-gst-babies">Bebês / Colo</label>
+            <label className="ev-field-label" htmlFor="ev-gst-babies">Bebês de colo</label>
             <input
               id="ev-gst-babies"
               type="number"
@@ -1457,7 +1296,7 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-gst-phone">Telefone / WhatsApp</label>
+            <label className="ev-field-label" htmlFor="ev-gst-phone">WhatsApp</label>
             <input
               id="ev-gst-phone"
               className="ev-input"
@@ -1476,7 +1315,7 @@ export function GuestModal({
             />
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-gst-gift">Presente recebido (opcional)</label>
+            <label className="ev-field-label" htmlFor="ev-gst-gift">Presente recebido</label>
             <input
               id="ev-gst-gift"
               className="ev-input"
@@ -1485,16 +1324,16 @@ export function GuestModal({
               placeholder="Ex.: Cafeteira, Cota lua de mel R$ 500"
             />
           </div>
-          <div className="ev-field ev-field--full" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16 }}>
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <div className="ev-field--full ev-check-line">
+            <label className="ev-switch-row">
               <input type="checkbox" checked={saveTheDateSent} onChange={(e) => setSaveTheDateSent(e.target.checked)} />
               <span>Save-the-date enviado</span>
             </label>
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <label className="ev-switch-row">
               <input type="checkbox" checked={inviteSent} onChange={(e) => setInviteSent(e.target.checked)} />
               <span>Convite enviado</span>
             </label>
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <label className="ev-switch-row">
               <input type="checkbox" checked={thankYouSent} onChange={(e) => setThankYouSent(e.target.checked)} />
               <span>Agradecimento enviado</span>
             </label>
@@ -1509,17 +1348,15 @@ export function GuestModal({
             />
           </div>
         </div>
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
             <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
-            <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar</button>
         </div>
       </form>
     </EventModalShell>
@@ -1550,8 +1387,8 @@ export function BulkGuestsModal({
 
   return (
     <EventModalShell title="Importar lista de convidados" wide onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <p className="ev-kpi-sub" style={{ margin: 0 }}>
+      <form onSubmit={handleSubmit} className="ev-stack">
+        <p className="ev-field-hint">
           Cole 1 convidado ou família por linha. Aceita formatos como:{' '}
           <code>Ana &amp; Pedro (2)</code>, <code>Família Silva; 2 adultos, 1 criança; Mesa 1; Sem glúten</code> ou{' '}
           <code>Lucas Mendes - 3</code>.
@@ -1598,8 +1435,8 @@ export function BulkGuestsModal({
         </div>
         {preview.length > 0 && (
           <div className="ev-modal-section">
-            <strong style={{ fontSize: '0.82rem' }}>
-              Prévia: {preview.length} convite(s) · {totalPeople} pessoa(s)
+            <strong className="ev-field-label">
+              {plural(preview.length, 'convite', 'convites')} para {plural(totalPeople, 'pessoa', 'pessoas')}
             </strong>
             <div className="ev-row-meta">
               {preview.slice(0, 6).map((g) => (
@@ -1656,7 +1493,7 @@ export function TableConfigModal({
 
   return (
     <EventModalShell title={initial ? 'Editar mesa' : 'Nova mesa'} onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
             <label className="ev-field-label" htmlFor="ev-tbl-name">Nome da mesa</label>
@@ -1696,7 +1533,7 @@ export function TableConfigModal({
             </select>
           </div>
           <div className="ev-field ev-field--full">
-            <label className="ev-field-label" htmlFor="ev-tbl-zone">Setor / área (opcional)</label>
+            <label className="ev-field-label" htmlFor="ev-tbl-zone">Onde fica</label>
             <input
               id="ev-tbl-zone"
               className="ev-input"
@@ -1715,17 +1552,15 @@ export function TableConfigModal({
             />
           </div>
         </div>
-        <div className="ev-modal-foot" style={{ justifyContent: initial && onDelete ? 'space-between' : 'flex-end' }}>
+        <div className="ev-modal-foot">
           {initial && onDelete && (
             <button type="button" className="ev-btn ev-btn--danger" onClick={() => onDelete(initial.id)}>
               <TrashIcon size={14} />
               <span>Excluir</span>
             </button>
           )}
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
-            <button type="submit" className="ev-btn ev-btn--primary">Salvar mesa</button>
-          </div>
+          <button type="button" className="ev-btn ev-btn--ghost" onClick={onClose}>Cancelar</button>
+          <button type="submit" className="ev-btn ev-btn--primary">Salvar mesa</button>
         </div>
       </form>
     </EventModalShell>
@@ -1766,8 +1601,8 @@ export function ContributionModal({
   };
 
   return (
-    <EventModalShell title="Novo aporte / entrada" onClose={onClose}>
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <EventModalShell title="Novo aporte" onClose={onClose}>
+      <form onSubmit={handleSubmit} className="ev-stack">
         <div className="ev-form-grid">
           <div className="ev-field ev-field--full">
             <label className="ev-field-label" htmlFor="ev-ctr-label">Descrição</label>
@@ -1801,6 +1636,7 @@ export function ContributionModal({
             <label className="ev-field-label" htmlFor="ev-ctr-amount">Valor</label>
             <input
               id="ev-ctr-amount"
+              inputMode="decimal"
               className="ev-input"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -1818,8 +1654,8 @@ export function ContributionModal({
               onChange={(e) => setDate(e.target.value)}
             />
           </div>
-          <div className="ev-field" style={{ justifyContent: 'flex-end' }}>
-            <label className="ev-field-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', minHeight: 34 }}>
+          <div className="ev-field ev-field--end">
+            <label className="ev-switch-row">
               <input type="checkbox" checked={received} onChange={(e) => setReceived(e.target.checked)} />
               <span>Já recebido</span>
             </label>

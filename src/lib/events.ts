@@ -1,5 +1,6 @@
 import { randomToken } from './randomId.ts';
 import { formatMoney, parseFinancesData, withPlainSpaces, type CurrencyCode } from './finances.ts';
+import { plural } from './plural.ts';
 import type { Note } from '../types/note.ts';
 
 /* ───────────────────────────── Types ───────────────────────────── */
@@ -478,13 +479,13 @@ export const EVENT_FONT_STYLES: readonly {
 }[] = [
   {
     id: 'editorial',
-    label: 'Editorial Serif',
+    label: 'Serifada',
     description: 'Serifa refinada (Newsreader) estilo convite clássico',
     cssFamily: 'var(--font-serif)',
   },
   {
     id: 'modern',
-    label: 'Moderna Sans',
+    label: 'Moderna',
     description: 'Sans-serif limpa e contemporânea (Figtree)',
     cssFamily: 'var(--font-sans)',
   },
@@ -2150,7 +2151,7 @@ export function getEventsExcerpt(raw: string, todayIso: string = getLocalTodayIs
   const summary = summarizeEvent(data, todayIso);
   const parts = [formatCountdownLabel(summary.countdownDays)];
   if (summary.vendorsContracted > 0) {
-    parts.push(`${summary.vendorsContracted} fornecedor(es) fechado(s)`);
+    parts.push(plural(summary.vendorsContracted, 'fornecedor fechado', 'fornecedores fechados'));
   }
   if (summary.totalBudgetCents > 0) {
     parts.push(`${formatMoney(summary.contractedCents, data.currency)} / ${formatMoney(summary.totalBudgetCents, data.currency)}`);

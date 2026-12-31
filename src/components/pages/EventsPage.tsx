@@ -19,9 +19,7 @@ import {
   updateCategoryBudgetsForTotal,
   weddingCategoryBudgets,
   type EventCategoryId,
-  type EventColorSwatch,
   type EventContribution,
-  type EventCoverTheme,
   type EventDateItem,
   type EventGuest,
   type EventMilestone,
@@ -36,6 +34,7 @@ import {
   type EventVendorPayment,
   type VendorStatus,
 } from '../../lib/events';
+import { plural } from '../../lib/plural';
 import {
   exportEventDossierMarkdown,
   recalculateWeddingMilestoneDates,
@@ -44,7 +43,7 @@ import {
 } from '../../lib/eventsAnalytics';
 import type { Note } from '../../types/note';
 import type { PinModalMode } from '../PinModal';
-import { EventHeroBanner, type CustomizeSectionId, type EventSwitcherItem } from './EventHeroBanner';
+import { EventHeader, type CustomizeSectionId, type EventSwitcherItem } from './EventHeader';
 import { EventInviteCardModal } from './EventInviteCardModal';
 import {
   DuplicateEventModal,
@@ -362,7 +361,7 @@ export function EventsPage({
       (p) => p.linkedFinanceItemId && !vendor.payments.some((next) => next.id === p.id),
     );
     if (left.length > 0) {
-      onNotify?.(`${left.length} parcela(s) que saíram daqui continuam em Finanças. Se não valem mais, exclua lá.`);
+      onNotify?.(`${plural(left.length, 'parcela que saiu daqui continua', 'parcelas que saíram daqui continuam')} em Finanças. Se não valem mais, exclua lá.`);
     }
   };
 
@@ -571,7 +570,7 @@ export function EventsPage({
   const handleBulkImportGuests = (guests: EventGuest[]) => {
     commit((prev) => ({ ...prev, guests: [...prev.guests, ...guests] }));
     setBulkGuestsOpen(false);
-    onNotify?.(`${guests.length} convite(s) importado(s)!`);
+    onNotify?.(`${plural(guests.length, 'convite importado', 'convites importados')}.`);
   };
 
   const handleDeleteGuest = (id: string) => {
@@ -652,19 +651,7 @@ export function EventsPage({
       }
       return { ...prev, tables: [...existing, ...added] };
     });
-    onNotify?.(`${count} mesa(s) de ${capacity} lugares gerada(s).`);
-  };
-
-  const handleChangeCoverStyle = (coverStyle: EventCoverTheme) => {
-    commit((prev) => ({ ...prev, coverStyle }));
-  };
-
-  const handleAddSwatch = (swatch: EventColorSwatch) => {
-    commit((prev) => ({ ...prev, palette: [...(prev.palette ?? []), swatch] }));
-  };
-
-  const handleRemoveSwatch = (id: string) => {
-    commit((prev) => ({ ...prev, palette: (prev.palette ?? []).filter((s) => s.id !== id) }));
+    onNotify?.(`${plural(count, 'mesa gerada', 'mesas geradas')}, de ${capacity} lugares.`);
   };
 
   const handleAddMusicCue = (cue: EventMusicCue) => {
@@ -913,11 +900,10 @@ export function EventsPage({
         data-cover={data.coverStyle ?? 'champagne'}
         data-font={data.fontStyle ?? 'editorial'}
       >
-        <EventHeroBanner
+        <EventHeader
           noteId={note.id}
           title={note.title}
           data={data}
-          countdownDays={summary.countdownDays}
           eventSwitcherItems={eventSwitcherItems}
           readOnly={readOnly}
           isProtected={isProtected}
@@ -1008,6 +994,7 @@ export function EventsPage({
                 defaultItemName: itemName,
               })
             }
+            onOpenDetails={() => setCustomizeModal({ open: true, section: 'schedule_venue' })}
           />
         )}
 
@@ -1122,10 +1109,6 @@ export function EventsPage({
             data={data}
             modules={modules}
             readOnly={readOnly}
-            onChangeCoverStyle={handleChangeCoverStyle}
-            onAddSwatch={handleAddSwatch}
-            onRemoveSwatch={handleRemoveSwatch}
-            onOpenSettings={() => setCustomizeModal({ open: true, section: 'schedule_venue' })}
             onOpenInviteCard={() => setInviteOpen(true)}
             onAddMusicCue={handleAddMusicCue}
             onToggleMusicConfirmed={handleToggleMusicConfirmed}
@@ -1161,15 +1144,6 @@ export function EventsPage({
             data={data}
             initialSection={cm.section}
             onSave={handleSaveCustomize}
-            onOpenInviteCard={() => setInviteOpen(true)}
-            onOpenDuplicate={
-              onDuplicateEventPage
-                ? () => setDuplicateTarget({ noteId: note.id, title: eventTitle, data })
-                : undefined
-            }
-            onDeleteEvent={
-              onDeleteEventPage ? () => handleDeleteEventById(note.id, eventTitle) : undefined
-            }
             onNotify={onNotify}
             onClose={() => setCustomizeModal({ open: false, section: 'identity' })}
           />

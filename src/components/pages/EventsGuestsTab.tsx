@@ -17,16 +17,45 @@ import {
   computeCateringCounts,
   exportEventCateringBrief,
 } from '../../lib/eventsAnalytics';
-import { CopyIcon, DownloadIcon, EditIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
+import { plural } from '../../lib/plural';
+import type { MenuEntry } from '../ContextMenu';
+import { CopyIcon, DownloadIcon, EditIcon, ExternalLinkIcon, PlusIcon, TrashIcon, UploadIcon } from '../Icons';
 import { SegmentedControl } from '../SegmentedControl';
-import { SeatingTableVisual } from './EventsCharts';
+import { EventGuestField, SeatingTableVisual } from './EventsCharts';
+import { EventEmpty, EventFigure, EventRow, EventSearch, EventSection, EventSelect } from './EventsParts';
 
 type GuestViewMode = 'list' | 'tables' | 'catering';
 const GUEST_VIEW_OPTIONS = [
   { value: 'list' as const, label: 'Lista' },
   { value: 'tables' as const, label: 'Por mesas' },
-  { value: 'catering' as const, label: 'Buffet & Restrições' },
+  { value: 'catering' as const, label: 'Para o buffet' },
 ];
+const RSVP_OPTIONS = [
+  ['all', 'Todas as respostas'],
+  ['confirmado', 'Confirmados'],
+  ['pendente', 'Pendentes'],
+  ['recusado', 'Recusados'],
+] as const;
+const PRIORITY_OPTIONS = [
+  ['all', 'Todas as listas'],
+  ['A', 'Lista A'],
+  ['B', 'Lista B'],
+  ['C', 'Lista C'],
+] as const;
+const plates = (n: number) => n.toLocaleString('pt-BR');
+/** People in one invitation. */
+const peopleOf = (g: EventGuest) => g.adults + g.children + (g.babies ?? 0);
+
+function peopleText(g: EventGuest): string {
+  const babies = g.babies ?? 0;
+  if (g.children === 0 && babies === 0) return plural(g.adults, 'pessoa', 'pessoas');
+  return [
+    g.adults > 0 && plural(g.adults, 'adulto', 'adultos'),
+    g.children > 0 && plural(g.children, 'criança', 'crianças'),
+    babies > 0 && plural(babies, 'bebê', 'bebês'),
+  ].filter(Boolean).join(', ');
+}
+
 const PRIORITY_NEXT: Record<GuestPriority, GuestPriority> = { A: 'B', B: 'C', C: 'A' };
 
 export function EventsGuestsTab({
@@ -132,10 +161,10 @@ export function EventsGuestsTab({
       .sort(([a], [b]) => a.localeCompare(b, 'pt-BR', { numeric: true }))
       .map(([tableName, list]) => {
         const cfg = tableConfigByName.get(tableName);
-        const seats = list.reduce((sum, g) => sum + g.adults + g.children + (g.babies ?? 0), 0);
+        const seats = list.reduce((sum, g) => sum + peopleOf(g), 0);
         const confirmedSeats = list
           .filter((g) => g.rsvp === 'confirmado')
-          .reduce((sum, g) => sum + g.adults + g.children + (g.babies ?? 0), 0);
+          .reduce((sum, g) => sum + peopleOf(g), 0);
         return {
           tableName,
           config: cfg,
@@ -154,11 +183,6 @@ export function EventsGuestsTab({
     [data.guests],
   );
 
-  const confirmRate =
-    summary.guestsTotalPeople > 0
-      ? Math.round((summary.guestsConfirmedPeople / summary.guestsTotalPeople) * 100)
-      : 0;
-
   const handleCopyCatering = async () => {
     try {
       await navigator.clipboard.writeText(exportEventCateringBrief(data, title));
@@ -168,433 +192,265 @@ export function EventsGuestsTab({
     }
   };
 
+  const guestMenu = (g: EventGuest) => (): (MenuEntry | false)[] => {
+    const next = PRIORITY_NEXT[g.priority ?? 'B'];
+    return [
+      { label: 'Editar convidado', onSelect: () => onEditGuest(g) },
+      { label: 'Save the date enviado', checked: Boolean(g.saveTheDateSent), onSelect: () => onToggleSaveTheDate(g.id) },
+      { label: 'Convite enviado', checked: Boolean(g.inviteSent), onSelect: () => onToggleInviteSent(g.id) },
+      { label: `Passar para a lista ${next}`, onSelect: () => onCyclePriority(g.id) },
+      showTables && allTableNames.length > 0 && {
+        label: 'Mesa',
+        submenu: [
+          { label: 'Sem mesa', checked: !g.table?.trim(), onSelect: () => onAssignGuestTable(g.id, '') },
+          ...allTableNames.map((name) => ({
+            label: name,
+            checked: g.table?.trim() === name,
+            onSelect: () => onAssignGuestTable(g.id, name),
+          })),
+        ],
+      },
+      { kind: 'separator' },
+      { label: 'Excluir', danger: true, onSelect: () => onDeleteGuest(g.id) },
+    ];
+  };
+
+  const askUrl = (g: EventGuest) => buildWhatsAppUrlWithText(g.phone, buildRsvpWhatsAppMessage(title, data, g));
+
   return (
     <div className="ev-stack">
-      {/* KPI Strip */}
-      <div className="ev-metric-strip ev-metric-strip--6">
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Total pessoas</span>
-          <span className="ev-kpi-value">
-            {summary.guestsTotalPeople}
-            {data.expectedGuests > 0 ? ` / ${data.expectedGuests}` : ''}
-          </span>
-          <span className="ev-kpi-sub">
-            {summary.guestsAdultsPeople} ad. · {summary.guestsChildrenPeople} cr.
-            {summary.guestsBabiesPeople > 0 ? ` · ${summary.guestsBabiesPeople} bb.` : ''}
-          </span>
-        </div>
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Confirmados</span>
-          <span className="ev-kpi-value ev-kpi-value--ok">{summary.guestsConfirmedPeople}</span>
-          <span className="ev-kpi-sub">{confirmRate}% da lista</span>
-        </div>
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Pendentes</span>
-          <span className="ev-kpi-value">{summary.guestsPendingPeople}</span>
-        </div>
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Recusados</span>
-          <span className="ev-kpi-value">{summary.guestsDeclinedPeople}</span>
-        </div>
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Convites enviados</span>
-          <span className="ev-kpi-value">{summary.invitesSentCount}</span>
-          <span className="ev-kpi-sub">de {data.guests.length} convite(s)</span>
-        </div>
-        <div className="ev-metric-cell">
-          <span className="ev-kpi-label">Restrições</span>
-          <span className="ev-kpi-value">{summary.dietaryCount}</span>
-          <span className="ev-kpi-sub">Eq. buffet: {catering.buffetEquivalentTotal}</span>
-        </div>
-      </div>
-
-      {/* Toolbar */}
       <div className="ev-toolbar">
-        <div className="ev-toolbar-filters">
-          <input
-            type="search"
-            className="ev-search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar convidado, mesa, presente ou restrição..."
-            aria-label="Buscar convidados"
-          />
-          {activeViewMode === 'list' && (
+        <SegmentedControl
+          options={viewOptions}
+          value={activeViewMode}
+          onChange={setViewMode}
+          ariaLabel="Visualização de convidados"
+          className="ev-subtabs"
+        />
+        <div className="ev-toolbar-actions">
+          {data.guests.length > 0 && (
+            <button type="button" className="ev-btn ev-btn--ghost" title="Baixar a lista em planilha" onClick={onExportGuestsCsv}>
+              <DownloadIcon size={14} />
+              <span>CSV</span>
+            </button>
+          )}
+          {!readOnly && (
             <>
-              <select
-                className="ev-select"
-                aria-label="Filtrar por grupo"
-                value={groupFilter}
-                onChange={(e) => setGroupFilter(e.target.value as GuestGroup | 'all')}
-              >
-                <option value="all">Todos grupos</option>
-                {GUEST_GROUPS.map((g) => (
-                  <option key={g.id} value={g.id}>{g.label}</option>
-                ))}
-              </select>
-              <select
-                className="ev-select"
-                aria-label="Filtrar por RSVP"
-                value={rsvpFilter}
-                onChange={(e) => setRsvpFilter(e.target.value as GuestRsvpStatus | 'all')}
-              >
-                <option value="all">Todos RSVP</option>
-                <option value="confirmado">Confirmados</option>
-                <option value="pendente">Pendentes</option>
-                <option value="recusado">Recusados</option>
-              </select>
-              <select
-                className="ev-select"
-                aria-label="Filtrar por prioridade"
-                value={priorityFilter}
-                onChange={(e) => setPriorityFilter(e.target.value as GuestPriority | 'all')}
-              >
-                <option value="all">Todas prio.</option>
-                <option value="A">Lista A</option>
-                <option value="B">Lista B</option>
-                <option value="C">Lista C</option>
-              </select>
+              <button type="button" className="ev-btn ev-btn--ghost" onClick={onOpenBulkImport}>
+                <UploadIcon size={14} />
+                <span>Importar lista</span>
+              </button>
+              <button type="button" className="ev-btn ev-btn--primary" onClick={onAddGuest}>
+                <PlusIcon size={14} />
+                <span>Novo convidado</span>
+              </button>
             </>
           )}
         </div>
-        <div className="ev-toolbar-actions">
-          <SegmentedControl
-            options={viewOptions}
-            value={activeViewMode}
-            onChange={setViewMode}
-            ariaLabel="Visualização de convidados"
-            className="ev-subtabs"
-          />
-          {!readOnly && (
-            <button type="button" className="ev-btn" onClick={onOpenBulkImport}>
-              <UploadIcon size={14} />
-              <span>Importar lista</span>
-            </button>
-          )}
-          <button type="button" className="ev-btn" onClick={onExportGuestsCsv}>
-            <DownloadIcon size={14} />
-            <span>CSV</span>
-          </button>
-          {!readOnly && (
-            <button type="button" className="ev-btn ev-btn--primary" onClick={onAddGuest}>
-              <PlusIcon size={14} />
-              <span>Convidado</span>
-            </button>
-          )}
-        </div>
       </div>
 
-      {activeViewMode === 'catering' ? (
-        <div className="ev-stack">
-          <section className="ev-card">
-            <div className="ev-card-head">
-              <h2 className="ev-card-title">Resumo para o Buffet & Catering</h2>
-              <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={() => void handleCopyCatering()}>
-                <CopyIcon size={12} />
-                <span>Copiar resumo para o Buffet</span>
-              </button>
-            </div>
-            <div className="ev-kpi-grid">
-              <div className="ev-kpi-card">
-                <span className="ev-kpi-label">Adultos confirmados</span>
-                <span className="ev-kpi-value ev-kpi-value--ok">{catering.adultsConfirmed}</span>
-                <span className="ev-kpi-sub">de {catering.adultsTotal} na lista</span>
-              </div>
-              <div className="ev-kpi-card">
-                <span className="ev-kpi-label">Crianças confirmadas</span>
-                <span className="ev-kpi-value">{catering.childrenConfirmed}</span>
-                <span className="ev-kpi-sub">de {catering.childrenTotal} (regra meia = 0,5)</span>
-              </div>
-              <div className="ev-kpi-card">
-                <span className="ev-kpi-label">Bebês / Colo</span>
-                <span className="ev-kpi-value">{catering.babiesConfirmed}</span>
-                <span className="ev-kpi-sub">de {catering.babiesTotal} (geralmente isento)</span>
-              </div>
-              <div className="ev-kpi-card">
-                <span className="ev-kpi-label">Equivalente Buffet</span>
-                <span className="ev-kpi-value">{catering.buffetEquivalentConfirmed}</span>
-                <span className="ev-kpi-sub">Total lista: {catering.buffetEquivalentTotal}</span>
-              </div>
-            </div>
-          </section>
+      {data.guests.length > 0 && activeViewMode !== 'catering' && (
+        <section className="ev-lead" aria-label="Resumo dos convidados">
+          <h2 className="ev-lead-title">
+            {data.expectedGuests > 0
+              ? `${summary.guestsConfirmedPeople} de ${data.expectedGuests} confirmados`
+              : plural(summary.guestsConfirmedPeople, 'confirmado', 'confirmados')}
+          </h2>
+          <p className="ev-lead-sub">
+            {[
+              `Na lista: ${[
+                plural(summary.guestsAdultsPeople, 'adulto', 'adultos'),
+                summary.guestsChildrenPeople > 0 && plural(summary.guestsChildrenPeople, 'criança', 'crianças'),
+                summary.guestsBabiesPeople > 0 && plural(summary.guestsBabiesPeople, 'bebê', 'bebês'),
+              ].filter(Boolean).join(', ')}.`,
+              summary.guestsDeclinedPeople > 0 && `${plural(summary.guestsDeclinedPeople, 'recusou', 'recusaram')}.`,
+              `Convites enviados: ${summary.invitesSentCount} de ${data.guests.length}.`,
+            ].filter(Boolean).join(' ')}
+          </p>
+          <EventGuestField guests={data.guests} expected={data.expectedGuests} />
+        </section>
+      )}
 
-          <section className="ev-card">
-            <h2 className="ev-card-title">Restrições Alimentares Agrupadas</h2>
+      {activeViewMode === 'catering' ? (
+        <div className="ev-sections">
+          <section className="ev-metric-strip" aria-label="Confirmados para o buffet">
+            <EventFigure label="Adultos" value={catering.adultsConfirmed} sub={`de ${catering.adultsTotal} na lista`} />
+            <EventFigure label="Crianças" value={catering.childrenConfirmed} sub={`de ${catering.childrenTotal}, contam meia`} />
+            <EventFigure label="Bebês de colo" value={catering.babiesConfirmed} sub={`de ${catering.babiesTotal}, não contam`} />
+            <EventFigure label="Pratos" value={plates(catering.buffetEquivalentConfirmed)} sub={`${plates(catering.buffetEquivalentTotal)} se todos vierem`} />
+          </section>
+          <EventSection
+            title="Restrições alimentares"
+            count={catering.dietaryGroups.length || undefined}
+            action={
+              <button type="button" className="ev-link-action" onClick={() => void handleCopyCatering()}>
+                <CopyIcon size={12} /> Copiar resumo
+              </button>
+            }
+          >
             {catering.dietaryGroups.length === 0 ? (
-              <div className="ev-empty">
-                <strong>Nenhuma restrição cadastrada.</strong>
-                <span>Adicione restrições (ex.: vegano, sem glúten, alergias) no cadastro dos convidados.</span>
-              </div>
+              <EventEmpty title="Nenhuma restrição cadastrada.">
+                Vegano, sem glúten, alergia: coloque na ficha de cada convidado e a conta aparece aqui.
+              </EventEmpty>
             ) : (
-              <ul className="ev-row-list">
+              <ul className="ev-list">
                 {catering.dietaryGroups.map((dg) => (
-                  <li key={dg.label} className="ev-row">
-                    <div className="ev-row-body">
-                      <span className="ev-row-title">{dg.label}</span>
-                      <span className="ev-kpi-sub">{dg.guestNames.join(', ')}</span>
-                    </div>
-                    <span className="ev-badge ev-badge--warn">~{dg.count} pessoa(s)</span>
-                  </li>
+                  <EventRow
+                    key={dg.label}
+                    name={dg.label}
+                    title={dg.label}
+                    meta={<span>{dg.guestNames.join(', ')}</span>}
+                    side={<strong>{plural(dg.count, 'pessoa', 'pessoas')}</strong>}
+                  />
                 ))}
               </ul>
             )}
-          </section>
+          </EventSection>
         </div>
       ) : activeViewMode === 'tables' ? (
-        <div className="ev-stack">
+        <div className="ev-sections">
           {!readOnly && (
-            <div className="ev-toolbar">
-              <div className="ev-inline-add">
-                <input
-                  type="number"
-                  min="1"
-                  max="100"
-                  className="ev-input"
-                  style={{ width: 82 }}
-                  value={genTableCount}
-                  onChange={(e) => setGenTableCount(e.target.value)}
-                  aria-label="Quantidade de mesas"
-                />
-                <span className="ev-kpi-sub">mesas ×</span>
-                <input
-                  type="number"
-                  min="1"
-                  max="40"
-                  className="ev-input"
-                  style={{ width: 72 }}
-                  value={genTableCap}
-                  onChange={(e) => setGenTableCap(e.target.value)}
-                  aria-label="Lugares por mesa"
-                />
-                <span className="ev-kpi-sub">lugares</span>
-                <button
-                  type="button"
-                  className="ev-btn ev-btn--sm"
-                  onClick={() =>
-                    onGenerateTables(
-                      Math.max(1, Math.min(80, Math.round(Number(genTableCount) || 10))),
-                      Math.max(2, Math.min(40, Math.round(Number(genTableCap) || 8))),
-                    )
-                  }
-                >
-                  Gerar mesas
-                </button>
-              </div>
-              <button type="button" className="ev-btn ev-btn--sm ev-btn--primary" onClick={onAddTable}>
-                <PlusIcon size={12} />
-                <span>Nova mesa</span>
+            <form
+              className="ev-make-tables"
+              onSubmit={(e) => {
+                e.preventDefault();
+                onGenerateTables(
+                  Math.max(1, Math.min(80, Math.round(Number(genTableCount) || 10))),
+                  Math.max(2, Math.min(40, Math.round(Number(genTableCap) || 8))),
+                );
+              }}
+            >
+              <span>Criar</span>
+              <input type="number" min="1" max="80" className="ev-input" value={genTableCount} onChange={(e) => setGenTableCount(e.target.value)} aria-label="Quantidade de mesas" />
+              <span>mesas de</span>
+              <input type="number" min="2" max="40" className="ev-input" value={genTableCap} onChange={(e) => setGenTableCap(e.target.value)} aria-label="Lugares por mesa" />
+              <span>lugares</span>
+              <button type="submit" className="ev-btn ev-btn--sm">Gerar mesas</button>
+              <button type="button" className="ev-link-action" onClick={onAddTable}>
+                <PlusIcon size={12} /> Nova mesa
               </button>
-            </div>
+            </form>
           )}
 
           {unseatedGuests.length > 0 && (
-            <section className="ev-unseated-panel">
-              <strong style={{ fontSize: '0.86rem' }}>
-                Sem mesa ({unseatedGuests.length} convite{unseatedGuests.length === 1 ? '' : 's'})
-              </strong>
-              <div className="ev-unseated-list">
+            <EventSection title="Sem mesa" count={unseatedGuests.length}>
+              <ul className="ev-list ev-list--two">
                 {unseatedGuests.map((g) => (
-                  <div key={g.id} className="ev-unseated-item">
-                    <span>
-                      <strong>{g.name}</strong> ({g.adults + g.children + (g.babies ?? 0)})
-                    </span>
-                    {!readOnly && allTableNames.length > 0 && (
-                      <select
-                        className="ev-select ev-select--compact"
+                  <EventRow
+                    key={g.id}
+                    name={g.name}
+                    title={g.name}
+                    meta={<span>{peopleText(g)}</span>}
+                    side={!readOnly && allTableNames.length > 0 && (
+                      <EventSelect
+                        label={`Alocar ${g.name} em uma mesa`}
                         value=""
-                        aria-label={`Alocar ${g.name} em uma mesa`}
-                        onChange={(e) => e.target.value && onAssignGuestTable(g.id, e.target.value)}
-                      >
-                        <option value="">Escolher mesa…</option>
-                        {allTableNames.map((tn) => (
-                          <option key={tn} value={tn}>{tn}</option>
-                        ))}
-                      </select>
+                        onChange={(name: string) => name && onAssignGuestTable(g.id, name)}
+                        options={[['', 'Escolher mesa'], ...allTableNames.map((name) => [name, name] as const)]}
+                      />
                     )}
-                  </div>
+                  />
                 ))}
-              </div>
-            </section>
+              </ul>
+            </EventSection>
           )}
 
           {tables.length === 0 ? (
-            <div className="ev-empty">
-              <strong>Nenhuma mesa configurada ainda.</strong>
-              <span>Clique em “Gerar mesas” ou informe uma mesa ao cadastrar convidados.</span>
-            </div>
+            <EventEmpty title="Nenhuma mesa ainda.">Gere várias de uma vez ou escreva a mesa na ficha do convidado.</EventEmpty>
           ) : (
-            <div className="ev-table-grid">
-              {tables.map((tbl) => {
-                const over = tbl.seats > tbl.capacity;
-                return (
-                  <section key={tbl.tableName} className={`ev-table-card${over ? ' is-over' : ''}`}>
-                    <div className="ev-table-head">
-                      <div>
+            <EventSection title="Mesas" count={tables.length}>
+              <div className="ev-table-grid">
+                {tables.map((tbl) => {
+                  const over = tbl.seats > tbl.capacity;
+                  return (
+                    <section key={tbl.tableName} className={`ev-table-card${over ? ' is-over' : ''}`}>
+                      <div className="ev-table-head">
                         <h3 className="ev-table-title">{tbl.tableName}</h3>
-                        {tbl.config?.zone && <span className="ev-kpi-sub">{tbl.config.zone}</span>}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                        <span className={`ev-badge${over ? ' ev-badge--danger' : ' ev-badge--ok'}`}>
-                          {tbl.seats} lugar{tbl.seats === 1 ? '' : 'es'}
-                        </span>
                         {!readOnly && tbl.config && (
-                          <>
-                            <button
-                              type="button"
-                              className="ev-icon-btn ev-icon-btn--bare"
-                              aria-label={`Editar ${tbl.tableName}`}
-                              onClick={() => onEditTable(tbl.config!)}
-                            >
-                              <EditIcon size={12} />
+                          <span>
+                            <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${tbl.tableName}`} onClick={() => onEditTable(tbl.config!)}>
+                              <EditIcon size={14} />
                             </button>
-                            <button
-                              type="button"
-                              className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
-                              aria-label={`Excluir ${tbl.tableName}`}
-                              onClick={() => onDeleteTable(tbl.config!.id)}
-                            >
-                              <TrashIcon size={12} />
+                            <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${tbl.tableName}`} onClick={() => onDeleteTable(tbl.config!.id)}>
+                              <TrashIcon size={14} />
                             </button>
-                          </>
+                          </span>
                         )}
                       </div>
-                    </div>
-
-                    <SeatingTableVisual
-                      shape={tbl.shape}
-                      capacity={tbl.capacity}
-                      confirmedSeats={tbl.confirmedSeats}
-                      pendingSeats={tbl.pendingSeats}
-                    />
-
-                    <span className="ev-kpi-sub" style={{ textAlign: 'center' }}>
-                      {tbl.confirmedSeats} confirmado(s) · capacidade {tbl.capacity}
-                      {over ? ' · Acima do limite!' : ''}
-                    </span>
-
-                    {tbl.guests.length > 0 && (
-                      <ul className="ev-row-list">
-                        {tbl.guests.map((g) => (
-                          <li key={g.id} className="ev-row" style={{ padding: '7px 9px' }}>
-                            <div className="ev-row-body">
-                              <span className="ev-row-title" style={{ fontSize: '0.82rem' }}>{g.name}</span>
-                              <div className="ev-row-meta">
-                                <span>{g.adults + g.children + (g.babies ?? 0)} pess.</span>
-                                <span>{GUEST_RSVP_META[g.rsvp].label}</span>
-                                {g.dietary && <span className="ev-badge ev-badge--warn">{g.dietary}</span>}
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-                );
-              })}
-            </div>
+                      <p className="ev-table-facts">
+                        <span className={over ? 'ev-txt-danger' : undefined}>{plural(tbl.seats, 'lugar', 'lugares')}</span>
+                        <span>{over ? `passou ${tbl.seats - tbl.capacity} da capacidade` : `cabem ${tbl.capacity}`}</span>
+                        {tbl.config?.zone && <span>{tbl.config.zone}</span>}
+                      </p>
+                      <SeatingTableVisual shape={tbl.shape} capacity={tbl.capacity} confirmedSeats={tbl.confirmedSeats} pendingSeats={tbl.pendingSeats} />
+                      {tbl.guests.length > 0 && (
+                        <ul className="ev-table-guests">
+                          {tbl.guests.map((g) => (
+                            <li key={g.id}>
+                              <span>{g.name}{g.dietary && <em> {g.dietary}</em>}</span>
+                              <span className={`ev-rsvp ev-rsvp--${g.rsvp}`}>{peopleOf(g)}<span className="ev-sr"> {GUEST_RSVP_META[g.rsvp].label}</span></span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+            </EventSection>
           )}
         </div>
-      ) : filtered.length === 0 ? (
-        <div className="ev-empty">
-          <strong>Nenhum convidado cadastrado ainda.</strong>
-          <span>Use “Importar lista” para colar vários nomes de uma vez ou adicione individualmente.</span>
-        </div>
+      ) : data.guests.length === 0 ? (
+        <EventEmpty title="Nenhum convidado ainda.">Cole vários nomes de uma vez em “Importar lista” ou adicione um por um.</EventEmpty>
       ) : (
-        <ul className="ev-row-list">
-          {filtered.map((g) => {
-            const babies = g.babies ?? 0;
-            const total = g.adults + g.children + babies;
-            const prio: GuestPriority = g.priority ?? 'B';
-            const waUrl = buildWhatsAppUrlWithText(g.phone, buildRsvpWhatsAppMessage(title, data, g));
-            return (
-              <li key={g.id} className="ev-row">
-                <div className="ev-row-body">
-                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                    <button
-                      type="button"
-                      className={`ev-prio-badge ev-prio-badge--${prio}`}
-                      disabled={readOnly}
-                      title={`Prioridade Lista ${prio} (clique para alternar)`}
-                      onClick={() => onCyclePriority(g.id)}
-                    >
-                      {prio}
-                    </button>
-                    <span className="ev-row-title">{g.name}</span>
-                    <button
-                      type="button"
-                      className={`ev-status-pill ev-status-pill--${g.rsvp}`}
-                      disabled={readOnly}
-                      title="Clique para alternar RSVP"
-                      onClick={() => onCycleRsvp(g.id)}
-                    >
-                      {GUEST_RSVP_META[g.rsvp].label}
-                    </button>
-                    <button
-                      type="button"
-                      className={`ev-status-pill${g.saveTheDateSent ? ' ev-status-pill--orcado' : ''}`}
-                      disabled={readOnly}
-                      onClick={() => onToggleSaveTheDate(g.id)}
-                    >
-                      {g.saveTheDateSent ? 'STD ✓' : 'Save-the-date'}
-                    </button>
-                    <button
-                      type="button"
-                      className={`ev-status-pill${g.inviteSent ? ' ev-status-pill--confirmado' : ''}`}
-                      disabled={readOnly}
-                      onClick={() => onToggleInviteSent(g.id)}
-                    >
-                      {g.inviteSent ? 'Convite enviado' : 'Enviar convite'}
-                    </button>
-                  </div>
-                  <div className="ev-row-meta">
-                    <span className="ev-badge">{getGuestGroupLabel(g.group)}</span>
-                    <span>
-                      {total} pessoa{total === 1 ? '' : 's'} ({g.adults} ad.
-                      {g.children > 0 ? `, ${g.children} cr.` : ''}
-                      {babies > 0 ? `, ${babies} bb.` : ''})
-                    </span>
-                    {!readOnly && allTableNames.length > 0 ? (
-                      <select
-                        className="ev-select ev-select--compact"
-                        value={g.table ?? ''}
-                        aria-label={`Mesa de ${g.name}`}
-                        onChange={(e) => onAssignGuestTable(g.id, e.target.value)}
-                      >
-                        <option value="">Sem mesa</option>
-                        {allTableNames.map((tn) => (
-                          <option key={tn} value={tn}>{tn}</option>
-                        ))}
-                      </select>
-                    ) : (
-                      g.table && <span className="ev-badge ev-badge--info">{g.table}</span>
-                    )}
-                    {g.dietary && <span className="ev-badge ev-badge--warn">{g.dietary}</span>}
-                    {g.giftReceived && (
-                      <span className="ev-badge ev-badge--ok">
-                        🎁 {g.giftReceived}{g.thankYouSent ? ' · Agradecido' : ''}
-                      </span>
-                    )}
-                    {waUrl && (
-                      <a className="ev-link-pill" href={waUrl} target="_blank" rel="noopener noreferrer">
-                        WhatsApp RSVP
+        <>
+          <div className="ev-toolbar-filters">
+            <EventSearch value={search} onChange={setSearch} label="Buscar convidado, mesa, presente ou restrição" />
+            <EventSelect label="Filtrar por grupo" value={groupFilter} onChange={setGroupFilter} options={[['all', 'Todos os grupos'], ...GUEST_GROUPS.map((g) => [g.id, g.label] as const)]} />
+            <EventSelect label="Filtrar por RSVP" value={rsvpFilter} onChange={setRsvpFilter} options={RSVP_OPTIONS} />
+            <EventSelect label="Filtrar por prioridade" value={priorityFilter} onChange={setPriorityFilter} options={PRIORITY_OPTIONS} />
+          </div>
+          {filtered.length === 0 ? (
+            <EventEmpty title="Nenhum convidado com esses filtros." />
+          ) : (
+            <ul className="ev-list ev-guests">
+              {filtered.map((g) => {
+                const waUrl = askUrl(g);
+                const priority = g.priority ?? 'B';
+                return (
+                  <EventRow
+                    key={g.id}
+                    name={g.name}
+                    title={g.name}
+                    meta={
+                      <>
+                        <span>{getGuestGroupLabel(g.group)}</span>
+                        <span>{peopleText(g)}</span>
+                        {showTables && g.table?.trim() && <span>{g.table}</span>}
+                        {priority !== 'B' && <span>Lista {priority}</span>}
+                        {g.dietary && <span className="ev-txt-warn">{g.dietary}</span>}
+                        {g.inviteSent ? <span>Convite enviado</span> : g.saveTheDateSent && <span>Save the date enviado</span>}
+                        {g.giftReceived && <span>Presente: {g.giftReceived}{g.thankYouSent ? ', agradecido' : ''}</span>}
+                      </>
+                    }
+                    links={waUrl && (
+                      <a className="ev-icon-btn ev-icon-btn--bare" href={waUrl} target="_blank" rel="noopener noreferrer" aria-label={`Pedir confirmação a ${g.name} no WhatsApp`} title="Pedir confirmação no WhatsApp">
+                        <ExternalLinkIcon size={14} />
                       </a>
                     )}
-                  </div>
-                </div>
-                {!readOnly && (
-                  <div className="ev-row-actions">
-                    <button type="button" className="ev-icon-btn ev-icon-btn--bare" aria-label={`Editar ${g.name}`} onClick={() => onEditGuest(g)}>
-                      <EditIcon size={14} />
-                    </button>
-                    <button type="button" className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger" aria-label={`Excluir ${g.name}`} onClick={() => onDeleteGuest(g.id)}>
-                      <TrashIcon size={14} />
-                    </button>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    side={
+                      <button type="button" className={`ev-rsvp ev-rsvp--${g.rsvp}`} disabled={readOnly} title="Clique para alternar RSVP" onClick={() => onCycleRsvp(g.id)}>
+                        {GUEST_RSVP_META[g.rsvp].label}
+                      </button>
+                    }
+                    onOpen={readOnly ? undefined : () => onEditGuest(g)}
+                    menu={readOnly ? undefined : guestMenu(g)}
+                  />
+                );
+              })}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import {
   FINANCE_CURRENCIES,
   formatMoney,
@@ -11,6 +11,7 @@ import type {
   DailyCashflowOverview,
   YearlyProjectionPoint,
 } from '../../lib/financesAnalytics';
+import { FlowLine } from '../FlowLine';
 
 export function formatDisplayMoney(
   cents: number,
@@ -60,79 +61,32 @@ export function DailyCashflowChart({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const { points, lowestPoint } = overview;
 
-  const chart = useMemo(() => {
-    const w = 640;
-    const h = 196;
-    const padL = 12;
-    const padR = 12;
-    const padT = 18;
-    const padB = 26;
-    const innerW = w - padL - padR;
-    const innerH = h - padT - padB;
-
-    const vals = points.map((p) => p.cumulativeBalanceCents);
-    const minRaw = Math.min(0, ...vals);
-    const maxRaw = Math.max(100, ...vals);
-    const span = Math.max(100, maxRaw - minRaw);
-    const yPad = span * 0.12;
-    const minVal = minRaw - (minRaw < 0 ? yPad : 0);
-    const maxVal = maxRaw + yPad;
-    const totalSpan = Math.max(1, maxVal - minVal);
-
-    const xAt = (i: number) =>
-      points.length <= 1 ? padL + innerW / 2 : padL + (i / (points.length - 1)) * innerW;
-    const yAt = (val: number) => padT + innerH - ((val - minVal) / totalSpan) * innerH;
-
-    const linePts = points.map((p, i) => ({ x: xAt(i), y: yAt(p.cumulativeBalanceCents), p }));
-    let lineD = '';
-    for (let i = 0; i < linePts.length; i += 1) {
-      const curr = linePts[i];
-      if (i === 0) {
-        lineD += `M ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
-      } else {
-        const prev = linePts[i - 1];
-        const midX = ((prev.x + curr.x) / 2).toFixed(1);
-        lineD += ` C ${midX} ${prev.y.toFixed(1)}, ${midX} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`;
-      }
-    }
-
-    const baseY = yAt(Math.max(minVal, Math.min(maxVal, 0)));
-    const areaD =
-      linePts.length > 0
-        ? `${lineD} L ${linePts[linePts.length - 1].x.toFixed(1)} ${(padT + innerH).toFixed(1)} L ${linePts[0].x.toFixed(1)} ${(padT + innerH).toFixed(1)} Z`
-        : '';
-
-    const todayIdx = points.findIndex((p) => p.isToday);
-    const lowIdx = lowestPoint ? points.findIndex((p) => p.iso === lowestPoint.iso) : -1;
-
-    return { w, h, padT, innerH, baseY, linePts, lineD, areaD, todayIdx, lowIdx, minVal, maxVal };
-  }, [points, lowestPoint]);
-
-  const activePt = hoverIdx !== null ? chart.linePts[hoverIdx] : null;
+  const active = hoverIdx !== null ? points[hoverIdx] : null;
   const endsNegative = overview.endingBalanceCents < 0;
-  const strokeColor = endsNegative ? 'var(--danger)' : 'var(--ok)';
+  const last = Math.max(1, points.length - 1);
+  const lowest = lowestPoint && lowestPoint.cumulativeBalanceCents < 0 ? points.findIndex((p) => p.iso === lowestPoint.iso) : -1;
 
   return (
     <div className="fin-svg-chart-wrap">
-      {activePt ? (
+      {active ? (
         <div className="fin-chart-readout">
           <strong>
-            Dia {activePt.p.day} de {monthName}:{' '}
-            <span className={activePt.p.cumulativeBalanceCents < 0 ? 'is-neg' : 'fin-pos-text'}>
-              {formatDisplayMoney(activePt.p.cumulativeBalanceCents, currency, hideValues)}
+            Dia {active.day} de {monthName}:{' '}
+            <span className={active.cumulativeBalanceCents < 0 ? 'is-neg' : 'fin-pos-text'}>
+              {formatDisplayMoney(active.cumulativeBalanceCents, currency, hideValues)}
             </span>
           </strong>
           <span className="fin-chart-readout-sub">
-            {activePt.p.incomeCents > 0 && (
+            {active.incomeCents > 0 && (
               <span className="fin-pos-text">
-                +{formatDisplayMoney(activePt.p.incomeCents, currency, hideValues)}
+                +{formatDisplayMoney(active.incomeCents, currency, hideValues)}
               </span>
             )}
-            {activePt.p.incomeCents > 0 && activePt.p.expenseCents > 0 ? ' · ' : ''}
-            {activePt.p.expenseCents > 0 && (
-              <span>−{formatDisplayMoney(activePt.p.expenseCents, currency, hideValues)}</span>
+            {active.incomeCents > 0 && active.expenseCents > 0 ? ' · ' : ''}
+            {active.expenseCents > 0 && (
+              <span>−{formatDisplayMoney(active.expenseCents, currency, hideValues)}</span>
             )}
-            {activePt.p.incomeCents === 0 && activePt.p.expenseCents === 0 && 'Sem movimentação'}
+            {active.incomeCents === 0 && active.expenseCents === 0 && 'Sem movimentação'}
           </span>
         </div>
       ) : (
@@ -153,146 +107,17 @@ export function DailyCashflowChart({
         </div>
       )}
 
-      <svg
-        viewBox={`0 0 ${chart.w} ${chart.h}`}
-        className="fin-svg-chart"
-        role="img"
-        aria-label={`Fluxo de caixa diário de ${monthName}`}
-        onMouseLeave={() => setHoverIdx(null)}
-      >
-        <defs>
-          <linearGradient id="finCashAreaGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={strokeColor} stopOpacity="0.14" />
-            <stop offset="100%" stopColor={strokeColor} stopOpacity="0.01" />
-          </linearGradient>
-        </defs>
-
-        {/* Zero reference line */}
-        <line
-          x1="12"
-          x2={chart.w - 12}
-          y1={chart.baseY}
-          y2={chart.baseY}
-          stroke="var(--border-strong)"
-          strokeDasharray="4 4"
-          strokeWidth="1"
-        />
-
-        {/* Today vertical marker */}
-        {chart.todayIdx >= 0 && chart.linePts[chart.todayIdx] && (
-          <g>
-            <line
-              x1={chart.linePts[chart.todayIdx].x}
-              x2={chart.linePts[chart.todayIdx].x}
-              y1={chart.padT}
-              y2={chart.padT + chart.innerH}
-              stroke="var(--accent-solid)"
-              strokeDasharray="3 3"
-              strokeWidth="1"
-              opacity="0.45"
-            />
-            <text
-              x={chart.linePts[chart.todayIdx].x}
-              y={11}
-              textAnchor="middle"
-              fontSize="10"
-              fontWeight="600"
-              fill="var(--ink-secondary)"
-            >
-              Hoje
-            </text>
-          </g>
-        )}
-
-        {/* Area & Curve */}
-        <path d={chart.areaD} fill="url(#finCashAreaGrad)" />
-        <path
-          d={chart.lineD}
-          fill="none"
-          stroke={strokeColor}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Lowest negative point warning marker */}
-        {chart.lowIdx >= 0 &&
-          lowestPoint &&
-          lowestPoint.cumulativeBalanceCents < 0 &&
-          chart.linePts[chart.lowIdx] && (
-            <circle
-              cx={chart.linePts[chart.lowIdx].x}
-              cy={chart.linePts[chart.lowIdx].y}
-              r="4.5"
-              fill="var(--danger)"
-              stroke="var(--bg-canvas)"
-              strokeWidth="2"
-            />
-          )}
-
-        {/* Active hover dot */}
-        {activePt && (
-          <g>
-            <line
-              x1={activePt.x}
-              x2={activePt.x}
-              y1={chart.padT}
-              y2={chart.padT + chart.innerH}
-              stroke="var(--ink-muted)"
-              strokeWidth="1"
-              opacity="0.35"
-            />
-            <circle
-              cx={activePt.x}
-              cy={activePt.y}
-              r="5"
-              fill={activePt.p.cumulativeBalanceCents < 0 ? 'var(--danger)' : strokeColor}
-              stroke="var(--bg-canvas)"
-              strokeWidth="2"
-            />
-          </g>
-        )}
-
-        {/* Day axis labels */}
-        {chart.linePts.map((pt, idx) => {
-          const isLabelDay =
-            pt.p.day === 1 ||
-            pt.p.day === 8 ||
-            pt.p.day === 15 ||
-            pt.p.day === 22 ||
-            idx === chart.linePts.length - 1;
-          if (!isLabelDay) return null;
-          return (
-            <text
-              key={pt.p.iso}
-              x={pt.x}
-              y={chart.h - 6}
-              textAnchor={idx === 0 ? 'start' : idx === chart.linePts.length - 1 ? 'end' : 'middle'}
-              fontSize="10.5"
-              fill="var(--ink-muted)"
-            >
-              {pt.p.day}
-            </text>
-          );
-        })}
-
-        {/* Invisible hover hit bands */}
-        {chart.linePts.map((pt, idx) => {
-          const bandW = chart.w / Math.max(1, chart.linePts.length);
-          return (
-            <rect
-              key={`hit-${pt.p.iso}`}
-              x={pt.x - bandW / 2}
-              y={0}
-              width={bandW}
-              height={chart.h}
-              fill="transparent"
-              style={{ cursor: 'crosshair' }}
-              onMouseEnter={() => setHoverIdx(idx)}
-            />
-          );
-        })}
-      </svg>
+      <FlowLine
+        label={`Fluxo de caixa diário de ${monthName}`}
+        points={points.map((p, i) => ({ key: p.iso, at: i / last, value: p.cumulativeBalanceCents }))}
+        tone={endsNegative ? 'danger' : 'ok'}
+        level={{ value: 0 }}
+        today={points.findIndex((p) => p.isToday)}
+        marks={lowest >= 0 ? [{ index: lowest, tone: 'danger' }] : []}
+        ticks={points.flatMap((p, i) => ([1, 8, 15, 22].includes(p.day) || i === points.length - 1 ? [{ at: i / last, label: String(p.day) }] : []))}
+        active={hoverIdx}
+        onActive={setHoverIdx}
+      />
     </div>
   );
 }
