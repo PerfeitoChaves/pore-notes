@@ -36,6 +36,9 @@ interface AccountPanelProps {
   onExportBackup: () => void;
 }
 
+/** Google has the same address, and shows it when someone signs in. */
+const PRIVACY_PAGE = 'https://pore-notes.amplify.app/privacidade.html';
+
 /** "Sua conta": in, out, and whose notes are on this device. */
 export function AccountPanel({
   status,
@@ -197,7 +200,10 @@ export function AccountPanel({
         />
         <p className="drive-hint">
           Os textos ficam no servidor do pore., e fotos e arquivos no seu Google Drive. Quem cuida do servidor
-          consegue, em tese, ler os textos. Páginas com PIN, não: elas sobem trancadas.
+          consegue, em tese, ler os textos. Páginas com PIN, não: elas sobem trancadas.{' '}
+          <a className="drive-link" href={PRIVACY_PAGE} target="_blank" rel="noopener noreferrer">
+            Política de privacidade
+          </a>
         </p>
       </Card>
     );

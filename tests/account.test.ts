@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, it } from 'node:test';
 // @ts-expect-error a plain module, shared with the tests that open a browser
 import { KEY, pretendSupabase } from '../desktop/tests/supabase-fixture.mjs';
@@ -208,4 +209,21 @@ it('only a file that did not go up keeps the notes from leaving the device', () 
   assert.equal(onlyHere([]), false);
   assert.equal(onlyHere([file('down')]), false);
   assert.equal(onlyHere([file('down'), file('up')]), true);
+});
+
+describe('the pages that Google asks for', () => {
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+
+  it('are where the app and the home page say they are', () => {
+    const page = /pore-notes\.amplify\.app\/([\w.]+)/.exec(read('src/components/AccountPanel.tsx'))![1];
+    assert.match(read(`public/${page}`), /<h1>Política de privacidade<\/h1>/);
+    assert.match(read('public/sobre.html'), new RegExp(`href="/${page}"`));
+  });
+
+  it('tell of the hidden folder, the limits on its use and how to erase everything', () => {
+    const policy = read('public/privacidade.html').replace(/\s+/g, ' ');
+    for (const words of ['pasta oculta no seu Google Drive', 'Uso Limitado', 'Apagar minha conta', 'myaccount.google.com/connections']) {
+      assert.ok(policy.includes(words), words);
+    }
+  });
 });
