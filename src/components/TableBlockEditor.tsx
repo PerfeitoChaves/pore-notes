@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { parseInline } from '../lib/markdown';
 import type { TableAlignment } from '../types/note';
 import {
   ArrowDownIcon,
@@ -7,6 +8,7 @@ import {
   PlusIcon,
   TrashIcon,
 } from './Icons';
+import { MarkdownInline } from './MarkdownInline';
 
 interface TableBlockEditorProps {
   headers: string[];
@@ -46,6 +48,17 @@ function parseNumericCell(raw: string): number | null {
   }
   const n = Number(normalized);
   return Number.isFinite(n) && /^[-+\d.,]+$/.test(normalized) ? n : null;
+}
+
+/** What a cell with formatting shows while it is not being written. Nothing for plain text: its field shows that. */
+function CellShown({ text, align }: { text: string; align: TableAlignment }) {
+  const nodes = useMemo(() => parseInline(text), [text]);
+  if (nodes.every((node) => node.type === 'text')) return null;
+  return (
+    <span className="pore-table-shown" style={{ textAlign: align }} inert>
+      <MarkdownInline nodes={nodes} />
+    </span>
+  );
 }
 
 export function TableBlockEditor({
@@ -351,21 +364,24 @@ export function TableBlockEditor({
                   const align = alignments[colIdx] ?? 'left';
                   return (
                     <td key={colIdx} style={{ textAlign: align }}>
-                      <input
-                        ref={(el) => {
-                          cellRefs.current[`${rowIdx}:${colIdx}`] = el;
-                        }}
-                        type="text"
-                        className="pore-table-input"
-                        style={{ textAlign: align }}
-                        value={row[colIdx] ?? ''}
-                        placeholder="…"
-                        spellCheck={spellCheck}
-                        onChange={(e) => updateCell(rowIdx, colIdx, e.target.value)}
-                        onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
-                        onPaste={(e) => handleCellPaste(e, rowIdx, colIdx)}
-                        aria-label={`Linha ${rowIdx + 1}, coluna ${colIdx + 1}`}
-                      />
+                      <div className="pore-table-cell">
+                        <input
+                          ref={(el) => {
+                            cellRefs.current[`${rowIdx}:${colIdx}`] = el;
+                          }}
+                          type="text"
+                          className="pore-table-input"
+                          style={{ textAlign: align }}
+                          value={row[colIdx] ?? ''}
+                          placeholder="…"
+                          spellCheck={spellCheck}
+                          onChange={(e) => updateCell(rowIdx, colIdx, e.target.value)}
+                          onKeyDown={(e) => handleCellKeyDown(e, rowIdx, colIdx)}
+                          onPaste={(e) => handleCellPaste(e, rowIdx, colIdx)}
+                          aria-label={`Linha ${rowIdx + 1}, coluna ${colIdx + 1}`}
+                        />
+                        <CellShown text={row[colIdx] ?? ''} align={align} />
+                      </div>
                     </td>
                   );
                 })}
