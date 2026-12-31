@@ -27,7 +27,10 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
       await context.route('**/__pore_google/**', async (route) => {
         const req = route.request();
         const { pathname, search } = new URL(req.url());
-        const res = await fetch(pc.url + pathname + search, { method: req.method(), body: req.postData() ?? undefined });
+        const res = await fetch(pc.url + pathname + search, { method: req.method(), body: req.postData() ?? undefined })
+          .catch(() => null);
+        // The server closes before the window does, that may still be asking.
+        if (!res) return route.abort().catch(() => {});
         await route.fulfill({ status: res.status, contentType: 'application/json', body: await res.text() }).catch(() => {});
       });
     }

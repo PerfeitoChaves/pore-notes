@@ -16,3 +16,16 @@ test('backup detects corrupted or missing files and accepts legacy archives', as
   assert.equal(await verifyArchive({ 'checksums.json': encode('{bad'), 'workspace.json': content }), false);
   assert.equal(await verifyArchive({ 'checksums.json': encode('[]'), 'workspace.json': content }), false);
 });
+
+test('the files of an archive may come in an object with no prototype, and in no other odd one', async () => {
+  const encode = (text: string) => new TextEncoder().encode(text);
+  const files = { 'workspace.json': encode('{"notes":[]}') };
+  const bare = (extra = {}) => Object.assign(Object.create(null), files, extra) as Record<string, Uint8Array>;
+  assert.equal(await verifyArchive(bare()), true);
+  assert.equal(await verifyArchive(bare({ 'checksums.json': encode(JSON.stringify({ 'workspace.json': await sha256(files['workspace.json']) })) })), true);
+
+  const named = bare();
+  named['__proto__'] = encode('x'); // with no prototype, a file like any other
+  assert.equal(await verifyArchive(named), false);
+  assert.equal(await verifyArchive(Object.assign(Object.create({ 'project.json': encode('x') }), files)), false);
+});

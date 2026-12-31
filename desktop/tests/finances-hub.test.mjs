@@ -144,7 +144,7 @@ test('Finanças v2 executive hub works end-to-end across all 6 tabs and viewport
   await page.locator('.fin-modal button[type="submit"]').click();
   await page.locator('.fin-modal').waitFor({ state: 'detached' });
   await live('.fin-goal-chip', { hasText: '+500' }).click();
-  assert.match(await live('.fin-goal-progress-head').innerText(), /R\$ 500,00/);
+  assert.match(await live('.fin-goal-progress-head').innerText(), /R\$\u00a0500,00/);
   assert.match(await live('.fin-goal-history-wrap').innerText(), /Histórico \(1\)/);
   await maybeShot(page, 'fin-v3-goals-desktop.png');
 
