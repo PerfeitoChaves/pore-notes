@@ -37,7 +37,7 @@ interface AccountPanelProps {
 }
 
 /** Google has the same address, and shows it when someone signs in. */
-const PRIVACY_PAGE = 'https://pore-notes.amplify.app/privacidade.html';
+const PRIVACY_PAGE = 'https://perfeitochaves.github.io/pore-notes/privacidade.html';
 
 /** "Sua conta": in, out, and whose notes are on this device. */
 export function AccountPanel({

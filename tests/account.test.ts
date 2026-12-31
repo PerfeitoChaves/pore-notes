@@ -215,13 +215,13 @@ describe('the pages that Google asks for', () => {
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
   it('are where the app and the home page say they are', () => {
-    const page = /pore-notes\.amplify\.app\/([\w.]+)/.exec(read('src/components/AccountPanel.tsx'))![1];
-    assert.match(read(`public/${page}`), /<h1>Política de privacidade<\/h1>/);
-    assert.match(read('public/sobre.html'), new RegExp(`href="/${page}"`));
+    const page = /github\.io\/pore-notes\/([\w.]+)/.exec(read('src/components/AccountPanel.tsx'))![1];
+    assert.match(read(`docs/${page}`), /<h1>Política de privacidade<\/h1>/);
+    assert.match(read('docs/index.html'), new RegExp(`href="${page}"`));
   });
 
   it('tell of the hidden folder, the limits on its use and how to erase everything', () => {
-    const policy = read('public/privacidade.html').replace(/\s+/g, ' ');
+    const policy = read('docs/privacidade.html').replace(/\s+/g, ' ');
     for (const words of ['pasta oculta no seu Google Drive', 'Uso Limitado', 'Apagar minha conta', 'myaccount.google.com/connections']) {
       assert.ok(policy.includes(words), words);
     }
