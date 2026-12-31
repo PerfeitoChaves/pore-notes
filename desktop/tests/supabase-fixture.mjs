@@ -66,13 +66,14 @@ export function pretendSupabase() {
     const body = init.body ? JSON.parse(init.body) : null;
     db.asked.push(`${method} ${decodeURIComponent(url.pathname + url.search)}`);
 
+    if (url.pathname === '/auth/v1/settings') return json(200, { external: { google: db.google, email: true } });
     if (url.pathname === '/auth/v1/token') {
       const grant = url.searchParams.get('grant_type');
       if (grant === 'refresh_token') return enter(body.refresh_token.replace('volta de ', ''));
       if (grant === 'password') return enter(body.email);
       if (!db.google) return json(400, { error_code: 'provider_disabled', msg: 'Provider (issuer "https://accounts.google.com") is not enabled' });
       if (grant === 'id_token') {
-        const { email, nonce } = JSON.parse(body.id_token);
+        const { email, nonce } = JSON.parse(Buffer.from(body.id_token.split('.')[1], 'base64url'));
         const hashed = createHash('sha256').update(body.nonce ?? '').digest('hex');
         return nonce === hashed ? enter(email) : json(400, { msg: 'Nonces mismatch' });
       }
@@ -81,8 +82,10 @@ export function pretendSupabase() {
         db.codes.delete(body.auth_code);
         const proof = createHash('sha256').update(body.code_verifier ?? '').digest('base64url');
         if (!code || code.challenge !== proof) return json(400, { msg: 'code challenge does not match previously saved code verifier' });
-        const res = await enter(code.email).json();
-        return json(200, { ...res, provider_token: `drive de ${code.email}` });
+        const entered = enter(code.email);
+        if (!entered.ok) return entered;
+        const res = await entered.json();
+        return json(200, { ...res, provider_token: `de ${code.email}` });
       }
     }
     const email = headers.get('Authorization')?.replace('Bearer token de ', '');

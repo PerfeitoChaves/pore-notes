@@ -1,54 +1,37 @@
 import '../styles/lazy-modals.css';
 import { useState, type FormEvent } from 'react';
+import type { Newcomer } from '../lib/account';
 import type { SupabaseStatus } from '../hooks/useSupabaseSync';
-import { formatRelativeTime } from '../lib/storage';
 import { SUPABASE_SCHEMA_SQL } from '../lib/supabaseSchema';
 import {
-  disableSupabaseSync,
   loadSupabaseConfig,
   loadSupabaseState,
+  OtherAccountError,
   signInWithSupabase,
   signUpWithSupabase,
 } from '../lib/supabaseSync';
-import { CheckIcon, CopyIcon, DatabaseIcon, RefreshCwIcon } from './Icons';
+import { CheckIcon, CopyIcon, DatabaseIcon } from './Icons';
 
-function describeSupabaseResult(status: SupabaseStatus): string {
-  const r = status.lastResult;
-  if (!r) return '';
-  const parts: string[] = [];
-  if (r.uploaded) parts.push(`${r.uploaded} enviada${r.uploaded === 1 ? '' : 's'}`);
-  if (r.downloaded) parts.push(`${r.downloaded} recebida${r.downloaded === 1 ? '' : 's'}`);
-  if (r.deletedLocal + r.deletedRemote) {
-    parts.push(
-      `${r.deletedLocal + r.deletedRemote} removida${
-        r.deletedLocal + r.deletedRemote === 1 ? '' : 's'
-      }`,
-    );
-  }
-  if (r.conflicts) {
-    parts.push(`${r.conflicts} conflito${r.conflicts === 1 ? '' : 's'}`);
-  }
-  return parts.length ? `Última vez: ${parts.join(', ')}.` : 'Tudo em dia.';
-}
-
+/**
+ * For whoever brings a server of their own: its address, its key, and an account made by hand. Once
+ * in, it is an account as any other, and AccountPanel shows it.
+ */
 interface SupabaseSyncPanelProps {
   status: SupabaseStatus;
-  pendingConflictsCount?: number;
   onSyncNow: () => Promise<boolean>;
   onChanged: () => void;
-  onOpenConflictResolver?: () => void;
+  /** The account is not the one the notes here belong to. */
+  onNewcomer: (newcomer: Newcomer) => void;
 }
 
 export function SupabaseSyncPanel({
   status,
-  pendingConflictsCount = 0,
   onSyncNow,
   onChanged,
-  onOpenConflictResolver,
+  onNewcomer,
 }: SupabaseSyncPanelProps) {
   const existingCfg = loadSupabaseConfig();
   const state = loadSupabaseState();
-  const enabled = status.phase !== 'off';
 
   const [url, setUrl] = useState(existingCfg?.url ?? '');
   const [anonKey, setAnonKey] = useState(existingCfg?.anonKey ?? '');
@@ -60,7 +43,6 @@ export function SupabaseSyncPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [showSql, setShowSql] = useState(false);
   const [sqlCopied, setSqlCopied] = useState(false);
-  const [confirmOff, setConfirmOff] = useState(false);
 
   const handleCopySql = async () => {
     try {
@@ -96,45 +78,19 @@ export function SupabaseSyncPanel({
       onChanged();
       await onSyncNow();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao conectar ao Supabase.');
+      if (err instanceof OtherAccountError) onNewcomer({ error: err, drive: false });
+      else setError(err instanceof Error ? err.message : 'Falha ao conectar ao Supabase.');
     } finally {
       setBusy(false);
     }
   };
-
-  const handleDisconnect = async () => {
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    try {
-      await disableSupabaseSync();
-      setConfirmOff(false);
-      onChanged();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Falha ao desconectar.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const accountEmail = status.accountEmail || state.accountEmail;
 
   return (
     <section className="sb-panel" aria-label="Supabase (Textos)">
-      <div className="drive-panel-head">
-        <span className={`drive-dot drive-dot--${status.phase}`} aria-hidden="true" />
-        <h3>Supabase</h3>
-        <span className="drive-badge">
-          {enabled && status.realtimeConnected ? 'Textos · Tempo real' : 'Somente textos'}
-        </span>
-      </div>
-
-      {(!enabled || status.phase === 'needs-auth') && (
         <form className="drive-form" onSubmit={handleAuthSubmit}>
           <p className="drive-text">
-            {status.phase === 'needs-auth'
-              ? status.lastError || 'A sessão do Supabase expirou. Entre novamente para continuar.'
-              : 'Textos em tempo real entre aparelhos. Fotos, vídeos, PDFs e áudios seguem no Google Drive.'}
+            Os textos ficam num projeto Supabase que é seu, e não no servidor do pore. Rode antes nele o SQL das
+            tabelas.
           </p>
 
           <div className="sb-mode-row" role="tablist" aria-label="Modo de acesso Supabase">
@@ -249,120 +205,6 @@ export function SupabaseSyncPanel({
             </button>
           </div>
         </form>
-      )}
-
-      {enabled && status.phase !== 'needs-auth' && (
-        <div className="drive-form">
-          {accountEmail && (
-            <span className="drive-account-pill">
-              <CheckIcon size={12} />
-              <span>{accountEmail}</span>
-            </span>
-          )}
-
-          <p className="drive-text" role="status">
-            {status.phase === 'syncing' && 'Sincronizando textos…'}
-            {status.phase === 'idle' &&
-              (status.lastSyncAt
-                ? `Sincronizado ${formatRelativeTime(status.lastSyncAt)}. ${describeSupabaseResult(status)}`
-                : 'Pronto para sincronizar textos.')}
-            {status.phase === 'error' && (status.lastError ?? 'Falha ao sincronizar.')}
-          </p>
-
-          {pendingConflictsCount > 0 && onOpenConflictResolver && (
-            <div className="drive-conflict-card" role="alert">
-              <span>
-                <strong>
-                  {pendingConflictsCount === 1
-                    ? '1 conflito aguardando comparação'
-                    : `${pendingConflictsCount} conflitos aguardando comparação`}
-                </strong>
-                <span>Compare local e nuvem lado a lado e resolva em 1 clique.</span>
-              </span>
-              <button
-                type="button"
-                className="drive-btn drive-btn--primary"
-                onClick={onOpenConflictResolver}
-              >
-                Comparar e resolver
-              </button>
-            </div>
-          )}
-
-          <p className="drive-hint">
-            Textos, pastas, finanças e estudos sobem para o Supabase com RLS por usuário. Imagens,
-            vídeos, PDFs e áudios continuam exclusivamente no dispositivo e no Google Drive.
-          </p>
-
-          {error && (
-            <p className="drive-error" role="alert">
-              {error}
-            </p>
-          )}
-
-          <div className="drive-actions">
-            {confirmOff ? (
-              <>
-                <span className="drive-hint drive-hint--inline">
-                  Desligar? Os textos continuam aqui e no Supabase.
-                </span>
-                <button type="button" className="drive-btn" onClick={() => setConfirmOff(false)}>
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  className="drive-btn drive-btn--danger"
-                  onClick={() => void handleDisconnect()}
-                  disabled={busy}
-                >
-                  Desligar
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="drive-btn"
-                  onClick={() => setConfirmOff(true)}
-                  disabled={busy}
-                >
-                  Desligar
-                </button>
-                <button
-                  type="button"
-                  className="drive-btn"
-                  onClick={() => setShowSql((v) => !v)}
-                  disabled={busy}
-                >
-                  <DatabaseIcon size={14} />
-                  <span>{showSql ? 'Ocultar SQL' : 'SQL'}</span>
-                </button>
-                <button
-                  type="button"
-                  className="drive-btn drive-btn--primary"
-                  disabled={busy}
-                  onClick={() => void onSyncNow()}
-                >
-                  {status.phase === 'syncing' ? (
-                    'Sincronizando…'
-                  ) : (
-                    <>
-                      <RefreshCwIcon size={14} /> Sincronizar agora
-                    </>
-                  )}
-                </button>
-              </>
-            )}
-          </div>
-
-          {status.phase === 'idle' && status.lastSyncAt && (
-            <span className="drive-ok">
-              <CheckIcon size={12} /> Textos, pastas, finanças e estudos
-              {status.realtimeConnected ? ' · Realtime ativo' : ''}
-            </span>
-          )}
-        </div>
-      )}
 
       {showSql && (
         <div className="sb-sql-box">

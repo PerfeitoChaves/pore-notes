@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { test } from 'node:test';
 import { guardPage, openApp, skip } from './app.mjs';
 
-test('SupabaseSyncPanel signs in, pushes, pulls remote note, and handles tombstone delete', { skip, timeout: 150000 }, async (t) => {
+test('A server of one\'s own signs in, pushes, pulls remote note, and handles tombstone delete', { skip, timeout: 150000 }, async (t) => {
   const userId = '00000000-0000-4000-8000-0000000000aa';
   const notesStore = new Map();
   const stateStore = new Map();
@@ -43,6 +43,11 @@ test('SupabaseSyncPanel signs in, pushes, pulls remote note, and handles tombsto
       for await (const chunk of req) body += chunk;
       return body ? JSON.parse(body) : null;
     };
+
+    if (u.pathname === '/auth/v1/settings') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"external":{"google":false}}');
+      return;
+    }
 
     if (u.pathname === '/auth/v1/token' && req.method === 'POST') {
       authCalls += 1;
@@ -126,21 +131,23 @@ test('SupabaseSyncPanel signs in, pushes, pulls remote note, and handles tombsto
   });
   await page.goto(url, { waitUntil: 'networkidle' });
 
-  // Open Settings -> Dados & nuvem -> Supabase -> DesktopSyncModal
-  const openSupabasePanel = async () => {
+  // Open Settings -> Dados & nuvem -> the account -> DesktopSyncModal
+  const openPanel = async (name) => {
     await page.locator('.app-rail button[aria-label^="Configurações"]').click();
     const settingsModal = page.locator('[aria-label="Configurações do aplicativo pore."]');
     await settingsModal.waitFor({ state: 'visible' });
     await settingsModal.locator('button', { hasText: 'Dados & nuvem' }).click();
-    await settingsModal.locator('button', { hasText: /Supabase/i }).first().click();
+    await settingsModal.locator('button', { hasText: /Entrar com o Google|Sua conta/ }).first().click();
     const syncModal = page.locator('[aria-label="Sincronização"]');
     await syncModal.waitFor({ state: 'visible' });
-    const panel = syncModal.locator('.sb-panel');
+    // A server of one's own is not what most people come for.
+    if (name === '.sb-panel') await syncModal.getByText('Avançado', { exact: true }).click();
+    const panel = syncModal.locator(name);
     await panel.waitFor({ state: 'visible' });
     return panel;
   };
 
-  let panel = await openSupabasePanel();
+  let panel = await openPanel('.sb-panel');
   await panel.locator('input[type="url"]').fill(mockUrl);
   await panel.locator('input[placeholder*="sb_publishable"]').fill(fakeKey);
   await panel.locator('input[type="email"]').fill('ci@example.test');
@@ -169,7 +176,7 @@ test('SupabaseSyncPanel signs in, pushes, pulls remote note, and handles tombsto
     deleted_at: delAt,
     updated_at: delAt,
   });
-  panel = await openSupabasePanel();
+  panel = await openPanel('.account-panel');
   await panel.locator('button', { hasText: /Sincronizar agora/i }).click();
   await page.waitForTimeout(1200);
   await page.keyboard.press('Escape');

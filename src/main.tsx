@@ -7,6 +7,7 @@ import { ContextMenuProvider } from './components/ContextMenu';
 import { OpenElsewhere } from './components/OpenElsewhere';
 import { StorageUnavailable } from './components/StorageUnavailable';
 import { forgetDriveBaseline } from './lib/driveSync';
+import { arriveFromGoogle } from './lib/account';
 import { forgetSupabaseBaseline } from './lib/supabaseSync';
 import {
   getPersistenceStatus,
@@ -153,6 +154,7 @@ async function start(): Promise<void> {
     forgetDriveBaseline();
     forgetSupabaseBaseline();
   }
+  await arriveFromGoogle();
   render(<App />);
 }
 

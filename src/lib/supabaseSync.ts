@@ -35,6 +35,8 @@ export class OtherAccountError extends Error {
   readonly session: SupabaseSession;
   /** The account the notes of this device belong to, when its address is known. */
   readonly owner?: string;
+  /** What Google gave for the Drive, when it came through the browser. */
+  driveToken?: string;
   constructor(session: SupabaseSession, owner?: string) {
     super(`As notas deste aparelho são de ${owner ?? 'outra conta'}.`);
     this.session = session;
@@ -426,6 +428,12 @@ function translateSupabaseError(status: number, body: Record<string, unknown> | 
   if (reason === 'provider_disabled' || /provider .*not enabled/i.test(msg)) {
     return 'O login com o Google ainda não foi ligado no servidor do pore.';
   }
+  if (/audience/i.test(msg)) {
+    return 'Este app entra no Google com um registro que o servidor do pore. não conhece.';
+  }
+  if (body?.code === 'PGRST202') {
+    return 'Este servidor ainda não sabe apagar contas: falta rodar nele o SQL novo do pore.';
+  }
   if (/pore_quota_exceeded/.test(msg)) {
     return 'Sua conta chegou ao limite de espaço para textos. Esvazie a lixeira ou apague páginas grandes.';
   }
@@ -621,6 +629,11 @@ export function adoptSession(session: SupabaseSession, join = true): void {
   });
 }
 
+/** The account is of nobody on this device any more: whoever comes next is not asked about it. */
+export function forgetOwner(): void {
+  storageRemove(OWNER_KEY);
+}
+
 /** Signs in, and makes the account if there is none, with what `body` proves. */
 async function enterWith(
   grant: 'id_token' | 'pkce',
@@ -672,7 +685,7 @@ export async function enterWithGoogleProof(
 }
 
 /** In a browser: the address to go to, which comes back to `returnTo`. */
-export async function googlePageUrl(returnTo: string, scope: string): Promise<string> {
+export async function googlePageUrl(returnTo: string, scope: string, email?: string): Promise<string> {
   const config = loadSupabaseConfig();
   if (!config) throw new SupabaseConfigError('Supabase não configurado.');
   const verifier = randomText() + randomText();
@@ -687,7 +700,8 @@ export async function googlePageUrl(returnTo: string, scope: string): Promise<st
     scopes: scope,
     code_challenge: challenge,
     code_challenge_method: 's256',
-    prompt: 'select_account',
+    // The one who is in already only goes back for the Drive, whose key lasts an hour in a browser.
+    ...(email ? { login_hint: email } : { prompt: 'select_account' }),
   });
   return `${config.url}/auth/v1/authorize?${ask}`;
 }
@@ -714,7 +728,31 @@ export async function finishGooglePage(
     );
   }
   const { session, data } = await enterWith('pkce', { auth_code: code, code_verifier: verifier }, fetchImpl);
-  return { session, driveToken: typeof data.provider_token === 'string' ? data.provider_token : undefined };
+  const driveToken = typeof data.provider_token === 'string' ? data.provider_token : undefined;
+  try {
+    adoptSession(session, false);
+  } catch (err) {
+    if (err instanceof OtherAccountError) err.driveToken = driveToken;
+    throw err;
+  }
+  return { session, driveToken };
+}
+
+/**
+ * Whether the server takes whoever comes with Google. It is asked, because it is switched on in its
+ * panel, and a button that only ends in a refusal is worse than none.
+ */
+export async function takesGoogle(fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const config = loadSupabaseConfig();
+  if (!config) return false;
+  const res = await sbFetch(config, '/auth/v1/settings', { method: 'GET' }, fetchImpl).catch(() => null);
+  const external = (res?.data as { external?: { google?: boolean } } | null)?.external;
+  return external?.google === true;
+}
+
+/** Waits for a sync that is still going, so that it writes nothing after what comes next. */
+export async function supabaseSettled(): Promise<void> {
+  await activeSyncPromise?.catch(() => {});
 }
 
 /** Erases the account and every text of it from the cloud. What is on this device stays. */

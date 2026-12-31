@@ -94,6 +94,10 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
     implementation "com.google.android.gms:play-services-auth:21.5.0"
+    // Says who the person is, for the account to be opened. The one above only opens their Drive.
+    implementation "androidx.credentials:credentials:1.6.0"
+    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"
+    implementation "com.google.android.libraries.identity.googleid:googleid:1.2.1"
     // The 1.x line is the last that spells Portuguese by itself (2.0 took espeak-ng out).
     implementation "com.k2fsa:sherpa-onnx:$sherpaVersion@aar"
     testImplementation "junit:junit:$junitVersion"

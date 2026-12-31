@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 // @ts-expect-error a plain module, shared with the tests that open a browser
 import { KEY, pretendSupabase } from '../desktop/tests/supabase-fixture.mjs';
+import { onlyHere } from '../src/lib/driveShared.ts';
 import type { SyncAdapter } from '../src/lib/driveSync.ts';
 import {
   adoptSession,
@@ -112,10 +113,13 @@ describe('Text sync for whoever has many notes', () => {
 describe('Entering with Google', () => {
   beforeEach(() => saveSupabaseConfig(CONFIG));
 
+  const proof = (email: string, nonce: string) =>
+    `x.${Buffer.from(JSON.stringify({ email, nonce })).toString('base64url')}.x`;
+
   /** Google picks the person, and writes in its proof the number the app asked for. */
   const google = async (email: string) => {
     const { raw, hashed } = await createNonce();
-    return enterWithGoogleProof(JSON.stringify({ email, nonce: hashed }), raw, cloud.fetch);
+    return enterWithGoogleProof(proof(email, hashed), raw, cloud.fetch);
   };
 
   it('makes the account of whoever never came, and opens the same one after', async () => {
@@ -134,8 +138,7 @@ describe('Entering with Google', () => {
 
   it('refuses a proof that was made for someone else to use', async () => {
     const { hashed } = await createNonce();
-    const proof = JSON.stringify({ email: 'ana@exemplo.com', nonce: hashed });
-    await assert.rejects(enterWithGoogleProof(proof, 'outro-numero', cloud.fetch));
+    await assert.rejects(enterWithGoogleProof(proof('ana@exemplo.com', hashed), 'outro-numero', cloud.fetch));
     assert.equal(loadSupabaseSession(), null);
   });
 
@@ -166,7 +169,7 @@ describe('Entering with Google', () => {
     cloud.codes.set('c1', { email: 'ana@exemplo.com', challenge: page.searchParams.get('code_challenge') });
     assert.equal(isBackFromGoogle('?code=c1'), true);
     const back = await finishGooglePage('?code=c1', cloud.fetch);
-    assert.deepEqual([back.session.email, back.driveToken], ['ana@exemplo.com', 'drive de ana@exemplo.com']);
+    assert.deepEqual([back.session.email, back.driveToken], ['ana@exemplo.com', 'de ana@exemplo.com']);
     assert.equal(isBackFromGoogle('?code=c1'), false);
   });
 
@@ -198,4 +201,11 @@ describe('Entering with Google', () => {
     assert.equal(empty.here.size, 2);
     assert.equal(cloud.of('ana@exemplo.com').length, 2);
   });
+});
+
+it('only a file that did not go up keeps the notes from leaving the device', () => {
+  const file = (way: 'up' | 'down') => ({ name: 'filme.mp4', way, why: 'cheio', tries: 1, next: 0 });
+  assert.equal(onlyHere([]), false);
+  assert.equal(onlyHere([file('down')]), false);
+  assert.equal(onlyHere([file('down'), file('up')]), true);
 });

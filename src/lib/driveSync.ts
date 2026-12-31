@@ -37,7 +37,7 @@ import {
 
 export { DriveAuthError, DriveOffError } from './driveShared';
 
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3';
 const CLIENT_KEY = 'pore.drive.clientId.v1';
@@ -203,9 +203,19 @@ export class GoogleSignInError extends Error {
 export interface SignInOptions {
   /** Shows the person's accounts, instead of going back to the last one. */
   chooseAccount?: boolean;
+  /** Brings the proof of who it is too, to open an account with, and with this number in it. */
+  nonce?: string;
   /** On the PC: the address of Google's page, for whoever closed it. */
   onAuthUrl?: (url: string) => void;
   signal?: AbortSignal;
+}
+
+/** What Google let the app have. */
+export interface GoogleEntry {
+  /** Who it is, for the account to be opened. Only when it was asked for. */
+  idToken?: string;
+  /** With more than one thing asked for, the person may leave the Drive out. */
+  drive: boolean;
 }
 
 /** Who is in now. An account that was just chosen keeps nothing of the last one. */
@@ -222,6 +232,8 @@ interface PoreGoogleAuthPlugin {
     connected: boolean;
     accountEmail: string | null;
   }>;
+  /** The phone's own list of accounts. Rejects as `connect` does, which then goes on with the one chosen. */
+  signIn(opts: { serverClientId: string; nonce: string }): Promise<{ idToken: string; accountEmail: string }>;
   /** Rejects with a `SignInRefusal` as its code. */
   connect(opts: { chooseAccount: boolean }): Promise<{
     ok: boolean;
@@ -278,13 +290,23 @@ export async function getAndroidGoogleStatus(): Promise<AndroidGoogleStatus> {
   }
 }
 
-async function signInOnAndroid({ chooseAccount = false }: SignInOptions): Promise<void> {
-  const res = await PoreGoogleAuth.connect({ chooseAccount }).catch((err: { message?: string; code?: SignInRefusal }) => {
-    throw new GoogleSignInError(err.message || 'O Google não respondeu.', err.code);
-  });
+const refusedOnAndroid = (err: { message?: string; code?: SignInRefusal }) => {
+  throw new GoogleSignInError(err.message || 'O Google não respondeu.', err.code);
+};
+
+async function signInOnAndroid({ chooseAccount = false, nonce }: SignInOptions): Promise<GoogleEntry> {
+  if (nonce) {
+    const { idToken } = await PoreGoogleAuth.signIn({ serverClientId: getDriveClientId(), nonce }).catch(refusedOnAndroid);
+    localStorage.removeItem(TOKEN_KEY);
+    // Whoever says no to the Drive is in all the same.
+    const drive = await signInOnAndroid({}).then(() => true, () => false);
+    return { idToken, drive };
+  }
+  const res = await PoreGoogleAuth.connect({ chooseAccount }).catch(refusedOnAndroid);
   const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 50 * 60 * 1000;
   writeTokenRecord({ token: res.accessToken, exp, mode: 'android', email: res.accountEmail || undefined });
   saveAccount('android', res.accountEmail, chooseAccount);
+  return { drive: true };
 }
 
 async function requestAndroidToken(forceRefresh: boolean): Promise<string> {
@@ -518,7 +540,7 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
   return task;
 }
 
-async function signInOnPc({ chooseAccount = false, onAuthUrl, signal }: SignInOptions): Promise<void> {
+async function signInOnPc({ chooseAccount = false, nonce, onAuthUrl, signal }: SignInOptions): Promise<GoogleEntry> {
   const giveUp = async () => {
     await cancelGoogleBackendConnect();
     return new GoogleSignInError('Login cancelado.', 'cancelled');
@@ -526,7 +548,7 @@ async function signInOnPc({ chooseAccount = false, onAuthUrl, signal }: SignInOp
 
   const startRes = await backendFetch('/__pore_google/connect', {
     method: 'POST',
-    body: JSON.stringify({ chooseAccount }),
+    body: JSON.stringify({ chooseAccount, nonce }),
   });
   const start = (await startRes.json().catch(() => null)) as {
     flowId?: string;
@@ -558,6 +580,8 @@ async function signInOnPc({ chooseAccount = false, onAuthUrl, signal }: SignInOp
       error?: string | null;
       code?: SignInRefusal | null;
       accountEmail?: string | null;
+      drive?: boolean;
+      idToken?: string;
     } | null;
     if (!waitRes.ok || !wait?.ok) {
       throw new Error(wait?.error || 'Erro ao aguardar confirmação do Google.');
@@ -565,9 +589,10 @@ async function signInOnPc({ chooseAccount = false, onAuthUrl, signal }: SignInOp
     if (wait.status === 'done') {
       // What is kept here still opens the Drive of the account that was in before.
       localStorage.removeItem(TOKEN_KEY);
-      await requestBackendToken(false);
+      const drive = wait.drive !== false;
+      if (drive) await requestBackendToken(false);
       saveAccount('backend', wait.accountEmail, chooseAccount);
-      return;
+      return { idToken: wait.idToken, drive };
     }
     if (wait.status === 'cancelled') throw new GoogleSignInError(wait.error || 'Login cancelado.', 'cancelled');
     if (wait.status === 'error') {
@@ -713,7 +738,7 @@ function loadGis(): Promise<void> {
 }
 
 /** Opens Google's popup (browser-only fallback). Must run from a click. */
-async function signInOnPage({ chooseAccount = false }: SignInOptions): Promise<void> {
+async function signInOnPage({ chooseAccount = false }: SignInOptions): Promise<GoogleEntry> {
   const clientId = getDriveClientId();
   if (!isValidClientId(clientId)) throw new GoogleSignInError('Falta registrar o pore. no Google.', 'unregistered');
   await loadGis();
@@ -722,7 +747,7 @@ async function signInOnPage({ chooseAccount = false }: SignInOptions): Promise<v
   await new Promise<void>((resolve, reject) => {
     const client = oauth2.initTokenClient({
       client_id: clientId,
-      scope: SCOPE,
+      scope: DRIVE_SCOPE,
       callback: (r) => {
         if (r.error || !r.access_token) {
           reject(new GoogleSignInError(r.error_description || 'O Google recusou o acesso.'));
@@ -745,10 +770,17 @@ async function signInOnPage({ chooseAccount = false }: SignInOptions): Promise<v
     });
     client.requestAccessToken({ prompt: chooseAccount ? 'select_account' : '' });
   });
+  return { drive: true };
+}
+
+/** What Google's page brought back to a browser that went to it. */
+export function takeDriveToken(token: string, email: string): void {
+  writeTokenRecord({ token, exp: Date.now() + 3600 * 1000, mode: 'gis', email });
+  saveAccount('gis', email, true);
 }
 
 /** Signs in with what there is here. Must run from a click. */
-export async function signInWithGoogle(opts: SignInOptions = {}): Promise<void> {
+export async function signInWithGoogle(opts: SignInOptions = {}): Promise<GoogleEntry> {
   if (isAndroidDriveRuntime()) return signInOnAndroid(opts);
   const pc = await getBackendGoogleStatus();
   return pc.available ? signInOnPc(opts) : signInOnPage(opts);
@@ -1284,6 +1316,22 @@ export async function enableDriveSync(
     metaFileId,
     lastError: undefined,
   });
+}
+
+/**
+ * Stops the sync, and waits for what was on its way: nothing of this device may go with the key of
+ * someone who is just signing in. Tells whether it was on.
+ */
+export async function pauseDriveSync(): Promise<boolean> {
+  const state = loadDriveState();
+  if (state.enabled) saveDriveState({ ...state, enabled: false });
+  await activeSyncPromise?.catch(() => {});
+  return state.enabled;
+}
+
+/** Goes on from where it was. */
+export function resumeDriveSync(): void {
+  saveDriveState({ ...loadDriveState(), enabled: true });
 }
 
 export async function disableDriveSync(): Promise<void> {

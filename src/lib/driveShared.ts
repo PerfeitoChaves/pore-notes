@@ -47,3 +47,6 @@ export async function pool<T>(items: T[], size: number, fn: (item: T) => Promise
   };
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, run));
 }
+
+/** A sync ends well with files that the Drive did not take: this device has the only copy of them. */
+export const onlyHere = (stuck: { way: 'up' | 'down' }[]) => stuck.some((file) => file.way === 'up');
