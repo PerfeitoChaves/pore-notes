@@ -823,12 +823,6 @@ export function groupVendorComparisons(
 
 /* ────────────────── Catering & Bulk Guest Import ───────────────── */
 
-export interface DietaryGroupRow {
-  label: string;
-  count: number;
-  guestNames: string[];
-}
-
 export function computeCateringCounts(guests: readonly EventGuest[]) {
   let adultsTotal = 0;
   let childrenTotal = 0;

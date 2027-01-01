@@ -387,15 +387,6 @@ export function parsePrefsBundle(
 }
 
 /**
- * Reads a settings file written by `serializePrefs` (or a full backup's
- * `prefs` object). Unknown keys are dropped and bad values fall back to
- * defaults, so a file from an older or newer version still loads.
- */
-export function parsePrefsJson(text: string): UserPrefs | null {
-  return parsePrefsBundle(text)?.prefs ?? null;
-}
-
-/**
  * Loads persisted UI preferences with safe migration and defaults.
  */
 export function loadPrefs(): UserPrefs {

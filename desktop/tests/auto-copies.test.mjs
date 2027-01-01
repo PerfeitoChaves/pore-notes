@@ -138,7 +138,9 @@ test('on the PC', { skip, timeout: 240_000 }, async (t) => {
     await card.getByRole('button', { name: 'Copiar agora' }).click();
     await until('the copy', () => latest().text.includes('"lock"'));
     assert.equal(latest().text.includes('vovó'), false);
-    assert.equal(names().length, 2, 'the newest of a day takes the place of the one before it');
+    // The one before it only goes once the new one is whole on the disk, so for a moment there are both.
+    await until('the newest of a day to take the place of the one before it', () => names().length === 2);
+    assert.ok(latest().text.includes('"lock"'), 'it is the newest that stays');
     await closeSettings(page);
   });
 

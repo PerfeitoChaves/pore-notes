@@ -2,7 +2,6 @@ import { randomToken } from './randomId.ts';
 import type { Note, NoteLockPayload, PageType } from '../types/note';
 import { extractAllMediaIdsFromText } from './mediaRefs.ts';
 import {
-  decryptNotePayload,
   encryptWithSessionKey,
   getActiveSessionKey,
   type SessionNoteKey,
@@ -365,71 +364,6 @@ export async function deleteVersionSnapshot(snapshotId: string): Promise<boolean
     return ok;
   } catch {
     return false;
-  }
-}
-
-/** Clears all stored version snapshots when restoring a full workspace backup. */
-export async function clearAllVersionSnapshots(): Promise<void> {
-  try {
-    const database = await openVersionDb();
-    await new Promise<void>((resolve) => {
-      const tx = database.transaction(VERSION_STORE_NAME, 'readwrite');
-      tx.objectStore(VERSION_STORE_NAME).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    });
-    emitDriveConflictsChanged();
-  } catch {
-    // Ignore clear failure
-  }
-}
-
-export async function unlockVersionSnapshotsWithSecret(
-  noteId: string,
-  secret: string,
-): Promise<DecodedVersionSnapshot[]> {
-  try {
-    const database = await openVersionDb();
-    const rawList = await getRawSnapshotsForNote(database, noteId);
-    const out: DecodedVersionSnapshot[] = [];
-    for (const item of rawList) {
-      if (!item.lock) {
-        out.push({
-          id: item.id,
-          noteId: item.noteId,
-          createdAt: item.createdAt,
-          reason: item.reason,
-          pageType: item.pageType ?? 'note',
-          wordCount: item.wordCount,
-          title: item.title,
-          content: item.content,
-          lockedUnavailable: false,
-        });
-        continue;
-      }
-      const res = await decryptNotePayload(item.lock, secret);
-      const title = res
-        ? item.lock.hideTitle
-          ? (res.title ?? '')
-          : (res.title || item.title)
-        : item.title;
-      const content = res?.content ?? '';
-      out.push({
-        id: item.id,
-        noteId: item.noteId,
-        createdAt: item.createdAt,
-        reason: item.reason,
-        pageType: item.pageType ?? 'note',
-        wordCount: res ? countWords(title, content) : 0,
-        title,
-        content,
-        lockedUnavailable: !res,
-      });
-    }
-    return out;
-  } catch {
-    return [];
   }
 }
 

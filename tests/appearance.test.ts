@@ -6,13 +6,14 @@ import { ICON_ACCENT_OPTIONS, resolveIconAccentColors, SURFACE_THEME_OPTIONS } f
 import { accentHue, withHue } from '../src/lib/accentColor.ts';
 import { contrast, DEVICE_WIDGETS } from '../src/lib/widgetTheme.ts';
 import type { ThemeMode } from '../src/types/note.ts';
+import { APP_SHEETS, styles } from './appSheets.ts';
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const MODES: ThemeMode[] = ['light', 'dark'];
 
 /** What the app's stylesheet gives to the page in a look: the later rule wins, and the one that asks for more. */
 const rules: Array<{ asks: Record<string, string>; weight: number; sets: Record<string, string> }> = [];
-postcss.parse(read('src/index.css')).each((node) => {
+postcss.parse(styles(APP_SHEETS)).each((node) => {
   if (node.type !== 'rule') return;
   for (const selector of node.selectors) {
     if (!/^(:root|html|\[data-theme='dark'\])(\[data-(theme|surface|icon-accent)='\w+'\])*$/.test(selector)) continue;

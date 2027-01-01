@@ -36,13 +36,9 @@ import {
   VALID_PAGE_WIDTHS,
   normalizeUserPrefs,
 } from './userPrefs';
-export { getPlainExcerpt } from './plainExcerpt';
 export {
-  LAYOUT_REV,
   PREFS_STORAGE_KEY,
-  VISUAL_PREF_KEYS,
   clampFontSize,
-  clampSidebarWidth,
   getDefaultPrefs,
   getVisualResetPrefs,
   loadPrefs,
@@ -50,7 +46,6 @@ export {
   normalizeHexColor,
   normalizeUserPrefs,
   parsePrefsBundle,
-  parsePrefsJson,
   resolveSystemTheme,
   savePrefs,
   serializePrefs,
@@ -498,17 +493,6 @@ export function getFolderPath(
 }
 
 /**
- * Returns the ancestor chain from root parent down to the immediate parent of folderId.
- */
-export function getFolderAncestors(
-  folders: WorkspaceFolder[],
-  folderId: string,
-): WorkspaceFolder[] {
-  const path = getFolderPath(folders, folderId);
-  return path.length > 0 ? path.slice(0, -1) : [];
-}
-
-/**
  * Collects all folder IDs that are directly archived or nested under an archived folder.
  */
 export function getArchivedFolderIdSet(folders: WorkspaceFolder[]): Set<string> {
@@ -587,24 +571,6 @@ export function getNotesInFolder(
     }
   }
   return result;
-}
-
-/**
- * Returns top-level notes belonging directly to a category.
- */
-export function getNotesInCategory(
-  notes: Note[],
-  categoryId: string,
-  includeArchived = false,
-): Note[] {
-  const noteIdSet = new Set(notes.map((n) => n.id));
-  return notes.filter(
-    (note) =>
-      !note.trashedAt &&
-      (includeArchived || !note.archived) &&
-      (!note.parentId || !noteIdSet.has(note.parentId)) &&
-      note.categoryId === categoryId,
-  );
 }
 
 /**
@@ -774,23 +740,6 @@ export function parseImportedMarkdown(filename: string, raw: string): { title: s
 
 /* ─────────────────────────── Workspace Backup (.json) ─────────────────────────── */
 
-export interface WorkspaceBackupPayload {
-  app: 'pore.';
-  version: 1;
-  exportedAt: number;
-  notes: Note[];
-  structure: WorkspaceStructure;
-  prefs: UserPrefs;
-}
-
-function getLocalDateStamp(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
 export function redactLockedNotesForExport(notes: Note[]): Note[] {
   return notes.map((n) => {
     if (!n.lock) return n;
@@ -800,24 +749,6 @@ export function redactLockedNotesForExport(notes: Note[]): Note[] {
       ...(n.lock.hideTitle ? { title: '', icon: undefined } : {}),
     };
   });
-}
-
-export function exportWorkspaceBackup(
-  notes: Note[],
-  structure: WorkspaceStructure,
-  prefs: UserPrefs,
-): void {
-  const payload: WorkspaceBackupPayload = {
-    app: 'pore.',
-    version: 1,
-    exportedAt: Date.now(),
-    notes: redactLockedNotesForExport(notes),
-    structure,
-    prefs,
-  };
-  const json = JSON.stringify(payload, null, 2);
-  const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  void downloadBlob(blob, `pore-backup-${getLocalDateStamp()}.json`);
 }
 
 const UNSAFE_BACKUP_IDS = new Set(['__proto__', 'constructor', 'prototype']);

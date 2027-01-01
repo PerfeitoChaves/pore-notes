@@ -1767,17 +1767,6 @@ export function isVendorContracted(vendor: EventVendor): boolean {
   return vendor.status === 'contratado' || vendor.status === 'pago';
 }
 
-export function computeVendorEffectiveForGuests(vendor: EventVendor, headcount: number): number {
-  if (vendor.status === 'descartado') return 0;
-  if (vendor.pricingModel === 'per_guest' && vendor.unitPriceCents && vendor.unitPriceCents > 0) {
-    return Math.round(vendor.unitPriceCents * Math.max(0, headcount));
-  }
-  if (isVendorContracted(vendor)) {
-    return vendor.contractedCents > 0 ? vendor.contractedCents : vendor.quotedCents;
-  }
-  return vendor.quotedCents;
-}
-
 export function getVendorEffectiveCents(vendor: EventVendor): number {
   if (vendor.status === 'descartado') return 0;
   if (isVendorContracted(vendor)) {

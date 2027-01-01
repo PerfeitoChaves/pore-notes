@@ -314,10 +314,6 @@ export function forgetSupabaseBaseline(): void {
   saveSupabaseState({ ...loadSupabaseState(), notes: {}, structure: undefined, study: undefined });
 }
 
-export function isSupabaseTextSyncActive(): boolean {
-  return loadSupabaseState().enabled && Boolean(loadSupabaseConfig());
-}
-
 /* ───────────────────────────── Canonical Hashing ───────────────────────────── */
 
 function canonical(value: unknown): string {

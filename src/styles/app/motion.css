@@ -1,0 +1,668 @@
+/* ==========================================================================
+   Fluid motion (Animações → Fluida / Rápida)
+   Movement runs on springs. The linear() curves below are written by
+   src/lib/motion/spring.ts, and tests/motion.test.ts keeps them in step,
+   so CSS and the JavaScript animations share the same physics. Opacity and
+   colour keep short plain fades, so nothing glows past its target.
+   Rules that need springs sit under html[data-springs='on'], which usePrefs
+   sets for Fluida and Rápida unless the system asks for reduced motion.
+   ========================================================================== */
+
+/* Calm (and the fallback): plain curves, short durations, no stretch. */
+:root {
+  --motion-pop: cubic-bezier(0.2, 0, 0, 1);
+  --motion-pop-dur: var(--dur-fluid);
+  --motion-menu: cubic-bezier(0.2, 0, 0, 1);
+  --motion-menu-dur: var(--dur-fluid);
+  --motion-move: cubic-bezier(0.2, 0, 0, 1);
+  --motion-move-dur: var(--dur-sheet);
+  --motion-glide: cubic-bezier(0.2, 0, 0, 1);
+  --motion-glide-dur: var(--dur-fluid);
+  --motion-lead: cubic-bezier(0.2, 0, 0, 1);
+  --motion-lead-dur: var(--dur-fluid);
+  --motion-trail: cubic-bezier(0.2, 0, 0, 1);
+  --motion-trail-dur: var(--dur-fluid);
+  --motion-bounce: cubic-bezier(0.2, 0, 0, 1);
+  --motion-bounce-dur: var(--dur-fluid);
+  --motion-press: cubic-bezier(0.2, 0, 0, 1);
+  --motion-press-dur: var(--dur-instant);
+  --motion-release: cubic-bezier(0.2, 0, 0, 1);
+  --motion-release-dur: var(--dur-fast);
+  --motion-letter: cubic-bezier(0.2, 0, 0, 1);
+  --motion-letter-dur: var(--dur-fast);
+  --motion-exit: cubic-bezier(0.4, 0, 1, 1);
+  --motion-exit-dur: var(--dur-fast);
+  --motion-fade-in: var(--dur-fluid);
+  --motion-fade-out: var(--dur-fast);
+}
+
+html[data-motion='fluid'] {
+  /* springs */
+  --motion-pop: linear(0, 0.0033 0.93%, 0.0127 1.85%, 0.0272 2.78%, 0.0463 3.7%, 0.0952 5.56%, 0.187 8.33%, 0.4301 14.81%, 0.5295 17.59%, 0.6481 21.3%, 0.7247 24.07%, 0.7901 26.85%, 0.8447 29.63%, 0.8893 32.41%, 0.9349 36.11%, 0.9672 39.81%, 0.9889 43.52%, 1.0051 48.15%, 1.0128 52.78%, 1.0147 61.11%, 1.0042 82.41%, 1);
+  --motion-pop-dur: 429ms;
+  --motion-menu: linear(0, 0.0027 0.84%, 0.0228 2.52%, 0.0582 4.2%, 0.1048 5.88%, 0.1887 8.4%, 0.4377 15.13%, 0.526 17.65%, 0.6324 21.01%, 0.7236 24.37%, 0.7815 26.89%, 0.8454 30.25%, 0.8953 33.61%, 0.9332 36.97%, 0.9611 40.34%, 0.9847 44.54%, 0.9991 48.74%, 1.0078 53.78%, 1.0109 63.03%, 1);
+  --motion-menu-dur: 473ms;
+  --motion-move: linear(0, 0.0021 0.79%, 0.0174 2.36%, 0.0447 3.94%, 0.081 5.51%, 0.1713 8.66%, 0.4018 15.75%, 0.4987 18.9%, 0.5866 22.05%, 0.664 25.2%, 0.7307 28.35%, 0.7995 32.28%, 0.8441 35.43%, 0.8883 39.37%, 0.9218 43.31%, 0.9507 48.03%, 0.9729 53.54%, 0.9865 59.06%, 0.9951 65.35%, 0.9999 73.23%, 1);
+  --motion-move-dur: 507ms;
+  --motion-glide: linear(0, 0.0024 0.89%, 0.02 2.68%, 0.0509 4.46%, 0.0913 6.25%, 0.1634 8.93%, 0.4543 18.75%, 0.5485 22.32%, 0.6314 25.89%, 0.7027 29.46%, 0.7627 33.04%, 0.8124 36.61%, 0.853 40.18%, 0.8929 44.64%, 0.928 50%, 0.9524 55.36%, 0.9713 61.61%, 0.9832 67.86%, 0.9919 75.89%, 1);
+  --motion-glide-dur: 445ms;
+  --motion-lead: linear(0, 0.0074 1.22%, 0.028 2.44%, 0.0592 3.66%, 0.1215 5.49%, 0.2235 7.93%, 0.4789 13.41%, 0.5864 15.85%, 0.7065 18.9%, 0.7887 21.34%, 0.8576 23.78%, 0.9257 26.83%, 0.9669 29.27%, 1.0039 32.32%, 1.0236 34.76%, 1.0363 37.2%, 1.0432 39.63%, 1.046 42.68%, 1.0425 46.95%, 1.0136 61.59%, 1.0025 70.73%, 0.998 82.32%, 1);
+  --motion-lead-dur: 655ms;
+  --motion-trail: linear(0, 0.0048 1.14%, 0.0276 2.86%, 0.0654 4.57%, 0.1144 6.29%, 0.2124 9.14%, 0.4519 15.43%, 0.5553 18.29%, 0.667 21.71%, 0.7475 24.57%, 0.8159 27.43%, 0.8725 30.29%, 0.918 33.14%, 0.9595 36.57%, 0.9889 40%, 1.0085 43.43%, 1.0217 47.43%, 1.0278 52%, 1.0265 58.86%, 1.0045 82.86%, 1);
+  --motion-trail-dur: 697ms;
+  --motion-bounce: linear(0, 0.0099 1.32%, 0.0372 2.63%, 0.0787 3.95%, 0.1312 5.26%, 0.1921 6.58%, 0.2588 7.89%, 0.5086 12.5%, 0.6446 15.13%, 0.7657 17.76%, 0.8442 19.74%, 0.9111 21.71%, 0.9492 23.03%, 0.9822 24.34%, 1.0336 26.97%, 1.0676 29.61%, 1.0833 31.58%, 1.0919 33.55%, 1.093 37.5%, 1.0802 41.45%, 1.0344 50.66%, 1.0153 55.26%, 1.002 59.87%, 0.9937 65.13%, 0.9912 73.03%, 1);
+  --motion-bounce-dur: 606ms;
+  --motion-press: linear(0, 0.0124 1.85%, 0.0444 3.7%, 0.0898 5.56%, 0.1439 7.41%, 0.4427 16.67%, 0.5481 20.37%, 0.639 24.07%, 0.7149 27.78%, 0.7771 31.48%, 0.8272 35.19%, 0.867 38.89%, 0.8982 42.59%, 0.9326 48.15%, 0.9558 53.7%, 0.9713 59.26%, 0.9841 66.67%, 0.9913 74.07%, 1);
+  --motion-press-dur: 214ms;
+  --motion-release: linear(0, 0.0045 1.09%, 0.0171 2.17%, 0.0366 3.26%, 0.0914 5.43%, 0.1249 6.52%, 0.1996 8.7%, 0.4442 15.22%, 0.5217 17.39%, 0.6279 20.65%, 0.7197 23.91%, 0.7962 27.17%, 0.8579 30.43%, 0.9062 33.7%, 0.9428 36.96%, 0.9696 40.22%, 0.9933 44.57%, 1.0067 48.91%, 1.0131 53.26%, 1.0148 60.87%, 1);
+  --motion-release-dur: 367ms;
+  --motion-exit: linear(0, 0.0072 1.56%, 0.0266 3.13%, 0.0553 4.69%, 0.0911 6.25%, 0.176 9.38%, 0.3637 15.63%, 0.4537 18.75%, 0.575 23.44%, 0.6451 26.56%, 0.7061 29.69%, 0.7587 32.81%, 0.8032 35.94%, 0.857 40.63%, 0.8976 45.31%, 0.9277 50%, 0.9496 54.69%, 0.9695 60.94%, 0.9821 67.19%, 0.9911 75%, 1);
+  --motion-exit-dur: 254ms;
+  --motion-letter: linear(0, 0.01 1.45%, 0.0373 2.9%, 0.0781 4.35%, 0.129 5.8%, 0.2498 8.7%, 0.4468 13.04%, 0.5718 15.94%, 0.6835 18.84%, 0.7788 21.74%, 0.8567 24.64%, 0.9177 27.54%, 0.9634 30.43%, 0.9959 33.33%, 1.0175 36.23%, 1.0305 39.13%, 1.0384 44.93%, 1.003 72.46%, 0.9988 84.06%, 1);
+  --motion-letter-dur: 274ms;
+}
+
+html[data-motion='snappy'] {
+  /* springs */
+  --motion-pop: linear(0, 0.0062 1.28%, 0.0235 2.56%, 0.0496 3.85%, 0.0829 5.13%, 0.1217 6.41%, 0.2103 8.97%, 0.4513 15.38%, 0.5419 17.95%, 0.6629 21.79%, 0.7322 24.36%, 0.7919 26.92%, 0.8424 29.49%, 0.8843 32.05%, 0.9328 35.9%, 0.9668 39.74%, 0.9894 43.59%, 1.0033 47.44%, 1.0126 52.56%, 1.0149 60.26%, 1);
+  --motion-pop-dur: 309ms;
+  --motion-menu: linear(0, 0.0052 1.16%, 0.0195 2.33%, 0.0414 3.49%, 0.1025 5.81%, 0.1789 8.14%, 0.4364 15.12%, 0.5181 17.44%, 0.6291 20.93%, 0.7238 24.42%, 0.7774 26.74%, 0.8442 30.23%, 0.896 33.72%, 0.9349 37.21%, 0.9631 40.7%, 0.9828 44.19%, 0.9991 48.84%, 1.0074 53.49%, 1.011 62.79%, 1);
+  --motion-menu-dur: 340ms;
+  --motion-move: linear(0, 0.0039 1.09%, 0.0149 2.17%, 0.0317 3.26%, 0.0791 5.43%, 0.1723 8.7%, 0.3848 15.22%, 0.4862 18.48%, 0.5783 21.74%, 0.6594 25%, 0.7289 28.26%, 0.7874 31.52%, 0.8355 34.78%, 0.8859 39.13%, 0.923 43.48%, 0.9497 47.83%, 0.972 53.26%, 0.9858 58.7%, 0.9949 65.22%, 0.9997 72.83%, 1);
+  --motion-move-dur: 365ms;
+  --motion-glide: linear(0, 0.0046 1.23%, 0.0171 2.47%, 0.0363 3.7%, 0.0892 6.17%, 0.155 8.64%, 0.3762 16.05%, 0.4812 19.75%, 0.5754 23.46%, 0.6315 25.93%, 0.705 29.63%, 0.7666 33.33%, 0.8171 37.04%, 0.8581 40.74%, 0.9002 45.68%, 0.9309 50.62%, 0.9529 55.56%, 0.9714 61.73%, 0.9831 67.9%, 0.9923 76.54%, 1);
+  --motion-glide-dur: 320ms;
+  --motion-lead: linear(0, 0.0036 0.84%, 0.0138 1.68%, 0.0298 2.52%, 0.0508 3.36%, 0.105 5.04%, 0.2076 7.56%, 0.4808 13.45%, 0.5918 15.97%, 0.6919 18.49%, 0.7788 21.01%, 0.8516 23.53%, 0.9106 26.05%, 0.9567 28.57%, 1.0003 31.93%, 1.0218 34.45%, 1.0355 36.97%, 1.043 39.5%, 1.046 42.86%, 1.0409 47.9%, 1.0112 63.03%, 1.0025 70.59%, 0.998 82.35%, 1);
+  --motion-lead-dur: 472ms;
+  --motion-trail: linear(0, 0.009 1.59%, 0.0336 3.17%, 0.0704 4.76%, 0.1165 6.35%, 0.2266 9.52%, 0.4389 15.08%, 0.5544 18.25%, 0.6585 21.43%, 0.7485 24.6%, 0.8063 26.98%, 0.8704 30.16%, 0.9208 33.33%, 0.959 36.51%, 0.9868 39.68%, 1.0095 43.65%, 1.0221 47.62%, 1.0275 51.59%, 1.0266 58.73%, 1.0047 82.54%, 1);
+  --motion-trail-dur: 502ms;
+  --motion-bounce: linear(0, 0.0048 0.91%, 0.0185 1.82%, 0.0399 2.73%, 0.068 3.64%, 0.14 5.45%, 0.1822 6.36%, 0.2746 8.18%, 0.5218 12.73%, 0.6616 15.45%, 0.7845 18.18%, 0.8549 20%, 0.9154 21.82%, 0.9877 24.55%, 1.0241 26.36%, 1.0627 29.09%, 1.0792 30.91%, 1.0893 32.73%, 1.0945 36.36%, 1.0822 40.91%, 1.0176 54.55%, 0.9966 62.73%, 0.991 71.82%, 1);
+  --motion-bounce-dur: 437ms;
+  --motion-press: linear(0, 0.0154 2.08%, 0.0547 4.17%, 0.1092 6.25%, 0.1728 8.33%, 0.3775 14.58%, 0.4424 16.67%, 0.56 20.83%, 0.6119 22.92%, 0.659 25%, 0.7395 29.17%, 0.8033 33.33%, 0.8529 37.5%, 0.891 41.67%, 0.9197 45.83%, 0.9499 52.08%, 0.9691 58.33%, 0.9811 64.58%, 0.9904 72.92%, 1);
+  --motion-press-dur: 154ms;
+  --motion-release: linear(0, 0.0084 1.49%, 0.0312 2.99%, 0.0654 4.48%, 0.108 5.97%, 0.21 8.96%, 0.435 14.93%, 0.5413 17.91%, 0.6371 20.9%, 0.7206 23.88%, 0.7913 26.87%, 0.8494 29.85%, 0.896 32.84%, 0.9324 35.82%, 0.96 38.81%, 0.9881 43.28%, 1.0043 47.76%, 1.0123 52.24%, 1.0147 61.19%, 1.0042 82.09%, 1);
+  --motion-release-dur: 265ms;
+  --motion-exit: linear(0, 0.0125 2.08%, 0.0449 4.17%, 0.0912 6.25%, 0.1464 8.33%, 0.2069 10.42%, 0.4541 18.75%, 0.5629 22.92%, 0.6562 27.08%, 0.6969 29.17%, 0.7669 33.33%, 0.7966 35.42%, 0.8466 39.58%, 0.8856 43.75%, 0.9278 50%, 0.9476 54.17%, 0.9683 60.42%, 0.9813 66.67%, 0.9912 75%, 1);
+  --motion-exit-dur: 183ms;
+  --motion-letter: linear(0, 0.0185 2%, 0.0671 4%, 0.1364 6%, 0.2187 8%, 0.4883 14%, 0.5732 16%, 0.6517 18%, 0.7227 20%, 0.7856 22%, 0.8401 24%, 0.8866 26%, 0.9253 28%, 0.9569 30%, 0.982 32%, 1.0014 34%, 1.0261 38%, 1.0328 40%, 1.0383 44%, 1.0343 50%, 1.0117 64%, 1.0034 72%, 0.9988 84%, 1);
+  --motion-letter-dur: 197ms;
+}
+
+html[data-springs='on'] {
+  --motion-fade-in: 220ms;
+  --motion-fade-out: 150ms;
+}
+
+@property --glide-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --glide-bottom {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* A menu rises from its anchor corner on a spring without clip-path snaps
+   over backdrop-filter or scroll containers. lib/motion/lists.ts sets the
+   origin and --menu-dx/--menu-dy. */
+@keyframes motion-unroll {
+  from {
+    scale: 0.92;
+    translate: var(--menu-dx, 0px) var(--menu-dy, -6px);
+  }
+  to {
+    scale: 1;
+    translate: 0px 0px;
+  }
+}
+
+/* Mobile bottom sheets rise straight up from the bottom edge, matching fall(). */
+@keyframes motion-sheet-up {
+  from {
+    translate: 0 100%;
+  }
+  to {
+    translate: 0 0;
+  }
+}
+
+@keyframes motion-rise-in {
+  from {
+    translate: 0 10px;
+  }
+}
+
+/* 1. Dialogs: grow out of the spot that opened them (runtime.ts sets the
+   transform-origin at the tap) and shrink back to it when they close. */
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion] {
+  transform: none;
+  filter: none;
+  animation: none;
+  transition:
+    scale var(--motion-pop-dur) var(--motion-pop),
+    translate var(--motion-pop-dur) var(--motion-pop),
+    opacity var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* They open from 60px smaller (runtime.ts works out what that is for each). */
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion='exit'] {
+  scale: var(--dialog-from, 0.9);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    scale 200ms cubic-bezier(0.215, 0.61, 0.355, 1),
+    translate 200ms cubic-bezier(0.215, 0.61, 0.355, 1),
+    opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-springs='on'] :is(.palette-dialog, .picker-popover, .backup-confirm-modal, .page-settings-popover, .app-settings-modal, .book-modal, .knowledge-graph-modal, .note-find-bar, .fin-modal, .ev-modal, .cal-sheet)[data-motion='enter'] {
+  scale: 1;
+  translate: 0 0;
+  opacity: 1;
+}
+
+html[data-springs='on'] .note-find-bar[data-motion='exit'] {
+  scale: 0.96;
+  translate: 0 -6px;
+}
+
+/* The galaxy fills the stage in rail mode: it only fades. */
+html[data-springs='on'] .app-shell--rail .knowledge-graph-modal.galaxy-modal[data-motion] {
+  scale: none;
+  translate: none;
+}
+
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion] {
+  animation: none;
+}
+
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='enter'] {
+  opacity: 1;
+  transition: opacity 300ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+/* Dialogs unmount 180–210ms after closing starts, so the dim clears sooner. */
+html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='exit'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Phones: dialogs are bottom sheets that rise on a spring and drop away. */
+@media (max-width: 767px) {
+  /* Opaque at once: the sheet starts below the screen, and a fade would
+     make it look see-through as it rises. */
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion] {
+    scale: none;
+    transition:
+      translate var(--motion-move-dur) var(--motion-move),
+      opacity 80ms linear;
+  }
+
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion='exit'] {
+    translate: 0 100%;
+    opacity: 1;
+    transition: translate var(--motion-move-dur) var(--motion-move);
+  }
+
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .fin-modal, .ev-modal, .cal-sheet)[data-motion='enter'] {
+    translate: 0 0;
+  }
+
+  /* The dim is a colour here, not an opacity: the sheet is inside it and has
+     to stay solid while it falls. */
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion] {
+    opacity: 1;
+    transition:
+      background-color 250ms cubic-bezier(0.215, 0.61, 0.355, 1),
+      backdrop-filter 250ms linear;
+  }
+
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .book-modal-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-motion='exit'] {
+    background-color: transparent;
+    backdrop-filter: none;
+  }
+
+  /* While a finger holds the sheet, the dim lifts with it (lib/motion/sheets.ts). */
+  html[data-springs='on'] :is(.palette-overlay, .picker-backdrop, .page-settings-backdrop, .mobile-sheet-backdrop, .ev-modal-backdrop, .cal-editor-backdrop)[data-pulled] {
+    background-color: color-mix(in srgb, var(--bg-backdrop) calc((1 - var(--pulled, 0)) * 100%), transparent);
+    transition: none;
+  }
+
+  /* The grip that says the sheet can be pulled. */
+  html[data-springs='on'] :is(.picker-popover, .backup-confirm-modal, .palette-dialog, .page-settings-popover, .app-settings-modal, .page-quick-menu.is-mobile-sheet, .fin-modal, .ev-modal, .cal-sheet)::after {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    width: 34px;
+    height: 4px;
+    margin-left: -17px;
+    border-radius: 2px;
+    background-color: var(--ink-primary);
+    opacity: 0.18;
+    pointer-events: none;
+  }
+}
+
+/* 2. Toast: rises from below and settles. */
+html[data-springs='on'] .toast[data-motion] {
+  /* The toast is centred with translateX(-50%), so its layout box's left
+     edge is its visual centre. */
+  transform-origin: left bottom;
+  transition:
+    translate var(--motion-pop-dur) var(--motion-pop),
+    scale var(--motion-pop-dur) var(--motion-pop),
+    opacity var(--motion-fade-in) cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-springs='on'] .toast[data-motion='exit'] {
+  translate: 0 18px;
+  scale: 0.94;
+  opacity: 0;
+  transition:
+    translate var(--motion-exit-dur) var(--motion-exit),
+    scale var(--motion-exit-dur) var(--motion-exit),
+    opacity var(--motion-fade-out) cubic-bezier(0.4, 0, 1, 1);
+}
+
+html[data-springs='on'] .toast[data-motion='enter'] {
+  translate: 0 0;
+  scale: 1;
+}
+
+@media (max-width: 767px) {
+  html[data-springs='on'] .toast[data-motion] {
+    transform-origin: center bottom;
+  }
+}
+
+/* 3. Menus and popovers rise from their anchor (and shrink back to it:
+   lib/motion/lists.ts keeps them on screen for that). */
+html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .note-outline-popover, .ai-page-popover, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover) {
+  animation:
+    motion-unroll var(--motion-menu-dur) var(--motion-menu) backwards,
+    motion-fade-in 130ms cubic-bezier(0.2, 0, 0, 1) backwards;
+}
+
+html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .db-col-popover, .page-cover-gallery-popover) {
+  transform-origin: top left;
+}
+
+html[data-springs='on'] :is(.page-quick-menu, .note-outline-popover, .ai-page-popover, .selection-popover--ai, .cal-cover-picker, .cascade-menu--right, .fmt-popover--right) {
+  transform-origin: top right;
+}
+
+html[data-springs='on'] .selection-popover:not(.selection-popover--ai) {
+  transform-origin: center bottom;
+  --menu-dy: 6px;
+}
+
+html[data-springs='on'] .fmt-popover--up {
+  transform-origin: bottom left;
+  --menu-dy: 6px;
+}
+
+/* Phones: menus that become bottom sheets rise straight up from the bottom edge
+   instead of unrolling from a desktop corner, matching fall() on close. */
+@media (max-width: 767px) {
+  html[data-springs='on'] :is(.cascade-menu.is-mobile-sheet, .ws-row-popover, .fmt-popover, .pomodoro-popover, .page-cover-gallery-popover, .db-col-popover) {
+    transform-origin: center bottom;
+    scale: none;
+    animation: motion-sheet-up var(--motion-move-dur) var(--motion-move) backwards;
+  }
+}
+
+/* The app has its own rubber band (lib/motion/touch.ts), so the WebView's
+   glow or stretch at the edge of the screen stays out of it. */
+html[data-springs='on'],
+html[data-springs='on'] body {
+  overscroll-behavior: none;
+}
+
+/* 4. Press: lib/motion/touch.ts sinks whatever is pressed, by an amount that
+   depends on its size, and wakes the light. The plain :active scales step aside. */
+html[data-springs='on'] :is(.icon-btn, .primary-mono-btn, .spec-chip, .fmt-btn, .cascade-item, .subpage-card, .page-type-card, .cmd-trigger, .segmented-btn, .task-checkbox, .spec-check-box, .pore-icon-cell, .app-rail-btn, .mobile-nav-item, .mobile-nav-create):active {
+  transform: none;
+}
+
+.touch-light {
+  --touch-light: color-mix(in srgb, var(--icon-accent) 20%, transparent);
+  position: fixed;
+  z-index: 2147483000;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .touch-light {
+  --touch-light: color-mix(in srgb, color-mix(in srgb, var(--icon-accent) 45%, white) 26%, transparent);
+}
+
+.touch-light > span {
+  position: absolute;
+  top: -90px;
+  left: -90px;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--touch-light), transparent);
+}
+
+/* 5. Controls: the segmented thumb glides, switch knobs bounce and stretch
+   under the finger. */
+html[data-springs='on'] .segmented-thumb {
+  transition:
+    transform var(--motion-glide-dur) var(--motion-glide),
+    width var(--motion-glide-dur) var(--motion-glide);
+}
+
+html[data-springs='on'] .pore-switch-thumb {
+  transition:
+    transform var(--motion-bounce-dur) var(--motion-bounce),
+    width var(--motion-release-dur) var(--motion-release),
+    background-color var(--dur-fast) ease;
+}
+
+html[data-springs='on'] .pore-switch:active .pore-switch-thumb {
+  width: 18px;
+  transition:
+    transform var(--motion-bounce-dur) var(--motion-bounce),
+    width var(--motion-press-dur) var(--motion-press),
+    background-color var(--dur-fast) ease;
+}
+
+/* Stretched to the left when on, so the knob keeps its right edge. */
+html[data-springs='on'] .pore-switch.is-on:active .pore-switch-thumb {
+  transform: translate3d(10px, 0, 0);
+}
+
+/* Check marks pop from the runtime (on change only), not on every load. */
+html[data-springs='on'] :is(.task-checkbox:checked, .spec-check-box--on) {
+  animation: none;
+}
+
+/* 6. Pages and panels. lib/motion/pages.ts plays the change of page: the new
+   one grows out of what opened it, over the old one, which stays on screen as
+   a still copy (.stage-ghost) and steps back under a dim. */
+html[data-springs='on'] .stage-motion-wrap {
+  animation: none;
+}
+
+.workspace-stage-split {
+  position: relative;
+}
+
+/* When the side panel opens with the page, the old page is wider than the
+   room the new one has: let it show on the right until the panel is in. */
+.workspace-stage-split[data-moving] {
+  overflow: visible;
+  clip-path: inset(0 -100vw 0 0);
+}
+
+.workspace-stage-split[data-moving] > .secondary-note-pane {
+  position: relative;
+  z-index: 4;
+}
+
+.stage-motion-wrap[data-stage-layer],
+.workspace.stage-ghost[data-stage-layer] {
+  background-color: var(--bg-canvas);
+  transform-origin: 0 0;
+  will-change: transform, clip-path;
+}
+
+[data-stage-layer='upper'] {
+  z-index: 3;
+}
+
+.workspace.stage-ghost {
+  position: absolute;
+  z-index: 0;
+  display: flex;
+  flex: none;
+  min-width: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.workspace.stage-ghost[data-stage-layer='upper'] {
+  z-index: 3;
+}
+
+.stage-ghost *,
+.stage-ghost *::before,
+.stage-ghost *::after,
+[data-ghost] {
+  animation: none !important;
+  transition: none !important;
+}
+
+.stage-dim {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background-color: rgba(38, 14, 46, 0.16);
+  pointer-events: none;
+}
+
+html[data-theme='dark'] .stage-dim {
+  background-color: rgba(0, 0, 0, 0.5);
+}
+
+/* Behind a page pulled by the back gesture there is nothing to show yet. */
+.workspace-stage-split[data-moving='peek'] {
+  background-color: color-mix(in srgb, var(--bg-canvas) 86%, var(--ink-primary));
+}
+
+/* Lists that flow (lib/motion/lists.ts) measure their items from themselves. */
+html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-board, .kanban-cards, .matrix-item-list, .agenda-event-list, .routine-rows, .routine-pillar-list, .day-list, .day-main, .sidebar-list, .sidebar-section, .ws-tree-children, .ws-note-branch, .workspace-tabs-scroll, .folder-card-grid, .folder-sub-grid, .books-grid, .books-reading-cards, .gallery-grid, .files-list, .ev-gallery-grid, .ev-folds, .ev-sections, .ev-section, .ev-list, .ev-vendor, .ev-missing, .ev-budget, .ev-kanban-col, .ev-table-guests, .ev-table-grid, .fin-flat-list, .fin-subs-grid, .fin-cards-grid, .fin-vcards-grid) {
+  position: relative;
+}
+
+.pore-tab-glider {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink-primary);
+  pointer-events: none;
+  transition:
+    transform 200ms cubic-bezier(0.2, 0, 0, 1),
+    width 200ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 120ms ease;
+}
+
+html[data-springs='on'] .pore-tab-glider {
+  transition:
+    transform var(--motion-move-dur) var(--motion-move),
+    width var(--motion-move-dur) var(--motion-move),
+    opacity 120ms ease;
+}
+
+@keyframes pore-view-rise {
+  from {
+    translate: 0 6px;
+    opacity: 0;
+  }
+  to {
+    translate: 0 0;
+    opacity: 1;
+  }
+}
+
+html[data-springs='on'] .pore-view-enter {
+  animation: pore-view-rise var(--motion-move-dur) var(--motion-move);
+}
+
+.pore-view-fill {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (min-width: 768px) {
+  html[data-springs='on'] .sidebar {
+    transition: border-color var(--dur-fast) ease;
+  }
+
+  html[data-springs='on'] .app-shell--rail > .app-stage {
+    position: relative;
+  }
+
+  /* Closing: the panel stays drawn over the page's edge while it slides out. */
+  html[data-springs='on'] .sidebar.sidebar--closed[data-leaving] {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    width: var(--sidebar-width);
+    opacity: 1;
+    border-right-color: var(--border-hairline);
+    pointer-events: none;
+  }
+}
+
+/* Phones: the drawer follows the finger (useEdgeSwipe) and settles on a spring. */
+@media (max-width: 767px) {
+  html[data-springs='on'] .sidebar {
+    transition: transform var(--motion-move-dur) var(--motion-move);
+  }
+}
+
+/* 7. Settings: each section slides up into place. */
+html[data-springs='on'] .app-settings-modal .page-settings-body {
+  animation:
+    motion-rise-in var(--motion-glide-dur) var(--motion-glide) both,
+    motion-fade-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+/* Phones: the drawer's dimmed backdrop stays mounted so it can fade with the
+   drawer and follow a drag. */
+@media (max-width: 767px) {
+  .sidebar-backdrop {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-move-dur) cubic-bezier(0.2, 0, 0, 1),
+      visibility 0s linear var(--motion-move-dur);
+  }
+
+  .sidebar-backdrop.is-open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity var(--motion-move-dur) cubic-bezier(0.2, 0, 0, 1),
+      visibility 0s;
+  }
+}
+
+/* 8. Rail: one indicator per group glides to the active item. While it
+   travels, the leading edge runs ahead on a firmer spring and the trailing
+   edge catches up, so it stretches like a drop of liquid. */
+.app-rail-group {
+  position: relative;
+}
+
+.app-rail-glider {
+  position: absolute;
+  top: var(--glide-top);
+  height: calc(var(--glide-bottom) - var(--glide-top));
+  border-radius: 11px;
+  background-color: var(--rail-active);
+  pointer-events: none;
+  opacity: 0;
+  scale: 0.7;
+  transition:
+    --glide-top var(--motion-glide-dur) var(--motion-glide),
+    --glide-bottom var(--motion-glide-dur) var(--motion-glide),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-dir='down'] {
+  transition:
+    --glide-top var(--motion-trail-dur) var(--motion-trail),
+    --glide-bottom var(--motion-lead-dur) var(--motion-lead),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-dir='up'] {
+  transition:
+    --glide-top var(--motion-lead-dur) var(--motion-lead),
+    --glide-bottom var(--motion-trail-dur) var(--motion-trail),
+    opacity var(--dur-fast) ease,
+    scale var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-glider[data-visible='true'] {
+  opacity: 1;
+  scale: 1;
+}
+
+.app-rail-glider[data-snap] {
+  transition: none;
+}
+
+/* The accent pip rides on the indicator. */
+.app-rail-glider::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--rail-accent);
+  translate: 0 -50%;
+}
+
+.app-rail--labels .app-rail-glider::before {
+  left: -7px;
+}
+
+.app-rail-group--glide > .app-rail-btn {
+  z-index: 1;
+}
+
+.app-rail-group--glide > .app-rail-btn.is-active {
+  background-color: transparent;
+}
+
+.app-rail-group--glide > .app-rail-btn.is-active::before {
+  content: none;
+}
+
+/* 9. Theme: the new colours spread from the button in a circle. */
+html.vt-reveal::view-transition {
+  pointer-events: none;
+}
+
+html.vt-reveal::view-transition-old(root),
+html.vt-reveal::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* "Now" speaks the palette's accent here, like in Meu Dia. */
+html[data-surface='jabuticaba'] .cal-now,
+html[data-surface='jabuticaba'] .cal-now::before {
+  background-color: var(--icon-accent);
+}

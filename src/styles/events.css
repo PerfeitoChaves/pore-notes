@@ -350,15 +350,6 @@
 
 /* ───────────────────── Lists, Checks & Badges ───────────────────── */
 
-.ev-row-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .ev-row-meta {
   display: flex;
   flex-wrap: wrap;
@@ -1303,15 +1294,6 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 /* Flat structured cards (zero drop shadows) */
 
-/* Borderless hairline-divided lists inside structured blocks */
-.ev-flat-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-
 .ev-txt-danger {
   color: var(--ev-danger);
   font-weight: 500;
@@ -1405,16 +1387,6 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   background: var(--bg-canvas);
   border: 1px solid var(--border-hairline);
   box-shadow: none;
-}
-
-.ev-row-list {
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
 }
 
 /* Readiness box sits flat inside ev-card */
