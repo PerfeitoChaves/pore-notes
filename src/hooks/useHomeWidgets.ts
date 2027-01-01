@@ -4,12 +4,15 @@ import { applyWidgetEntries, buildWidgetPacket, isDrawnInWidgets, type WidgetEnt
 import { financeBadgeItem } from '../lib/financeBadge';
 import { isNativeAndroid, readNativeWidgetInbox, saveNativeWidgetIcons, subscribeNativeWidgetInbox, updateNativeHomeWidgets } from '../lib/poreNative';
 import { plural } from '../lib/plural';
+import type { WidgetTheme } from '../lib/widgetTheme';
 
 interface HomeWidgets {
   /** Every page that counts, the ones of Finanças in the order in which the app prefers them. */
   notes: Note[];
   todayIso: string;
   hidden: readonly MyDaySection[];
+  /** The colours to draw them in, when they are not the ones of the phone. */
+  theme: WidgetTheme | undefined;
   saveState: SaveState;
   readOnly: boolean;
   canWrite: (note: Note) => boolean;
@@ -20,7 +23,7 @@ interface HomeWidgets {
 
 /** Keeps the phone's home screen up to date, and brings in what was done on it. */
 export function useHomeWidgets({
-  notes, todayIso, hidden, saveState, readOnly, canWrite, onUpdate, onCreateFinances, onNotify,
+  notes, todayIso, hidden, theme, saveState, readOnly, canWrite, onUpdate, onCreateFinances, onNotify,
 }: HomeWidgets): void {
   const [inbox, setInbox] = useState<readonly WidgetEntry[]>([]);
   /** In the pages since this app opened. Each goes in once, even if a save takes long. */
@@ -38,7 +41,7 @@ export function useHomeWidgets({
       if (entries.length > 0) setInbox(entries);
     };
     document.addEventListener('visibilitychange', look);
-    // With the screen split in two, or the window of the expense over it, the app never hides.
+    // With the screen split in two, or the window of an expense over it, the app never hides.
     const unsubscribe = subscribeNativeWidgetInbox(() => void look());
     void look();
     return () => {
@@ -51,7 +54,7 @@ export function useHomeWidgets({
   useEffect(() => {
     const fresh = inbox.filter((e) => !entered.current.has(e.id));
     if (readOnly || fresh.length === 0) return;
-    const { contents, newFinances, settled: done, expenses } = applyWidgetEntries(notes, fresh, canWrite);
+    const { contents, newFinances, settled: done, expenses, incomes } = applyWidgetEntries(notes, fresh, canWrite);
     if (done.length === 0) return;
     for (const id of done) entered.current.add(id);
     if (contents.size === 0 && newFinances === undefined) {
@@ -61,7 +64,11 @@ export function useHomeWidgets({
     unsaved.current = { ids: [...unsaved.current.ids, ...done], saving: false };
     for (const [id, content] of contents) onUpdate(id, content);
     if (newFinances !== undefined) onCreateFinances(newFinances);
-    if (expenses > 0) onNotify(`${plural(expenses, 'gasto', 'gastos')} da tela inicial em Finanças`);
+    const money = [
+      ...(expenses > 0 ? [plural(expenses, 'gasto', 'gastos')] : []),
+      ...(incomes > 0 ? [plural(incomes, 'entrada', 'entradas')] : []),
+    ];
+    if (money.length > 0) onNotify(`${money.join(' e ')} da tela inicial em Finanças`);
   }, [canWrite, inbox, notes, onCreateFinances, onNotify, onUpdate, readOnly]);
 
   // "Salvo" right after a change can still be about the save before it: only after "salvando" does it count.
@@ -73,12 +80,12 @@ export function useHomeWidgets({
     setSettled((before) => [...before, ...waiting.ids]);
   }, [saveState]);
 
-  const latest = useRef({ notes, todayIso, hidden, settled });
+  const latest = useRef({ notes, todayIso, hidden, theme, settled });
   const stale = useRef(true);
   useEffect(() => {
-    latest.current = { notes, todayIso, hidden, settled };
+    latest.current = { notes, todayIso, hidden, theme, settled };
     stale.current = true;
-  }, [hidden, notes, settled, todayIso]);
+  }, [hidden, notes, settled, theme, todayIso]);
 
   /** The icons that the phone has from this app, drawn once each time it opens: an update may bring other logos. */
   const drawnIcons = useRef(new Set<string>());
@@ -105,7 +112,7 @@ export function useHomeWidgets({
     if (!stale.current) return;
     stale.current = false;
     const now = latest.current;
-    const packet = buildWidgetPacket(now.notes, now.todayIso, { hidden: now.hidden });
+    const packet = buildWidgetPacket(now.notes, now.todayIso, { hidden: now.hidden, theme: now.theme });
     // The dates do not wait for the pictures.
     void updateNativeHomeWidgets(packet, now.settled);
     void sendIcons(packet.months.flatMap((month) => month.rows.map((row) => row.icon)));
@@ -117,7 +124,7 @@ export function useHomeWidgets({
     if (!isNativeAndroid()) return;
     const timer = window.setTimeout(send, 900);
     return () => window.clearTimeout(timer);
-  }, [drawn, hidden, send, settled, todayIso]);
+  }, [drawn, hidden, send, settled, theme, todayIso]);
 
   // Leaving the app is when the home screen comes into view.
   useEffect(() => {

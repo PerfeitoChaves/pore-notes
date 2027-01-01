@@ -1,11 +1,11 @@
 import '../styles/app-settings.css';
 import { AiSettingsTab } from './AiSettingsTab';
 import { DiagnosticsCard } from './DiagnosticsCard';
+import { AccentPicker, PalettePicker, WidgetColorPicker } from './LookPicker';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ICON_ACCENT_OPTIONS,
   SHEET_STYLE_OPTIONS,
-  SURFACE_DEFAULT_ICON_ACCENT,
   SURFACE_THEME_OPTIONS,
 } from '../data/appearanceCatalog';
 import { FONT_OPTIONS } from '../data/mediaCatalog';
@@ -23,7 +23,7 @@ import {
 } from '../lib/mediaDiagnostics';
 import { downloadBlob, downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { loadReaderPrefs, resetReaderPrefs, saveReaderPrefs } from '../lib/readerPrefs';
-import { normalizeHexColor, parsePrefsBundle, serializePrefs } from '../lib/storage';
+import { parsePrefsBundle, serializePrefs } from '../lib/storage';
 import type {
   EditorFont,
   EditorLineHeight,
@@ -230,6 +230,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['appearance', 'theme', 'Tema do aplicativo', 'claro escuro sistema'],
   ['appearance', 'surfaceTone', 'Paleta de cores', 'cor fundo'],
   ['appearance', 'iconAccent', 'Cor de destaque', 'cor ícones personalizada acento'],
+  ['appearance', 'widgetColors', 'Cor dos widgets', 'tela inicial celular widget claro escuro tema'],
   ['appearance', 'uiFont', 'Fonte da interface', 'tipografia'],
   ['appearance', 'uiDensity', 'Densidade visual', 'compacto espaçamento'],
   ['appearance', 'reduceTransparency', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
@@ -395,8 +396,9 @@ export function AppSettingsModal({
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
     return window.matchMedia('(max-width: 767px)').matches;
   });
-  const matches = SETTINGS_INDEX.filter(([, , title, keywords]) =>
-    searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
+  const isPhone = isAndroidAppRuntime();
+  const matches = SETTINGS_INDEX.filter(([, id, title, keywords]) =>
+    (isPhone || id !== 'widgetColors') && searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -530,6 +532,9 @@ export function AppSettingsModal({
   const activeSurfaceOption =
     SURFACE_THEME_OPTIONS.find((item) => item.id === prefs.surfaceTone) ??
     SURFACE_THEME_OPTIONS[0];
+  const activeAccentOption =
+    ICON_ACCENT_OPTIONS.find((item) => item.id === prefs.iconAccent) ??
+    ICON_ACCENT_OPTIONS[0];
   const activeSheetOption =
     SHEET_STYLE_OPTIONS.find((item) => item.id === prefs.defaultSheetStyle) ??
     SHEET_STYLE_OPTIONS[0];
@@ -628,16 +633,6 @@ export function AppSettingsModal({
               <>
             {section === 'appearance' && (
               <div className="page-settings-body">
-                <div className="app-settings-preview" aria-label="Prévia da aparência">
-                  <span className="app-settings-preview-title">Prévia do pore.</span>
-                  <span className="app-settings-preview-body">
-                    Assim ficam títulos, texto de apoio e destaques com as escolhas abaixo.
-                  </span>
-                  <span className="app-settings-preview-meta">
-                    <span className="app-settings-preview-chip">#ideias</span>
-                    <span>Editado agora</span>
-                  </span>
-                </div>
                 <div className="page-settings-card">
                   <div className={`page-settings-row${hitClass('theme')}`} {...settingRowProps('theme')}>
                     <div className="page-settings-row-info">
@@ -669,65 +664,12 @@ export function AppSettingsModal({
                         {activeSurfaceOption.label} · {activeSurfaceOption.desc}
                       </span>
                     </div>
-                    <div
-                      className="theme-swatch-grid"
-                      role="group"
-                      aria-label="Paleta de cores do aplicativo"
-                    >
-                      {SURFACE_THEME_OPTIONS.map((opt) => {
-                        const swatch = prefs.theme === 'dark' ? opt.dark : opt.light;
-                        const active = prefs.surfaceTone === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`theme-swatch-card${active ? ' is-active' : ''}`}
-                            aria-pressed={active}
-                            title={`${opt.label} — ${opt.desc}`}
-                            onClick={(e) => {
-                              const origin = { x: e.clientX, y: e.clientY };
-                              if (onChangeSurfaceTone) {
-                                onChangeSurfaceTone(opt.id, origin);
-                              } else {
-                                onUpdatePrefs({ surfaceTone: opt.id });
-                              }
-                            }}
-                          >
-                            <span
-                              className="theme-swatch-window"
-                              style={{
-                                backgroundColor: swatch.bg,
-                                borderColor: swatch.border,
-                              }}
-                              aria-hidden="true"
-                            >
-                              <span
-                                className="theme-swatch-sidebar"
-                                style={{
-                                  backgroundColor: swatch.sidebar,
-                                  borderRightColor: swatch.border,
-                                }}
-                              />
-                              <span className="theme-swatch-lines">
-                                <span
-                                  className="theme-swatch-line theme-swatch-line--title"
-                                  style={{ backgroundColor: swatch.accent }}
-                                />
-                                <span
-                                  className="theme-swatch-line"
-                                  style={{ backgroundColor: swatch.ink, opacity: 0.45 }}
-                                />
-                                <span
-                                  className="theme-swatch-line theme-swatch-line--short"
-                                  style={{ backgroundColor: swatch.ink, opacity: 0.28 }}
-                                />
-                              </span>
-                            </span>
-                            <span className="theme-swatch-label">{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <PalettePicker
+                      prefs={prefs}
+                      narrow={isNarrowViewport}
+                      onPick={(surfaceTone, origin) =>
+                        onChangeSurfaceTone ? onChangeSurfaceTone(surfaceTone, origin) : onUpdatePrefs({ surfaceTone })}
+                    />
                   </div>
 
                   <div className={`page-settings-row page-settings-row--stacked${hitClass('iconAccent')}`} {...settingRowProps('iconAccent')}>
@@ -736,66 +678,25 @@ export function AppSettingsModal({
                       <span className="page-settings-row-sub">
                         {prefs.iconAccent === 'custom'
                           ? `Sua cor · ${prefs.customAccent}`
-                          : `${(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).label} · ${(ICON_ACCENT_OPTIONS.find((x) => x.id === prefs.iconAccent) ?? ICON_ACCENT_OPTIONS[0]).desc}`}
+                          : `${activeAccentOption.label} · ${activeAccentOption.desc}`}
                       </span>
                     </div>
-                    <div className="icon-accent-pills" role="group" aria-label="Cor de destaque dos ícones">
-                      {ICON_ACCENT_OPTIONS.map((opt) => {
-                        const active = prefs.iconAccent === opt.id;
-                        const themeSurfaceColor =
-                          SURFACE_DEFAULT_ICON_ACCENT[prefs.surfaceTone] ?? SURFACE_DEFAULT_ICON_ACCENT.pure;
-                        const dotColor =
-                          opt.id === 'theme'
-                            ? prefs.theme === 'dark'
-                              ? themeSurfaceColor.dark
-                              : themeSurfaceColor.light
-                            : prefs.theme === 'dark'
-                              ? opt.dark
-                              : opt.light;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`icon-accent-pill${active ? ' is-active' : ''}`}
-                            aria-pressed={active}
-                            title={`${opt.label} — ${opt.desc}`}
-                            onClick={() => onUpdatePrefs({ iconAccent: opt.id })}
-                          >
-                            <span
-                              className="icon-accent-dot"
-                              style={{ backgroundColor: dotColor }}
-                              aria-hidden="true"
-                            />
-                            <span>{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                      <label
-                        className={`icon-accent-pill icon-accent-pill--custom${prefs.iconAccent === 'custom' ? ' is-active' : ''}`}
-                        title="Escolher qualquer cor"
-                      >
-                        <span
-                          className="icon-accent-dot"
-                          style={{ backgroundColor: prefs.customAccent }}
-                          aria-hidden="true"
-                        />
-                        <span>Sua cor</span>
-                        <input
-                          type="color"
-                          className="icon-accent-custom-input"
-                          aria-label="Escolher cor de destaque personalizada"
-                          value={prefs.customAccent}
-                          onClick={() => {
-                            if (prefs.iconAccent !== 'custom') onUpdatePrefs({ iconAccent: 'custom' });
-                          }}
-                          onChange={(e) => {
-                            const hex = normalizeHexColor(e.target.value);
-                            if (hex) onUpdatePrefs({ iconAccent: 'custom', customAccent: hex });
-                          }}
-                        />
-                      </label>
-                    </div>
+                    <AccentPicker prefs={prefs} onUpdatePrefs={onUpdatePrefs} />
                   </div>
+
+                  {isPhone && (
+                    <div className={`page-settings-row page-settings-row--stacked${hitClass('widgetColors')}`} {...settingRowProps('widgetColors')}>
+                      <div className="page-settings-row-info">
+                        <span className="page-settings-row-title">Cor dos widgets</span>
+                        <span className="page-settings-row-sub">
+                          {prefs.widgetColors === 'app'
+                            ? 'Na tela inicial, a mesma paleta e destaque daqui. Precisa do Android 12'
+                            : 'Na tela inicial, claros ou escuros como o celular estiver'}
+                        </span>
+                      </div>
+                      <WidgetColorPicker prefs={prefs} onPick={(widgetColors) => onUpdatePrefs({ widgetColors })} />
+                    </div>
+                  )}
 
                   <div className={`page-settings-row${hitClass('uiFont')}`} {...settingRowProps('uiFont')}>
                     <div className="page-settings-row-info">

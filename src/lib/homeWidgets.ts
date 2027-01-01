@@ -32,6 +32,7 @@ import { getDailyCashflowSeries } from './financesAnalytics';
 import { getNotePageType, parseAgendaData, parseChecklistData, parseMatrixData, parseRoutineData } from './pageTypes';
 import { plural } from './plural';
 import { collectWorkspaceStudyCards } from './studySystem';
+import type { WidgetTheme } from './widgetTheme';
 
 /** Days that the home screen can turn by itself, with the app closed. */
 export const WIDGET_DAYS = 14;
@@ -60,6 +61,8 @@ export interface WidgetDay {
   /** The line of the month, each day from 0 (its lowest) to 1000. */
   balance?: { amount: string; end: string; month: string; points: number[]; today: number };
   spentCents: number;
+  /** What came in from the first of its month up to it. */
+  earnedCents: number;
 }
 
 export interface WidgetMonth {
@@ -74,6 +77,18 @@ export interface WidgetMonth {
   rows: { day: number; name: string; amount: string; icon: string }[];
 }
 
+export interface WidgetCategory {
+  id: FinanceCategory;
+  label: string;
+  /** What it is called under its icon, where its name does not fit. */
+  short?: string;
+}
+
+interface WidgetAccount {
+  id: string;
+  name: string;
+}
+
 export interface WidgetPacket {
   v: 1;
   days: WidgetDay[];
@@ -83,16 +98,20 @@ export interface WidgetPacket {
     state: 'open' | 'locked' | 'none';
     noteId?: string;
     currency: CurrencyCode;
-    categories: { id: FinanceCategory; label: string }[];
-    accounts: { id: string; name: string }[];
+    categories: WidgetCategory[];
+    accounts: WidgetAccount[];
   };
+  /** It goes into the same page as the expenses. */
+  income: { categories: WidgetCategory[]; accounts: WidgetAccount[] };
+  /** The colours of the app. Without them the widgets have their own, light or dark as the phone is. */
+  theme?: WidgetTheme;
 }
 
 export type WidgetEntry =
   | { id: string; kind: 'tick'; tick: string; done: boolean }
   | {
       id: string;
-      kind: 'expense';
+      kind: 'expense' | 'income';
       cents: number;
       name: string;
       category: string;
@@ -325,19 +344,34 @@ function buildMonth(money: MoneyPage[], today: string, ahead: number, main: Curr
   };
 }
 
-/** The categories of an expense, the ones most used in the last three months first. */
-function rankCategories(data: FinancesData | undefined, today: string): WidgetPacket['expense']['categories'] {
-  const usual: FinanceCategory[] = ['alimentacao', 'transporte', 'lazer', 'moradia', 'saude', 'outros'];
+type Flow = 'expense' | 'income';
+
+/** In the order of who never used any. */
+const USUAL: Record<Flow, FinanceCategory[]> = {
+  expense: ['alimentacao', 'transporte', 'lazer', 'moradia', 'saude', 'outros'],
+  income: ['salario', 'freelance', 'reembolso', 'investimentos'],
+};
+const SHORT: Partial<Record<FinanceCategory, string>> = { freelance: 'Freelance', reembolso: 'Pix' };
+
+/** The categories of an expense or of an income, the ones most used in the last three months first. */
+function rankCategories(data: FinancesData | undefined, today: string, flow: Flow): WidgetCategory[] {
+  const usual = USUAL[flow];
   const since = addDays(today, -90);
   const uses = new Map<FinanceCategory, number>();
   for (const i of data?.items ?? []) {
-    if (i.kind === 'expense' && i.startDate >= since && i.startDate <= today) uses.set(i.category, (uses.get(i.category) ?? 0) + 1);
+    if (i.kind === flow && i.startDate >= since && i.startDate <= today) uses.set(i.category, (uses.get(i.category) ?? 0) + 1);
   }
   const place = (id: FinanceCategory) => (usual.includes(id) ? usual.indexOf(id) : usual.length);
-  return FINANCE_CATEGORIES.filter((c) => c.flow === 'expense')
+  return FINANCE_CATEGORIES.filter((c) => c.flow === flow)
     .sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || place(a.id) - place(b.id))
-    .map(({ id, label }) => ({ id, label }));
+    .map(({ id, label }) => ({ id, label, ...(SHORT[id] ? { short: SHORT[id] } : {}) }));
 }
+
+/** What was paid, or came in, from one day to the other, as it stands on the last one. */
+const settledCents = (data: FinancesData | undefined, flow: Flow, from: string, to: string): number =>
+  (data ? getOccurrencesInRange(data, from, to, to) : [])
+    .filter((o) => o.item.kind === flow && o.paid)
+    .reduce((sum, o) => sum + o.amountCents, 0);
 
 /* ───────────────────────────── The packet ───────────────────────────── */
 
@@ -350,7 +384,7 @@ const isShown = (n: Note) => !n.trashedAt && !n.archived && !n.lock;
 export function buildWidgetPacket(
   notes: readonly Note[],
   todayIso: string,
-  { hidden = [], nowMs = Date.now() }: { hidden?: readonly MyDaySection[]; nowMs?: number } = {},
+  { hidden = [], nowMs = Date.now(), theme }: { hidden?: readonly MyDaySection[]; nowMs?: number; theme?: WidgetTheme } = {},
 ): WidgetPacket {
   const shown = notes.filter(isShown);
   const dates = Array.from({ length: WIDGET_DAYS }, (_, i) => addDays(todayIso, i));
@@ -360,6 +394,7 @@ export function buildWidgetPacket(
   const events = shown.filter((n) => getNotePageType(n) === 'events').map((note) => ({ note, data: parseEventsData(note.content) }));
   const target = money.find(({ note }) => !note.lockedEdit);
   const main = (target ?? money[0])?.data.currency ?? 'BRL';
+  const accounts = (target?.data.accounts ?? []).filter((a) => !a.archived);
   const hasFinances = notes.some((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'finances');
 
   return {
@@ -385,9 +420,8 @@ export function buildWidgetPacket(
           : {}),
         bills: buildBills(money, events, date, main),
         ...(money.length > 0 ? { balance: buildBalance(money[0], date) } : {}),
-        spentCents: (target ? getOccurrencesInRange(target.data, date, date, date) : [])
-          .filter((o) => o.item.kind === 'expense' && o.paid)
-          .reduce((sum, o) => sum + o.amountCents, 0),
+        spentCents: settledCents(target?.data, 'expense', date, date),
+        earnedCents: settledCents(target?.data, 'income', `${date.slice(0, 8)}01`, date),
       };
     }),
     months: Array.from({ length: WIDGET_MONTHS }, (_, i) => buildMonth(money, todayIso, i, main)),
@@ -395,9 +429,14 @@ export function buildWidgetPacket(
       state: target ? 'open' : hasFinances ? 'locked' : 'none',
       ...(target ? { noteId: target.note.id } : {}),
       currency: main,
-      categories: rankCategories(target?.data, todayIso),
-      accounts: (target?.data.accounts ?? []).filter((a) => !a.archived).map(({ id, name }) => ({ id, name })),
+      categories: rankCategories(target?.data, todayIso, 'expense'),
+      accounts: accounts.map(({ id, name }) => ({ id, name })),
     },
+    income: {
+      categories: rankCategories(target?.data, todayIso, 'income'),
+      accounts: accounts.filter((a) => a.type !== 'credit').map(({ id, name }) => ({ id, name })),
+    },
+    ...(theme ? { theme } : {}),
   };
 }
 
@@ -412,21 +451,20 @@ export interface AppliedEntries {
   settled: string[];
   ticks: number;
   expenses: number;
+  incomes: number;
 }
-
-const isExpenseCategory = (id: string): id is FinanceCategory => FINANCE_CATEGORIES.some((c) => c.id === id && c.flow === 'expense');
 
 /**
  * Enters in the pages what was done on the home screen. An entry can arrive again, when the app was
  * closed before it could say that it had it: a tick says how it must be, not "the other way round",
- * and an expense keeps its id, so a second time changes nothing.
+ * and money keeps its id, so a second time changes nothing.
  */
 export function applyWidgetEntries(
   notes: readonly Note[],
   entries: readonly WidgetEntry[],
   canWrite: (note: Note) => boolean,
 ): AppliedEntries {
-  const result: AppliedEntries = { contents: new Map(), settled: [], ticks: 0, expenses: 0 };
+  const result: AppliedEntries = { contents: new Map(), settled: [], ticks: 0, expenses: 0, incomes: 0 };
   const live = notes.filter((n) => !n.trashedAt);
   const textOf = (n: Note) => result.contents.get(n.id) ?? n.content;
   const books = live.filter((n) => !n.archived && getNotePageType(n) === 'finances');
@@ -442,22 +480,23 @@ export function applyWidgetEntries(
         result.ticks += 1;
       }
       result.settled.push(entry.id);
-    } else if (entry.kind === 'expense' && Number.isInteger(entry.cents) && entry.cents > 0 && entry.cents <= MAX_AMOUNT_CENTS && isValidIsoDate(entry.date)) {
+    } else if ((entry.kind === 'expense' || entry.kind === 'income') && Number.isInteger(entry.cents) && entry.cents > 0 && entry.cents <= MAX_AMOUNT_CENTS && isValidIsoDate(entry.date)) {
       const book = books.find((n) => n.id === entry.noteId && canWrite(n)) ?? books.find(canWrite);
       if (!book && books.length > 0) continue;
       const data = book ? parseFinancesData(textOf(book)) : result.newFinances ? parseFinancesData(result.newFinances) : createDefaultFinancesData();
       const isThere = books.some((n) => canWrite(n) && textOf(n).includes(entry.id) && parseFinancesData(textOf(n)).items.some((i) => i.id === entry.id));
       if (!isThere) {
-        const category = isExpenseCategory(entry.category) ? entry.category : undefined;
-        const name = entry.name.trim().slice(0, 80) || (FINANCE_CATEGORIES.find((c) => c.id === category)?.label ?? 'Gasto');
-        // It was spent already, whatever the clock of this phone says now.
-        const item = createQuickFinanceItem(data, { id: entry.id, name, amountCents: entry.cents, kind: 'expense', date: entry.date, category, accountId: entry.accountId }, entry.date);
+        const category = FINANCE_CATEGORIES.find((c) => c.id === entry.category && c.flow === entry.kind);
+        const name = entry.name.trim().slice(0, 80) || (category?.label ?? (entry.kind === 'income' ? 'Entrada' : 'Gasto'));
+        // It came or went already, whatever the clock of this phone says now.
+        const item = createQuickFinanceItem(data, { id: entry.id, name, amountCents: entry.cents, kind: entry.kind, date: entry.date, category: category?.id, accountId: entry.accountId }, entry.date);
         const added = addFinanceItems(data, [item]);
         if (added.added === 0) continue;
         const text = serializeFinancesData(added.data);
         if (book) result.contents.set(book.id, text);
         else result.newFinances = text;
-        result.expenses += 1;
+        if (entry.kind === 'income') result.incomes += 1;
+        else result.expenses += 1;
       }
       result.settled.push(entry.id);
     } else {

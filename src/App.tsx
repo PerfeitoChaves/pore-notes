@@ -188,6 +188,7 @@ import { StageTransition } from './components/StageTransition';
 import { lazyScreen, preloadScreens } from './lib/lazyScreen';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import { findCofre, lockCofreWhenDone, useCofre } from './lib/cofre';
+import { widgetTheme } from './lib/widgetTheme';
 import type { LibraryScreen, Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
 const BooksScreen = lazyScreen(() =>
@@ -2044,10 +2045,15 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [allEventNotes, isNoteLocked, notes, todayIso, updateNote],
   );
 
+  const { widgetColors, theme, themePreference, surfaceTone, iconAccent, customAccent } = prefs;
   useHomeWidgets({
     notes: myDaySourceNotes,
     todayIso,
     hidden: prefs.myDayHidden,
+    theme: useMemo(
+      () => widgetTheme({ widgetColors, theme, themePreference, surfaceTone, iconAccent, customAccent }),
+      [customAccent, iconAccent, surfaceTone, theme, themePreference, widgetColors],
+    ),
     saveState,
     readOnly,
     canWrite: useCallback((n: Note) => !n.lockedEdit && !isNoteLocked(n), [isNoteLocked]),

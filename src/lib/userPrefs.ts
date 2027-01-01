@@ -73,6 +73,7 @@ const DEFAULT_PREFS: Readonly<UserPrefs> = {
   lockOnHide: false,
   customAccent: '#7c3aed',
   reduceTransparency: false,
+  widgetColors: 'device',
   caretAccent: false,
   railLabels: false,
   railHidden: [],
@@ -92,6 +93,7 @@ export const VISUAL_PREF_KEYS: ReadonlyArray<keyof UserPrefs> = [
   'uiFont',
   'uiDensity',
   'reduceTransparency',
+  'widgetColors',
 ];
 
 export const VALID_FONTS: ReadonlySet<EditorFont> = new Set<EditorFont>([
@@ -318,6 +320,7 @@ export function normalizeUserPrefs(
     lockOnHide: Boolean(raw.lockOnHide),
     customAccent: normalizeHexColor(raw.customAccent) ?? DEFAULT_PREFS.customAccent,
     reduceTransparency: raw.reduceTransparency === true,
+    widgetColors: raw.widgetColors === 'app' ? 'app' : 'device',
     caretAccent: raw.caretAccent === true,
     railLabels: raw.railLabels === true,
     railHidden: pickList(raw.railHidden, VALID_RAIL_ITEMS),

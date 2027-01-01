@@ -255,6 +255,30 @@ describe('the other widgets', () => {
     assert.equal(packet.days[1].spentCents, 0);
     assert.equal(build([]).expense.state, 'none');
   });
+
+  it('the quick income offers where money comes from, the accounts that can receive it, and what came in this month', () => {
+    const packet = build([finances([
+      item('Site', { kind: 'income', category: 'freelance', amountCents: 50000, startDate: '2026-12-20', paidDates: ['2026-12-20'] }),
+      item('Pix', { kind: 'income', category: 'reembolso', amountCents: 2000, paidDates: [TODAY] }),
+      item('Salário', { kind: 'income', category: 'salario', cycle: 'monthly', amountCents: 300000, startDate: '2026-08-05', autoPay: true }),
+      item('Uber', { category: 'transporte', amountCents: 1500, paidDates: [TODAY] }),
+    ], {}, { accounts: [
+      { id: 'nu', name: 'Nubank', type: 'checking', balanceCents: 0 },
+      { id: 'roxo', name: 'Cartão', type: 'credit', balanceCents: 0 },
+    ] })], TODAY);
+    assert.deepEqual(packet.income.categories.map((c) => c.id), ['freelance', 'reembolso', 'salario', 'investimentos']);
+    for (const c of packet.income.categories) assert.ok((c.short ?? c.label).length <= 12, `${c.label} fits under its icon`);
+    assert.deepEqual(packet.income.accounts, [{ id: 'nu', name: 'Nubank' }], 'nobody is paid on a credit card');
+    assert.equal(packet.days[0].earnedCents, 2000, 'not what came in last month');
+    assert.deepEqual([packet.days[4].earnedCents, packet.days[5].earnedCents], [2000, 302000], 'the salary of the 5th counts when its day has passed, as in the app');
+    assert.equal(packet.days[0].spentCents, 1500);
+  });
+
+  it('goes in the colours of the app only when asked to', () => {
+    const look = Object.fromEntries(['canvas', 'ink'].map((name) => [name, '#123456'])) as never;
+    assert.equal('theme' in build([]), false);
+    assert.deepEqual(widgets.buildWidgetPacket([], TODAY, { theme: { light: look, dark: look } }).theme, { light: look, dark: look });
+  });
 });
 
 it('makes what the Android tests draw (after a change: WRITE_SAMPLE=1 node --test tests/homeWidgets.test.ts)', () => {
@@ -321,6 +345,22 @@ describe('what was done on the home screen comes into the app', () => {
     const twice = apply(once.notes, [expense()]);
     assert.equal(twice.contents.size, 0);
     assert.deepEqual(twice.settled, ['wx_1']);
+  });
+
+  it('an income goes in as an income, received, in the account it fell in', () => {
+    const notes = [finances([], {}, { accounts: [{ id: 'nu', name: 'Nubank', type: 'checking', balanceCents: 0 }] })];
+    const income = expense({ kind: 'income', name: 'Site da padaria', cents: 50000, category: 'freelance' });
+    const once = apply(notes, [income, expense({ id: 'wx_2' }), expense({ id: 'wx_3', kind: 'income', name: '', category: 'reembolso' }), expense({ id: 'wx_4', kind: 'income', name: '', category: 'lazer' })]);
+    const made = new Map(fin.parseFinancesData(once.notes[0].content).items.map((i) => [i.id, i]));
+    const site = made.get('wx_1')!;
+    assert.deepEqual(
+      [site.name, site.amountCents, site.kind, site.category, site.accountId, site.paidDates],
+      ['Site da padaria', 50000, 'income', 'freelance', 'nu', ['2026-12-31']],
+    );
+    assert.deepEqual([made.get('wx_2')!.kind, made.get('wx_3')!.name], ['expense', 'Reembolso / Pix']);
+    assert.deepEqual([made.get('wx_4')!.name, made.get('wx_4')!.category], ['Entrada', 'salario'], 'leisure is no income');
+    assert.deepEqual([once.expenses, once.incomes], [1, 3]);
+    assert.equal(apply(once.notes, [income]).contents.size, 0);
   });
 
   it('two at once both stay, and one without a name takes the name of its category', () => {

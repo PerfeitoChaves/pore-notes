@@ -5,7 +5,6 @@
     android:layout_height="wrap_content"
     android:layout_weight="1"
     android:gravity="center_horizontal"
-    android:contentDescription="@string/widget_expense_new"
     android:orientation="vertical">
 
     <ImageView
@@ -23,6 +22,5 @@
         android:id="@+id/tile_label"
         style="@style/Widget.Pore.Text.Muted"
         android:layout_marginTop="5dp"
-        android:text="@string/widget_expense_other"
         android:textSize="12sp" />
 </LinearLayout>

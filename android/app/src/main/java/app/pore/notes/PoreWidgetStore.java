@@ -34,6 +34,7 @@ final class PoreWidgetStore {
     private static final String MONTH = "month";
     private static final String DAY = "day";
     private static final String ACCOUNT = "account";
+    private static final String ACCOUNT_IN = "account_in";
 
     private PoreWidgetStore() {}
 
@@ -141,16 +142,17 @@ final class PoreWidgetStore {
         }
     }
 
-    static void spend(Context ctx, long cents, String name, String category, String account, String date) {
+    /** Money that went out or came in. */
+    static void enter(Context ctx, PoreMoneyFlow flow, long cents, String name, String category, String account, String date) {
         try {
             JSONObject entry = new JSONObject()
-                .put("kind", "expense").put("cents", cents).put("name", name).put("category", category).put("date", date);
+                .put("kind", flow.key).put("cents", cents).put("name", name).put("category", category).put("date", date);
             if (account != null) entry.put("accountId", account);
             JSONObject packet = packet(ctx);
             String page = packet == null ? "" : packet.getJSONObject("expense").optString("noteId");
             if (!page.isEmpty()) entry.put("noteId", page);
             add(ctx, entry);
-            prefs(ctx).edit().putString(ACCOUNT, account).apply();
+            prefs(ctx).edit().putString(accountOf(flow), account).apply();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
@@ -194,8 +196,12 @@ final class PoreWidgetStore {
         prefs(ctx).edit().putInt(DAY, day).commit();
     }
 
-    /** The account of the last expense. Most people pay with the same one. */
-    static String lastAccount(Context ctx) {
-        return prefs(ctx).getString(ACCOUNT, null);
+    private static String accountOf(PoreMoneyFlow flow) {
+        return flow == PoreMoneyFlow.INCOME ? ACCOUNT_IN : ACCOUNT;
+    }
+
+    /** The account of the last one. Most people pay with the same one, and are paid in the same one. */
+    static String lastAccount(Context ctx, PoreMoneyFlow flow) {
+        return prefs(ctx).getString(accountOf(flow), null);
     }
 }
