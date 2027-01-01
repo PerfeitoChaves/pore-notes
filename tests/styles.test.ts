@@ -59,3 +59,44 @@ it('a page with a theme of its own has every colour that the dark app changes', 
   });
   assert.deepEqual(missing, []);
 });
+
+/** Every declaration of the app's own styles, with the selector and the media it is under. */
+const declarations = (prop: RegExp) => ['index.css', ...readdirSync(`${src}styles`).map((name) => `styles/${name}`)].flatMap((sheet) => {
+  const found: { at: string; selector: string; prop: string; value: string }[] = [];
+  postcss.parse(readFileSync(src + sheet, 'utf8')).walkDecls(prop, (d: any) => {
+    for (let up = d.parent; up; up = up.parent) if (up.name === 'media' && up.params === 'print') return;
+    found.push({ at: `${sheet}:${d.source.start.line}`, selector: d.parent.selector ?? '', prop: d.prop, value: d.value });
+  });
+  return found;
+});
+
+// Small drawings of something else: the letters on them are part of the picture, not text to read.
+const DRAWINGS = /\.(peek-|cofre-dial|ev-invite-|book-cover-fallback|fin-badge.*-mono|cal-color-dot|textLayer|note-icon-char)/;
+
+// The app once had 42 sizes of text, half a pixel apart from each other. Now there is one ruler, and a phone
+// takes the small ones a step up, as it does with the icons.
+it('every text takes its size from the ruler, and none is too small to read', () => {
+  const loose = declarations(/^font-size$/).filter(({ selector, value }) =>
+    !/^var\(--text-\d+\)$/.test(value) && !/^(inherit|[\d.]+em)$/.test(value) && !/var\(--(editor-font-size|note-icon|icon-\d+|box|text-scale-factor)/.test(value) && !DRAWINGS.test(selector));
+  assert.deepEqual(loose.map(({ at, selector, value }) => `${at} ${selector} ${value}`), []);
+
+  const ruler = (phone: boolean) => {
+    const sizes = new Map<string, number>();
+    postcss.parse(readFileSync(`${src}index.css`, 'utf8')).walkDecls(/^--text-\d+$/, (d: any) => {
+      const inPhone = d.parent.parent.name === 'media';
+      assert.ok(!inPhone || d.parent.parent.params === '(max-width: 767px)');
+      if (!inPhone || phone) sizes.set(d.prop, parseFloat(d.value));
+    });
+    return [...sizes.values()];
+  };
+  const [pc, phone] = [ruler(false), ruler(true)];
+  assert.ok(pc.length >= 8 && pc.length <= 10, `${pc.length} sizes`);
+  assert.equal(Math.min(...pc), 11);
+  assert.equal(Math.min(...phone), 12);
+  for (const sizes of [pc, phone]) assert.deepEqual(sizes, [...sizes].sort((a, b) => a - b));
+});
+
+it('the space between things comes in even steps', () => {
+  const odd = declarations(/^(row-|column-)?gap$/).filter(({ value }) => (value.match(/\d+(?=px)/g) ?? []).some((n) => Number(n) > 2 && Number(n) % 2));
+  assert.deepEqual(odd.map(({ at, selector, value }) => `${at} ${selector} ${value}`), []);
+});

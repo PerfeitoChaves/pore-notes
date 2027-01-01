@@ -18,7 +18,7 @@ const finances = () => {
       { id: 'a2', name: 'Reserva', type: 'savings', balanceCents: 1500000 },
       { id: 'a3', name: 'Conta no vermelho', type: 'checking', balanceCents: -30000 },
       { id: 'c1', name: 'Cartão do mês', type: 'credit', balanceCents: 0, creditLimitCents: 200000, closingDay: 26, dueDay: 3 },
-      { id: 'c2', name: 'Cartão fechado', type: 'credit', balanceCents: 0, creditLimitCents: 100000, closingDay: 15, dueDay: 28 },
+      { id: 'c2', name: 'Cartão fechado com o nome comprido que o banco deu', type: 'credit', balanceCents: 0, creditLimitCents: 100000, closingDay: 15, dueDay: 28 },
     ],
     goals: [
       { id: 'g1', name: 'Viagem', targetCents: 2000000, currentCents: 450000, deadline: '2027-10-27', history: [{ id: 'h1', date: '2026-12-16', deltaCents: 50000 }, { id: 'h2', date: '2026-12-18', deltaCents: -20000 }] },

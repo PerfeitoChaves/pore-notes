@@ -93,7 +93,7 @@
   justify-content: center;
   align-items: baseline;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--book-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -146,15 +146,15 @@
   position: absolute;
   top: 2px;
   right: 1px;
-  min-width: 14px;
-  height: 14px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 3px;
   border-radius: 999px;
   background: var(--book-fg);
   color: var(--book-bg);
-  font-size: 9px;
+  font-size: var(--text-11);
   font-weight: 600;
-  line-height: 14px;
+  line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
@@ -168,14 +168,14 @@
 .book-ruler-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 28px;
   padding: 0 9px;
   border: 1px solid var(--book-line);
   border-radius: 999px;
   background: color-mix(in srgb, var(--book-fg) 6%, transparent);
   color: var(--book-fg);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   font-weight: 500;
   cursor: pointer;
 }
@@ -270,7 +270,7 @@
   color-scheme: normal;
 }
 .book-loading {
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--book-muted);
 }
 
@@ -345,7 +345,7 @@
   top: 10%;
   left: 10%;
   width: 40px;
-  font-size: 18px;
+  font-size: var(--text-18);
   line-height: 40px;
   text-align: center;
   color: var(--book-fg);
@@ -417,7 +417,7 @@
   display: flex;
   justify-content: center;
   gap: 24px;
-  font-size: 11px;
+  font-size: var(--text-12);
   letter-spacing: 0.02em;
   color: var(--book-muted);
 }
@@ -446,7 +446,7 @@
   padding: 4px 12px;
   background: transparent;
   color: var(--book-muted);
-  font-size: 11px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   max-width: calc(100% - 32px);
@@ -561,7 +561,7 @@
   align-items: center;
   gap: 12px;
   padding: 6px 16px 8px;
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--book-muted);
   font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, var(--book-bg) 84%, transparent);
@@ -645,11 +645,11 @@
   max-width: 218px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
 }
 .book-scrub-tip span {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 
@@ -754,7 +754,7 @@
   border: 0;
   background: transparent;
   color: var(--book-fg);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   cursor: pointer;
   min-width: 0;
 }
@@ -861,7 +861,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 10px 10px 8px 16px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--book-fg);
@@ -869,7 +869,7 @@
 .book-panel-empty,
 .book-panel-count {
   margin: 4px 16px 10px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--book-muted);
   line-height: 1.5;
 }
@@ -907,10 +907,10 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .book-contents-meta strong {
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--book-fg);
   white-space: nowrap;
@@ -918,7 +918,7 @@
   text-overflow: ellipsis;
 }
 .book-contents-author {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--book-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -937,7 +937,7 @@
   background: var(--book-fg);
 }
 .book-contents-sub {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -957,7 +957,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--book-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -996,7 +996,7 @@
   background: transparent;
   color: var(--book-fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 .book-toc-filter .book-icon-btn,
 .book-ann-search .book-icon-btn {
@@ -1010,7 +1010,7 @@
   width: 100%;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .book-toc {
@@ -1031,7 +1031,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--book-fg);
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1.35;
   text-align: left;
   cursor: pointer;
@@ -1053,7 +1053,7 @@
 }
 .book-toc-page {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1075,7 +1075,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 8px 10px;
   border: 0;
   border-radius: 8px;
@@ -1089,11 +1089,11 @@
   background: color-mix(in srgb, var(--book-fg) 7%, transparent);
 }
 .book-list-kicker {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 .book-list-text {
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1.45;
 }
 .book-hit mark {
@@ -1126,7 +1126,7 @@
   background: transparent;
   color: var(--book-fg);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 .book-search-form .book-icon-btn {
   width: 24px;
@@ -1154,7 +1154,7 @@
 .book-stats {
   padding: 0 16px 16px;
   overflow-y: auto;
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 .book-stats-hero {
   display: flex;
@@ -1180,17 +1180,17 @@
 .book-stats-meta {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   color: var(--book-muted);
 }
 .book-stats-meta strong {
   color: var(--book-fg);
-  font-size: 14px;
+  font-size: var(--text-14);
   line-height: 1.3;
 }
 .book-stats-file {
-  font-size: 11px;
+  font-size: var(--text-12);
   word-break: break-all;
 }
 .book-stats-bar {
@@ -1218,12 +1218,12 @@
   margin: 18px 0;
 }
 .book-stats-grid dt {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 .book-stats-grid dd {
   margin: 2px 0 0;
-  font-size: 14px;
+  font-size: var(--text-14);
   font-variant-numeric: tabular-nums;
 }
 .book-stats-days {
@@ -1239,7 +1239,7 @@
   flex-direction: column;
   justify-content: flex-end;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
 }
 .book-stats-day-bar {
   width: 100%;
@@ -1248,12 +1248,12 @@
   background: color-mix(in srgb, var(--book-fg) 60%, transparent);
 }
 .book-stats-day-label {
-  font-size: 9px;
+  font-size: var(--text-11);
   color: var(--book-muted);
 }
 .book-stats-note {
   margin: 8px 0 16px;
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 .book-stats-actions {
@@ -1267,7 +1267,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--book-fg) 6%, transparent);
   color: var(--book-fg);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   text-align: left;
   cursor: pointer;
 }
@@ -1308,7 +1308,7 @@
 .book-size-val {
   min-width: 48px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--book-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1337,7 +1337,7 @@
 .book-theme-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 7px;
+  gap: 8px;
   padding: 2px 14px 10px;
 }
 .book-theme-card {
@@ -1370,7 +1370,7 @@
   box-shadow: 0 0 0 2px var(--book-raise), 0 0 0 3.5px var(--book-fg);
 }
 .book-theme-label {
-  font-size: 10.5px;
+  font-size: var(--text-11);
   font-weight: 500;
 }
 .book-theme-card.is-active .book-theme-label {
@@ -1380,7 +1380,7 @@
 .book-light-grid {
   display: grid;
   grid-template-columns: repeat(6, 1fr);
-  gap: 7px;
+  gap: 8px;
 }
 .book-light-sample {
   overflow: hidden;
@@ -1407,13 +1407,13 @@
 .book-set-block {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   padding: 7px 14px;
 }
 .book-font-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  gap: 6px;
 }
 .book-font-chip {
   padding: 7px 6px;
@@ -1421,7 +1421,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--book-fg);
-  font-size: 12px;
+  font-size: var(--text-12);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1447,7 +1447,7 @@
   border-radius: 8px;
   background: color-mix(in srgb, var(--book-fg) 5%, transparent);
   color: var(--book-fg);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 500;
   cursor: pointer;
 }
@@ -1478,14 +1478,14 @@
   padding: 7px 14px;
 }
 .book-set-label {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--book-muted);
   white-space: nowrap;
 }
 .book-set-hint {
   margin: 0;
   padding: 0 14px 6px;
-  font-size: 11.5px;
+  font-size: var(--text-12);
   line-height: 1.4;
   color: var(--book-muted);
 }
@@ -1501,7 +1501,7 @@
   border-radius: 6px;
   background: transparent;
   color: var(--book-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1517,7 +1517,7 @@
   border-radius: 8px;
   background: var(--book-bg);
   color: var(--book-fg);
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 .book-stepper {
   display: inline-flex;
@@ -1532,7 +1532,7 @@
   border: 0;
   background: transparent;
   color: var(--book-fg);
-  font-size: 15px;
+  font-size: var(--text-16);
   cursor: pointer;
   border-radius: 8px;
 }
@@ -1542,15 +1542,15 @@
 .book-stepper span {
   min-width: 52px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 .book-set-check {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   padding: 7px 14px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--book-fg);
   cursor: pointer;
 }
@@ -1620,12 +1620,12 @@
 }
 .book-empty-title {
   margin: 4px 0 0;
-  font-size: 18px;
+  font-size: var(--text-18);
   font-weight: 600;
 }
 .book-empty-sub {
   margin: 0 0 8px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--ink-muted);
 }
@@ -1675,14 +1675,14 @@
   align-items: flex-start;
   gap: 1px;
   padding: 0 4px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.3;
 }
 .book-page.is-phone .book-bar-title > span {
   max-width: 100%;
 }
 .book-page.is-phone .book-bar-book {
-  font-size: 15px;
+  font-size: var(--text-16);
   font-weight: 600;
 }
 .book-page.is-phone .book-bar-chapter::before {
@@ -1693,7 +1693,7 @@
   grid-template-columns: 1fr auto;
   gap: 0 12px;
   padding: 12px 8px calc(6px + var(--book-bottom));
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 .book-page.is-phone .book-foot-chapter,
 .book-page.is-phone .book-foot-pct {
@@ -1748,7 +1748,7 @@
   border-radius: 14px;
   background: transparent;
   color: var(--book-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 .book-tool-icon {
@@ -1759,7 +1759,7 @@
   color: var(--book-fg);
 }
 .book-tool .book-aa-glyph {
-  font-size: 18px;
+  font-size: var(--text-18);
 }
 .book-tool.is-active,
 .book-tool.is-active .book-tool-icon {
@@ -1768,7 +1768,7 @@
 .book-page.is-phone .book-running-head {
   top: calc(16px + var(--book-top));
   justify-content: space-between;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 .book-page.is-phone .book-running-head span:only-child {
   margin: 0 auto;
@@ -1780,7 +1780,7 @@
 .book-page.is-phone .book-running-foot {
   bottom: calc(6px + var(--book-bottom));
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 /* A finger leaves its :hover behind. */
 .book-page.is-phone .book-running-foot:hover {
@@ -1867,14 +1867,14 @@
 }
 .book-end-title {
   margin: 22px 0 0;
-  font-size: 19px;
+  font-size: var(--text-18);
   font-weight: 600;
   line-height: 1.3;
   text-wrap: balance;
 }
 .book-end-sub {
   margin: 6px 0 0;
-  font-size: 14px;
+  font-size: var(--text-14);
   color: var(--book-muted);
 }
 .book-end-actions {
@@ -1959,12 +1959,12 @@
   white-space: nowrap;
 }
 .book-listen-title {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
   line-height: 1.25;
 }
 .book-listen-sub {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   line-height: 1.3;
   color: var(--book-muted);
   font-variant-numeric: tabular-nums;
@@ -1992,7 +1992,7 @@
   padding: 0 10px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--book-fg) 8%, transparent);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -2062,7 +2062,7 @@
   background: transparent;
   color: var(--book-fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.3;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
@@ -2077,7 +2077,7 @@
   color: var(--book-muted);
 }
 .book-voice-about {
-  font-size: 11px;
+  font-size: var(--text-12);
   white-space: nowrap;
 }
 .book-voice.is-active {
@@ -2091,11 +2091,11 @@
   min-height: 40px;
   align-items: center;
   padding: 8px 14px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 .book-listen-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.45;
   color: var(--book-muted);
 }
@@ -2121,12 +2121,12 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.4;
   color: var(--book-muted);
 }
 .book-pack-name {
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--book-fg);
 }
@@ -2149,7 +2149,7 @@
 .book-page.is-phone .book-pack-acts .book-text-btn {
   min-height: 40px;
   padding: 8px 14px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 .book-pack-bar {
   grid-column: 1 / -1;
@@ -2228,7 +2228,7 @@
 .book-dots {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 0 3px;
 }
 .book-dot {
@@ -2288,7 +2288,7 @@
   padding: 2px 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--book-fg) 8%, transparent);
-  font-size: 11px;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--book-fg);
 }
@@ -2299,7 +2299,7 @@
 .book-footnote-body {
   max-height: 220px;
   overflow-y: auto;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--book-fg);
 }
@@ -2314,7 +2314,7 @@
   margin: 0;
   padding: 2px 0 2px 9px;
   border-left: 3px solid;
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.45;
   color: var(--book-muted);
   display: -webkit-box;
@@ -2333,7 +2333,7 @@
   background: var(--book-bg);
   color: var(--book-fg);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.5;
   box-sizing: border-box;
 }
@@ -2349,7 +2349,7 @@
   gap: 8px;
 }
 .book-pop-hint {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 .book-text-btn.is-primary {
@@ -2377,7 +2377,7 @@
   border: 0;
   border-radius: 8px;
   background: transparent;
-  font-size: 24px;
+  font-size: var(--text-24);
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, transform var(--dur-fast) ease;
@@ -2485,7 +2485,7 @@
   border-radius: 999px;
   background: var(--book-fg);
   color: var(--book-bg);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2);
   z-index: 6;
   animation: book-pop-in var(--dur-fast) ease-out both;
@@ -2514,7 +2514,7 @@
 .book-ann-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   padding: 0 12px 8px;
 }
 .book-ann-colors {
@@ -2530,13 +2530,13 @@
 .book-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding: 4px 9px;
   border: 1px solid var(--book-line);
   border-radius: 999px;
   background: transparent;
   color: var(--book-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 .book-chip:hover:not(:disabled) {
@@ -2566,7 +2566,7 @@
 .book-ann-main {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   padding: 9px 10px;
   padding-right: 34px;
   border: 0;
@@ -2582,7 +2582,7 @@
 }
 .book-ann-quote {
   font-family: var(--font-serif, Georgia, serif);
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.5;
 }
 .book-ann-quote--highlight {
@@ -2601,7 +2601,7 @@
   text-underline-offset: 3px;
 }
 .book-ann-note {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.5;
   color: var(--book-fg);
   white-space: pre-wrap;
@@ -2612,7 +2612,7 @@
   padding: 8px 10px;
   border-radius: 3px 3px 10px 3px;
   background: color-mix(in srgb, var(--sticky) 36%, transparent);
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1.45;
   white-space: pre-wrap;
 }
@@ -2622,7 +2622,7 @@
   gap: 8px;
 }
 .book-ann-context {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 .book-ann-edit {
@@ -2677,7 +2677,7 @@
   border-radius: 6px;
   background: color-mix(in srgb, var(--book-fg) 4%, transparent);
   color: var(--book-fg);
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
@@ -2738,7 +2738,7 @@
   padding: 6px 14px;
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-hairline);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   z-index: 4;
 }
 
@@ -2778,7 +2778,7 @@
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-primary);
-  font-size: 12px;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 
@@ -2802,7 +2802,7 @@
 }
 
 .book-pdf-foot .book-foot-meta {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--book-muted, var(--ink-muted));
   white-space: nowrap;
 }
@@ -2829,7 +2829,7 @@
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   margin-top: 3px;
   padding: 2px 6px;
   margin-left: -6px;
@@ -2838,7 +2838,7 @@
   background: transparent;
   color: var(--book-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 
@@ -2848,13 +2848,13 @@
 }
 
 .book-stats-extra {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--book-muted);
 }
 
 .book-stats-synopsis {
   margin: 0 0 14px;
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.5;
   color: var(--book-muted);
   display: -webkit-box;
@@ -2901,14 +2901,14 @@
 }
 
 .book-overview-eyebrow {
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
 }
 
 .book-overview-title {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--text-24);
   font-weight: 600;
   line-height: 1.22;
   letter-spacing: -0.02em;
@@ -2917,13 +2917,13 @@
 
 .book-overview-meta {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
 .book-overview-desc {
   margin: 4px 0 8px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--ink-secondary);
   display: -webkit-box;

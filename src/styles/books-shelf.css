@@ -19,13 +19,13 @@
 
 .books-section-head h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .books-section-head span {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -65,11 +65,11 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 
 .books-reading-card-info strong {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
   color: var(--ink-primary);
   overflow: hidden;
@@ -78,7 +78,7 @@
 }
 
 .books-reading-card-author {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -100,7 +100,7 @@
 }
 
 .books-reading-card-meta {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -151,7 +151,7 @@
   background: transparent;
   color: var(--ink-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-12);
   cursor: pointer;
   transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
@@ -169,7 +169,7 @@
 }
 
 .books-status-pill-count {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -244,7 +244,7 @@
   background: rgba(18, 18, 22, 0.78);
   backdrop-filter: blur(8px);
   color: #fff;
-  font-size: 10.5px;
+  font-size: var(--text-11);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -317,7 +317,7 @@
 }
 
 .book-shelf-meta strong {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
   line-height: 1.3;
   color: var(--ink-primary);
@@ -328,7 +328,7 @@
 }
 
 .book-shelf-meta span {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -381,7 +381,7 @@
 }
 
 .books-list-text strong {
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--ink-primary);
   overflow: hidden;
@@ -390,7 +390,7 @@
 }
 
 .books-list-sub {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -405,7 +405,7 @@
 }
 
 .books-list-status {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -436,7 +436,7 @@
 }
 
 .books-drop-overlay-card span {
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -446,6 +446,11 @@
     flex-direction: column;
     align-items: stretch;
     gap: 12px;
+  }
+
+  /* The bar at the top already names the screen. */
+  .books-screen-head h1 {
+    display: none;
   }
 
   .books-grid {

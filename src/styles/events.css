@@ -26,7 +26,6 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 1320px;
   width: 100%;
   min-width: 0;
   color: var(--ink-primary);
@@ -91,7 +90,7 @@
   border: 1px solid var(--ev-border);
   background: var(--ev-card-bg);
   color: var(--ink-primary);
-  font-size: 0.82rem;
+  font-size: var(--text-13);
   font-weight: 560;
   cursor: pointer;
   white-space: nowrap;
@@ -136,7 +135,7 @@
 .ev-btn--sm {
   min-height: 32px;
   padding: 0 11px;
-  font-size: 0.78rem;
+  font-size: var(--text-13);
   border-radius: 8px;
 }
 
@@ -192,7 +191,7 @@
 .ev-tab {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex: 0 0 auto;
   min-height: 36px;
   padding: 0 13px;
@@ -200,7 +199,7 @@
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 560;
   white-space: nowrap;
   cursor: pointer;
@@ -218,7 +217,7 @@
 }
 
 .ev-tab-count {
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 999px;
@@ -243,7 +242,7 @@
 .ev-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex: 0 0 auto;
   min-height: 29px;
   padding: 0 10px;
@@ -251,7 +250,7 @@
   border: 1px solid var(--ev-border);
   background: var(--ev-card-bg);
   color: var(--ink-secondary);
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   font-weight: 540;
   white-space: nowrap;
   cursor: pointer;
@@ -281,13 +280,13 @@
 /* ───────────────────── Cards, Grids & Hero ──────────────────────── */
 
 .ev-kpi-label {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
 }
 
 .ev-kpi-value {
-  font-size: 1.32rem;
+  font-size: var(--text-20);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink-primary);
@@ -304,7 +303,7 @@
 }
 
 .ev-kpi-sub {
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -365,7 +364,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -396,7 +395,7 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 600;
   white-space: nowrap;
   background: color-mix(in srgb, var(--ink-primary) 8%, transparent);
@@ -434,7 +433,7 @@
   border: 1px solid var(--ev-border);
   background: var(--ev-card-bg);
   color: var(--ink-primary);
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   outline: none;
 }
 
@@ -453,7 +452,7 @@
   background: var(--ev-card-bg);
   color: var(--ink-primary);
   font: inherit;
-  font-size: 0.86rem;
+  font-size: var(--text-14);
   outline: none;
 }
 
@@ -561,7 +560,7 @@
 
 .ev-modal-title {
   margin: 0;
-  font-size: 1.08rem;
+  font-size: var(--text-18);
   font-weight: 700;
 }
 
@@ -574,7 +573,7 @@
 .ev-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -583,7 +582,7 @@
 }
 
 .ev-field-label {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   font-weight: 620;
   color: var(--ink-secondary);
 }
@@ -615,11 +614,11 @@
 }
 
 .ev-preset-card strong {
-  font-size: 0.86rem;
+  font-size: var(--text-14);
 }
 
 .ev-preset-card span {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -654,7 +653,7 @@
   align-items: center;
   gap: 10px;
   min-height: 44px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-muted);
   cursor: pointer;
   list-style: none;
@@ -678,7 +677,7 @@
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 
 .ev-group > summary > svg {
@@ -707,7 +706,7 @@
 
 .ev-field-hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.5;
   color: var(--ink-muted);
 }
@@ -736,7 +735,7 @@
   }
 
   .ev-kpi-value {
-    font-size: 1.12rem;
+    font-size: var(--text-18);
   }
 
   .ev-preset-grid {
@@ -756,7 +755,7 @@
   .ev-btn--sm {
     min-height: 40px;
     padding: 0 12px;
-    font-size: 0.82rem;
+    font-size: var(--text-12);
   }
 
   .ev-icon-btn {
@@ -808,7 +807,7 @@
 
 .ev-notes-prose {
   margin: 0;
-  font-size: 0.88rem;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--ink-secondary);
   white-space: pre-wrap;
@@ -869,7 +868,7 @@
 }
 
 .ev-table-svg-label {
-  font-size: 11px;
+  font-size: var(--text-12);
   font-weight: 700;
   fill: var(--ink-primary);
   font-variant-numeric: tabular-nums;
@@ -943,8 +942,8 @@
   line-height: 1.15;
 }
 
-.ev-swatch-meta strong { font-size: 0.78rem; }
-.ev-swatch-meta small { font-size: 0.66rem; color: var(--ink-muted); }
+.ev-swatch-meta strong { font-size: var(--text-13); }
+.ev-swatch-meta small { font-size: var(--text-11); color: var(--ink-muted); }
 
 .ev-color-input {
   width: 40px;
@@ -1044,8 +1043,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .ev-page {
-  max-width: 1080px;
-  padding: 28px 32px 72px;
+  max-width: var(--page-wide);
   gap: 20px;
 }
 
@@ -1087,7 +1085,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   margin-bottom: -1px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -1112,7 +1110,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-tab-count {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   font-weight: 500;
   color: var(--ink-muted);
   background: transparent;
@@ -1143,12 +1141,12 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-link-action {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding: 2px 4px;
   border: 0;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1162,7 +1160,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 /* Calm sentence-case labels */
 .ev-kpi-label {
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -1170,14 +1168,14 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-kpi-value {
-  font-size: 19px;
+  font-size: var(--text-18);
   font-weight: 640;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 .ev-kpi-sub {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1187,12 +1185,12 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-inline-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   color: var(--ink-secondary);
   text-decoration: underline;
   text-decoration-color: var(--border-strong);
   text-underline-offset: 2px;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 
 .ev-inline-link:hover {
@@ -1267,12 +1265,12 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 10px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
 .ev-alert-inline strong {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
   color: var(--ink-primary);
 }
@@ -1280,8 +1278,8 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-alert-cta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12px;
+  gap: 4px;
+  font-size: var(--text-12);
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -1338,7 +1336,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-metric-cell {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 14px 14px;
   min-width: 0;
 }
@@ -1383,7 +1381,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-primary);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   max-width: 100%;
 }
 
@@ -1442,7 +1440,6 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 @media (max-width: 760px) {
   .ev-page {
-    padding: 16px 14px 64px;
     gap: 16px;
   }
 
@@ -1473,8 +1470,17 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
     flex: 1 1 100%;
   }
 
+  .ev-toolbar-filters .ev-search-wrap {
+    max-width: none;
+    flex: 1 1 100%;
+  }
+
   .ev-toolbar-filters .ev-select {
-    flex: 1 1 120px;
+    flex: 1 1 auto;
+  }
+
+  .ev-section-head:has(> .ev-phase-side) {
+    flex-wrap: wrap;
   }
 }
 
@@ -1618,7 +1624,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-popover-check {
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 
 .ev-popover-actions {
@@ -1631,8 +1637,8 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-hub-page-title {
   margin: 0;
-  font-size: 28px;
-  font-weight: 620;
+  font-size: var(--text-28);
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.15;
 }
@@ -1648,7 +1654,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-hub-empty-hero > p {
   max-width: 60ch;
   margin: 10px 0 0;
-  font-size: 15px;
+  font-size: var(--text-16);
   line-height: 1.55;
   color: var(--ink-secondary);
 }
@@ -1704,7 +1710,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-hub-card-monogram {
-  font-size: 26px;
+  font-size: var(--text-28);
   font-weight: 600;
   line-height: 1;
 }
@@ -1742,7 +1748,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-hub-card-title {
   display: block;
-  font-size: 16px;
+  font-size: var(--text-16);
   font-weight: 620;
   line-height: 1.3;
   letter-spacing: -0.01em;
@@ -1755,7 +1761,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   justify-content: space-between;
   gap: 10px;
   margin: 8px 0 4px;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-secondary);
 }
 
@@ -1767,7 +1773,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-hub-card-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .ev-hub-card-facts {
@@ -1777,7 +1783,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   margin: 6px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1926,7 +1932,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   justify-content: space-between;
   align-items: center;
   gap: 6px;
-  font-size: 10.5px;
+  font-size: var(--text-11);
   font-weight: 600;
 }
 
@@ -1978,7 +1984,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .ev-studio-preview-seal {
@@ -1991,19 +1997,19 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
 }
 
 .ev-studio-preview-title {
-  font-size: 20px;
+  font-size: var(--text-20);
   font-weight: 600;
   color: #241e1b;
   line-height: 1.15;
 }
 
 .ev-studio-preview-sub {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: #524943;
 }
 
@@ -2012,7 +2018,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 10px;
-  font-size: 11px;
+  font-size: var(--text-12);
   color: #4b423c;
 }
 
@@ -2036,7 +2042,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-studio-preview-stats strong {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow: hidden;
@@ -2132,12 +2138,12 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-module-toggle strong {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 560;
 }
 
 .ev-module-toggle span {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -2146,7 +2152,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   align-items: center;
   gap: 8px;
   min-height: 32px;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-primary);
   cursor: pointer;
 }
@@ -2160,14 +2166,14 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-chip-row--tight {
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
   margin-top: 4px;
 }
 
 .ev-chip--removable {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding-right: 6px;
 }
 
@@ -2175,7 +2181,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   border: 0;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 14px;
+  font-size: var(--text-14);
   line-height: 1;
   padding: 0 2px;
   cursor: pointer;
@@ -2345,7 +2351,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   margin-top: auto;
   font-size: 9.5px;
   opacity: 0.78;
@@ -2421,7 +2427,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   margin-left: -8px;
   padding: 0 8px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -2446,7 +2452,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   border-radius: 16px;
   background: var(--ev-banner-bg);
   color: var(--ev-hero-accent);
-  font-size: 20px;
+  font-size: var(--text-20);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
@@ -2454,7 +2460,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 }
 
 .ev-seal.is-long {
-  font-size: 15px;
+  font-size: var(--text-16);
 }
 
 .ev-seal:hover:not(:disabled) {
@@ -2481,10 +2487,10 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   border: 0;
   background: transparent;
   color: var(--ink-primary);
-  font-size: 28px;
-  font-weight: 620;
+  font-size: var(--text-28);
+  font-weight: 600;
   letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 1.15;
   outline: none;
   text-overflow: ellipsis;
 }
@@ -2497,7 +2503,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-head-sub {
   margin: 1px 0 0;
-  font-size: 14px;
+  font-size: var(--text-14);
   color: var(--ink-secondary);
 }
 
@@ -2529,7 +2535,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   padding: 0 7px;
   border-radius: 7px;
   color: var(--ink-secondary);
-  font-size: 13px;
+  font-size: var(--text-13);
   white-space: nowrap;
 }
 
@@ -2574,8 +2580,8 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-lead-title {
   margin: 0;
-  font-size: 30px;
-  font-weight: 620;
+  font-size: var(--text-24);
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
@@ -2584,7 +2590,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 .ev-lead-sub {
   margin: 6px 0 0;
   max-width: 60ch;
-  font-size: 15px;
+  font-size: var(--text-16);
   line-height: 1.5;
   color: var(--ink-secondary);
   text-wrap: pretty;
@@ -2621,7 +2627,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   margin: 10px 0 0;
   height: 20px;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 20px;
   color: var(--ink-muted);
   text-overflow: ellipsis;
@@ -2656,14 +2662,14 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   gap: 8px;
   margin: 0;
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--text-16);
   font-weight: 620;
   letter-spacing: -0.01em;
 }
 
 .ev-section-head :is(h2, h3) > span:not(.ev-cat-badge),
 .ev-section-note {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--ink-muted);
@@ -2674,7 +2680,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
   margin: 0;
   max-width: 56ch;
   padding: 14px 0;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--ink-muted);
 }
@@ -2717,7 +2723,7 @@ html[data-theme='dark'] :is(.ev-preset-badge, .ev-cat-badge) {
 
 .ev-item-title {
   max-width: 100%;
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 500;
   line-height: 1.4;
   color: var(--ink-primary);
@@ -2733,7 +2739,7 @@ button.ev-item-text:hover .ev-item-title,
   display: flex;
   flex-wrap: wrap;
   gap: 0 12px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.45;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
@@ -2741,7 +2747,7 @@ button.ev-item-text:hover .ev-item-title,
 
 .ev-item-note {
   max-width: 68ch;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.5;
   color: var(--ink-secondary);
 }
@@ -2752,7 +2758,7 @@ button.ev-item-text:hover .ev-item-title,
   flex-direction: column;
   align-items: flex-end;
   gap: 1px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.4;
   text-align: right;
   white-space: nowrap;
@@ -2801,7 +2807,7 @@ button.ev-item-text:hover .ev-item-title,
 
 .ev-more-line {
   margin: 10px 0 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -2827,13 +2833,13 @@ button.ev-item-text:hover .ev-item-title,
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 6px 12px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-primary);
 }
 
 .ev-pillars li > span + span,
 .ev-pillars li > button + span {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2850,7 +2856,7 @@ button.ev-item-text:hover .ev-item-title,
   display: grid;
   gap: 10px;
   margin: 12px 0 0;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .ev-details > div {
@@ -2872,7 +2878,7 @@ button.ev-item-text:hover .ev-item-title,
 .ev-details a {
   display: block;
   width: fit-content;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--icon-accent-ink);
 }
 
@@ -2928,12 +2934,12 @@ button.ev-item-text:hover .ev-item-title,
 .ev-link-action {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-height: 26px;
   margin: 0 -7px;
   padding: 0 7px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 500;
   white-space: nowrap;
   color: var(--icon-accent-ink);
@@ -2949,7 +2955,7 @@ button.ev-item-text:hover .ev-item-title,
 
 .ev-item-side .ev-link-action {
   min-height: 20px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 
 .ev-section-foot {
@@ -3010,7 +3016,7 @@ button.ev-item-text:hover .ev-item-title,
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-14);
   outline: none;
 }
 
@@ -3041,14 +3047,14 @@ button.ev-item-text:hover .ev-item-title,
   display: flex;
   flex: 0 0 62px;
   flex-direction: column;
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.4;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .ev-item-time strong {
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 560;
   color: var(--ink-primary);
 }
@@ -3093,8 +3099,8 @@ button.ev-item-text:hover .ev-item-title,
 .ev-vendor-status {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: var(--text-13);
   color: var(--ink-secondary);
 }
 
@@ -3138,13 +3144,13 @@ a.ev-btn {
   margin: 0;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border-hairline);
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 600;
 }
 
 .ev-vendor-sub span {
   margin-left: 6px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-weight: 500;
   color: var(--ink-muted);
 }
@@ -3155,7 +3161,7 @@ a.ev-btn {
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .ev-dlv-list li {
@@ -3181,7 +3187,7 @@ a.ev-btn {
   width: 100%;
   min-height: 44px;
   text-align: left;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-secondary);
 }
 
@@ -3213,7 +3219,7 @@ a.ev-btn {
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--icon-accent-soft);
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-primary);
 }
 
@@ -3248,20 +3254,20 @@ a.ev-btn {
   flex-direction: column;
   padding-bottom: 8px;
   border-bottom: 1px solid var(--border-hairline);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .ev-kanban-head strong {
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .ev-kanban-head strong span {
   margin-left: 4px;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 500;
   color: var(--ink-muted);
 }
@@ -3280,7 +3286,7 @@ a.ev-btn {
   align-items: center;
   justify-content: space-between;
   min-height: 32px;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3318,8 +3324,8 @@ a.ev-btn {
 
 .ev-compare-price {
   display: grid;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 6px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3332,7 +3338,7 @@ a.ev-btn {
 }
 
 .ev-compare-price strong {
-  font-size: 15px;
+  font-size: var(--text-16);
   font-weight: 600;
   color: var(--ink-primary);
 }
@@ -3347,13 +3353,13 @@ a.ev-btn {
   justify-content: space-between;
   margin: 0;
   padding-bottom: 4px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 600;
   color: var(--ink-secondary);
 }
 
 .ev-month > h3 span {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 500;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
@@ -3372,7 +3378,7 @@ a.ev-btn {
 }
 
 .ev-cat-sum {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3380,7 +3386,7 @@ a.ev-btn {
 .ev-say {
   margin: 14px 0 0;
   max-width: 52ch;
-  font-size: 14.5px;
+  font-size: var(--text-14);
   line-height: 1.55;
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
@@ -3396,7 +3402,7 @@ a.ev-btn {
   display: grid;
   gap: 8px;
   margin-top: 16px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .ev-section .ev-range {
@@ -3412,7 +3418,7 @@ a.ev-btn {
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .ev-payers li {
@@ -3435,7 +3441,7 @@ a.ev-btn {
 }
 
 .ev-payers strong {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 500;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
@@ -3463,7 +3469,7 @@ a.ev-btn {
   gap: 2px 18px;
   /* What it says changes with the mouse, and the line under it must not move. */
   min-height: 24px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3485,6 +3491,8 @@ a.ev-btn {
     flex-wrap: wrap;
     align-content: flex-start;
     min-height: 48px;
+    /* Two lines hold the longest of what it says, and the chart under it stays where it is. */
+    font-size: var(--text-13);
   }
 }
 
@@ -3496,7 +3504,7 @@ a.ev-btn {
 .ev-tag {
   padding: 2px 9px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
 }
 
@@ -3523,7 +3531,7 @@ a.ev-btn {
   grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
   gap: 6px 10px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .ev-budget li > .ev-cat-badge {
@@ -3636,7 +3644,7 @@ a.ev-btn {
   gap: 2px 18px;
   min-height: 20px;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3661,11 +3669,11 @@ a.ev-btn {
 .ev-rsvp {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-height: 28px;
   padding: 0 8px;
   border-radius: 7px;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-primary);
 }
 
@@ -3712,7 +3720,7 @@ button.ev-rsvp:hover:not(:disabled) {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   color: var(--ink-secondary);
 }
 
@@ -3740,7 +3748,7 @@ button.ev-rsvp:hover:not(:disabled) {
 
 .ev-table-title {
   margin: 0;
-  font-size: 14.5px;
+  font-size: var(--text-14);
   font-weight: 600;
 }
 
@@ -3754,7 +3762,7 @@ button.ev-rsvp:hover:not(:disabled) {
   flex-wrap: wrap;
   gap: 0 10px;
   margin: -6px 0 0;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -3765,7 +3773,7 @@ button.ev-rsvp:hover:not(:disabled) {
   padding: 8px 0 0;
   border-top: 1px solid var(--border-hairline);
   list-style: none;
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 
 .ev-table-guests li {
@@ -3834,11 +3842,11 @@ button.ev-rsvp:hover:not(:disabled) {
     width: 48px;
     height: 48px;
     border-radius: 13px;
-    font-size: 17px;
+    font-size: var(--text-18);
   }
 
   .ev-seal.is-long {
-    font-size: 13px;
+    font-size: var(--text-12);
   }
 
   .ev-head-main {
@@ -3846,7 +3854,7 @@ button.ev-rsvp:hover:not(:disabled) {
   }
 
   .ev-head-title-input {
-    font-size: 24px;
+    font-size: var(--text-24);
   }
 
   /* Both are also in the menu next to them. */
@@ -3858,17 +3866,13 @@ button.ev-rsvp:hover:not(:disabled) {
     gap: 0 4px;
   }
 
-  .ev-lead-title {
-    font-size: 26px;
-  }
-
   .ev-run-field {
     grid-template-columns: repeat(var(--per-row), minmax(0, 1fr));
     margin-top: 22px;
   }
 
   .ev-run-field .day-hour-label {
-    font-size: 11.5px;
+    font-size: var(--text-11);
   }
 
   .ev-item {
@@ -3883,7 +3887,7 @@ button.ev-rsvp:hover:not(:disabled) {
   .ev-vendor-status {
     grid-row: 2;
     grid-column: 1;
-    font-size: 12.5px;
+    font-size: var(--text-12);
   }
 
   .ev-vendor-row > :is(.ev-item-side, .ev-vendor-chevron) {

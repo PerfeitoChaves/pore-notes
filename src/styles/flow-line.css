@@ -57,7 +57,7 @@
 .flow-note,
 .flow-tick {
   fill: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 

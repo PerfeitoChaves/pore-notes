@@ -184,7 +184,8 @@ test('PageQuickMenu animates smoothly on mobile and desktop', { skip, timeout: 6
       assert.ok(ox > f.width * 0.5, `desktop originX must stay on right half (${ox} vs width ${f.width})`);
       assert.ok(Math.abs(oy) <= 1, `desktop originY must stay at top edge (${oy})`);
       if (f.unrollTime !== null) {
-        assert.ok(f.unrollTime >= prevTime, `motion-unroll must not restart (${prevTime} -> ${f.unrollTime})`);
+        // As it starts, its clock settles on that of the frame and can go back some µs. A restart goes back to 0.
+        assert.ok(f.unrollTime >= prevTime - 0.1, `motion-unroll must not restart (${prevTime} -> ${f.unrollTime})`);
         prevTime = f.unrollTime;
       }
     }
