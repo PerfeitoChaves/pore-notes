@@ -72,7 +72,9 @@ import { WorkspaceTabsBar } from './components/WorkspaceTabsBar';
 import type { NoteTemplate } from './data/noteTemplates';
 import type { SampleNotebook } from './data/sampleNotebooks';
 import { useAppShortcutsAndBack } from './hooks/useAppShortcutsAndBack';
+import { useAppUpdate } from './hooks/useAppUpdate';
 import { useArchiveTransfers } from './hooks/useArchiveTransfers';
+import { useAutoCopies } from './hooks/useAutoCopies';
 import { useCalendarReminders } from './hooks/useCalendarReminders';
 import { useNavigationAndTabs } from './hooks/useNavigationAndTabs';
 import { useStudyReminders } from './hooks/useStudyReminders';
@@ -1540,6 +1542,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     });
   }, [lockAllNotes, showFeedback]);
 
+  const { copies, keepBefore, covered } = useAutoCopies({ readOnly, prefs, getBackupSnapshot });
+  const update = useAppUpdate();
   const {
     backupModal,
     setBackupModal,
@@ -1572,6 +1576,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     importProjectPlan,
     importVaultPayload,
     restoreWorkspaceBackup,
+    keepBefore,
     applyPrefs,
     setActiveFolderId,
     setMyDayOpen,
@@ -3958,8 +3963,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             railMode={showRail}
             sidebarOpen={effectiveSidebarOpen}
             saveState={saveState}
+            update={update?.notice}
+            onPutAwayUpdate={update?.putAway}
             backupDueDays={
-              !readOnly && notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS
+              !readOnly && !covered && notes.length > 0 && daysSinceBackup >= BACKUP_REMINDER_DAYS
                 ? daysSinceBackup
                 : null
             }
@@ -5224,6 +5231,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             state={backupModal}
             noteCount={notes.length}
             folderCount={folders.length}
+            keepsCurrent={Boolean(copies?.on && copies.shelf)}
             onExport={handleRunExportBackup}
             onConfirmDownload={handleConfirmBackupDownload}
             onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
@@ -5570,6 +5578,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             onLockAll={handleLockAllWithFeedback}
             onExportBackup={handleExportBackup}
             onImportBackup={handleTriggerImportBackup}
+            copies={copies}
+            onRestoreCopy={(parsed) => setBackupModal({ kind: 'confirm', parsed })}
+            update={update}
             onImportProject={readOnly ? undefined : () => handleTriggerImportProject()}
             onImportVault={handleTriggerImport}
             driveStatus={driveStatus}

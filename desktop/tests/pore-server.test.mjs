@@ -105,6 +105,20 @@ describe('pore-server', () => {
     assert.deepEqual((await post('/pending')).items, [second]);
   });
 
+  it('keeps the automatic copies next to the notes, for the app alone', async () => {
+    const origin = `http://127.0.0.1:${port}`;
+    const list = (headers) => fetch(`${origin}/__pore_copies/list`, { headers });
+    assert.equal((await list({})).status, 403, 'a page that does not say who it is');
+    assert.equal((await list({ 'X-Pore-Client': '1', Origin: 'https://example.com' })).status, 403);
+    const mine = await (await list({ 'X-Pore-Client': '1' })).json();
+    assert.deepEqual([mine.dir, mine.copies], [path.join(vaultDir, 'copias'), []]);
+  });
+
+  it('lets the page ask GitHub for the latest version', () => {
+    const csp = /const CSP_HEADER =\s*"([^"]+)"/.exec(fs.readFileSync(SERVER, 'utf8'))[1];
+    assert.match(csp, /connect-src [^;]*https:\/\/api\.github\.com /);
+  });
+
   it('survives malformed percent-encoding in the path', async () => {
     const res = await get(port, '/%E0');
     assert.notEqual(res.status, 200);

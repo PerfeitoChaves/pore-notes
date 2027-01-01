@@ -10,6 +10,7 @@ import { handleGoogleAuthRoute, resolveVaultDir } from './google-auth.mjs';
 import { createNeuralVoice } from './neural-voice.mjs';
 import { handleAiRoute } from './ai-bridge.mjs';
 import { createCofre } from './cofre.mjs';
+import { createCopies } from './copies.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +28,7 @@ const SNAPSHOTS_DIR = path.join(VAULT_DIR, 'snapshots');
 const QUICK_CAPTURE_PATH = path.join(VAULT_DIR, 'quick-capture.json');
 const neuralVoice = createNeuralVoice({ assets: path.join(DIST_DIR, 'voice') });
 const cofre = createCofre({ dir: path.join(VAULT_DIR, 'cofre') });
+const copies = createCopies({ dir: path.join(VAULT_DIR, 'copias') });
 
 const ALLOWED_ORIGINS = new Set([
   `http://127.0.0.1:${PORT}`,
@@ -39,7 +41,7 @@ const ALLOWED_HOSTS = new Set([
 ]);
 
 const CSP_HEADER =
-  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self' data: blob:; img-src 'self' blob: data: https: http:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; connect-src 'self' blob: data: https://www.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com https://*.supabase.co wss://*.supabase.co https://*.supabase.in wss://*.supabase.in; base-uri 'self'; frame-ancestors 'none'";
+  "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src 'self' data: blob:; img-src 'self' blob: data: https: http:; media-src 'self' blob: data: https: http:; frame-src 'self' blob: https://www.youtube-nocookie.com https://player.vimeo.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; connect-src 'self' blob: data: https://api.github.com https://www.googleapis.com https://accounts.google.com https://generativelanguage.googleapis.com https://aiplatform.googleapis.com https://huggingface.co https://*.hf.co https://raw.githubusercontent.com https://*.supabase.co wss://*.supabase.co https://*.supabase.in wss://*.supabase.in; base-uri 'self'; frame-ancestors 'none'";
 
 function findDesktopChromium() {
   if (process.platform === 'win32') {
@@ -612,6 +614,15 @@ async function handleRequest(req, res) {
       return;
     }
     await cofre.handle(req, res, url, readJsonBody, sendJson);
+    return;
+  }
+
+  if (url.pathname.startsWith('/__pore_copies/')) {
+    if (!isTrustedLocalRequest(req, true)) {
+      sendJson(res, 403, { ok: false, error: 'Não autorizado' });
+      return;
+    }
+    await copies.handle(req, res, url, readJsonBody, sendJson);
     return;
   }
 

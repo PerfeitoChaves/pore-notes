@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useBackLayer } from '../hooks/useBackLayer';
+import { isAndroidAppRuntime } from '../lib/desktopSync';
 import { getNotePageType, getPageTypeMeta } from '../lib/pageTypes';
 import { getStudyTimerState, subscribeStudyTimer } from '../lib/studyTimer';
 import type {
@@ -13,6 +14,8 @@ import type {
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  CloseIcon,
+  CloudIcon,
   CommandIcon,
   FocusIcon,
   FolderIcon,
@@ -24,7 +27,6 @@ import {
   MoreHorizontalIcon,
   PinIcon,
   SettingsIcon,
-  CloudIcon,
   SidebarIcon,
   SparklesIcon,
   SunIcon,
@@ -46,6 +48,9 @@ interface TopBarProps {
   railMode?: boolean;
   sidebarOpen: boolean;
   saveState: SaveState;
+  /** A newer version of the app to tell of. */
+  update?: { version: string; url: string } | null;
+  onPutAwayUpdate?: () => void;
   /** Days since the last backup export, when a reminder is due; null hides it. */
   backupDueDays?: number | null;
   readOnly?: boolean;
@@ -108,6 +113,8 @@ export function TopBar({
   railMode = false,
   sidebarOpen,
   saveState,
+  update = null,
+  onPutAwayUpdate,
   backupDueDays = null,
   readOnly = false,
   viewMode,
@@ -231,6 +238,17 @@ export function TopBar({
     ? screenTitle === 'Finanças'
     : Boolean(activeFolder) || (hasActiveNote && !isLocked && !studyRecallMode && TITLED_PAGES.has(activePageType));
 
+  const updatePill = update && (
+    <span className="update-pill">
+      <a href={update.url} target="_blank" rel="noopener noreferrer" title={`Baixar a versão ${update.version} do pore.`}>
+        <span className="update-pill-version">Versão {update.version} · </span>Atualizar
+      </a>
+      <button type="button" aria-label="Fechar o aviso de versão nova" onClick={onPutAwayUpdate}>
+        <CloseIcon size={12} />
+      </button>
+    </span>
+  );
+
   if (isMobile) {
     const showMobilePomodoro =
       !readOnly && (studyTimerActive || activePageType === 'flashcards');
@@ -270,6 +288,14 @@ export function TopBar({
         </div>
 
         <div className="topbar-right topbar-right--mobile">
+          {saveState !== 'error' && updatePill}
+          {/* The phone app makes its copies by itself, so this is for when it could not. */}
+          {!readOnly && saveState !== 'error' && !update && backupDueDays !== null && isAndroidAppRuntime() && (
+            <button type="button" className="backup-reminder-pill" onClick={onExportBackup}>
+              Sem backup há {backupDueDays} dias
+            </button>
+          )}
+
           {showNoteControls && activePageType === 'note' && viewMode === 'markdown' && (
             <button
               type="button"
@@ -508,7 +534,9 @@ export function TopBar({
           </button>
         )}
 
-        {!readOnly && saveState !== 'error' && backupDueDays !== null && (
+        {saveState !== 'error' && updatePill}
+
+        {!readOnly && saveState !== 'error' && !update && backupDueDays !== null && (
           <button
             type="button"
             className="backup-reminder-pill"

@@ -1,8 +1,13 @@
 import '../styles/app-settings.css';
 import { AiSettingsTab } from './AiSettingsTab';
+import { CopiesCard } from './CopiesCard';
 import { DiagnosticsCard } from './DiagnosticsCard';
+import { UpdateCard } from './UpdateCard';
 import { AccentPicker, PalettePicker, WidgetColorPicker } from './LookPicker';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AppUpdate } from '../hooks/useAppUpdate';
+import type { AutoCopies } from '../hooks/useAutoCopies';
+import type { RestorableBackup } from '../lib/backupArchive';
 import {
   ICON_ACCENT_OPTIONS,
   SHEET_STYLE_OPTIONS,
@@ -111,6 +116,11 @@ interface AppSettingsModalProps {
   onLockAll: () => void;
   onExportBackup: () => void;
   onImportBackup: () => void;
+  /** Null where the device has no place of its own for them: on the web. */
+  copies: AutoCopies | null;
+  onRestoreCopy: (backup: RestorableBackup) => void;
+  /** Null where there is nothing to install. */
+  update: AppUpdate | null;
   onImportProject?: () => void;
   onImportVault?: () => void;
   driveStatus: DriveStatus;
@@ -277,11 +287,13 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['privacy', 'vaultSession', 'Páginas protegidas', 'trancar todas abertas PIN'],
   ['data', 'googleAccount', 'Entrar com o Google', 'conta login drive nuvem sincronização celular pc'],
   ['data', 'dataSync', 'Sincronização e backup', 'dados nuvem importar exportar drive pasta lixeira'],
+  ['data', 'copies', 'Cópia automática', 'backup segurança restaurar voltar perdi apaguei histórico dia'],
   ['data', 'importProject', 'Importar projeto', 'projeto pasta caderno plano json zip poreproject exportar'],
   ['data', 'exportPrefs', 'Exportar configurações', 'arquivo copiar outro computador leitor'],
   ['data', 'importPrefs', 'Importar configurações', 'arquivo restaurar leitor'],
   ['data', 'resetAllPrefs', 'Restaurar todos os padrões', 'reset tudo privacidade leitor'],
   ['data', 'mediaDiagnostics', 'Mídias e espaço', 'armazenamento anexos imagens órfãos'],
+  ['data', 'update', 'Versão do app', 'atualizar atualização nova baixar apk exe instalar release'],
   ['data', 'diagnostics', 'Diagnóstico', 'erros problemas log relatório versão exportar suporte'],
   ['shortcuts', 'shortcutsList', 'Atalhos de teclado', 'comandos teclas'],
 ];
@@ -371,6 +383,9 @@ export function AppSettingsModal({
   onLockAll,
   onExportBackup,
   onImportBackup,
+  copies,
+  onRestoreCopy,
+  update,
   onImportProject,
   onImportVault,
   driveStatus,
@@ -398,7 +413,7 @@ export function AppSettingsModal({
   });
   const isPhone = isAndroidAppRuntime();
   const matches = SETTINGS_INDEX.filter(([, id, title, keywords]) =>
-    (isPhone || id !== 'widgetColors') && searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
+    (isPhone || id !== 'widgetColors') && (copies?.shelf || id !== 'copies') && (update || id !== 'update') && searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -1567,6 +1582,20 @@ export function AppSettingsModal({
                   </div>
                 </div>
 
+                {copies && (
+                  <div className={hitClass('copies').trim() || undefined} {...settingRowProps('copies')}>
+                    <CopiesCard
+                      copies={copies}
+                      readOnly={readOnly}
+                      onNotify={onNotify}
+                      onRestore={(backup) => {
+                        onClose();
+                        onRestoreCopy(backup);
+                      }}
+                    />
+                  </div>
+                )}
+
                 <div className="page-settings-card">
                   <button
                     type="button"
@@ -1958,6 +1987,12 @@ export function AppSettingsModal({
                     </div>
                   )}
                 </div>
+
+                {update && (
+                  <div className={hitClass('update').trim() || undefined} {...settingRowProps('update')}>
+                    <UpdateCard update={update} onNotify={onNotify} />
+                  </div>
+                )}
 
                 <div className={hitClass('diagnostics').trim() || undefined} {...settingRowProps('diagnostics')}>
                   <DiagnosticsCard onNotify={onNotify} />

@@ -691,6 +691,85 @@ public class PoreNativePlugin extends Plugin {
         return new File(dir, stem + "-" + System.currentTimeMillis() + ext);
     }
 
+    /* ─────────────────────────── Automatic copies ─────────────────────────── */
+
+    @PluginMethod
+    public void listCopies(PluginCall call) {
+        final Context appCtx = getContext().getApplicationContext();
+        ioExecutor.execute(() -> {
+            try {
+                JSArray copies = new JSArray();
+                for (PoreCopies.Copy copy : PoreCopies.list(appCtx)) {
+                    JSObject one = new JSObject();
+                    one.put("name", copy.name);
+                    one.put("size", copy.size);
+                    copies.put(one);
+                }
+                JSObject ret = new JSObject();
+                ret.put("available", PoreCopies.available());
+                ret.put("copies", copies);
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao listar as cópias."));
+            }
+        });
+    }
+
+    /** The end of a file sent with beginSaveFile and appendSaveFile, when it is an automatic copy. */
+    @PluginMethod
+    public void keepCopy(PluginCall call) {
+        final String token = call.getString("token", "");
+        final String filename = call.getString("filename", "");
+        final File part = token == null ? null : pendingSaves.remove(token);
+        if (part == null) {
+            call.reject("Gravação desconhecida ou já encerrada.");
+            return;
+        }
+        final Context appCtx = getContext().getApplicationContext();
+        ioExecutor.execute(() -> {
+            try {
+                if (part.length() == 0) throw new IOException("Conteúdo do arquivo vazio.");
+                PoreCopies.keep(appCtx, part, filename);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao guardar a cópia."));
+            } finally {
+                part.delete();
+            }
+        });
+    }
+
+    @PluginMethod
+    public void readCopy(PluginCall call) {
+        final String filename = call.getString("filename", "");
+        final int offset = call.getInt("offset", 0);
+        final int length = call.getInt("length", 0);
+        final Context appCtx = getContext().getApplicationContext();
+        ioExecutor.execute(() -> {
+            try {
+                JSObject ret = new JSObject();
+                ret.put("dataBase64", Base64.encodeToString(PoreCopies.read(appCtx, filename, offset, length), Base64.NO_WRAP));
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao ler a cópia."));
+            }
+        });
+    }
+
+    @PluginMethod
+    public void removeCopies(PluginCall call) {
+        final JSArray filenames = call.getArray("filenames", new JSArray());
+        final Context appCtx = getContext().getApplicationContext();
+        ioExecutor.execute(() -> {
+            try {
+                PoreCopies.remove(appCtx, filenames.toList());
+                call.resolve();
+            } catch (Exception e) {
+                call.reject(messageOf(e, "Falha ao apagar as cópias."));
+            }
+        });
+    }
+
     /* ─────────────────────────── Audio & Notification Permissions ─────────────────────────── */
 
     @PluginMethod

@@ -1454,6 +1454,42 @@ a:focus-visible {
   color: var(--ink-primary);
 }
 
+.update-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-left: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  color: var(--ink-secondary);
+  font-size: var(--text-12);
+  white-space: nowrap;
+}
+
+.update-pill a {
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px 0 0 999px;
+  color: var(--ink-primary);
+  text-decoration: none;
+}
+
+.update-pill button {
+  display: inline-flex;
+  align-items: center;
+  align-self: stretch;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.update-pill :is(a, button):hover {
+  background: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
 .breadcrumbs {
   display: flex;
   align-items: center;
@@ -16585,6 +16621,31 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
     border-color: var(--icon-accent);
     background: var(--icon-accent-soft);
     color: var(--ink-primary);
+  }
+
+  .topbar--mobile :is(.update-pill, .backup-reminder-pill) {
+    height: 36px;
+    margin-left: 0;
+    font-size: var(--text-13);
+  }
+
+  .topbar--mobile .update-pill-version {
+    display: none;
+  }
+
+  /* As tall as the pill, and each wide enough for a thumb. */
+  .topbar--mobile .update-pill a {
+    display: inline-flex;
+    align-items: center;
+    align-self: stretch;
+    padding: 0 6px 0 13px;
+    font-weight: 600;
+  }
+
+  .topbar--mobile .update-pill button {
+    min-width: 36px;
+    justify-content: center;
+    padding: 0 6px 0 2px;
   }
 
   .topbar--mobile .pomodoro-pill {

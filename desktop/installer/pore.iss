@@ -74,6 +74,7 @@ Source: "desktop\web-bridge.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\ai-bridge.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\google-auth.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 Source: "desktop\cofre.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
+Source: "desktop\copies.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion
 ; The app's registration at Google, when this build has it (desktop\google-client.mjs).
 Source: "desktop\google-client.json"; DestDir: "{app}\desktop"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "desktop\neural-voice.mjs"; DestDir: "{app}\desktop"; Flags: ignoreversion

@@ -77,6 +77,11 @@ interface PoreNativePluginContract {
     mimeType: string;
   }): Promise<{ saved: boolean; shared?: boolean; filename?: string; uri?: string }>;
   cancelSaveFile(options: { token: string }): Promise<void>;
+  // Field names must match PoreNativePlugin's *Cop(y|ies) methods (checked by tests/nativeBridge.test.ts).
+  listCopies(): Promise<{ available: boolean; copies: { name: string; size: number }[] }>;
+  keepCopy(options: { token: string; filename: string }): Promise<void>;
+  readCopy(options: { filename: string; offset: number; length: number }): Promise<{ dataBase64: string }>;
+  removeCopies(options: { filenames: string[] }): Promise<void>;
   // Field names must match PoreNativePlugin.setBackHandler (checked by tests/nativeBridge.test.ts).
   setBackHandler(options: { enabled: boolean }): Promise<void>;
   // Field names must match PoreNativePlugin.setReading (checked by tests/nativeBridge.test.ts).
@@ -94,7 +99,7 @@ interface PoreNativePluginContract {
   addListener(eventName: 'homeScreenEntry', listenerFunc: () => void): Promise<PluginListenerHandle>;
 }
 
-const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
+export const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
@@ -363,7 +368,10 @@ export function base64ToBlob(base64: string, mimeType: string): Blob {
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return bytesToBase64(new Uint8Array(await blob.arrayBuffer()));
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
   const chunkSize = 0x8000;
   let binary = '';
   for (let i = 0; i < bytes.length; i += chunkSize) {
