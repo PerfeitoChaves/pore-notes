@@ -242,7 +242,8 @@ test('Gallery and files', { skip, timeout: 180000 }, async (t) => {
     assert.ok(await page.evaluate(() => window.undone));
     await close();
 
-    // Cards show the beginning of each file.
+    // Cards show the beginning of each file. Among the pages they come last, and are drawn when they are near.
+    await page.locator('.files-tree-pane').getByRole('button', { name: /^Todos os arquivos/ }).click();
     await view('Grade').click();
     await page.waitForFunction(() => document.querySelector('.file-tile img.peek-paper')?.naturalWidth > 0);
     await page.locator('.peek-table td', { hasText: '22' }).waitFor();

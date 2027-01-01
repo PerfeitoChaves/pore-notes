@@ -8,6 +8,7 @@ import {
   removeLibraryMediaIds,
   serializeMediaLibraryIds,
   resolveLibraryFolder,
+  restoreLibraryMediaFolders,
   setLibraryMediaFolder,
   setLibraryMediaName,
 } from '../src/lib/mediaLibrary.ts';
@@ -244,5 +245,14 @@ describe('system media library manifest', () => {
     assert.equal(place(setLibraryMediaFolder(moved, 'm1', null)), null);
     // A folder that is gone gives the file back to its page.
     assert.equal(place(setLibraryMediaFolder(start, 'm1', 'folder_gone')), 'folder_a');
+  });
+
+  it('undoes the move of a file, back to the folder chosen before or to the one of its page', () => {
+    const start = serializeMediaLibraryIds(['m1', 'm2']);
+    const chosen = setLibraryMediaFolder(start, 'm2', null);
+    const moved = setLibraryMediaFolder(setLibraryMediaFolder(chosen, 'm1', 'folder_b'), 'm2', 'folder_b');
+    const before = parseMediaLibraryManifest(chosen).folders;
+    const undone = restoreLibraryMediaFolders(moved, ['m1', 'm2'].map((id) => ({ id, folder: before[id] ?? null })));
+    assert.deepEqual(parseMediaLibraryManifest(undone), parseMediaLibraryManifest(chosen));
   });
 });

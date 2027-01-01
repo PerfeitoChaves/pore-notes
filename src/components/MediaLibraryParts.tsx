@@ -135,7 +135,6 @@ export function LibraryFrame<View extends string>({
   view,
   views,
   onView,
-  fixed = false,
   viewMenu,
   viewLabel,
   accept,
@@ -159,8 +158,6 @@ export function LibraryFrame<View extends string>({
   view: View;
   views: readonly SegmentedOption<View>[];
   onView: (view: View) => void;
-  /** The screen itself does not scroll: what is in it does. */
-  fixed?: boolean;
   viewMenu: () => MenuEntry[];
   viewLabel: string;
   accept?: string;
@@ -209,7 +206,7 @@ export function LibraryFrame<View extends string>({
         if (files.length > 0) onAddFiles(files);
       }}
     >
-      <div className={`library-screen media-library${fixed ? ' is-fixed' : ''}${className && ` ${className}`}`}>
+      <div className={`library-screen media-library${className && ` ${className}`}`}>
         <header className="media-head">
           <div className="library-head-text">
             <h1>{title}</h1>

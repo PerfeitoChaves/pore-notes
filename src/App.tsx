@@ -82,6 +82,7 @@ import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
 import { useKeySound } from './hooks/useKeySound';
+import { useExplorerMoves } from './hooks/useExplorerMoves';
 import { useHomeWidgets } from './hooks/useHomeWidgets';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -367,6 +368,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     activeFolders,
     archivedFolders,
     categories,
+    activeCategories,
     filteredNotes,
     activeNote,
     activeNoteId,
@@ -426,6 +428,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     deleteWorkspaceCategory,
     moveNoteToContainer,
     moveNotesBatchToContainer,
+    restoreNotePlaces,
     getBackupSnapshot,
     restoreWorkspaceBackup,
     reloadFromStorage,
@@ -563,7 +566,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   >(null);
   const [isTyping, setIsTyping] = useState(false);
   const [focusTitleToken, setFocusTitleToken] = useState(0);
-  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
+  const [feedbackToast, setFeedbackToast] = useState<{
+    message: string;
+    action?: { label: string; run: () => void };
+  } | null>(null);
   const [isMobileScreen, setIsMobileScreen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth <= 767 : false,
   );
@@ -800,13 +806,17 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const allNotesRef = useRef(notes);
   allNotesRef.current = notes;
 
-  const showFeedback = useCallback((message: string, durationMs = 2600) => {
+  const showFeedback = useCallback((
+    message: string,
+    durationMs = 2600,
+    action?: { label: string; run: () => void },
+  ) => {
     if (feedbackTimerRef.current !== null) {
       window.clearTimeout(feedbackTimerRef.current);
     }
     dismissArchived();
     setPinToastNoteId(null);
-    setFeedbackToast(message);
+    setFeedbackToast({ message, action });
     feedbackTimerRef.current = window.setTimeout(() => {
       setFeedbackToast(null);
       feedbackTimerRef.current = null;
@@ -1347,15 +1357,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [handleImportEpubFiles, readOnly, showFeedback, updateSystemMediaLibrary],
   );
 
-  const handleMoveLibraryMediaToFolder = useCallback(
-    (mediaId: string, folderId: string | null) => {
-      if (readOnly) return;
-      updateSystemMediaLibrary((prev) => setLibraryMediaFolder(prev, mediaId, folderId));
-      const folderName = folderId ? folders.find((f) => f.id === folderId)?.name : null;
-      showFeedback(folderName ? `Arquivo movido para "${folderName}"` : 'Arquivo movido para Sem pasta');
-    },
-    [folders, readOnly, showFeedback, updateSystemMediaLibrary],
-  );
+  const { moveItems: handleExplorerMove, undoMove: handleExplorerUndo } = useExplorerMoves({
+    notes,
+    folders,
+    categories,
+    libraryContent: mediaLibraryContent,
+    moveNotes: moveNotesBatchToContainer,
+    restoreNotes: restoreNotePlaces,
+    moveFolder: moveWorkspaceFolder,
+    moveCategory: moveWorkspaceCategory,
+    updateLibrary: updateSystemMediaLibrary,
+    notify: showFeedback,
+  });
 
   const handleRenameLibraryMedia = useCallback(
     async (item: MediaDiagnosticItem, nextName: string) => {
@@ -1384,15 +1397,22 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     [createWorkspaceFolder],
   );
 
-  const handleFilesCreateNoteInFolder = useCallback(
-    (folderId: string | null) =>
+  const handleFilesCreateCategory = useCallback(
+    (name: string, folderId: string | null) => {
+      createWorkspaceCategory(name, folderId);
+    },
+    [createWorkspaceCategory],
+  );
+
+  const handleFilesCreateNote = useCallback(
+    (folderId: string | null, categoryId: string | null) =>
       createNewNote(
         {
           pageType: 'note',
           title: 'Sem título',
           content: createDefaultPageContent('note'),
           folderId,
-          categoryId: null,
+          categoryId,
         },
         undefined,
         { activate: false },
@@ -1405,13 +1425,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       updateNote(noteId, { title });
     },
     [updateNote],
-  );
-
-  const handleFilesMoveNote = useCallback(
-    (noteId: string, folderId: string | null) => {
-      moveNoteToContainer(noteId, folderId, null);
-    },
-    [moveNoteToContainer],
   );
 
   const handleDeleteLibraryMedia = useCallback(
@@ -3448,7 +3461,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
       ? lastArchived.message
       : conflictToast
         ? conflictToast.message
-        : feedbackToast;
+        : feedbackToast?.message ?? null;
 
   const activeNoteDisableExtensions =
     Boolean(activeNote?.lock) && prefs.blockExtensionsOnLockedNotes;
@@ -4253,6 +4266,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 notes={mediaSourceNotes}
                 workspaceNotes={activeNotes}
                 folders={activeFolders}
+                categories={activeCategories}
                 libraryContent={mediaLibraryContent}
                 unlockedIds={unlockedIds}
                 readOnly={readOnly}
@@ -4260,16 +4274,18 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onOpenPage={handleOpenMediaPage}
                 onAddFiles={handleFilesAddFiles}
                 onDeleteLibraryMedia={readOnly ? undefined : handleDeleteLibraryMedia}
-                onMoveMediaToFolder={readOnly ? undefined : handleMoveLibraryMediaToFolder}
+                onMove={readOnly ? undefined : handleExplorerMove}
+                onUndoMove={handleExplorerUndo}
                 onRenameMedia={readOnly ? undefined : handleRenameLibraryMedia}
                 onCreateFolder={readOnly ? undefined : handleFilesCreateFolder}
                 onRenameFolder={readOnly ? undefined : renameWorkspaceFolder}
-                onMoveFolder={readOnly ? undefined : moveWorkspaceFolder}
                 onDeleteFolder={readOnly ? undefined : handleDeleteWorkspaceFolder}
-                onCreateNoteInFolder={readOnly ? undefined : handleFilesCreateNoteInFolder}
+                onCreateCategory={readOnly ? undefined : handleFilesCreateCategory}
+                onRenameCategory={readOnly ? undefined : renameWorkspaceCategory}
+                onDeleteCategory={readOnly ? undefined : handleDeleteWorkspaceCategory}
+                onCreateNote={readOnly ? undefined : handleFilesCreateNote}
                 onRenameNote={readOnly ? undefined : handleFilesRenameNote}
-                onMoveNote={readOnly ? undefined : handleFilesMoveNote}
-                onDeleteNote={readOnly ? undefined : deleteNote}
+                onDeleteNotes={readOnly ? undefined : deleteNotesBatch}
                 onNotify={showFeedback}
               />
             ) : libraryScreen === 'finances' ? (
@@ -5125,7 +5141,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 ? 'Comparar'
                 : pinToastNoteId
                   ? 'Bloquear agora'
-                  : undefined
+                  : feedbackToast?.action?.label
         }
         onAction={
           lastDeleted
@@ -5140,7 +5156,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                       setPinToastNoteId(null);
                       handleLockNoteWithFeedback(target);
                     }
-                  : undefined
+                  : feedbackToast?.action?.run
         }
         onDismiss={() => {
           if (lastDeleted) {

@@ -52,6 +52,7 @@ import {
   recordFailedPinAttempt,
   setActiveSessionKey,
 } from '../lib/noteLock';
+import type { NotePlace } from '../lib/explorer';
 import { MEDIA_LIBRARY_TITLE } from '../lib/mediaLibrary';
 import {
   SYSTEM_MEDIA_LIBRARY_NOTE_ID,
@@ -798,6 +799,12 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
   const activeFolders = useMemo(
     () => folders.filter((f) => !archivedFolderIdSet.has(f.id)),
     [folders, archivedFolderIdSet],
+  );
+
+  /** Without those of an archived folder, which would show up as loose ones. */
+  const activeCategories = useMemo(
+    () => categories.filter((c) => !c.folderId || !archivedFolderIdSet.has(c.folderId)),
+    [categories, archivedFolderIdSet],
   );
 
   const archivedFolders = useMemo(
@@ -2450,22 +2457,19 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         }
       }
 
+      // Dated like any other change: between two devices the newest one stays, and a move that
+      // kept the old date lost to it.
+      const now = Date.now();
       setNotes((prev) =>
         prev.map((n) => {
           if (!syncSet.has(n.id)) return n;
-          if (idSet.has(n.id)) {
-            const keepParent = Boolean(n.parentId && idSet.has(n.parentId));
-            return {
-              ...n,
-              parentId: keepParent ? n.parentId : null,
-              folderId: validFolderId,
-              categoryId: validCatId,
-            };
-          }
+          const keepParent = !idSet.has(n.id) || Boolean(n.parentId && idSet.has(n.parentId));
           return {
             ...n,
+            parentId: keepParent ? n.parentId : null,
             folderId: validFolderId,
             categoryId: validCatId,
+            updatedAt: Math.max(now, n.updatedAt + 1),
           };
         }),
       );
@@ -2484,9 +2488,38 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     [readOnly],
   );
 
+  /** Puts pages back where they were, under the same pages too. */
+  const restoreNotePlaces = useCallback(
+    (places: readonly NotePlace[]) => {
+      if (readOnly || places.length === 0) return;
+      // A folder or a category deleted since then cannot take them back: they end up loose instead.
+      const folderIds = new Set(latestFoldersRef.current.map((f) => f.id));
+      const categoryIds = new Set(latestCategoriesRef.current.map((c) => c.id));
+      const byId = new Map(
+        places.map((place) => [
+          place.id,
+          {
+            ...place,
+            folderId: place.folderId && folderIds.has(place.folderId) ? place.folderId : null,
+            categoryId: place.categoryId && categoryIds.has(place.categoryId) ? place.categoryId : null,
+          },
+        ]),
+      );
+      const now = Date.now();
+      setNotes((prev) =>
+        prev.map((n) => {
+          const place = byId.get(n.id);
+          return place ? { ...n, ...place, updatedAt: Math.max(now, n.updatedAt + 1) } : n;
+        }),
+      );
+    },
+    [readOnly],
+  );
+
   return {
     notes: sortedNotes,
     activeNotes,
+    activeCategories,
     archivedNotes,
     trashedNotes,
     folders,
@@ -2553,6 +2586,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     deleteWorkspaceCategory,
     moveNoteToContainer,
     moveNotesBatchToContainer,
+    restoreNotePlaces,
     getBackupSnapshot,
     restoreWorkspaceBackup,
     reloadFromStorage,

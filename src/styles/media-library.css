@@ -2254,20 +2254,6 @@ img.peek-paper {
 }
 
 /* The list at one side, the picked file at the other: only they scroll. */
-.media-library.is-fixed {
-  box-sizing: border-box;
-  width: min(1480px, 100%);
-  height: 100%;
-  min-height: 560px;
-  padding-bottom: 20px;
-}
-
-.is-fixed .media-content {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
 .files-panel {
   display: grid;
   grid-template: minmax(0, 1fr) / clamp(240px, 32%, 360px) minmax(0, 1fr);
@@ -2661,7 +2647,7 @@ img.peek-paper {
   }
 }
 
-/* ─────────────────── Windows Explorer-style Files Tree ─────────────────── */
+/* ─────────────────────── The app as a file explorer ─────────────────────── */
 
 .media-library.files-screen-library {
   width: min(1440px, 100%);
@@ -2687,49 +2673,55 @@ img.peek-paper {
   padding: 16px 0 8px;
 }
 
+/* A window: the address on top, the tree at the left, what is there, and how much of it below. */
 .files-explorer {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
+  grid-template:
+    'bar bar' auto
+    'tree main' minmax(0, 1fr)
+    'status status' auto / 248px minmax(0, 1fr);
+  flex: 1;
   min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background-color: var(--bg-canvas);
+  overflow: hidden;
 }
 
 .files-explorer.is-tree-collapsed {
-  grid-template-columns: minmax(0, 1fr);
+  grid-template:
+    'bar' auto
+    'main' minmax(0, 1fr)
+    'status' auto / minmax(0, 1fr);
 }
 
 .files-explorer.is-tree-collapsed .files-tree-pane {
   display: none;
 }
 
-.is-fixed .files-explorer {
-  flex: 1;
-  min-height: 0;
-  align-items: stretch;
-  grid-template-rows: minmax(0, 1fr);
-  overflow: hidden;
+/* Only what is inside the window scrolls, so the address and the tree are always at hand. */
+@media (min-width: 768px) {
+  .media-library.files-screen-library {
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 480px;
+    padding-top: 12px;
+    padding-bottom: 20px;
+  }
 }
 
 .files-tree-pane {
-  position: sticky;
-  top: 0;
+  grid-area: tree;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
-  max-height: calc(100vh - 140px);
-  padding: 12px 10px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 12px;
+  min-height: 0;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border-hairline);
   background-color: var(--bg-sidebar);
   overflow-y: auto;
-}
-
-.is-fixed .files-tree-pane {
-  position: static;
-  max-height: none;
-  min-height: 0;
 }
 
 .files-tree-section {
@@ -2871,11 +2863,6 @@ img.peek-paper {
   pointer-events: none;
 }
 
-.files-tree-row--leaf {
-  grid-template-columns: 18px 16px minmax(0, 1fr);
-  color: var(--ink-secondary);
-}
-
 .files-tree-row:hover {
   background-color: var(--bg-hover);
   color: var(--ink-primary);
@@ -3006,12 +2993,6 @@ img.peek-paper {
   color: var(--ink-primary);
 }
 
-.files-tree-empty {
-  padding: 6px 8px;
-  font-size: 12px;
-  color: var(--ink-muted);
-}
-
 .files-tree-draft {
   display: flex;
   align-items: center;
@@ -3045,39 +3026,63 @@ img.peek-paper {
 }
 
 .files-explorer-main {
+  grid-area: main;
   container-type: inline-size;
   container-name: files-main;
   display: flex;
   flex-direction: column;
-  gap: 14px;
   min-width: 0;
+  min-height: 0;
 }
 
-.is-fixed .files-explorer-main {
+.files-explorer-main > .files-space {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.explorer-scroll {
+  flex: 1;
+  gap: 0;
   min-height: 0;
+  overflow-y: auto;
+}
+
+.explorer-scroll.is-panel {
+  padding: 10px 14px 14px;
   overflow: hidden;
 }
 
 .files-explorer-bar {
+  grid-area: bar;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  min-height: 36px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-hairline);
-  border-radius: 10px;
-  background-color: var(--bg-canvas);
   min-width: 0;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
-.files-tree-desktop-toggle {
+.files-tree-desktop-toggle,
+.files-step-btn,
+.files-up-btn {
   width: 28px;
   height: 28px;
   flex-shrink: 0;
 }
 
-.files-tree-desktop-toggle.is-active {
+.files-steps {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.files-steps button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.files-tree-desktop-toggle.is-active,
+.files-tree-toggle.is-active {
   background-color: var(--icon-accent-soft);
   color: var(--ink-primary);
 }
@@ -3086,17 +3091,6 @@ img.peek-paper {
   display: none;
   height: 28px;
   padding: 0 10px;
-}
-
-.files-tree-toggle.is-active {
-  background-color: var(--icon-accent-soft);
-  color: var(--ink-primary);
-}
-
-.files-up-btn {
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
 }
 
 .files-breadcrumbs {
@@ -3163,61 +3157,196 @@ button.files-crumb:hover {
   font-size: 12.5px;
 }
 
-/* Drop highlights */
-.is-drop-target {
+/* Where what is being dragged would go */
+.files-explorer .is-drop-target {
   outline: 2px solid var(--icon-accent);
   outline-offset: -2px;
-  background-color: var(--icon-accent-soft) !important;
+  border-radius: 8px;
+  background-color: var(--icon-accent-soft);
 }
 
-/* Offscreen row/tile containment for fast scrolling and view switches */
+.explorer-drag-badge {
+  position: fixed;
+  top: -80px;
+  left: 0;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background-color: var(--ink-primary);
+  color: var(--bg-canvas);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* Lines: one for each thing, with its columns where the window has room for them */
+.files-explorer .files-table {
+  padding: 0 8px 12px;
+}
+
+/* On each line and not on the table: how far in it goes is its own. */
+.files-explorer .files-table :is(.files-columns, .file-row, .explorer-row) {
+  --file-columns: 16px calc(20px + var(--row-depth, 0) * 20px) minmax(0, 1fr) 112px 96px 72px 28px;
+}
+
+.files-explorer .files-columns,
 .files-explorer .file-row,
-.files-explorer .explorer-row,
-.files-panel-option {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 58px;
+.explorer-row {
+  display: grid;
+  grid-template-columns: var(--file-columns);
+  align-items: center;
+  column-gap: 10px;
+  margin: 0;
+  padding: 0 8px;
 }
 
-/* Folders and notes rows (kept distinct from .file-row media rows) */
+.files-explorer .files-columns {
+  height: 32px;
+}
+
+.files-explorer .files-column--name {
+  grid-column: 3;
+}
+
+.files-explorer .files-list {
+  padding: 2px 0;
+}
+
+.files-explorer .file-row,
 .explorer-row {
   position: relative;
-  display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) minmax(0, 240px) 112px 76px 28px;
-  align-items: center;
-  column-gap: 14px;
-  min-height: 54px;
-  padding: 0 10px;
-  margin: 0 -10px;
-  border-radius: 10px;
-  font-size: 13px;
-  color: var(--ink-secondary);
+  min-height: 34px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+  font-size: 12.5px;
   transition: background-color var(--dur-fast) ease;
+  /* Far from the screen a line is not drawn, only its room is kept. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
 }
 
 .explorer-row:hover {
   background-color: var(--bg-hover);
 }
 
+.files-explorer :is(.file-row, .explorer-row, .file-tile, .explorer-tile).is-picked {
+  background-color: var(--icon-accent-soft);
+}
+
+.files-explorer .is-cut {
+  opacity: 0.5;
+}
+
+:is(.file-row, .explorer-row) > .explorer-pick {
+  grid-column: 1;
+}
+
+:is(.file-row, .explorer-row) > :is(.explorer-glyph, .file-glyph, .book-cover) {
+  grid-column: 2;
+  justify-self: end;
+}
+
+:is(.file-row, .explorer-row) > .file-row-main {
+  grid-column: 3;
+}
+
+:is(.file-row, .explorer-row) > .file-row-date {
+  grid-column: 4;
+}
+
+:is(.file-row, .explorer-row) > .file-row-type {
+  grid-column: 5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:is(.file-row, .explorer-row) > .file-row-size {
+  grid-column: 6;
+}
+
+:is(.file-row, .explorer-row) > .file-row-more {
+  grid-column: 7;
+}
+
+.files-explorer :is(.file-row, .explorer-row) > * {
+  grid-row: 1;
+}
+
 .explorer-glyph {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background-color: var(--bg-active);
   color: var(--ink-secondary);
 }
 
-.explorer-glyph--folder {
-  background-color: var(--icon-accent-soft);
+.explorer-row > .explorer-glyph--folder {
   color: var(--icon-accent);
 }
 
-.explorer-row-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.files-explorer .files-table .file-glyph {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background-color: transparent;
+}
+
+.files-explorer .files-table .file-row > .book-cover {
+  width: 18px;
+  justify-self: end;
+}
+
+.files-explorer .files-table .file-row-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.files-explorer .files-table .file-row-main > .explorer-rename-input,
+.files-explorer .files-table .files-main-draft {
+  max-width: 420px;
+}
+
+.files-explorer .files-table :is(.file-row-open, .explorer-row-open) {
+  flex: 0 1 auto;
+  min-width: 48px;
+  font-size: 13.5px;
+  font-weight: 450;
+}
+
+.files-explorer .files-table .file-row-meta {
+  display: none;
+}
+
+.explorer-row-lock {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+/* Where it is, said after its name */
+.files-explorer .files-table :is(.file-row-page, .explorer-origin-link) {
+  flex: 0 2 auto;
   min-width: 0;
+  font-size: 12px;
+}
+
+.files-explorer .files-table .file-row-page button,
+.explorer-origin-link {
+  position: relative;
+  z-index: 1;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.files-explorer .files-table .file-row-page button:hover,
+.explorer-origin-link:hover {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .explorer-row-open {
@@ -3240,7 +3369,7 @@ button.files-crumb:hover {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 10px;
+  border-radius: 6px;
 }
 
 .explorer-row-open:focus-visible {
@@ -3252,50 +3381,169 @@ button.files-crumb:hover {
   outline-offset: -2px;
 }
 
-.explorer-row-meta {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  font-size: 12px;
-  color: var(--ink-muted);
+.files-explorer .file-row-open::after {
+  border-radius: 6px;
 }
 
-.explorer-row-origin {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  color: var(--ink-muted);
+.files-explorer .file-row-more {
+  width: 28px;
+  height: 28px;
 }
 
-.explorer-origin-link {
+@media (hover: hover) {
+  .files-explorer .files-table .file-row-more,
+  .explorer-group-head .file-row-more {
+    opacity: 0;
+  }
+
+  .files-explorer .files-table li:is(:hover, :focus-within) .file-row-more,
+  .explorer-group-head:is(:hover, :focus-within) .file-row-more {
+    opacity: 1;
+  }
+}
+
+/* The box that picks: there when the pointer is, or once something is picked */
+.explorer-pick {
   position: relative;
-  z-index: 1;
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  color: var(--ink-secondary);
-  font: inherit;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--ink-muted);
+  border-radius: 4px;
+  background-color: var(--bg-canvas);
+  color: transparent;
+  opacity: 0;
   cursor: pointer;
 }
 
-.explorer-origin-link:hover {
+.explorer-pick::before {
+  content: '';
+  position: absolute;
+  inset: -9px -8px;
+}
+
+.explorer-pick[aria-checked='true'] {
+  border-color: var(--ink-primary);
+  background-color: var(--ink-primary);
+  color: var(--bg-canvas);
+}
+
+.explorer-pick:focus-visible,
+.is-picking .explorer-pick,
+.is-picked > .explorer-pick {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  li:hover > .explorer-pick {
+    opacity: 1;
+  }
+}
+
+/* A place with what is in it: all of it takes what is dragged there */
+.explorer-group {
+  min-width: 0;
+  padding-bottom: 6px;
+}
+
+.explorer-group-head {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 18px minmax(0, auto) auto minmax(0, 1fr) 28px;
+  align-items: center;
+  column-gap: 7px;
+  min-height: 34px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  color: var(--ink-muted);
+}
+
+/* The line that goes from the name of a group to the end, as in Windows */
+.explorer-group-head::after {
+  content: '';
+  grid-column: 5;
+  grid-row: 1;
+  height: 1px;
+  background-color: var(--border-hairline);
+}
+
+.explorer-group-head .file-row-more {
+  grid-column: 6;
+  grid-row: 1;
+}
+
+.explorer-group-icon {
+  display: grid;
+  place-items: center;
+  color: var(--icon-accent);
+}
+
+.explorer-group-head h2 {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.explorer-group-above {
+  flex: 0 2 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.explorer-group-name {
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
   color: var(--ink-primary);
+  font: inherit;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.explorer-group-name:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.explorer-row-date,
-.explorer-row-size {
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
+.explorer-group .files-tree-chevron.is-empty {
+  visibility: hidden;
 }
 
-.explorer-row-size {
-  text-align: right;
+/* Cards */
+.files-cards {
+  padding: 8px 14px 14px;
+}
+
+.files-explorer .files-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px 12px;
+  padding: 6px 0 10px;
+}
+
+.files-explorer :is(.file-tile, .explorer-tile) > .explorer-pick {
+  position: absolute;
+  top: 9px;
+  left: 9px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+}
+
+.files-explorer :is(.file-tile, .explorer-tile).is-picked :is(.file-tile-look, .explorer-tile-look) {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: -2px;
 }
 
 /* Folders and notes cards in grid view */
@@ -3325,97 +3573,205 @@ button.files-crumb:hover {
   color: var(--ink-secondary);
 }
 
-.explorer-tile--folder .explorer-tile-look {
+:is(.explorer-tile--folder, .explorer-tile--category) .explorer-tile-look {
   background-color: var(--icon-accent-soft);
   border-color: transparent;
   color: var(--icon-accent);
 }
 
-/* Container-aware table columns for .files-explorer-main */
-@container files-main (max-width: 780px) {
-  .files-table {
-    --file-columns: 40px minmax(0, 1fr) minmax(0, 150px) 76px 28px;
+.files-explorer .file-tile-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How much there is here, or what to do with what is picked */
+.explorer-status {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.explorer-status strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.explorer-status .library-ghost-btn {
+  height: 26px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.explorer-status .library-ghost-btn span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.explorer-status-close {
+  width: 26px;
+  height: 26px;
+  margin-left: auto;
+}
+
+@container files-main (max-width: 720px) {
+  .files-explorer .files-table :is(.files-columns, .file-row, .explorer-row) {
+    --file-columns: 16px calc(20px + var(--row-depth, 0) * 18px) minmax(0, 1fr) 96px 28px;
   }
 
-  .explorer-row {
-    grid-template-columns: 40px minmax(0, 1fr) minmax(0, 150px) 76px 28px;
-  }
-
-  .files-column--date,
-  .file-row-date,
-  .explorer-row-date {
+  .files-columns .files-column--type,
+  .files-columns .files-column--size,
+  .files-explorer .files-table :is(.file-row-type, .file-row-size) {
     display: none;
+  }
+
+  :is(.file-row, .explorer-row) > .file-row-more {
+    grid-column: 5;
   }
 }
 
-@container files-main (max-width: 560px) {
-  .files-table {
-    --file-columns: 40px minmax(0, 1fr) 32px;
+/* Two lines for each thing, as on a phone */
+@container files-main (max-width: 480px) {
+  .files-explorer .files-table {
+    padding: 0 0 12px;
   }
 
-  .files-columns,
-  .file-row-page,
-  .file-row-size,
-  .explorer-row-origin,
-  .explorer-row-size {
+  .files-explorer .files-table :is(.file-row, .explorer-row) {
+    --file-columns: calc(28px + var(--row-depth, 0) * 18px) minmax(0, 1fr) 36px;
+  }
+
+  .files-explorer .files-columns,
+  .files-explorer .files-table :is(.file-row-date, .file-row-page, .explorer-origin-link) {
     display: none;
   }
 
+  .files-explorer .file-row,
   .explorer-row {
-    grid-template-columns: 40px minmax(0, 1fr) 32px;
-    column-gap: 12px;
-    min-height: 58px;
+    min-height: 52px;
+    padding: 0 4px 0 8px;
+    contain-intrinsic-size: auto 52px;
   }
 
-  .file-row-meta-phone {
-    display: inline;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .explorer-row > .explorer-pick,
+  .file-row > .explorer-pick {
+    display: none;
   }
 
-  .file-row-meta {
+  :is(.file-row, .explorer-row) > :is(.explorer-glyph, .file-glyph, .book-cover) {
+    grid-column: 1;
+  }
+
+  :is(.file-row, .explorer-row) > .file-row-main {
+    grid-column: 2;
+  }
+
+  :is(.file-row, .explorer-row) > .file-row-more {
+    grid-column: 3;
+    width: 36px;
+    height: 40px;
+  }
+
+  .files-explorer .files-table .file-row-main {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr);
+    gap: 1px 6px;
+  }
+
+  .files-explorer .files-table .file-row-meta {
     display: block;
+    grid-column: 1 / -1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+
+  .files-explorer .files-table .file-row-main > :is(.explorer-rename-input, .files-main-draft) {
+    grid-column: 1 / -1;
+  }
+
+  .files-explorer .files-table :is(.file-row-open, .explorer-row-open) {
+    font-size: 14.5px;
+  }
+
+  /* The box takes the place of the picture once something is picked. */
+  .is-picking :is(.file-row, .explorer-row) > .explorer-pick {
+    display: grid;
+    grid-column: 1;
+    justify-self: end;
+    width: 20px;
+    height: 20px;
+  }
+
+  .is-picking :is(.file-row, .explorer-row) > :is(.explorer-glyph, .file-glyph, .book-cover) {
+    display: none;
+  }
+
+  .explorer-group-head {
+    min-height: 44px;
+    padding-right: 4px;
+  }
+
+  .files-cards {
+    padding: 4px 8px 12px;
+  }
 }
 
 @media (max-width: 900px) {
-  .explorer-row {
-    grid-template-columns: 40px minmax(0, 1fr) minmax(0, 170px) 76px 28px;
+  .files-explorer-actions .library-ghost-btn span {
+    display: none;
   }
 
-  .explorer-row-date {
-    display: none;
+  .files-explorer-actions .library-ghost-btn {
+    width: 32px;
+    padding: 0;
   }
 }
 
 @media (max-width: 767px) {
   .files-explorer,
   .files-explorer.is-tree-collapsed {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 8px;
+    border: 0;
+    border-radius: 0;
+    overflow: visible;
   }
 
   .files-explorer-bar {
-    flex-wrap: nowrap;
     gap: 6px;
+    padding: 4px 6px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 10px;
   }
 
   .files-breadcrumbs {
     flex: 1 1 0;
   }
 
-  .files-tree-desktop-toggle {
+  .files-tree-desktop-toggle,
+  .files-step-btn {
     display: none;
   }
 
   .files-tree-pane,
   .files-explorer.is-tree-collapsed .files-tree-pane {
     display: none;
-    position: static;
     max-height: 55vh;
+    border: 1px solid var(--border-hairline);
+    border-radius: 12px;
   }
 
   .files-explorer.is-tree-open .files-tree-pane {
@@ -3432,12 +3788,9 @@ button.files-crumb:hover {
     min-height: 38px;
   }
 
-  .files-tree-row--leaf {
-    grid-template-columns: 18px 16px minmax(0, 1fr) 30px;
-  }
-
   .files-tree-more {
     position: static;
+    grid-column: 5;
     transform: none;
     opacity: 1;
     pointer-events: auto;
@@ -3451,26 +3804,45 @@ button.files-crumb:hover {
     opacity: 1;
   }
 
-  .files-explorer-actions .library-ghost-btn span {
+  .explorer-scroll {
+    overflow: visible;
+  }
+
+  .explorer-status {
     display: none;
   }
 
-  .files-explorer-actions .library-ghost-btn {
-    width: 32px;
-    padding: 0;
+  /* What can be done with what is picked floats over the list, at the reach of the thumb. */
+  .explorer-status.is-busy {
+    position: sticky;
+    bottom: 10px;
+    z-index: 5;
+    display: flex;
+    min-height: 52px;
+    padding: 0 8px 0 14px;
+    border: 1px solid var(--border-hairline);
+    border-radius: 14px;
+    background-color: var(--bg-canvas);
+    box-shadow: var(--shadow-floating);
+    font-size: 13px;
   }
 
-  .explorer-row {
-    grid-template-columns: 40px minmax(0, 1fr) 40px;
-    column-gap: 12px;
-    min-height: 58px;
+  /* Over a notice that is still there, and not under it. */
+  :root:has(.toast) .explorer-status.is-busy {
+    bottom: 76px;
   }
 
-  .explorer-row-origin,
-  .explorer-row-size {
+  .explorer-status.is-busy :is(.library-ghost-btn, .explorer-status-close) {
+    height: 36px;
+    font-size: 13px;
+  }
+
+  .explorer-status-close {
+    width: 36px;
+  }
+
+  /* On a narrow screen the room is for moving, which does the same in one go. */
+  .explorer-status-cut {
     display: none;
   }
 }
-
-
-
