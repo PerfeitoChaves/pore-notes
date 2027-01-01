@@ -153,6 +153,20 @@ export function setLibraryMediaFolder(
   return serializeMediaLibraryManifest({ ...manifest, folders });
 }
 
+/** Puts back what had been chosen for each file: with nothing chosen, it goes where its page is. */
+export function restoreLibraryMediaFolders(
+  content: string,
+  files: readonly { id: string; folder: string | null }[],
+): string {
+  const manifest = parseMediaLibraryManifest(content);
+  const folders = { ...manifest.folders };
+  for (const { id, folder } of files) {
+    if (folder) folders[id] = folder;
+    else delete folders[id];
+  }
+  return serializeMediaLibraryManifest({ ...manifest, folders });
+}
+
 /** The folder a file shows up in: the one chosen for it, or else the one of the page that uses it. */
 export function resolveLibraryFolder(
   manifest: MediaLibraryManifest,

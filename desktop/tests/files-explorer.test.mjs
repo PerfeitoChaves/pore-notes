@@ -93,7 +93,7 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
 
     // 9. Move note "Escopo 2026" to "Pessoal" via context menu submenu
     await page.locator('.explorer-row--note').getByRole('button', { name: 'Opções de Escopo 2026' }).click();
-    await liveMenu.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
+    await liveMenu.getByRole('menuitem', { name: /Mover para/ }).hover();
     await liveMenu.getByRole('menuitem', { name: 'Pessoal' }).click();
     await page.waitForFunction(
       () => !document.querySelector('.files-explorer-main .explorer-row--note')?.textContent?.includes('Escopo 2026'),
@@ -119,10 +119,15 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     await page.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
     await maybeShot(page, 'files-desktop-grid.png');
 
-    // 13. Back to "Todos os arquivos"
+    // 13. "Tudo" has every folder with what is in it, and "Todos os arquivos" the files alone
+    await tree.getByRole('button', { name: /^Tudo/ }).click();
+    await page.getByRole('region', { name: 'Projetos', exact: true }).waitFor();
+    const personal = page.getByRole('region', { name: 'Pessoal', exact: true });
+    await personal.locator('.explorer-tile--note', { hasText: 'Escopo 2026' }).waitFor();
+    await personal.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
     await tree.getByRole('button', { name: /Todos os arquivos/ }).click();
-    await page.locator('.explorer-tile--folder', { hasText: 'Projetos' }).waitFor();
     await page.locator('.file-tile', { hasText: 'contrato_final.csv' }).waitFor();
+    assert.equal(await page.locator('.explorer-tile').count(), 0);
     await maybeShot(page, 'files-desktop-all.png');
 
     // 14. Collapse all folders button & desktop tree pane toggle
@@ -190,7 +195,7 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     assert.equal(await label('Alfa').isVisible() && await label('Beta').isVisible(), true, 'the folder around it stayed open');
 
     // A new subfolder from the menu of a folder in the list.
-    await page.locator('.explorer-row--folder').getByRole('button', { name: 'Opções de Zeta' }).click();
+    await page.locator('.explorer-group').getByRole('button', { name: 'Opções de Zeta' }).click();
     await liveMenu.getByRole('menuitem', { name: 'Nova subpasta' }).click();
     await input.fill('Dentro de Zeta');
     await input.press('Enter');
@@ -198,9 +203,9 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     assert.match(await page.locator('.files-breadcrumbs').innerText(), /Zeta/);
 
     // A folder is not offered itself, what is inside it, or the place where it already is.
-    await tree.getByRole('button', { name: /Todos os arquivos/ }).click();
-    await page.locator('.explorer-row--folder').getByRole('button', { name: 'Opções de Alfa' }).click();
-    await liveMenu.getByRole('menuitem', { name: /Mover para pasta/ }).hover();
+    await tree.getByRole('button', { name: /^Tudo/ }).click();
+    await page.locator('.explorer-group').getByRole('button', { name: 'Opções de Alfa' }).click();
+    await liveMenu.getByRole('menuitem', { name: /Mover para/ }).hover();
     await liveMenu.getByRole('menuitem', { name: 'Zeta', exact: true }).waitFor();
     const places = (await liveMenu.last().getByRole('menuitem').allInnerTexts()).map((text) => text.trim());
     assert.deepEqual(places, ['Zeta', 'Dentro de Zeta']);
@@ -270,6 +275,9 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     // Rapid view cycling: Lista -> Grade -> Painel -> Lista
     await viewBtn('Grade').click();
     await page.locator('.files-grid > li').nth(47).waitFor();
+    // It starts at the top, and not as far down as the list was, where it would load the rest at once.
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('.explorer-scroll').evaluate((el) => el.scrollTop), 0);
     assert.equal(await page.locator('.files-grid > li').count(), 48);
 
     await viewBtn('Painel').click();
@@ -306,7 +314,7 @@ test('Windows Explorer-style Files tree', { skip, timeout: 120000 }, async (t) =
     await page.locator('.files-tree-toggle').click();
     await page.locator('.files-tree-pane').waitFor({ state: 'visible' });
     await page.locator('.files-tree-pane').getByText('Todos os arquivos').waitFor();
-    await page.locator('.files-tree-pane').getByText('Todas as notas').waitFor();
+    await page.locator('.files-tree-pane').getByText('Todas as páginas').waitFor();
     await page.locator('.files-tree-pane').getByText('Sem pasta').waitFor();
 
     const overflowOpen = await page.evaluate(
