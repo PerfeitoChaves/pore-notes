@@ -608,7 +608,7 @@ export function FilesScreen({
       const plan = movePlan(model, fileFolder, items, entry.place);
       if (!hasMoves(plan)) continue;
       choices.push({
-        label: entry.place.kind === 'root' ? ROOT_NAME : `${'  '.repeat(entry.depth)}${entry.name}`,
+        label: entry.place.kind === 'root' ? ROOT_NAME : `${'\u2003'.repeat(entry.depth)}${entry.name}`,
         icon: <PlaceIcon entry={entry} size={14} />,
         onSelect: () => runMove(plan, entry.place),
       });
@@ -1398,7 +1398,7 @@ export function FilesScreen({
                     <FolderOpenIcon size={14} />
                     <span>Mover para…</span>
                   </button>
-                  <button type="button" className="library-ghost-btn" title="Recortar (Ctrl+X)" onClick={() => cutItems(pickedItems)}>
+                  <button type="button" className="library-ghost-btn explorer-status-cut" title="Recortar (Ctrl+X)" onClick={() => cutItems(pickedItems)}>
                     Recortar
                   </button>
                   {onDeleteNotes && (

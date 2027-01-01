@@ -3840,4 +3840,9 @@ button.files-crumb:hover {
   .explorer-status-close {
     width: 36px;
   }
+
+  /* On a narrow screen the room is for moving, which does the same in one go. */
+  .explorer-status-cut {
+    display: none;
+  }
 }

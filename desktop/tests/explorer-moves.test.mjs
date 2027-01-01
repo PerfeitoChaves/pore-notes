@@ -293,7 +293,18 @@ test('Every page of the app is in Arquivos, and moves from one group to another'
     const { bottom, right } = await bar.evaluate((el) => el.getBoundingClientRect());
     const nav = await page.locator('.mobile-bottom-nav').evaluate((el) => el.getBoundingClientRect().top);
     assert.ok(bottom <= nav && right <= 393, 'what to do with them is at hand');
-    await bar.getByRole('button', { name: 'Mover para…' }).tap();
+    const move = bar.getByRole('button', { name: 'Mover para…' });
+    assert.ok(await move.locator('span').evaluate((el) => el.scrollWidth <= el.clientWidth), 'its name is whole');
+    await move.tap();
+    const textStart = (name) => menu.getByRole('menuitem', { name, exact: true }).evaluate((el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const text = walker.nextNode();
+      const range = document.createRange();
+      range.setStart(text, text.data.length - text.data.trimStart().length);
+      range.setEnd(text, text.data.length);
+      return range.getBoundingClientRect().left;
+    });
+    assert.ok(await textStart('Servidores') > await textStart('Trabalho'), 'a category is further in than its folder');
     await menu.getByRole('menuitem', { name: 'Ideias' }).tap();
     await toast(page, '2 páginas movidas para Ideias').waitFor();
     // With the notice of the last move still there, the bar of the next one is above it.
