@@ -211,6 +211,13 @@ describe('Android home-screen widgets bridge', () => {
     assert.match(ts, /res\?\.entries/);
   });
 
+  it('what is done there with the app in sight is told under the name the web side hears', () => {
+    const told = [...java.matchAll(/notifyListeners\("([^"]+)"/g)].map((m) => m[1]).sort();
+    const heard = [...ts.matchAll(/PoreNative\.addListener\('([^']+)'/g)].map((m) => m[1]).sort();
+    assert.deepEqual(told, heard);
+    assert.ok(told.includes('homeScreenEntry'));
+  });
+
   it('every page that a widget opens is one the web side knows', () => {
     const folder = new URL('../android/app/src/main/java/app/pore/notes/', import.meta.url);
     const asked = readdirSync(folder).flatMap((file) =>

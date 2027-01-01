@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MyDaySection, Note, SaveState } from '../types/note';
 import { applyWidgetEntries, buildWidgetPacket, isDrawnInWidgets, type WidgetEntry } from '../lib/homeWidgets';
 import { financeBadgeItem } from '../lib/financeBadge';
-import { isNativeAndroid, readNativeWidgetInbox, saveNativeWidgetIcons, updateNativeHomeWidgets } from '../lib/poreNative';
+import { isNativeAndroid, readNativeWidgetInbox, saveNativeWidgetIcons, subscribeNativeWidgetInbox, updateNativeHomeWidgets } from '../lib/poreNative';
 import { plural } from '../lib/plural';
 
 interface HomeWidgets {
@@ -37,13 +37,13 @@ export function useHomeWidgets({
       const entries = (await readNativeWidgetInbox()).filter((e) => !entered.current.has(e.id));
       if (entries.length > 0) setInbox(entries);
     };
-    void look();
     document.addEventListener('visibilitychange', look);
-    // With the screen split in two the app never hides: it only gets the finger back.
-    window.addEventListener('focus', look);
+    // With the screen split in two, or the window of the expense over it, the app never hides.
+    const unsubscribe = subscribeNativeWidgetInbox(() => void look());
+    void look();
     return () => {
       document.removeEventListener('visibilitychange', look);
-      window.removeEventListener('focus', look);
+      unsubscribe();
     };
   }, [readOnly]);
 

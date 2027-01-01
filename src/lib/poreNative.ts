@@ -91,6 +91,7 @@ interface PoreNativePluginContract {
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
   ): Promise<PluginListenerHandle>;
+  addListener(eventName: 'homeScreenEntry', listenerFunc: () => void): Promise<PluginListenerHandle>;
 }
 
 const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
@@ -267,6 +268,14 @@ export async function readNativeWidgetInbox(): Promise<WidgetEntry[]> {
   } catch {
     return [];
   }
+}
+
+/** Calls back when something is ticked or spent on the home screen while the app is open. Returns how to stop it. */
+export function subscribeNativeWidgetInbox(onEntry: () => void): () => void {
+  if (!isNativeAndroid()) return () => {};
+  const handle = PoreNative.addListener('homeScreenEntry', onEntry);
+  handle.catch(() => {});
+  return () => void handle.then((h) => h.remove(), () => {});
 }
 
 export async function drainInboundNativeActions(): Promise<InboundNativeAction[]> {

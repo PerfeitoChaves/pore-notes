@@ -106,6 +106,8 @@ public class PoreNativePlugin extends Plugin {
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
+    /** The window of the quick expense can open over the app, that stays in sight and would not look for it again. */
+    private SharedPreferences.OnSharedPreferenceChangeListener homeScreen;
     /** The colour at the top of the page, once the page has told it. */
     private volatile Integer frameColor;
     private volatile boolean frameDark;
@@ -114,6 +116,7 @@ public class PoreNativePlugin extends Plugin {
     public void load() {
         super.load();
         PoreReminderReceiver.ensureChannel(getContext());
+        homeScreen = PoreWidgetStore.listen(getContext(), () -> notifyListeners("homeScreenEntry", new JSObject()));
         AppCompatActivity activity = getActivity();
         if (activity != null && activity.getIntent() != null) {
             consumeInboundIntent(activity.getIntent());
@@ -123,6 +126,7 @@ public class PoreNativePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
+        PoreWidgetStore.leave(getContext(), homeScreen);
         ioExecutor.shutdownNow();
         for (File part : pendingSaves.values()) part.delete();
         pendingSaves.clear();

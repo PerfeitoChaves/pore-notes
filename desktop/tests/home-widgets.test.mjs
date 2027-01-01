@@ -39,7 +39,10 @@ test('the home screen of the phone', { skip, timeout: 120_000 }, async (t) => {
     window.Capacitor = {
       PluginHeaders: [{ name: 'PoreNative', methods: [...methods.map((name) => ({ name, rtype: 'promise' })), { name: 'addListener' }, { name: 'removeListener' }] }],
       nativePromise: async (plugin, method, options) => (plugin === 'PoreNative' ? window.askPhone(method, options) : {}),
-      nativeCallback: () => '1',
+      nativeCallback: (plugin, method, options, callback) => {
+        if (plugin === 'PoreNative' && method === 'addListener') (window.listening ??= []).push([options.eventName, callback]);
+        return '1';
+      },
     };
   }, Object.keys(answer));
 
@@ -90,15 +93,22 @@ test('the home screen of the phone', { skip, timeout: 120_000 }, async (t) => {
   });
 
   const dentist = () => phone.packet.days[0].rows.find((row) => row.title === 'Dentista');
-  const comeBack = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const comeBack = () => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  /** The window of the expense opens over the app, which stays in sight behind it: nothing in the page changes. */
+  const writtenOverIt = () => page.evaluate(() => {
+    for (const [event, callback] of window.listening) if (event === 'homeScreenEntry') callback({});
+  });
   const coffee = { id: 'wgt_0123456789abcdef0123456789abcdef', kind: 'expense', cents: 2590, name: 'Café', category: 'alimentacao', accountId: 'nu', noteId: 'financas', date: SAMPLE_TODAY };
 
   await t.test('what was ticked and spent there enters the pages, and only then leaves the phone', async () => {
     const before = phone.packet.days[0].spentCents;
-    phone.inbox.push({ id: 'wgt_1', kind: 'tick', tick: dentist().tick, done: true }, coffee);
+    phone.inbox.push({ id: 'wgt_1', kind: 'tick', tick: dentist().tick, done: true });
     await comeBack();
+    await until('the phone to forget the tick', () => phone.inbox.length === 0);
+    phone.inbox.push(coffee);
+    await writtenOverIt();
     await page.getByText('1 gasto da tela inicial em Finanças').first().waitFor();
-    await until('the phone to forget them', () => phone.inbox.length === 0);
+    await until('the phone to forget the expense', () => phone.inbox.length === 0);
     await until('the new days', () => dentist().done && phone.packet.days[0].spentCents === before + 2590);
   });
 

@@ -41,6 +41,22 @@ final class PoreWidgetStore {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /**
+     * Tells whoever asks, on the main thread, each time the inbox changes. Android holds on to the
+     * listener only as long as somebody else does.
+     */
+    static SharedPreferences.OnSharedPreferenceChangeListener listen(Context ctx, Runnable changed) {
+        SharedPreferences.OnSharedPreferenceChangeListener listener = (prefs, key) -> {
+            if (INBOX.equals(key)) changed.run();
+        };
+        prefs(ctx).registerOnSharedPreferenceChangeListener(listener);
+        return listener;
+    }
+
+    static void leave(Context ctx, SharedPreferences.OnSharedPreferenceChangeListener listener) {
+        prefs(ctx).unregisterOnSharedPreferenceChangeListener(listener);
+    }
+
     /** New days from the app. What they already have in them leaves the inbox in the same move. */
     static synchronized void receive(Context ctx, String packet, JSONArray settled) throws JSONException {
         Set<String> icons = new HashSet<>();
