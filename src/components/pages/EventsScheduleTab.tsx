@@ -130,6 +130,7 @@ export function EventsScheduleTab({
     return (
       <EventRow
         key={d.id}
+        item={d.id}
         name={d.title}
         done={d.done}
         check={<EventCheck done={d.done} disabled={readOnly} label={d.done ? `Reabrir ${d.title}` : `Concluir ${d.title}`} onToggle={() => onToggleDate(d.id)} />}

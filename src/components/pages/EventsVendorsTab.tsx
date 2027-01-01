@@ -311,7 +311,7 @@ export function EventsVendorsTab({
   };
 
   return (
-    <div className="ev-stack">
+    <div className="ev-stack ev-folds">
       <div className="ev-toolbar">
         <SegmentedControl
           options={VENDOR_VIEW_OPTIONS}
@@ -402,129 +402,132 @@ export function EventsVendorsTab({
         </div>
       )}
 
-      {filtered.length === 0 ? (
-        data.vendors.length > 0 ? (
-          <EventEmpty title="Nenhum fornecedor com esses filtros." />
-        ) : (
-          <EventEmpty title="Nenhum fornecedor ainda.">
-            Guarde aqui as cotações de cada item, compare, e siga o contrato e as parcelas de quem você fechar.
-          </EventEmpty>
-        )
-      ) : viewMode === 'funnel' ? (
-        <div className="ev-kanban" role="region" aria-label="Funil de fornecedores">
-          {FUNNEL_COLUMNS.map((col, colIdx) => {
-            const items = filtered.filter((v) => v.status === col.id);
-            const sumCents = items.reduce((s, v) => s + getVendorEffectiveCents(v), 0);
-            const prevStatus = colIdx > 0 ? FUNNEL_COLUMNS[colIdx - 1].id : null;
-            const nextStatus = colIdx < FUNNEL_COLUMNS.length - 1 ? FUNNEL_COLUMNS[colIdx + 1].id : null;
-            return (
-              <div key={col.id} className="ev-kanban-col">
-                <div className="ev-kanban-head">
-                  <strong>{col.label} <span>{items.length}</span></strong>
-                  <span>{formatMoney(sumCents, data.currency)}</span>
-                </div>
-                {items.map((v) => (
-                  <div key={v.id} className="ev-kanban-card">
-                    <button type="button" className="ev-item-text" onClick={() => onEditVendor(v)}>
-                      <span className="ev-item-title">{v.vendorName}</span>
-                      <span className="ev-item-meta"><span>{v.itemName}</span></span>
-                    </button>
-                    <span className="ev-kanban-foot">
-                      <strong>{formatMoney(getVendorEffectiveCents(v), data.currency)}</strong>
-                      {!readOnly && (
-                        <span>
-                          <button type="button" className="ev-icon-btn ev-icon-btn--bare" disabled={!prevStatus} aria-label={`Voltar ${v.vendorName}`} onClick={() => prevStatus && onChangeVendorStatus(v.id, prevStatus)}>
-                            <ArrowLeftIcon size={14} />
-                          </button>
-                          <button type="button" className="ev-icon-btn ev-icon-btn--bare" disabled={!nextStatus} aria-label={`Avançar ${v.vendorName}`} onClick={() => nextStatus && onChangeVendorStatus(v.id, nextStatus)}>
-                            <ArrowRightIcon size={14} />
-                          </button>
-                        </span>
-                      )}
-                    </span>
+      {/* A view of its own: another one takes its place at once, and it moves as one when something opens above. */}
+      <div>
+        {filtered.length === 0 ? (
+          data.vendors.length > 0 ? (
+            <EventEmpty title="Nenhum fornecedor com esses filtros." />
+          ) : (
+            <EventEmpty title="Nenhum fornecedor ainda.">
+              Guarde aqui as cotações de cada item, compare, e siga o contrato e as parcelas de quem você fechar.
+            </EventEmpty>
+          )
+        ) : viewMode === 'funnel' ? (
+          <div className="ev-kanban" role="region" aria-label="Funil de fornecedores">
+            {FUNNEL_COLUMNS.map((col, colIdx) => {
+              const items = filtered.filter((v) => v.status === col.id);
+              const sumCents = items.reduce((s, v) => s + getVendorEffectiveCents(v), 0);
+              const prevStatus = colIdx > 0 ? FUNNEL_COLUMNS[colIdx - 1].id : null;
+              const nextStatus = colIdx < FUNNEL_COLUMNS.length - 1 ? FUNNEL_COLUMNS[colIdx + 1].id : null;
+              return (
+                <div key={col.id} className="ev-kanban-col">
+                  <div className="ev-kanban-head">
+                    <strong>{col.label} <span>{items.length}</span></strong>
+                    <span>{formatMoney(sumCents, data.currency)}</span>
                   </div>
-                ))}
-              </div>
-            );
-          })}
-        </div>
-      ) : viewMode === 'compare' ? (
-        <div className="ev-sections">
-          {comparisonGroups.map((group) => {
-            const top = Math.max(1, ...group.rows.map((row) => row.effectiveCents));
-            return (
-              <EventSection
-                key={group.key}
-                title={group.itemName}
-                count={plural(group.rows.length, 'proposta', 'propostas')}
-                action={!readOnly && (
-                  <button type="button" className="ev-link-action" onClick={() => onAddVendor(group.category, group.itemName)}>
-                    <PlusIcon size={12} /> Outra cotação
-                  </button>
-                )}
-              >
-                <ul className="ev-compare-grid">
-                  {group.rows.map((row) => {
-                    const v = row.vendor;
-                    const contracted = isVendorContracted(v);
-                    return (
-                      <li key={v.id} className={`ev-compare-row${contracted ? ' is-winner' : ''}${v.status === 'descartado' ? ' is-discarded' : ''}`}>
-                        <button type="button" className="ev-item-text" onClick={() => onEditVendor(v)}>
-                          <span className="ev-item-title">{v.vendorName}</span>
-                          <span className="ev-item-meta">
-                            {contracted ? <span className="ev-txt-ok">Escolhido</span> : <span>{VENDOR_STATUS_META[v.status].shortLabel}</span>}
-                            {v.rating ? <span role="img" aria-label={`Avaliação ${v.rating} de 5`}>★ {v.rating}</span> : null}
-                            {v.deliverables && v.deliverables.length > 0 && <span>{plural(v.deliverables.length, 'item incluso', 'itens inclusos')}</span>}
-                          </span>
-                          {v.pros && <span className="ev-item-note">Prós: {v.pros}</span>}
-                          {v.cons && <span className="ev-item-note">Ressalvas: {v.cons}</span>}
-                        </button>
-                        <div className="ev-compare-price">
+                  {items.map((v) => (
+                    <div key={v.id} className="ev-kanban-card" data-item={v.id}>
+                      <button type="button" className="ev-item-text" onClick={() => onEditVendor(v)}>
+                        <span className="ev-item-title">{v.vendorName}</span>
+                        <span className="ev-item-meta"><span>{v.itemName}</span></span>
+                      </button>
+                      <span className="ev-kanban-foot">
+                        <strong>{formatMoney(getVendorEffectiveCents(v), data.currency)}</strong>
+                        {!readOnly && (
                           <span>
-                            <strong>{formatMoney(row.effectiveCents, data.currency)}</strong>
-                            <span>
-                              {row.deltaVsMinCents > 0
-                                ? `${formatMoney(row.deltaVsMinCents, data.currency)} a mais`
-                                : group.rows.length > 1 ? 'Menor preço' : ''}
-                            </span>
+                            <button type="button" className="ev-icon-btn ev-icon-btn--bare" disabled={!prevStatus} aria-label={`Voltar ${v.vendorName}`} onClick={() => prevStatus && onChangeVendorStatus(v.id, prevStatus)}>
+                              <ArrowLeftIcon size={14} />
+                            </button>
+                            <button type="button" className="ev-icon-btn ev-icon-btn--bare" disabled={!nextStatus} aria-label={`Avançar ${v.vendorName}`} onClick={() => nextStatus && onChangeVendorStatus(v.id, nextStatus)}>
+                              <ArrowRightIcon size={14} />
+                            </button>
                           </span>
-                          {group.rows.length > 1 && <EventBar pct={(row.effectiveCents / top) * 100} tone={row.isLowest ? 'ok' : undefined} />}
-                          <span><span>{formatMoney(row.perGuestCents, data.currency)} por pessoa</span></span>
-                        </div>
-                        {!readOnly && !contracted && v.status !== 'descartado' && (
-                          <button type="button" className="ev-btn ev-btn--sm" onClick={() => handleCloseClick(v)}>Fechar contrato</button>
                         )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </EventSection>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="ev-sections">
-          {groupedByCategory.map(({ meta, items }) => {
-            const closed = items.filter(isVendorContracted).reduce((sum, v) => sum + getVendorEffectiveCents(v), 0);
-            const planned = data.categoryBudgets[meta.id] ?? 0;
-            return (
-              <EventSection
-                key={meta.id}
-                icon={<EventCategoryBadge category={meta.id} />}
-                title={meta.label}
-                count={items.length}
-                action={(closed > 0 || planned > 0) && (
-                  <span className={`ev-section-note${planned > 0 && closed > planned ? ' ev-txt-danger' : ''}`}>
-                    {formatMoney(closed, data.currency)}{planned > 0 && ` de ${formatMoney(planned, data.currency)}`}
-                  </span>
-                )}
-              >
-                <ul className="ev-list">{items.map(renderVendor)}</ul>
-              </EventSection>
-            );
-          })}
-        </div>
-      )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        ) : viewMode === 'compare' ? (
+          <div className="ev-sections">
+            {comparisonGroups.map((group) => {
+              const top = Math.max(1, ...group.rows.map((row) => row.effectiveCents));
+              return (
+                <EventSection
+                  key={group.key}
+                  title={group.itemName}
+                  count={plural(group.rows.length, 'proposta', 'propostas')}
+                  action={!readOnly && (
+                    <button type="button" className="ev-link-action" onClick={() => onAddVendor(group.category, group.itemName)}>
+                      <PlusIcon size={12} /> Outra cotação
+                    </button>
+                  )}
+                >
+                  <ul className="ev-compare-grid">
+                    {group.rows.map((row) => {
+                      const v = row.vendor;
+                      const contracted = isVendorContracted(v);
+                      return (
+                        <li key={v.id} className={`ev-compare-row${contracted ? ' is-winner' : ''}${v.status === 'descartado' ? ' is-discarded' : ''}`}>
+                          <button type="button" className="ev-item-text" onClick={() => onEditVendor(v)}>
+                            <span className="ev-item-title">{v.vendorName}</span>
+                            <span className="ev-item-meta">
+                              {contracted ? <span className="ev-txt-ok">Escolhido</span> : <span>{VENDOR_STATUS_META[v.status].shortLabel}</span>}
+                              {v.rating ? <span role="img" aria-label={`Avaliação ${v.rating} de 5`}>★ {v.rating}</span> : null}
+                              {v.deliverables && v.deliverables.length > 0 && <span>{plural(v.deliverables.length, 'item incluso', 'itens inclusos')}</span>}
+                            </span>
+                            {v.pros && <span className="ev-item-note">Prós: {v.pros}</span>}
+                            {v.cons && <span className="ev-item-note">Ressalvas: {v.cons}</span>}
+                          </button>
+                          <div className="ev-compare-price">
+                            <span>
+                              <strong>{formatMoney(row.effectiveCents, data.currency)}</strong>
+                              <span>
+                                {row.deltaVsMinCents > 0
+                                  ? `${formatMoney(row.deltaVsMinCents, data.currency)} a mais`
+                                  : group.rows.length > 1 ? 'Menor preço' : ''}
+                              </span>
+                            </span>
+                            {group.rows.length > 1 && <EventBar pct={(row.effectiveCents / top) * 100} tone={row.isLowest ? 'ok' : undefined} />}
+                            <span><span>{formatMoney(row.perGuestCents, data.currency)} por pessoa</span></span>
+                          </div>
+                          {!readOnly && !contracted && v.status !== 'descartado' && (
+                            <button type="button" className="ev-btn ev-btn--sm" onClick={() => handleCloseClick(v)}>Fechar contrato</button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </EventSection>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="ev-sections">
+            {groupedByCategory.map(({ meta, items }) => {
+              const closed = items.filter(isVendorContracted).reduce((sum, v) => sum + getVendorEffectiveCents(v), 0);
+              const planned = data.categoryBudgets[meta.id] ?? 0;
+              return (
+                <EventSection
+                  key={meta.id}
+                  icon={<EventCategoryBadge category={meta.id} />}
+                  title={meta.label}
+                  count={items.length}
+                  action={(closed > 0 || planned > 0) && (
+                    <span className={`ev-section-note${planned > 0 && closed > planned ? ' ev-txt-danger' : ''}`}>
+                      {formatMoney(closed, data.currency)}{planned > 0 && ` de ${formatMoney(planned, data.currency)}`}
+                    </span>
+                  )}
+                >
+                  <ul className="ev-list">{items.map(renderVendor)}</ul>
+                </EventSection>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

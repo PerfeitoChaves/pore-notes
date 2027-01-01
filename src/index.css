@@ -19498,17 +19498,17 @@ html[data-springs='on'] .toast[data-motion='enter'] {
 
 /* 3. Menus and popovers rise from their anchor (and shrink back to it:
    lib/motion/lists.ts keeps them on screen for that). */
-html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .note-outline-popover, .ai-page-popover, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover) {
+html[data-springs='on'] :is(.fmt-popover, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .note-outline-popover, .ai-page-popover, .canvas-hud, .group-action-bar, .ctx-menu, .page-quick-menu, .link-hover-card, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover) {
   animation:
     motion-unroll var(--motion-menu-dur) var(--motion-menu) backwards,
     motion-fade-in 130ms cubic-bezier(0.2, 0, 0, 1) backwards;
 }
 
-html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .ev-menu.ev-menu--left, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .db-col-popover, .page-cover-gallery-popover) {
+html[data-springs='on'] :is(.ctx-menu, .cascade-menu, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .db-col-popover, .page-cover-gallery-popover) {
   transform-origin: top left;
 }
 
-html[data-springs='on'] :is(.page-quick-menu, .note-outline-popover, .ai-page-popover, .selection-popover--ai, .ev-menu:not(.ev-menu--left), .cal-cover-picker, .cascade-menu--right, .fmt-popover--right) {
+html[data-springs='on'] :is(.page-quick-menu, .note-outline-popover, .ai-page-popover, .selection-popover--ai, .cal-cover-picker, .cascade-menu--right, .fmt-popover--right) {
   transform-origin: top right;
 }
 
@@ -19677,7 +19677,7 @@ html[data-theme='dark'] .stage-dim {
 }
 
 /* Lists that flow (lib/motion/lists.ts) measure their items from themselves. */
-html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-board, .kanban-cards, .matrix-item-list, .agenda-event-list, .routine-rows, .routine-pillar-list, .day-list, .day-main, .sidebar-list, .sidebar-section, .ws-tree-children, .ws-note-branch, .workspace-tabs-scroll, .folder-card-grid, .folder-sub-grid, .books-grid, .books-reading-cards, .gallery-grid, .files-list, .ev-gallery-grid, .ev-row-list, .ev-flat-list, .ev-vendor-grid, .ev-table-grid, .fin-flat-list, .fin-subs-grid, .fin-cards-grid, .fin-vcards-grid) {
+html[data-springs='on'] :is(.checklist-sections, .checklist-items-body, .kanban-board, .kanban-cards, .matrix-item-list, .agenda-event-list, .routine-rows, .routine-pillar-list, .day-list, .day-main, .sidebar-list, .sidebar-section, .ws-tree-children, .ws-note-branch, .workspace-tabs-scroll, .folder-card-grid, .folder-sub-grid, .books-grid, .books-reading-cards, .gallery-grid, .files-list, .ev-gallery-grid, .ev-folds, .ev-sections, .ev-section, .ev-list, .ev-vendor, .ev-missing, .ev-budget, .ev-kanban-col, .ev-table-guests, .ev-table-grid, .fin-flat-list, .fin-subs-grid, .fin-cards-grid, .fin-vcards-grid) {
   position: relative;
 }
 

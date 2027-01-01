@@ -49,6 +49,7 @@ export function EventRow({
   menu,
   pointed = false,
   onPoint,
+  item,
 }: {
   done?: boolean;
   check?: ReactNode;
@@ -68,6 +69,8 @@ export function EventRow({
   menu?: () => (MenuEntry | false | null | undefined)[];
   pointed?: boolean;
   onPoint?: (on: boolean) => void;
+  /** Who it is, when it can go from one list to another: it is seen going there. */
+  item?: string;
 }) {
   const openMenu = useMenuButton();
   const contextMenu = useContextMenu();
@@ -82,6 +85,7 @@ export function EventRow({
   return (
     <li
       className={`ev-item${done ? ' is-done' : ''}${pointed ? ' is-pointed' : ''}`}
+      data-item={item}
       // Not the mouse events: those leave a row after the mouse is already on what it points at.
       onPointerEnter={onPoint && (() => onPoint(true))}
       onPointerLeave={onPoint && (() => onPoint(false))}

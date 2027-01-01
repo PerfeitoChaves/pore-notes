@@ -494,6 +494,58 @@ test('The line of the money and the dots of the guests say what they show, with 
   await phone.locator('.ev-flow-said').getByText('Pago até hoje').waitFor();
 });
 
+test('What enters, leaves or opens in an event makes room for itself, and nothing jumps', { skip, timeout: 60000 }, async (t) => {
+  const { browser, url } = await openApp(t);
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1400 } });
+  page.setDefaultTimeout(8000);
+  await page.clock.setFixedTime(new Date(HUBS_NOW));
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await openHubs(page);
+  await page.locator('[data-opens="screen:events"]:visible:not(.stage-ghost *)').first().click();
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate;
+    window.moved = [];
+    Element.prototype.animate = function (frames, timing) {
+      const what = Array.isArray(frames) ? Object.keys(frames[0])[0] : '';
+      window.moved.push(`${this.className} ${what}`);
+      return animate.call(this, frames, timing);
+    };
+  });
+  /** What moved because of this: who it is, and how. */
+  const moved = async (act) => {
+    await page.evaluate(() => { window.moved.length = 0; });
+    await act();
+    await page.waitForTimeout(100);
+    return page.evaluate(() => window.moved.join('\n'));
+  };
+
+  await openView(page, ['Cronograma']);
+  const fold = page.locator('.ev-fold').first();
+  const closed = await moved(() => fold.click());
+  assert.match(closed, /^ev-list .*scale$/m, 'the tasks of a phase that closes shrink away');
+  assert.match(closed, /^ev-section translate$/m, 'the phases after it come up');
+  await fold.click();
+  const add = page.getByRole('textbox', { name: /^Adicionar tarefa em/ }).first();
+  await add.fill('Provar o bolo');
+  const added = await moved(() => add.press('Enter'));
+  assert.match(added, /^ev-item scale$/m, 'a new task grows in its place');
+  assert.match(added, /^ev-add-line translate$/m, 'and the line to write the next one goes down');
+
+  await openView(page, ['Fornecedores']);
+  const opened = await moved(() => page.locator('.ev-vendor-row').first().click());
+  assert.match(opened, /^ev-vendor-body scale$/m, 'what a supplier has inside opens');
+  assert.match(opened, /^ev-section translate$/m, 'the suppliers after it go down');
+  const missing = await moved(() => page.locator('.ev-missing-head').click());
+  assert.match(missing, /^ev-chip-row scale$/m, 'what is still missing opens');
+  assert.match(missing, /^ translate$/m, 'and all of the suppliers go down');
+  const seen = await moved(() => page.getByRole('tab', { name: 'Funil' }).click());
+  assert.doesNotMatch(seen, /^ev-sections /m, 'another view takes the place of this one at once');
+
+  await openView(page, ['Convidados']);
+  const found = await moved(() => page.locator('.ev-search-wrap input').first().fill('três'));
+  assert.match(found, /^ev-item.* translate$/m, 'the guest that was found comes up');
+});
+
 test('The invite is shown as the picture that goes out, whatever the theme of the app', { skip, timeout: 60000 }, async (t) => {
   const { browser, url } = await openApp(t);
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
