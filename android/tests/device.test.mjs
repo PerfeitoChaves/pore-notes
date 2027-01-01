@@ -14,6 +14,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { promisify } from 'node:util';
+import { strFromU8, unzipSync } from 'fflate';
 import { _android } from 'playwright-core';
 import { epub, litSentence } from '../../desktop/tests/book.mjs';
 
@@ -758,6 +759,32 @@ describe('The app on an Android', () => {
     await drive.waitFor({ state: 'detached' });
   }, { seconds: 240, anew: true });
 
+  step('leaves a copy of everything in the documents of the phone, and opens it again', async () => {
+    const folder = '/sdcard/Documents/Pore';
+    const there = async () => (await shell(`ls ${folder} 2> /dev/null || true`)).split('\n').filter((name) => name.startsWith('pore-copia-'));
+    await command('configuracoes preferencias', 'Configurações globais do pore.');
+    await tap(page.getByRole('button', { name: 'Dados & nuvem' }));
+    const card = page.locator('.copies-card');
+    const before = await there();
+    await tap(card.getByRole('button', { name: 'Copiar agora' }));
+    // It may be the second one of the day, which takes the place of the first.
+    const name = await until('the copy is there', async () => {
+      const now = await there();
+      return now.length === 1 && now[0] !== before[0] && now[0];
+    }, 40);
+    const files = unzipSync(await adb('exec-out', 'cat', `${folder}/${name}`));
+    assert.ok(JSON.parse(strFromU8(files['workspace.json'])).notes.some((note) => note.title === 'Escrito no telefone'));
+    await tap(card.getByRole('button', { name: 'Voltar para uma cópia' }));
+    await shoot('10-copias');
+    await tap(card.getByRole('button', { name: /^Restaurar a cópia/ }).first());
+    const ask = page.getByRole('dialog').filter({ hasText: 'substituirá o espaço atual' });
+    await ask.waitFor();
+    // The settings have made way for the question.
+    await card.waitFor({ state: 'detached' });
+    await tap(ask.getByRole('button', { name: 'Cancelar' }));
+    await ask.waitFor({ state: 'detached' });
+  }, { seconds: 150, anew: true });
+
   // Only a launcher can place a widget. Its window is opened as a touch on one does: by who may, here the system itself.
   step('takes down an expense and an income from the home screen, and has them in the app', async () => {
     const known = await shell('dumpsys appwidget');
@@ -775,7 +802,7 @@ describe('The app on an Android', () => {
         const screen = await shell(`uiautomator dump ${dump} > /dev/null && cat ${dump}`);
         return screen.includes(sum) && /id\/expense_save"[^>]*? bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(screen);
       });
-      await shoot(`10-${flow === 'income' ? 'entrada' : 'gasto'}-${digits}`);
+      await shoot(`11-${flow === 'income' ? 'entrada' : 'gasto'}-${digits}`);
       const [left, top, right, bottom] = save.slice(1).map(Number);
       await finger(`${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
       await until('its window leaves', async () => !(await front()).includes('PoreQuickExpenseActivity'));

@@ -32,6 +32,8 @@ export interface UseArchiveTransfersOptions {
   importProjectPlan: (plan: PlannedProjectImport) => Promise<ImportProjectResult | null>;
   importVaultPayload: (payload: ImportedVaultResult) => { noteCount: number; folderCount: number };
   restoreWorkspaceBackup: (backup: RestorableBackup) => Promise<void>;
+  /** Keeps what is here now. Nothing is restored when it throws. */
+  keepBefore: () => Promise<void>;
   applyPrefs: (next: UserPrefs) => void;
   setActiveFolderId: (id: string | null) => void;
   setMyDayOpen: (open: boolean) => void;
@@ -48,6 +50,7 @@ export function useArchiveTransfers({
   importProjectPlan,
   importVaultPayload,
   restoreWorkspaceBackup,
+  keepBefore,
   applyPrefs,
   setActiveFolderId,
   setMyDayOpen,
@@ -283,6 +286,7 @@ export function useArchiveTransfers({
   const confirmRestoreBackup = useCallback(
     async (parsed: RestorableBackup) => {
       if (readOnly) return;
+      await keepBefore();
       await restoreWorkspaceBackup(parsed);
       if (parsed.study) {
         writeStudySyncData(mergeStudySyncData(readStudySyncData(), parsed.study), 'data');
@@ -296,7 +300,7 @@ export function useArchiveTransfers({
       setBackupModal(null);
       showFeedback('Backup restaurado com sucesso');
     },
-    [applyPrefs, readOnly, restoreWorkspaceBackup, setActiveFolderId, setMyDayOpen, showFeedback],
+    [applyPrefs, keepBefore, readOnly, restoreWorkspaceBackup, setActiveFolderId, setMyDayOpen, showFeedback],
   );
 
   const handleTriggerImport = useCallback(() => {

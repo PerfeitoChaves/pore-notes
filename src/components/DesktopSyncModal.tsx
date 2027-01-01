@@ -278,15 +278,11 @@ export function DesktopSyncModal({
                 <div className="desktop-folder-pill">
                   <FolderIcon size={14} />
                   <strong>{vaultInfo.vaultDir}</strong>
-                  <span>
-                    · {vaultInfo.snapshotCount}{' '}
-                    {vaultInfo.snapshotCount === 1 ? 'snapshot diário' : 'snapshots diários'}
-                  </span>
                 </div>
               )}
               <p className="desktop-sync-hint">
-                Suas notas e a estrutura são gravadas direto no disco deste computador, com cópias
-                diárias de segurança em <code>snapshots/</code>.
+                Suas notas e a estrutura são gravadas direto no disco deste computador. Para voltar a um dia
+                anterior, com os arquivos, abra Configurações, Dados & nuvem, Cópia automática.
               </p>
               <div className="backup-confirm-actions">
                 <button

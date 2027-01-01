@@ -14,6 +14,8 @@ interface BackupModalProps {
   state: BackupModalState;
   noteCount: number;
   folderCount: number;
+  /** Whether what is here now is copied before the restore. */
+  keepsCurrent: boolean;
   onConfirmDownload: () => void;
   onExport: (options: { includeMedia: boolean; password?: string }) => Promise<void>;
   onDecrypted: (parsed: RestorableBackup) => void;
@@ -25,6 +27,7 @@ export function BackupModal({
   state,
   noteCount,
   folderCount,
+  keepsCurrent,
   onExport,
   onConfirmDownload,
   onDecrypted,
@@ -290,7 +293,9 @@ export function BackupModal({
                 {activeState.parsed.structure.folders.length === 1 ? 'pasta' : 'pastas'} e{' '}
                 <strong>{activeState.parsed.mediaRecords.length}</strong>{' '}
                 {activeState.parsed.mediaRecords.length === 1 ? 'mídia local' : 'mídias locais'}.
-                Faça um backup antes se desejar preservar o estado atual.
+                {keepsCurrent
+                  ? 'O que está aqui agora é guardado antes, em Cópia automática: dá para voltar.'
+                  : 'Faça um backup antes se desejar preservar o estado atual.'}
               </p>
 
               {error && <p className="pin-error-msg" role="alert">{error}</p>}

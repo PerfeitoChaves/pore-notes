@@ -227,3 +227,29 @@ describe('Android home-screen widgets bridge', () => {
     assert.deepEqual(asked.filter((target) => !known.has(target)), []);
   });
 });
+
+describe('Android automatic copies bridge', () => {
+  const sends: Record<string, string[]> = {
+    keepCopy: ['filename', 'token'],
+    readCopy: ['filename', 'length', 'offset'],
+    removeCopies: ['filenames'],
+    listCopies: [],
+  };
+  const shelf = read('../src/lib/copyShelf.ts');
+
+  for (const [method, fields] of Object.entries(sends)) {
+    it(`${method}: the web side sends exactly what the plugin reads`, () => {
+      const reads = [...javaMethod(method).matchAll(/call\.get(?:String|Int|Array)\("([^"]+)"/g)].map((m) => m[1]);
+      assert.deepEqual(reads.sort(), fields);
+      const start = shelf.indexOf(`PoreNative.${method}(`);
+      assert.ok(start >= 0, `copyShelf does not call ${method}`);
+      const call = shelf.slice(start, shelf.indexOf(')', start) + 1);
+      for (const field of fields) assert.match(call, new RegExp(`\\b${field}\\b`), `TS does not send ${field}`);
+    });
+  }
+
+  it('the answers the web side reads are the ones the plugin gives', () => {
+    for (const field of ['available', 'copies']) assert.ok(javaReplies('listCopies').has(field), field);
+    assert.ok(javaReplies('readCopy').has('dataBase64'));
+  });
+});
