@@ -18,9 +18,10 @@ const PAGES = [
 const SCREENS = [...PAGES.map(({ id }) => `note:${id}`), 'screen:myday', 'screen:finances', 'screen:events', 'screen:gallery', 'screen:files'];
 
 /** The app with a page of each type, and a way to open any screen from the menu. */
-async function start(t, options) {
+async function start(t, options, before = async () => {}) {
   const { browser, url } = await openApp(t);
   const context = await browser.newContext({ locale: 'pt-BR', ...options });
+  await before(context);
   const app = await context.newPage();
   app.on('dialog', (d) => d.dismiss().catch(() => {}));
   app.setDefaultTimeout(10_000);
@@ -125,4 +126,53 @@ test('Sizes: on a phone the bar takes the name of the page once the big one is g
   // A screen with no big name of its own keeps it in the bar.
   await open('screen:gallery');
   await inBar.waitFor({ state: 'visible' });
+});
+
+test('Sizes: on Android the strips around the page have the colour of both bars, on every screen', { skip, timeout: 90000 }, async (t) => {
+  // Android paints the strip of the clock and the one under the page in the one colour the app tells it.
+  let told = null;
+  const { app, open } = await start(t, PHONE, async (context) => {
+    await context.exposeFunction('paintFrame', ({ color }) => { told = color; });
+    await context.addInitScript(() => {
+      window.androidBridge = { postMessage() {} };
+      window.Capacitor = {
+        PluginHeaders: [{ name: 'PoreNative', methods: [{ name: 'setFrame', rtype: 'promise' }, { name: 'addListener' }, { name: 'removeListener' }] }],
+        nativePromise: async (plugin, method, options) => (method === 'setFrame' ? window.paintFrame(options) : {}),
+        nativeCallback: () => '1',
+      };
+    });
+  });
+  const wrong = [];
+  const look = async (where) => {
+    await app.waitForTimeout(500);
+    const png = (await app.screenshot()).toString('base64');
+    const seen = await app.evaluate(async (png) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      canvas.drawImage(image, 0, 0);
+      return [2, image.height - 3].map((y) => [...canvas.getImageData(4, y, 1, 1).data].slice(0, 3));
+    }, png);
+    const strip = [1, 3, 5].map((i) => parseInt(told.slice(i, i + 2), 16));
+    for (const [i, bar] of ['top', 'bottom'].entries()) {
+      if (seen[i].some((n, c) => Math.abs(n - strip[c]) > 1)) wrong.push(`${where}: the strip is ${strip}, and the ${bar} bar ${seen[i]}`);
+    }
+  };
+  const tour = async (theme) => {
+    await open('note:s-note');
+    await look(`${theme}, a note`);
+    await app.locator('.editor-stage').first().evaluate((e) => { e.scrollTop = 400; });
+    await look(`${theme}, further down the note`);
+    for (const id of ['screen:myday', 'note:s-kanban', 'screen:gallery']) {
+      await open(id);
+      await look(`${theme}, ${id}`);
+    }
+  };
+  await tour('light');
+  await app.getByRole('button', { name: 'Pesquisar páginas e comandos' }).click();
+  await app.locator('.palette-dialog input').fill('modo escuro');
+  await app.locator('.palette-dialog').getByText('Ativar modo escuro').first().click();
+  await app.locator('.palette-dialog').waitFor({ state: 'detached' });
+  await look('just turned dark');
+  await tour('dark');
+  assert.deepEqual(wrong, []);
 });

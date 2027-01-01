@@ -20552,13 +20552,14 @@ html[data-surface='jabuticaba'] .cal-now::before {
     visibility: hidden;
   }
 
+  /* Only its line goes. Android paints the strips of the clock and under the page in the colour of this bar, one
+     for both and read at once: it stays that of the bar at the bottom, and never fades into another. */
   .topbar.topbar--mobile {
-    transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+    transition: border-color var(--dur-fast) ease;
   }
 
   .topbar.topbar--mobile.topbar--on-page {
     border-bottom-color: transparent;
-    background: var(--bg-canvas);
   }
 
   /* The name, and under it when and for how long; the buttons at the edge. */
