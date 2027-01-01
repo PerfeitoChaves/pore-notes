@@ -1948,6 +1948,14 @@ a:focus-visible {
   position: relative;
 }
 
+/* The empty space under the text, down to the end of the page: a click there writes there. */
+.writing-tail {
+  flex: 1 0 auto;
+  min-height: 64px;
+  margin-bottom: -64px;
+  cursor: text;
+}
+
 .writing-column[data-font='inter'] {
   --editor-font: var(--font-inter);
 }
@@ -5296,6 +5304,7 @@ a:focus-visible {
   .footer-bar,
   .block-gutter,
   .block-append-area,
+  .writing-tail,
   .group-action-bar,
   .selection-toolbar,
   .note-head-controls,

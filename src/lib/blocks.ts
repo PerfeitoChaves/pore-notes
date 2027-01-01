@@ -19,7 +19,7 @@ import {
   parseToggleHeader,
   parseVideoLine,
   splitTableRow,
-} from './markdown';
+} from './markdown.ts';
 
 export type EditorBlock =
   | { id: string; type: 'line'; text: string }
@@ -238,7 +238,12 @@ export function parseContentToBlocks(
     const line = lines[i];
 
     if (line.trim() === '') {
-      i += 1;
+      const from = i;
+      while (i < lines.length && lines[i].trim() === '') i += 1;
+      // One blank line only parts two blocks. Each empty line left in the note writes two more; at the
+      // start and at the end there is nothing to part.
+      const parts = from > 0 && i < lines.length ? 1 : 0;
+      for (let left = Math.floor((i - from - parts) / 2); left > 0; left -= 1) rawBlocks.push({ type: 'line', text: '' });
       continue;
     }
 

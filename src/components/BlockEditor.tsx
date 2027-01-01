@@ -14,6 +14,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 const InlineAiBar = lazy(() =>
   import('./InlineAiBar').then((m) => ({ default: m.InlineAiBar })),
@@ -243,6 +244,11 @@ function locateContentOffset(blocks: EditorBlock[], offset: number) {
 }
 
 type HighlightRegistry = Map<string, unknown>;
+/** What was copied often ends in line breaks, and those are no lines of the note. */
+function parsePasted(text: string): EditorBlock[] {
+  return parseContentToBlocks(text.replace(/\n\s*$/, ''));
+}
+
 function getHighlightRegistry(): HighlightRegistry | null {
   const w = window as Window & { CSS?: { highlights?: HighlightRegistry }; Highlight?: unknown };
   return w.Highlight ? w.CSS?.highlights ?? null : null;
@@ -439,6 +445,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
     const fileDragDepthRef = useRef(0);
     const lastPointerInsideRootRef = useRef(true);
+    const selectedBlockIdsRef = useRef(selectedBlockIds);
+    selectedBlockIdsRef.current = selectedBlockIds;
     const draggingIdsRef = useRef<string[]>([]);
 
     useEffect(() => {
@@ -446,6 +454,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const root = document.getElementById('root');
         const target = e.target as Node | null;
         lastPointerInsideRootRef.current = Boolean(root && target && root.contains(target));
+        selectionAtPressRef.current = selectedBlockIdsRef.current.length > 0;
       };
       window.addEventListener('pointerdown', trackPointerOrigin, true);
       return () => window.removeEventListener('pointerdown', trackPointerOrigin, true);
@@ -492,6 +501,20 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         freshBlockIdsRef.current.delete(blockId);
       }, 220);
     }, []);
+    /** Empty lines that a click under the text opened. While nothing is written in or under them they are
+        only on the screen: a click that came to nothing leaves the note as it was. */
+    const openedLinesRef = useRef<Set<string>>(new Set());
+    const withoutOpenedLines = useCallback((all: EditorBlock[]) => {
+      let end = all.length;
+      for (; end > 1; end -= 1) {
+        const last = all[end - 1];
+        if (last.type !== 'line' || last.text !== '' || !openedLinesRef.current.has(last.id)) break;
+      }
+      return end === all.length ? all : all.slice(0, end);
+    }, []);
+    /** Whether the press under way is one in the empty space, and not one that lets a selection or a menu go. */
+    const blankPressRef = useRef(false);
+    const selectionAtPressRef = useRef(false);
     const historyRef = useRef<EditorHistoryState>({
       noteId: note.id,
       past: [],
@@ -531,6 +554,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         lastNoteIdRef.current = note.id;
         lastEmittedContentRef.current = note.content;
         freshBlockIdsRef.current.clear();
+        openedLinesRef.current.clear();
         historyRef.current = {
           noteId: note.id,
           past: [],
@@ -605,19 +629,19 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
 
         const ensured = nextBlocks.length === 0 ? [createEmptyLineBlock('')] : nextBlocks;
         setBlocks(ensured);
-        const serialized = serializeBlocksToContent(ensured);
+        const serialized = serializeBlocksToContent(withoutOpenedLines(ensured));
         lastEmittedContentRef.current = serialized;
         onUpdateContent(serialized);
         onTypingActivity();
       },
-      [captureCurrentSnap, note.id, onUpdateContent, onTypingActivity],
+      [captureCurrentSnap, note.id, onUpdateContent, onTypingActivity, withoutOpenedLines],
     );
 
     const applyHistorySnapshot = useCallback(
       (snap: HistorySnap) => {
         const ensured = snap.blocks.length === 0 ? [createEmptyLineBlock('')] : snap.blocks;
         setBlocks(ensured);
-        const serialized = serializeBlocksToContent(ensured);
+        const serialized = serializeBlocksToContent(withoutOpenedLines(ensured));
         lastEmittedContentRef.current = serialized;
         onUpdateContent(serialized);
         onTypingActivity();
@@ -633,7 +657,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         }
         setFocusedBlockId(null);
       },
-      [focusBlockAt, onTypingActivity, onUpdateContent],
+      [focusBlockAt, onTypingActivity, onUpdateContent, withoutOpenedLines],
     );
 
     const handleUndo = useCallback((): boolean => {
@@ -888,6 +912,12 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         el.placeCaretAtPoint(point.x, point.y);
       }
     }, [blocks, focusedBlockId, focusRequests]);
+
+    // Opened lines go once another line of the note is the one written in.
+    useEffect(() => {
+      if (!focusedBlockId || openedLinesRef.current.size === 0 || openedLinesRef.current.has(focusedBlockId)) return;
+      setBlocks(withoutOpenedLines);
+    }, [focusedBlockId, withoutOpenedLines]);
 
     // Auto-resize focused textarea
     useLayoutEffect(() => {
@@ -2496,7 +2526,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         const clipText = rawClip || lastCopiedBlocksMarkdown.replace(/\r\n?/g, '\n');
         if (clipText.trim()) {
           e.preventDefault();
-          const parsed = parseContentToBlocks(clipText);
+          const parsed = parsePasted(clipText);
           if (parsed.length > 0) {
             const currentBlocks = blocksRef.current;
             const selectedSet = new Set(selectedBlockIds);
@@ -2522,7 +2552,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         rawClip.trim()
       ) {
         e.preventDefault();
-        const parsed = parseContentToBlocks(rawClip);
+        const parsed = parsePasted(rawClip);
         if (parsed.length > 0) {
           const currentBlocks = blocksRef.current;
           const insertAt = getInsertionIndex();
@@ -2589,7 +2619,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             const end = active.selectionEnd;
             const suffix = blk.text.slice(end);
             const merged = `${blk.text.slice(0, start)}${rawClip}${suffix}`;
-            const parsed = parseContentToBlocks(merged);
+            const parsed = parsePasted(merged);
             if (parsed.length > 0) {
               e.preventDefault();
               parsed.forEach((b) => markFreshBlock(b.id));
@@ -2663,9 +2693,49 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
     };
 
     // Marquee selection in empty editor margins
+    /** Is this spot under the last line, with nothing there? */
+    const isBlankBelow = (e: ReactMouseEvent<HTMLDivElement>) => {
+      const target = e.target as HTMLElement;
+      if (target !== e.currentTarget && !target.classList.contains('writing-tail')) return false;
+      const last = blockRowRefs.current[blocks[blocks.length - 1].id];
+      return Boolean(last) && e.clientY > last!.getBoundingClientRect().bottom;
+    };
+
+    /** Opens lines down to this height, as on paper, with the caret in the one that is there. */
+    const openLinesTo = (clientY: number) => {
+      const lastRow = blockRowRefs.current[blocks[blocks.length - 1].id];
+      if (!lastRow) return;
+      const from = lastRow.getBoundingClientRect().bottom;
+      const open = () => {
+        const line = createEmptyLineBlock('');
+        openedLinesRef.current.add(line.id);
+        return line;
+      };
+      const lines = [open()];
+      // The first one tells how tall a line is, in this font and at this size.
+      flushSync(() => setBlocks([...blocks, ...lines]));
+      const row = blockRowRefs.current[lines[0].id];
+      const step = row ? row.getBoundingClientRect().bottom - from : 0;
+      // What stands under the text goes down with each line, so there the height says nothing.
+      if (step > 0 && childSubpages.length + backlinks.length === 0) {
+        while (from + step * lines.length < clientY) lines.push(open());
+      }
+      if (lines.length > 1) setBlocks([...blocks, ...lines]);
+      focusBlockAt(lines[lines.length - 1].id, 0);
+    };
+
+    const handleContainerClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+      const pressed = blankPressRef.current;
+      blankPressRef.current = false;
+      if (pressed && isBlankBelow(e)) openLinesTo(e.clientY);
+    };
+
     const handleContainerMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
+      blankPressRef.current = false;
       if (e.button !== 0) return;
       const target = e.target as HTMLElement;
+      blankPressRef.current =
+        !e.shiftKey && !selectionAtPressRef.current && !slashState && !wikiState && isBlankBelow(e);
       // Only start marquee when clicking outside interactive inputs/blocks
       if (
         target.closest(
@@ -2689,6 +2759,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
           document.documentElement.classList.add('pore-marquee-dragging');
         }
         started = true;
+        blankPressRef.current = false;
         window.getSelection()?.removeAllRanges();
 
         const rect: MarqueeRect = {
@@ -2860,6 +2931,7 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
         data-font={font}
         style={{ ['--editor-font-size' as string]: `${fontSize}px` }}
         onMouseDown={handleContainerMouseDown}
+        onClick={handleContainerClick}
         onKeyDownCapture={handleContainerKeyDownCapture}
         onDragEnter={handleContainerDragEnter}
         onDragOver={handleContainerDragOver}
@@ -4605,6 +4677,8 @@ export const BlockEditor = forwardRef<EditorCommandHandle, BlockEditorProps>(
             }}
           />
         )}
+
+        <div className="writing-tail" aria-hidden="true" />
       </div>
     );
   },

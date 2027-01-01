@@ -397,12 +397,14 @@ export function startTypingMotion({ fieldHost, letters: withLetters }: TypingMot
 
   // --- Lines -----------------------------------------------------------------
 
-  /** What comes after a line: the other lines, then whatever is under the list. One at a time: a page may be long. */
+  /** What comes after a line: the other lines, then whatever is under the list, but not the empty space at the
+      end. Sliding it would put it over the last line, and take its clicks. One at a time: a page may be long. */
   function* under(line: Element): Generator<HTMLElement> {
     const row = line.closest('.block-row');
     for (const above of [row, row?.closest('.block-list')]) {
       for (let next = above?.nextElementSibling; next; next = next.nextElementSibling) {
-        if (next instanceof HTMLElement && next !== layer.root && next.offsetHeight > 0) yield next;
+        if (!(next instanceof HTMLElement) || next === layer.root || next.matches('.writing-tail')) continue;
+        if (next.offsetHeight > 0) yield next;
       }
     }
   }
