@@ -181,3 +181,26 @@ test('In Markdown a click under the text writes there too', { skip, timeout: 600
     before.updatedAt = (await kept()).updatedAt;
   }
 });
+
+test('The empty space never covers the lines, not even while quick Enters push it down', { skip, timeout: 60000 }, async (t) => {
+  const { page, rows, press, write, middle } = await start(t, PC);
+  await write('Primeira');
+  await middle(rows.first());
+  // Each Enter slides what is under the line. Held at their start, the slides add up as on a busy computer.
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('Enter');
+    await page.evaluate(() => {
+      for (const a of document.getAnimations()) {
+        if (a.playState !== 'running') continue;
+        a.pause();
+        a.currentTime = 0;
+      }
+    });
+  }
+  await page.keyboard.type('Ultima');
+  const line = page.locator(`.block-row${LIVE} .rich-line`);
+  const box = await line.boundingBox();
+  await press(box.x + box.width - 60, box.y + box.height / 2);
+  await page.keyboard.type(' linha');
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Ultima linha');
+});
