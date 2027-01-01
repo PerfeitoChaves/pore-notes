@@ -3,9 +3,9 @@
    ========================================================================== */
 
 .library-screen {
-  width: min(1180px, 100%);
+  width: min(var(--page-board), 100%);
   margin: 0 auto;
-  padding: 32px 32px 72px;
+  padding: var(--page-pad);
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -19,16 +19,17 @@
 }
 
 .library-head-text h1 {
-  margin: 2px 0 4px;
-  font-size: 28px;
+  margin: 0 0 4px;
+  font-size: var(--text-28);
   font-weight: 600;
   letter-spacing: -0.025em;
+  line-height: 1.15;
   color: var(--ink-primary);
 }
 
 .library-head-text p {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
@@ -37,7 +38,7 @@
   align-items: center;
   gap: 6px;
   margin-bottom: 4px;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
 }
@@ -96,7 +97,7 @@
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .library-search input::-webkit-search-cancel-button {
@@ -112,7 +113,7 @@
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   cursor: pointer;
 }
 
@@ -126,7 +127,7 @@
   border-radius: 10px;
   border: 1px solid var(--border-strong);
   background-color: var(--bg-sidebar);
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1.45;
   color: var(--ink-primary);
 }
@@ -143,13 +144,13 @@
   align-items: center;
   gap: 6px;
   margin: 48px 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   text-align: center;
 }
 
 .library-empty strong {
-  font-size: 15px;
+  font-size: var(--text-16);
   font-weight: 600;
   color: var(--ink-primary);
 }
@@ -175,7 +176,6 @@
 }
 
 .media-library {
-  width: min(1240px, 100%);
   gap: 16px;
 }
 
@@ -211,7 +211,7 @@
 .media-chip {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-shrink: 0;
   height: 32px;
   max-width: 220px;
@@ -221,7 +221,7 @@
   background: transparent;
   color: var(--ink-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   line-height: 1;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -284,7 +284,7 @@
 
 .media-chip-count {
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -304,14 +304,14 @@
   margin: 0;
   padding: 10px 0 8px;
   background-color: var(--bg-canvas);
-  font-size: 15px;
+  font-size: var(--text-16);
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--ink-primary);
 }
 
 .media-section-title span {
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 400;
   letter-spacing: 0;
   color: var(--ink-muted);
@@ -404,7 +404,7 @@
   border-radius: 5px;
   background-color: rgb(0 0 0 / 0.6);
   color: #fff;
-  font-size: 10px;
+  font-size: var(--text-11);
   font-weight: 600;
   line-height: 1;
   pointer-events: none;
@@ -422,7 +422,7 @@
   border-radius: 0 0 8px 8px;
   background: linear-gradient(transparent, rgb(0 0 0 / 0.72));
   color: #fff;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.35;
   opacity: 0;
   pointer-events: none;
@@ -443,7 +443,7 @@
   background: transparent;
   color: rgb(255 255 255 / 0.78);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-12);
   text-align: left;
   cursor: pointer;
 }
@@ -536,7 +536,7 @@
   background: transparent;
   color: var(--ink-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-12);
   text-align: left;
 }
 
@@ -569,7 +569,7 @@ button.files-column:hover,
   position: relative;
   min-height: 58px;
   border-radius: 10px;
-  font-size: 13px;
+  font-size: var(--text-13);
   color: var(--ink-secondary);
   transition: background-color var(--dur-fast) ease;
 }
@@ -631,7 +631,7 @@ button.files-column:hover,
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-14);
   line-height: 1.35;
   text-align: left;
   overflow: hidden;
@@ -662,7 +662,7 @@ button.files-column:hover,
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -700,7 +700,7 @@ button.files-column:hover,
 }
 
 .file-row-origin {
-  font-size: 0.78rem;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -814,13 +814,13 @@ button.files-column:hover,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 500;
 }
 
 .viewer-title span,
 .viewer-count {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: rgb(255 255 255 / 0.62);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -845,7 +845,7 @@ button.files-column:hover,
   background-color: rgb(255 255 255 / 0.12);
   color: #fff;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   cursor: pointer;
 }
 
@@ -935,7 +935,7 @@ button.files-column:hover,
 .viewer-note {
   max-width: 44ch;
   margin: 0;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.5;
   text-align: center;
 }
@@ -999,7 +999,7 @@ button.files-column:hover,
 .file-card-name {
   max-width: 100%;
   overflow-wrap: anywhere;
-  font-size: 15px;
+  font-size: var(--text-16);
   font-weight: 600;
   text-align: center;
 }
@@ -1073,7 +1073,7 @@ button.files-column:hover,
   align-items: center;
   justify-content: center;
   gap: 16px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
 }
@@ -1119,7 +1119,7 @@ button.files-column:hover,
   min-height: 0;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 
 .reader--message {
@@ -1158,7 +1158,7 @@ button.files-column:hover,
 .reader-count,
 .reader-hint {
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1207,7 +1207,7 @@ button.files-column:hover,
 
 .reader-btn--text {
   width: 48px;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1220,9 +1220,9 @@ button.files-column:hover,
 .reader-page {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   color: var(--ink-muted);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1257,7 +1257,7 @@ button.files-column:hover,
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-14);
 }
 
 .reader-search input::-webkit-search-cancel-button {
@@ -1278,7 +1278,7 @@ button.files-column:hover,
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-14);
 }
 
 .reader-body {
@@ -1301,12 +1301,12 @@ button.files-column:hover,
   margin: 0;
   padding: 14px;
   color: var(--ink-muted);
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 
 .reader-prose {
   padding: 20px clamp(16px, 5%, 44px) 40px;
-  font-size: 15px;
+  font-size: var(--text-16);
   line-height: 1.65;
 }
 
@@ -1364,7 +1364,7 @@ button.files-column:hover,
   background: transparent;
   color: var(--ink-secondary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -1502,7 +1502,7 @@ button.files-column:hover,
   justify-content: flex-end;
   gap: 6px;
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1536,7 +1536,7 @@ button.files-column:hover,
   padding: 10px 0 24px;
   outline-offset: -2px;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.6;
 }
 
@@ -1584,7 +1584,7 @@ button.files-column:hover,
 .json-tree {
   padding: 12px 16px 28px;
   font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   line-height: 1.7;
 }
 
@@ -1647,7 +1647,7 @@ button.files-column:hover,
 
 .json-size {
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
 }
 
 .json-more {
@@ -1666,7 +1666,7 @@ button.files-column:hover,
 .sheet table {
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 
 .sheet :is(td, th) {
@@ -1693,7 +1693,7 @@ button.files-column:hover,
   position: sticky;
   background-color: var(--bg-sidebar);
   color: var(--ink-muted);
-  font-size: 11.5px;
+  font-size: var(--text-12);
   font-weight: 400;
   text-align: center;
 }
@@ -1732,7 +1732,7 @@ button.files-column:hover,
 
 .slides figcaption {
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   text-align: center;
 }
 
@@ -1842,7 +1842,7 @@ button.files-column:hover,
 
 .zip-size {
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2192,7 +2192,7 @@ img.peek-paper {
   align-self: center;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   width: 78%;
   margin: 0;
   padding: 0;
@@ -2241,7 +2241,7 @@ img.peek-paper {
 }
 
 .file-tile .file-row-open {
-  font-size: 13.5px;
+  font-size: var(--text-14);
 }
 
 .file-tile .file-row-open::after {
@@ -2250,7 +2250,7 @@ img.peek-paper {
 
 .file-tile-meta {
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 
 /* The list at one side, the picked file at the other: only they scroll. */
@@ -2310,7 +2310,7 @@ img.peek-paper {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   line-height: 1.35;
 }
 
@@ -2339,7 +2339,7 @@ img.peek-paper {
   gap: 1px;
   min-width: 0;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   white-space: nowrap;
 }
@@ -2351,7 +2351,7 @@ img.peek-paper {
 
 .files-panel-title strong {
   color: var(--ink-primary);
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 600;
 }
 
@@ -2392,14 +2392,6 @@ img.peek-paper {
 }
 
 @media (max-width: 767px) {
-  .library-screen {
-    padding: 20px 16px 96px;
-  }
-
-  .library-head-text h1 {
-    font-size: 24px;
-  }
-
   .library-head > .library-ghost-btn span {
     display: none;
   }
@@ -2488,7 +2480,7 @@ img.peek-paper {
 
   .gallery-grid {
     --row: 116px;
-    gap: 3px;
+    gap: 4px;
     margin: 0 -13px;
   }
 
@@ -2649,10 +2641,6 @@ img.peek-paper {
 
 /* ─────────────────────── The app as a file explorer ─────────────────────── */
 
-.media-library.files-screen-library {
-  width: min(1440px, 100%);
-}
-
 .media-content.is-pending {
   opacity: 0.72;
   transition: opacity 140ms ease;
@@ -2664,7 +2652,7 @@ img.peek-paper {
   flex: 1;
   min-height: 160px;
   color: var(--ink-muted);
-  font-size: 13px;
+  font-size: var(--text-13);
 }
 
 .files-load-more {
@@ -2706,7 +2694,6 @@ img.peek-paper {
     box-sizing: border-box;
     height: 100%;
     min-height: 480px;
-    padding-top: 12px;
     padding-bottom: 20px;
   }
 }
@@ -2737,7 +2724,7 @@ img.peek-paper {
   justify-content: space-between;
   gap: 6px;
   padding: 0 6px 4px;
-  font-size: 11px;
+  font-size: var(--text-12);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -2757,7 +2744,7 @@ img.peek-paper {
   background: transparent;
   color: var(--ink-muted);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--text-11);
   font-weight: 500;
   letter-spacing: 0;
   text-transform: none;
@@ -2788,7 +2775,7 @@ img.peek-paper {
   background: transparent;
   color: var(--ink-secondary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -2838,12 +2825,12 @@ img.peek-paper {
   display: grid;
   grid-template-columns: 18px 16px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-height: 30px;
   padding: 0 6px 0 calc(4px + var(--tree-depth, 0) * 14px);
   border-radius: 7px;
   color: var(--ink-secondary);
-  font-size: 13px;
+  font-size: var(--text-13);
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
@@ -2941,7 +2928,7 @@ img.peek-paper {
 }
 
 .files-tree-count {
-  font-size: 11px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
   padding-right: 2px;
@@ -2982,7 +2969,7 @@ img.peek-paper {
   background: transparent;
   color: var(--ink-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--text-12);
   text-align: left;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -3021,7 +3008,7 @@ img.peek-paper {
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   outline: none;
 }
 
@@ -3128,7 +3115,7 @@ img.peek-paper {
   background: transparent;
   color: var(--ink-muted);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--text-13);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -3154,7 +3141,7 @@ button.files-crumb:hover {
 .files-explorer-actions .library-ghost-btn {
   height: 28px;
   padding: 0 10px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
 }
 
 /* Where what is being dragged would go */
@@ -3173,7 +3160,7 @@ button.files-crumb:hover {
   border-radius: 8px;
   background-color: var(--ink-primary);
   color: var(--bg-canvas);
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
 }
 
@@ -3216,7 +3203,7 @@ button.files-crumb:hover {
   min-height: 34px;
   border-radius: 6px;
   color: var(--ink-muted);
-  font-size: 12.5px;
+  font-size: var(--text-13);
   transition: background-color var(--dur-fast) ease;
   /* Far from the screen a line is not drawn, only its room is kept. */
   content-visibility: auto;
@@ -3307,7 +3294,7 @@ button.files-crumb:hover {
 .files-explorer .files-table :is(.file-row-open, .explorer-row-open) {
   flex: 0 1 auto;
   min-width: 48px;
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 450;
 }
 
@@ -3324,7 +3311,7 @@ button.files-crumb:hover {
 .files-explorer .files-table :is(.file-row-page, .explorer-origin-link) {
   flex: 0 2 auto;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 
 .files-explorer .files-table .file-row-page button,
@@ -3355,7 +3342,7 @@ button.files-crumb:hover {
   background: transparent;
   color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 500;
   line-height: 1.35;
   text-align: left;
@@ -3454,7 +3441,7 @@ button.files-crumb:hover {
   display: grid;
   grid-template-columns: 18px 18px minmax(0, auto) auto minmax(0, 1fr) 28px;
   align-items: center;
-  column-gap: 7px;
+  column-gap: 8px;
   min-height: 34px;
   padding: 0 8px 0 6px;
   border-radius: 6px;
@@ -3486,7 +3473,7 @@ button.files-crumb:hover {
   align-items: center;
   min-width: 0;
   margin: 0;
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 400;
   white-space: nowrap;
 }
@@ -3596,7 +3583,7 @@ button.files-crumb:hover {
   padding: 0 12px;
   border-top: 1px solid var(--border-hairline);
   color: var(--ink-muted);
-  font-size: 12px;
+  font-size: var(--text-12);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3610,7 +3597,7 @@ button.files-crumb:hover {
   height: 26px;
   min-width: 0;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--text-12);
 }
 
 .explorer-status .library-ghost-btn span {
@@ -3701,7 +3688,7 @@ button.files-crumb:hover {
   }
 
   .files-explorer .files-table :is(.file-row-open, .explorer-row-open) {
-    font-size: 14.5px;
+    font-size: var(--text-14);
   }
 
   /* The box takes the place of the picture once something is picked. */
@@ -3824,7 +3811,7 @@ button.files-crumb:hover {
     border-radius: 14px;
     background-color: var(--bg-canvas);
     box-shadow: var(--shadow-floating);
-    font-size: 13px;
+    font-size: var(--text-12);
   }
 
   /* Over a notice that is still there, and not under it. */
@@ -3834,7 +3821,7 @@ button.files-crumb:hover {
 
   .explorer-status.is-busy :is(.library-ghost-btn, .explorer-status-close) {
     height: 36px;
-    font-size: 13px;
+    font-size: var(--text-12);
   }
 
   .explorer-status-close {
@@ -3844,5 +3831,17 @@ button.files-crumb:hover {
   /* On a narrow screen the room is for moving, which does the same in one go. */
   .explorer-status-cut {
     display: none;
+  }
+}
+
+/* Names that cut what is long: the room for a finger goes inside them. */
+@media (max-width: 767px) {
+  .files-crumb,
+  .explorer-group-name {
+    padding-block: 10px;
+  }
+
+  .explorer-group-name {
+    margin-block: -6px;
   }
 }

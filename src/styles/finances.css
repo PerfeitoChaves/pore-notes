@@ -32,7 +32,6 @@
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 1320px;
   width: 100%;
   color: var(--ink-primary);
 }
@@ -76,7 +75,7 @@
 }
 
 .fin-menu-label {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -98,7 +97,7 @@
 .fin-currency-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
+  gap: 6px;
 }
 
 .fin-currency-opt {
@@ -107,7 +106,7 @@
   border: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   font-weight: 550;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
@@ -139,7 +138,7 @@
   background: var(--bg-sidebar);
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   outline: none;
   transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
 }
@@ -178,7 +177,7 @@
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 5px;
+  gap: 6px;
   padding: 2px 0;
 }
 
@@ -202,31 +201,8 @@
   background: var(--bg-hover);
 }
 
-.fin-hero-symbol {
-  font-size: clamp(1.2rem, 2.2vw, 1.55rem);
-  font-weight: 700;
-  color: var(--ink-secondary);
-  align-self: flex-start;
-  margin-top: 0.24em;
-  margin-right: 4px;
-  letter-spacing: -0.02em;
-}
-
-.fin-hero-whole {
-  font-size: clamp(2.85rem, 5.2vw, 3.85rem);
-  font-weight: 800;
-  color: var(--ink-primary);
-}
-
-.fin-hero-decimal {
-  font-size: clamp(1.5rem, 2.8vw, 2.1rem);
-  font-weight: 700;
-  color: var(--ink-muted);
-  margin-left: 1px;
-}
-
 .fin-hero-caption {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 500;
   color: var(--ink-muted);
   display: inline-flex;
@@ -239,14 +215,14 @@
   margin-top: 6px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fin-budget-bar-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -390,8 +366,8 @@
 .fin-cal-month-title {
   display: flex;
   align-items: baseline;
-  gap: 7px;
-  font-size: 1.18rem;
+  gap: 8px;
+  font-size: var(--text-18);
   letter-spacing: -0.025em;
   margin: 0;
 }
@@ -420,7 +396,7 @@
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -462,7 +438,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-cal-weekday {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 550;
   color: var(--ink-muted);
   padding: 4px 0;
@@ -472,7 +448,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 .fin-cal-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 5px 3px;
+  gap: 6px 4px;
 }
 
 .fin-day {
@@ -511,7 +487,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-day-num {
-  font-size: 0.9rem;
+  font-size: var(--text-14);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   width: 28px;
@@ -571,7 +547,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
   border-radius: 999px;
   background: var(--accent-solid);
   color: var(--accent-contrast);
-  font-size: 0.62rem;
+  font-size: var(--text-11);
   font-weight: 750;
   line-height: 17px;
   text-align: center;
@@ -591,7 +567,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  font-size: 0.63rem;
+  font-size: var(--text-11);
   font-weight: 750;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -647,7 +623,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-kpi-label {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 550;
   color: var(--ink-muted);
   white-space: nowrap;
@@ -656,7 +632,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-kpi-value {
-  font-size: 1.04rem;
+  font-size: var(--text-16);
   font-weight: 750;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
@@ -667,7 +643,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-kpi-sub {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   display: flex;
   align-items: center;
@@ -699,14 +675,14 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 
 .fin-card-title {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: var(--text-14);
   font-weight: 650;
   letter-spacing: -0.015em;
   color: var(--ink-primary);
 }
 
 .fin-card-subtitle {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -842,13 +818,13 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-badge-emoji {
-  font-size: 1.02rem;
+  font-size: var(--text-16);
   line-height: 1;
 }
 
 .fin-badge--sm .fin-badge-emoji,
 .fin-badge--xs .fin-badge-emoji {
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 
 .fin-badge-mono {
@@ -872,7 +848,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--accent-solid) 28%, var(--border-hairline));
   background: color-mix(in srgb, var(--accent-solid) 5%, var(--bg-sidebar));
-  font-size: 0.81rem;
+  font-size: var(--text-13);
 }
 
 .fin-day-focus-title {
@@ -917,7 +893,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
   font-family: var(--font-sans);
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   font-weight: 550;
   cursor: pointer;
   outline: none;
@@ -945,14 +921,14 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 .fin-cat-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 26px;
   padding: 0 9px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
@@ -989,7 +965,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 .fin-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   padding: 10px 11px;
   border-radius: 13px;
   border: 1px solid var(--border-hairline);
@@ -1036,7 +1012,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-row-title {
-  font-size: 0.88rem;
+  font-size: var(--text-14);
   font-weight: 650;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -1045,7 +1021,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-row-tag {
-  font-size: 0.66rem;
+  font-size: var(--text-11);
   font-weight: 650;
   padding: 1.5px 6px;
   border-radius: 999px;
@@ -1065,7 +1041,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-row-sub {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -1088,7 +1064,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 
 .fin-row-amount {
   font-variant-numeric: tabular-nums;
-  font-size: 0.91rem;
+  font-size: var(--text-14);
   font-weight: 700;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -1100,7 +1076,7 @@ html:not([data-springs='on']) .fin-cal-nav-btn:active {
 }
 
 .fin-row-equiv {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -1145,7 +1121,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease, border-color var(--dur-fast) ease;
@@ -1221,7 +1197,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   position: absolute;
   right: 0;
   top: -17px;
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   font-weight: 650;
   color: var(--warn);
   background: var(--fin-card-bg);
@@ -1245,7 +1221,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-trend-val {
-  font-size: 0.67rem;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
@@ -1300,7 +1276,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-trend-month {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 550;
   color: var(--ink-muted);
 }
@@ -1321,7 +1297,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-cat-bar-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   border: none;
   background: transparent;
   padding: 4px 6px;
@@ -1340,19 +1316,19 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-13);
 }
 
 .fin-cat-bar-name {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .fin-cat-bar-count {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 450;
   color: var(--ink-muted);
 }
@@ -1367,7 +1343,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   color: var(--ink-muted);
   font-weight: 500;
   margin-left: 5px;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
 }
 
 .fin-cat-bar-track {
@@ -1431,12 +1407,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-split-label {
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-split-val {
-  font-size: 0.88rem;
+  font-size: var(--text-14);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -1451,7 +1427,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-inst-card {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 8px;
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--border-hairline);
@@ -1468,12 +1444,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-inst-left {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
 .fin-inst-name {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 650;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -1482,12 +1458,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-inst-meta {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-inst-remaining {
-  font-size: 0.82rem;
+  font-size: var(--text-13);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -1527,19 +1503,19 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  gap: 9px;
+  gap: 8px;
 }
 
 .fin-empty-title {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: var(--text-14);
   font-weight: 650;
   color: var(--ink-primary);
 }
 
 .fin-empty-desc {
   margin: 0;
-  font-size: 0.79rem;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   max-width: 390px;
   line-height: 1.45;
@@ -1547,7 +1523,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-field-hint {
   margin: -4px 0 0;
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   line-height: 1.4;
 }
@@ -1556,20 +1532,20 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 7px;
+  gap: 8px;
   margin-top: 4px;
 }
 
 .fin-quick-preset-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 5px 11px 5px 6px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-primary);
-  font-size: 0.77rem;
+  font-size: var(--text-12);
   font-weight: 550;
   cursor: pointer;
   transition:
@@ -1610,7 +1586,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-modal-title {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: var(--text-16);
   font-weight: 700;
   color: var(--ink-primary);
 }
@@ -1620,7 +1596,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 12px;
 }
 
 .fin-preset-strip {
@@ -1641,7 +1617,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
@@ -1669,11 +1645,11 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-form-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fin-form-field label {
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
 }
@@ -1694,7 +1670,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: none;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 0.79rem;
+  font-size: var(--text-13);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -1710,7 +1686,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 7px;
+  gap: 8px;
 }
 
 .fin-swatch {
@@ -1736,7 +1712,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.79rem;
+  font-size: var(--text-13);
   color: var(--ink-secondary);
   cursor: pointer;
 }
@@ -1773,14 +1749,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-btn-danger {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: var(--ctl-h-sm);
   padding: 0 11px;
   border-radius: var(--ctl-radius-sm);
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
   background: transparent;
   color: var(--danger);
-  font-size: 0.78rem;
+  font-size: var(--text-13);
   font-weight: 600;
   cursor: pointer;
 }
@@ -1800,7 +1776,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .day-fin-amount {
-  font-size: 1.38rem;
+  font-size: var(--text-24);
   font-weight: 800;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
@@ -1808,13 +1784,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .day-fin-amount-dec {
-  font-size: 0.96rem;
+  font-size: var(--text-16);
   font-weight: 650;
   color: var(--ink-muted);
 }
 
 .day-fin-sub {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -1858,7 +1834,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .day-fin-item-name {
-  font-size: 0.8rem;
+  font-size: var(--text-13);
   font-weight: 600;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -1867,7 +1843,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .day-fin-item-meta {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -1877,7 +1853,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .day-fin-item-val {
-  font-size: 0.8rem;
+  font-size: var(--text-13);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -1902,14 +1878,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-book-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 29px;
   padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -1944,7 +1920,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-book-pill-meta {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   font-weight: 600;
   padding: 0 5px;
   border-radius: 999px;
@@ -1984,7 +1960,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid color-mix(in srgb, var(--warn) 38%, var(--border-hairline));
   background: color-mix(in srgb, var(--warn) 8%, var(--bg-canvas));
   color: var(--ink-primary);
-  font-size: 0.82rem;
+  font-size: var(--text-13);
 }
 
 .fin-empty-dup-actions {
@@ -2019,7 +1995,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-hairline);
@@ -2110,14 +2086,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-trend-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fin-trend-dot--income {
@@ -2134,7 +2110,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   flex: 1;
   display: flex;
   align-items: stretch;
-  gap: 3px;
+  gap: 4px;
 }
 
 .fin-trend-bar-track--slim {
@@ -2174,7 +2150,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-goal-card {
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 12px;
   padding: 14px;
   border-radius: 14px;
   border: 1px solid var(--border-hairline);
@@ -2229,7 +2205,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.05rem;
+  font-size: var(--text-18);
   flex-shrink: 0;
 }
 
@@ -2245,7 +2221,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-account-name {
-  font-size: 0.88rem;
+  font-size: var(--text-14);
   font-weight: 700;
   color: var(--ink-primary);
   display: flex;
@@ -2255,7 +2231,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-account-type {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -2274,14 +2250,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-account-metric-label {
   display: block;
-  font-size: 0.69rem;
+  font-size: var(--text-12);
   font-weight: 550;
   color: var(--ink-muted);
 }
 
 .fin-account-metric-val {
   display: block;
-  font-size: 1.15rem;
+  font-size: var(--text-18);
   font-weight: 800;
   letter-spacing: -0.025em;
   font-variant-numeric: tabular-nums;
@@ -2290,7 +2266,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-account-metric-sub {
   display: block;
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   color: var(--ink-secondary);
@@ -2303,7 +2279,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-account-meta-line {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2313,13 +2289,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .fin-goal-progress-head > strong {
-  font-size: 1.02rem;
+  font-size: var(--text-16);
   font-weight: 800;
   color: var(--ink-primary);
 }
@@ -2338,7 +2314,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-secondary);
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -2369,13 +2345,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-cat-budget-list {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
 }
 
 .fin-cat-budget-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   padding: 6px 8px;
   border-radius: 10px;
   border: 1px solid var(--border-hairline);
@@ -2387,7 +2363,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.79rem;
+  font-size: var(--text-13);
 }
 
 .fin-cat-budget-vals {
@@ -2400,7 +2376,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   font-variant-numeric: tabular-nums;
   font-weight: 650;
   color: var(--ink-primary);
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 
 .fin-cat-budget-nums.is-warn {
@@ -2423,7 +2399,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-secondary);
-  font-size: 0.69rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -2437,20 +2413,20 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-cat-budget-form {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .fin-input--compact {
   height: 27px;
   padding: 0 8px;
-  font-size: 0.77rem;
+  font-size: var(--text-12);
   max-width: 132px;
 }
 
 .fin-btn-xs {
   height: 27px;
   padding: 0 8px;
-  font-size: 0.74rem;
+  font-size: var(--text-12);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -2478,7 +2454,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   background: transparent;
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: clamp(1.32rem, 2vw, 1.65rem);
   font-weight: 760;
   letter-spacing: -0.03em;
   width: auto;
@@ -2497,7 +2472,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   margin: 0;
   color: var(--ink-primary);
   font-family: var(--font-sans);
-  font-size: clamp(1.32rem, 2vw, 1.65rem);
   font-weight: 760;
   letter-spacing: -0.03em;
   line-height: 1.2;
@@ -2514,7 +2488,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-month-nav-label {
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 650;
   color: var(--ink-primary);
   min-width: 122px;
@@ -2554,14 +2528,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   padding: 10px 14px;
   border: none;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--ink-muted);
   font-family: var(--font-sans);
-  font-size: 0.84rem;
+  font-size: var(--text-14);
   font-weight: 560;
   white-space: nowrap;
   cursor: pointer;
@@ -2586,7 +2560,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-radius: 999px;
   background: var(--danger);
   color: var(--bg-canvas);
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -2618,7 +2592,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -2627,7 +2601,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-welcome-title {
   margin: 0;
-  font-size: clamp(1.25rem, 2.2vw, 1.65rem);
+  font-size: var(--text-24);
   font-weight: 760;
   letter-spacing: -0.025em;
   line-height: 1.25;
@@ -2635,7 +2609,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-welcome-desc {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: var(--text-14);
   line-height: 1.5;
   color: var(--ink-secondary);
 }
@@ -2694,7 +2668,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-exec-value {
-  font-size: clamp(1.22rem, 1.8vw, 1.52rem);
+  font-size: var(--text-24);
   font-weight: 780;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
@@ -2705,7 +2679,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-exec-sub {
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   line-height: 1.35;
 }
@@ -2722,7 +2696,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-kpi-chip {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   font-weight: 650;
   padding: 2px 7px;
   border-radius: 999px;
@@ -2732,7 +2706,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-delta-pill {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   font-weight: 650;
   padding: 2px 7px;
   border-radius: 999px;
@@ -2815,20 +2789,20 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-insight-title {
-  font-size: 0.8rem;
+  font-size: var(--text-13);
   font-weight: 680;
 }
 
 .fin-insight-detail {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-insight-cta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 0.72rem;
+  gap: 4px;
+  font-size: var(--text-12);
   font-weight: 650;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -2864,12 +2838,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-link-btn {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   border: none;
   background: transparent;
   padding: 2px 4px;
   color: var(--ink-secondary);
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
 }
@@ -2881,14 +2855,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-mini-pill-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-primary);
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 620;
   cursor: pointer;
   white-space: nowrap;
@@ -2905,7 +2879,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-inline-empty {
-  font-size: 0.8rem;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   padding: 12px 0;
   text-align: center;
@@ -2950,7 +2924,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-compact-title {
-  font-size: 0.82rem;
+  font-size: var(--text-13);
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -2961,12 +2935,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-compact-sub {
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-compact-val {
-  font-size: 0.82rem;
+  font-size: var(--text-13);
   font-weight: 680;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -2990,7 +2964,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   min-height: 22px;
 }
 
@@ -3039,7 +3013,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-donut-center-label {
-  font-size: 0.66rem;
+  font-size: var(--text-11);
   color: var(--ink-muted);
   max-width: 82px;
   overflow: hidden;
@@ -3048,13 +3022,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-donut-center-val {
-  font-size: 0.96rem;
+  font-size: var(--text-16);
   font-weight: 760;
   font-variant-numeric: tabular-nums;
 }
 
 .fin-donut-center-pct {
-  font-size: 0.68rem;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-secondary);
 }
@@ -3076,7 +3050,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: none;
   border-radius: 8px;
   background: transparent;
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   cursor: pointer;
   color: var(--ink-primary);
 }
@@ -3089,7 +3063,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-donut-row-left {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
 }
 
 .fin-donut-row-right {
@@ -3111,7 +3085,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-focus-budget-item {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
   border: none;
   background: transparent;
@@ -3135,14 +3109,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   gap: 8px;
 }
 
 .fin-mini-goal-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   width: 100%;
   padding: 6px 8px;
   border: 1px solid transparent;
@@ -3167,7 +3141,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-goal-ring-icon {
   position: absolute;
-  font-size: 0.95rem;
+  font-size: var(--text-16);
   line-height: 1;
 }
 
@@ -3195,13 +3169,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--text-13);
 }
 
 .fin-mini-card-name {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   font-weight: 620;
 }
 
@@ -3209,7 +3183,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   padding-top: 6px;
   border-top: 1px solid var(--border-hairline);
@@ -3217,7 +3191,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 /* Invoice status badges */
 .fin-inv-badge {
-  font-size: 0.65rem;
+  font-size: var(--text-11);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -3366,7 +3340,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-card-fallback-inst {
-  font-size: 0.66rem;
+  font-size: var(--text-11);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   opacity: 0.78;
@@ -3374,7 +3348,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-card-fallback-name {
-  font-size: 0.96rem;
+  font-size: var(--text-16);
   font-weight: 720;
   letter-spacing: -0.015em;
 }
@@ -3470,7 +3444,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-vcard-id {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -3479,7 +3453,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-vcard-inst {
-  font-size: 0.66rem;
+  font-size: var(--text-11);
   color: var(--ink-muted);
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -3490,7 +3464,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-vcard-name {
-  font-size: 0.94rem;
+  font-size: var(--text-16);
   font-weight: 720;
   color: var(--ink-primary);
   white-space: nowrap;
@@ -3507,12 +3481,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-vcard-label {
-  font-size: 0.66rem;
+  font-size: var(--text-11);
   color: var(--ink-muted);
 }
 
 .fin-vcard-amount strong {
-  font-size: 1.04rem;
+  font-size: var(--text-16);
   font-weight: 780;
   letter-spacing: -0.02em;
   color: var(--ink-primary);
@@ -3551,7 +3525,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -3648,7 +3622,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-month-mini-label {
-  font-size: 0.76rem;
+  font-size: var(--text-12);
   font-weight: 620;
   min-width: 96px;
   text-align: center;
@@ -3671,7 +3645,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-inv-summary-row strong {
-  font-size: 0.98rem;
+  font-size: var(--text-16);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3702,7 +3676,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   justify-content: space-between;
   padding: 4px 8px;
   border-bottom: 1px solid var(--border-hairline);
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -3718,13 +3692,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-radius: 5px;
   background: var(--bg-hover);
   color: var(--ink-secondary);
-  font-size: 0.67rem;
+  font-size: var(--text-12);
   font-weight: 560;
 }
 
 .fin-cat-chip--tag {
   font-family: var(--font-mono);
-  font-size: 0.69rem;
+  font-size: var(--text-12);
 }
 
 .fin-row-tag--transfer {
@@ -3742,7 +3716,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   background: transparent;
   padding: 3px 6px;
   border-radius: 7px;
-  font-size: 0.9rem;
+  font-size: var(--text-14);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--ink-primary);
@@ -3792,7 +3766,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -3818,11 +3792,11 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 
 .fin-rule-status {
-  font-size: 0.71rem;
+  font-size: var(--text-12);
   font-weight: 640;
 }
 
@@ -3848,7 +3822,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px dashed var(--border-strong);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.67rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
 }
@@ -3866,7 +3840,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-proj-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.78rem;
+  font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -3879,7 +3853,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-proj-table th {
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   font-weight: 650;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -3909,7 +3883,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   color: var(--ink-secondary);
   padding: 3px 0;
 }
@@ -3930,7 +3904,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   height: auto;
   padding: 9px 10px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   resize: vertical;
 }
 
@@ -3945,7 +3919,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 0.78rem;
+  font-size: var(--text-13);
 }
 
 .fin-imp-list {
@@ -3966,7 +3940,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   gap: 8px;
   padding: 7px 8px;
   border-radius: 8px;
-  font-size: 0.75rem;
+  font-size: var(--text-12);
   cursor: pointer;
 }
 
@@ -3990,7 +3964,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-imp-cat {
   font-weight: 600;
-  font-size: 0.7rem;
+  font-size: var(--text-12);
 }
 
 /* ─────────────────────────── Responsive & Reduced Motion ─────────────────────────── */
@@ -4043,7 +4017,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
   .fin-month-nav-label {
     min-width: 96px;
-    font-size: 0.78rem;
+    font-size: var(--text-12);
   }
 
   .fin-hub-actions {
@@ -4159,7 +4133,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--accent-solid) 24%, var(--border-hairline));
   background: color-mix(in srgb, var(--accent-solid) 6%, var(--bg-sidebar));
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--ink-secondary);
 }
 
@@ -4198,13 +4172,13 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding: 7px 4px;
   border-radius: 11px;
   border: 1px solid transparent;
   background: var(--bg-canvas);
   color: var(--ink-secondary);
-  font-size: 0.67rem;
+  font-size: var(--text-12);
   font-weight: 560;
   line-height: 1.15;
   text-align: center;
@@ -4241,7 +4215,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-picker-err {
   margin: 0;
-  font-size: 0.74rem;
+  font-size: var(--text-12);
   color: var(--danger);
 }
 
@@ -4306,7 +4280,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-subs-icons-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
   flex: 1;
   justify-content: center;
@@ -4333,7 +4307,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-sidebar);
   color: var(--ink-secondary);
-  font-size: 0.7rem;
+  font-size: var(--text-12);
   font-weight: 700;
   cursor: pointer;
 }
@@ -4357,7 +4331,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border-radius: 999px;
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -4391,7 +4365,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid color-mix(in srgb, #16a34a 35%, var(--border-hairline));
   background: color-mix(in srgb, #16a34a 10%, var(--bg-canvas));
   color: var(--ink-primary);
-  font-size: 0.82rem;
+  font-size: var(--text-13);
 }
 
 .fin-subs-grid {
@@ -4439,12 +4413,12 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-sub-card-metrics strong {
-  font-size: 0.86rem;
+  font-size: var(--text-14);
   color: var(--ink-primary);
 }
 
 .fin-sub-card-next {
-  font-size: 0.72rem;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
@@ -4464,7 +4438,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   border: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--ink-secondary);
-  font-size: 0.73rem;
+  font-size: var(--text-12);
   font-weight: 600;
   cursor: pointer;
   transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease;
@@ -4486,8 +4460,9 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
     flex-wrap: wrap;
   }
 
+  /* The drawing of the brand stays beside the name. */
   .fin-quick-add-name {
-    flex: 1 1 100%;
+    flex: 1 1 calc(100% - 48px);
   }
 
   .fin-quick-add-amount {
@@ -4530,7 +4505,15 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   }
 
   .fin-vcards-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A list as wide as the longest name of an account would leave the screen. */
+  .fin-quick-add-bar .fin-select,
+  .fin-sort-controls,
+  .fin-sort-controls .fin-select {
+    min-width: 0;
+    max-width: 100%;
   }
 }
 
@@ -4554,8 +4537,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .fin-page {
-  max-width: 1080px;
-  padding: 28px 32px 72px;
+  max-width: var(--page-wide);
   gap: 20px;
 }
 
@@ -4575,8 +4557,8 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-hub-heading,
 .fin-title-input {
-  font-size: 28px;
-  font-weight: 620;
+  font-size: var(--text-28);
+  font-weight: 600;
   letter-spacing: -0.025em;
   line-height: 1.15;
 }
@@ -4620,7 +4602,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   margin-bottom: -1px;
   background: transparent;
   color: var(--ink-muted);
-  font-size: 13.5px;
+  font-size: var(--text-14);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -4643,7 +4625,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-tab-badge {
-  font-size: 11px;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--danger);
   background: transparent;
@@ -4667,7 +4649,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-subnav-meta {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -4700,18 +4682,18 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-card-title {
-  font-size: 14px;
+  font-size: var(--text-14);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .fin-card-subtitle {
-  font-size: 12px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
 }
 
 .fin-kpi-label {
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
@@ -4719,14 +4701,14 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-kpi-value {
-  font-size: 19px;
+  font-size: var(--text-18);
   font-weight: 640;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 .fin-kpi-sub {
-  font-size: 11.5px;
+  font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -4758,7 +4740,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-clarity-val {
-  font-size: clamp(1.35rem, 2.4vw, 1.8rem);
+  font-size: var(--text-28);
   font-weight: 680;
   letter-spacing: -0.03em;
   line-height: 1.15;
@@ -4794,7 +4776,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--text-13);
   font-variant-numeric: tabular-nums;
 }
 
@@ -4830,7 +4812,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 .fin-metric-cell {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   padding: 14px 16px;
   min-width: 0;
 }
@@ -4898,21 +4880,21 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 }
 
 .fin-insight-title {
-  font-size: 13px;
+  font-size: var(--text-13);
   font-weight: 600;
   color: var(--ink-primary);
 }
 
 .fin-insight-detail {
-  font-size: 12.5px;
+  font-size: var(--text-13);
   color: var(--ink-muted);
 }
 
 .fin-insight-cta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12px;
+  gap: 4px;
+  font-size: var(--text-12);
   font-weight: 500;
   color: var(--ink-secondary);
   white-space: nowrap;
@@ -5031,7 +5013,7 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 .fin-day-group-head {
   padding: 0 4px 6px;
-  font-size: 12px;
+  font-size: var(--text-12);
   font-weight: 600;
   color: var(--ink-muted);
 }
@@ -5240,7 +5222,6 @@ html:not([data-springs='on']) .fin-pay-toggle:active {
 
 @media (max-width: 760px) {
   .fin-page {
-    padding: 16px 14px 64px;
     gap: 16px;
   }
 

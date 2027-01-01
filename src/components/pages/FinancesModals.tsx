@@ -1140,7 +1140,7 @@ export function FinanceItemModal({
           )}
 
           {error && (
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+            <p style={{ margin: 0, fontSize: 'var(--text-13)', color: 'var(--danger)' }} role="alert">
               {error}
             </p>
           )}
@@ -1748,7 +1748,7 @@ export function FinanceAccountModal({
           </div>
 
           {error && (
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+            <p style={{ margin: 0, fontSize: 'var(--text-13)', color: 'var(--danger)' }} role="alert">
               {error}
             </p>
           )}
@@ -1940,7 +1940,7 @@ export function PayInvoiceModal({
           </div>
 
           {error && (
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+            <p style={{ margin: 0, fontSize: 'var(--text-13)', color: 'var(--danger)' }} role="alert">
               {error}
             </p>
           )}
@@ -2210,7 +2210,7 @@ export function FinanceGoalModal({
           </div>
 
           {error && (
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+            <p style={{ margin: 0, fontSize: 'var(--text-13)', color: 'var(--danger)' }} role="alert">
               {error}
             </p>
           )}
@@ -2408,7 +2408,7 @@ export function GoalContributionModal({
           </div>
 
           {error && (
-            <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--danger)' }} role="alert">
+            <p style={{ margin: 0, fontSize: 'var(--text-13)', color: 'var(--danger)' }} role="alert">
               {error}
             </p>
           )}
@@ -2578,7 +2578,7 @@ export function StatementImportModal({
                     <ArrowLeftRightIcon size={12} />
                     <span>Inverter +/−</span>
                   </button>
-                  <label className="fin-check-row" style={{ fontSize: '0.76rem' }}>
+                  <label className="fin-check-row" style={{ fontSize: 'var(--text-12)' }}>
                     <input
                       type="checkbox"
                       checked={markPaid}

@@ -1095,7 +1095,7 @@ export function CanvasPage({
         >
           <ZoomInIcon size={14} />
         </button>
-        <button type="button" className="spec-subtle-btn" onClick={fitToScreen}>
+        <button type="button" className="spec-subtle-btn canvas-fit-btn" onClick={fitToScreen} aria-label="Ajustar">
           <MaximizeIcon size={14} />
           <span>Ajustar</span>
         </button>

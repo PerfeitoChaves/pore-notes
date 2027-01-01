@@ -36,6 +36,10 @@ import type { PinModalMode } from './PinModal';
 import { PomodoroPill } from './PomodoroPill';
 import { SegmentedControl } from './SegmentedControl';
 
+/** The pages that open with their own name in big letters, and where those are. */
+const TITLED_PAGES = new Set(['note', 'database', 'flashcards', 'agenda', 'kanban', 'matrix', 'checklist', 'routine']);
+const PAGE_TITLES = '.title-input, .preview-title, .spec-title-input, .folder-overview-title, .fin-hub-heading';
+
 interface TopBarProps {
   isMobile?: boolean;
   /** The desktop rail is showing: it owns the sidebar, search, galaxy, theme and settings buttons. */
@@ -209,6 +213,24 @@ export function TopBar({
         ? activeTitleDisplay
         : 'pore.';
 
+  // On a phone the page opens with its name in big letters, so the bar only takes it once those are gone.
+  const pageKey = `${activeFolder?.id ?? ''}|${activeNote?.id ?? ''}|${screenTitle ?? ''}`;
+  const [titleGoneOn, setTitleGoneOn] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isMobile) return;
+    const onScroll = ({ target }: Event) => {
+      if (!(target instanceof HTMLElement) || !target.matches('.spec-page-scroll, .editor-stage, .folder-overview') || target.closest('.stage-ghost')) return;
+      const title = target.querySelector(PAGE_TITLES);
+      const gone = !title || title.getBoundingClientRect().bottom < target.getBoundingClientRect().top;
+      setTitleGoneOn(gone ? pageKey : null);
+    };
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
+  }, [isMobile, pageKey]);
+  const pageShowsTitle = myDayOpen
+    ? screenTitle === 'Finanças'
+    : Boolean(activeFolder) || (hasActiveNote && !isLocked && !studyRecallMode && TITLED_PAGES.has(activePageType));
+
   if (isMobile) {
     const showMobilePomodoro =
       !readOnly && (studyTimerActive || activePageType === 'flashcards');
@@ -218,7 +240,7 @@ export function TopBar({
         cloudPhase === 'error' ||
         (cloudPhase === 'idle' && cloudPending));
     return (
-      <header className="topbar topbar--mobile chrome-fade">
+      <header className={`topbar topbar--mobile chrome-fade${pageShowsTitle && titleGoneOn !== pageKey ? ' topbar--on-page' : ''}`}>
         <div className="topbar-left">
           {!readOnly && saveState === 'error' ? (
             <button type="button" className="save-error-pill" onClick={onExportBackup}>
