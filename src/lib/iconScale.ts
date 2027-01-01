@@ -2,7 +2,7 @@
  * The one ruler every icon and emoji of the interface is drawn with.
  *
  * A size is the box, in px on a computer; phones show the small ones a step larger
- * (`--icon-*` in index.css), where the text next to them is larger too.
+ * (`--icon-*` in styles/app/icons.css), where the text next to them is larger too.
  *   12 inside chips and tight labels · 14 lists, menus and buttons · 16 toolbars
  *   20 rail and phone bars · 28 pickers and empty states · 36 page title
  */

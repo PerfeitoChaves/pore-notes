@@ -1,0 +1,812 @@
+/* ─────────────────────────── Settings → Diagnóstico ─────────────────────────── */
+.diag-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.diag-hint { margin: 6px 0 0; font-size: var(--text-12); line-height: 1.5; color: var(--ink-muted); }
+.diag-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.diag-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border-left: 3px solid var(--border-hairline);
+  background: var(--bg-hover);
+  font-size: var(--text-12);
+  min-width: 0;
+}
+.diag-entry--warn { border-left-color: #e37400; }
+.diag-entry--error { border-left-color: #d93025; }
+.diag-entry-meta { display: flex; gap: 8px; color: var(--ink-muted); font-size: var(--text-12); }
+.diag-entry-source { font-weight: 600; color: var(--ink-secondary); }
+.diag-entry-msg { color: var(--ink-primary); overflow-wrap: anywhere; }
+
+/* Dragging in the editor margin selects blocks, not text. */
+.pore-marquee-dragging,
+.pore-marquee-dragging * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* Controls, not content: never part of a text selection. */
+.group-action-bar,
+.block-append-area,
+.block-gutter {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Line selection motion
+   Selected lines form one continuous highlight: corners round only where the group starts
+   and ends, and morph as lines join or leave it. The highlight eases in, the checkbox pops
+   and the count bumps. Motion presets and reduced motion shorten all of it like elsewhere. */
+.block-row {
+  transition:
+    background-color var(--dur-fluid) var(--spring-fluid),
+    border-radius var(--dur-fluid) var(--spring-fluid),
+    box-shadow var(--dur-fluid) var(--spring-fluid);
+}
+
+.block-row--selected {
+  background-color: var(--bg-active);
+  border-radius: 8px;
+}
+
+.block-row--selected.block-row--joins-above {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.block-row--selected.block-row--joins-below {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+  /* Fills the 1px gap to the next line, so the group reads as one piece. */
+  box-shadow: 0 1px 0 0 var(--bg-active);
+}
+
+.block-select-dot {
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fluid) var(--motion-pop, var(--spring-pop));
+}
+
+.block-select-dot--active {
+  animation: block-dot-pop var(--motion-bounce-dur, calc(var(--dur-fluid) * 1.4)) var(--motion-bounce, var(--spring-pop)) both;
+}
+
+.block-select-dot--active svg {
+  animation: block-check-in var(--dur-fluid) var(--spring-fluid) both;
+}
+
+@keyframes block-dot-pop {
+  from {
+    transform: scale(0.74);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@keyframes block-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.marquee-box {
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 55%, transparent);
+  background-color: color-mix(in srgb, var(--icon-accent) 9%, transparent);
+  border-radius: 6px;
+  animation: marquee-in var(--dur-fast) ease-out both;
+}
+
+@keyframes marquee-in {
+  from { opacity: 0; }
+}
+
+.group-action-count-num {
+  display: inline-block;
+  animation: count-bump calc(var(--dur-fluid) * 1.5) var(--motion-pop, var(--spring-pop)) both;
+}
+
+@keyframes count-bump {
+  0% { transform: translateY(-3px); opacity: 0.4; }
+  100% { transform: none; opacity: 1; }
+}
+
+/* Marker of a line with no text yet: invisible but still a text node for the caret. */
+.rich-line .md-live-ghost {
+  color: transparent;
+}
+
+/* Compact prompt block: one header row, the text, a slim footer. */
+.pore-prompt-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background-color: var(--bg-canvas);
+  margin: 2px 0;
+}
+.pore-prompt-header {
+  gap: 6px;
+  padding: 3px 6px 3px 4px;
+  min-height: 30px;
+  background-color: transparent;
+}
+.pore-prompt-icon {
+  display: inline-flex;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+.pore-prompt-title-input,
+.pore-prompt-title-readonly {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 60px;
+  max-width: 45%;
+  font-size: var(--text-13);
+  field-sizing: content;
+}
+.pore-prompt-card--collapsed .pore-prompt-title-input:placeholder-shown { max-width: 120px; }
+.pore-prompt-spacer { flex: 1; }
+.pore-prompt-inline-preview {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pore-prompt-inline-preview:hover { color: var(--ink-secondary); }
+.pore-prompt-actions { gap: 1px; }
+.pore-prompt-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+  opacity: 0.7;
+}
+.pore-prompt-card:hover .pore-prompt-icon-btn,
+.pore-prompt-card:focus-within .pore-prompt-icon-btn { opacity: 1; }
+.pore-prompt-icon-btn:hover { background-color: var(--bg-hover); color: var(--ink-primary); }
+.pore-prompt-icon-btn--danger:hover { color: var(--danger); }
+.pore-prompt-body {
+  border-top: 1px solid var(--border-hairline);
+  background-color: transparent;
+}
+.pore-prompt-textarea {
+  min-height: 44px;
+  max-height: 360px;
+  padding: 8px 12px;
+  font-size: var(--text-14);
+  line-height: 1.6;
+  resize: none;
+}
+.pore-prompt-readonly { padding: 8px 12px; font-size: var(--text-14); line-height: 1.6; }
+.pore-prompt-footer {
+  gap: 6px;
+  padding: 2px 6px 3px 10px;
+  border-top: none;
+  background-color: transparent;
+  min-height: 26px;
+}
+.pore-prompt-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.pore-prompt-model-select {
+  height: 20px;
+  padding: 0 4px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+.pore-prompt-model-select:hover { color: var(--ink-primary); }
+.pore-prompt-tag-input { height: 20px; font-size: var(--text-12); width: 60px; }
+.pore-prompt-footer-actions { gap: 4px; margin-left: auto; }
+.pore-prompt-stats { font-size: var(--text-11); }
+.pore-prompt-text-btn {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+.pore-prompt-text-btn:hover { background-color: var(--bg-hover); color: var(--ink-primary); }
+.pore-prompt-vars { margin: 0; }
+
+.project-drop-overlay {
+  position: fixed;
+  inset: 12px;
+  z-index: 950;
+  pointer-events: none;
+  border-radius: 16px;
+  border: 2px dashed var(--icon-accent);
+  background: color-mix(in srgb, var(--bg-canvas) 86%, transparent);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.project-drop-overlay-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 28px;
+  border-radius: 14px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-floating);
+  text-align: center;
+}
+
+.project-drop-overlay-card strong {
+  font-size: var(--text-16);
+  color: var(--ink-primary);
+}
+
+.project-drop-overlay-card span {
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+/* ─────────────────────────── FolderOverview Live Progress Bar ─────────────────────────── */
+.folder-progress-bar {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.folder-progress-track-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.folder-progress-track {
+  flex: 1 1 auto;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.folder-progress-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--icon-accent);
+  transition: width 220ms ease;
+}
+
+.folder-progress-pct {
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-primary);
+  min-width: 34px;
+  text-align: right;
+}
+
+.folder-progress-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.folder-progress-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+
+.folder-progress-chip.is-due {
+  color: var(--ink-primary);
+  border-color: color-mix(in srgb, var(--icon-accent) 45%, var(--border-hairline));
+}
+
+.folder-progress-review-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--icon-accent);
+  cursor: pointer;
+}
+
+.folder-progress-review-btn:hover {
+  background: var(--bg-hover);
+}
+
+/* ─────────────────────────── Google Drive Visual Conflict Resolver ─────────────────────────── */
+.drive-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: color-mix(in srgb, var(--icon-accent) 12%, var(--bg-sidebar));
+  border-bottom: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-hairline));
+  font-size: var(--text-13);
+  color: var(--ink-primary);
+}
+
+.drive-conflict-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--icon-accent) 10%, var(--bg-canvas));
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 38%, var(--border-hairline));
+}
+
+.drive-conflict-card > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+}
+
+.drive-conflict-card > span > strong {
+  color: var(--ink-primary);
+}
+
+/* ─────────────────────────── PromptBlockView Live AI Execution ─────────────────────────── */
+.pore-prompt-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 42%, var(--border-hairline));
+  background: color-mix(in srgb, var(--icon-accent) 12%, var(--bg-canvas));
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: var(--text-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pore-prompt-run-btn:hover {
+  border-color: var(--icon-accent);
+  background: color-mix(in srgb, var(--icon-accent) 20%, var(--bg-canvas));
+}
+
+.pore-prompt-run-btn.is-running {
+  border-color: color-mix(in srgb, #dc2626 50%, var(--border-hairline));
+  background: color-mix(in srgb, #dc2626 12%, var(--bg-canvas));
+}
+
+.pore-prompt-ai-box {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--icon-accent) 32%, var(--border-hairline));
+  background: color-mix(in srgb, var(--icon-accent) 5%, var(--bg-canvas));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pore-prompt-ai-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.pore-prompt-ai-head > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pore-prompt-ai-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pore-prompt-ai-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: var(--text-13);
+  line-height: 1.55;
+  color: var(--ink-primary);
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.pore-prompt-ai-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: var(--text-13);
+  color: var(--danger);
+}
+
+.selection-toolbar-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-hairline);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+.selection-toolbar button.selection-toolbar-ai {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--icon-accent-ink);
+}
+
+.selection-toolbar button.selection-toolbar-ai:hover {
+  background: color-mix(in srgb, var(--icon-accent) 14%, transparent);
+  color: var(--icon-accent-ink);
+}
+
+.group-action-bar button.group-action-ai {
+  font-weight: 600;
+}
+
+.group-ai-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.group-ai-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  min-width: 176px;
+  padding: 5px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong, var(--border-hairline));
+  background: var(--bg-canvas);
+  box-shadow: var(--shadow-elevated, 0 12px 30px rgba(0, 0, 0, 0.16));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}
+
+.group-ai-popover button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-primary);
+  background: transparent;
+  border: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.group-ai-popover button:hover {
+  background: var(--bg-hover);
+}
+
+/* ── Eventos card in Meu Dia ── */
+.day-ev-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.day-ev-countdown {
+  font-size: var(--text-16);
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.day-ev-meta {
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.day-ev-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.day-ev-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font-size: var(--text-13);
+  text-align: left;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.day-ev-item:hover {
+  background: var(--bg-hover);
+}
+
+.day-ev-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.day-ev-item-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-ev-item-meta {
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+.day-ev-item-meta.is-overdue {
+  color: #b42336;
+  font-weight: 600;
+}
+
+[data-theme='dark'] .day-ev-item-meta.is-overdue {
+  color: #f27484;
+}
+
+.day-ev-item-val {
+  font-size: var(--text-12);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Mobile / touch: dock inline selection toolbar at the bottom so it never overlaps
+   Android's native Copy/Cut/Paste bar, selection handles, or the note title. */
+@media (max-width: 767px), (pointer: coarse) {
+  .selection-toolbar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: var(--sel-bar-bottom, calc(8px + env(safe-area-inset-bottom, 0px)));
+    top: auto;
+    z-index: 32;
+    width: auto;
+    max-width: 480px;
+    margin-inline: auto;
+    display: flex;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 2px;
+    padding: 5px 6px;
+    border-radius: 12px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .selection-toolbar button {
+    min-width: 28px;
+    height: 34px;
+    padding: 0 4px;
+    border-radius: 7px;
+    font-size: var(--text-11);
+    flex-shrink: 0;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .selection-toolbar button.selection-toolbar-ai {
+    padding: 0 8px;
+  }
+
+  .selection-toolbar-wrap {
+    position: static;
+  }
+
+  .selection-toolbar .selection-popover,
+  .selection-toolbar .selection-popover--ai {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    top: auto;
+    left: 0;
+    right: 0;
+    transform: none;
+    min-width: 0;
+    width: auto;
+    max-width: 100%;
+    max-height: min(44dvh, 300px);
+    overflow-y: auto;
+    border-radius: 12px;
+  }
+
+  html[data-springs='on'] .selection-toolbar .selection-popover--ai {
+    transform-origin: center bottom;
+    --menu-dy: 6px;
+  }
+}
+
+@media (max-width: 359px) {
+  .selection-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+}
+
+/* ───────────── Sizes on a phone ───────────── */
+/* What shows up under the mouse has to be there for a finger, which has no "over". */
+@media (hover: none) {
+  .routine-row-actions,
+  .folder-page-card-actions,
+  .db-open-page-btn {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 767px) {
+  /* As in the apps of the phone: while the big title of the page is in sight, the bar does not repeat it. */
+  .mobile-topbar-title-text {
+    transition: opacity var(--dur-fast) ease, visibility var(--dur-fast);
+  }
+
+  .topbar--on-page .mobile-topbar-title-text {
+    opacity: 0;
+    visibility: hidden;
+  }
+
+  /* Only its line goes. Android paints the strips of the clock and under the page in the colour of this bar, one
+     for both and read at once: it stays that of the bar at the bottom, and never fades into another. */
+  .topbar.topbar--mobile {
+    transition: border-color var(--dur-fast) ease;
+  }
+
+  .topbar.topbar--mobile.topbar--on-page {
+    border-bottom-color: transparent;
+  }
+
+  /* The name, and under it when and for how long; the buttons at the edge. */
+  .routine-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0 12px;
+    min-height: 56px;
+    padding: 8px 6px 8px 12px;
+  }
+
+  .routine-row > .routine-check,
+  .routine-row-actions {
+    grid-row: 1 / span 2;
+  }
+
+  .routine-row-title,
+  .routine-row-meta {
+    grid-column: 2;
+  }
+
+  .routine-row-title:has(+ .routine-row-meta:empty) {
+    grid-row: 1 / span 2;
+  }
+
+  .routine-row-actions {
+    grid-column: 3;
+  }
+
+  /* An empty quadrant is only as tall as what it says. */
+  .matrix-quadrant {
+    min-height: 0;
+  }
+
+  /* A finger needs room: what is drawn small grows, or takes the touch around it. */
+  .db-filter-pill,
+  .folder-type-trigger,
+  .pore-table-add-btn,
+  .app-settings-chip,
+  .app-settings-search,
+  .matrix-add-input,
+  .spec-page-container select {
+    min-height: 36px;
+  }
+
+  .matrix-pomo-presets button,
+  .routine-goal-stepper button,
+  .spec-subtle-btn {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+  }
+
+  .db-open-page-btn {
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+
+  .db-open-page-btn span {
+    display: none;
+  }
+
+  :where(.pore-switch, .routine-check, .fin-link-btn, .sidebar-section-add, .sidebar-section-toggle, .pore-codeblock-copy, .pore-block-remove, .db-th-sort, .checklist-section-chevron, .files-tree-chevron, .file-row-more, .fin-cal-nav-btn, .spec-page-container .icon-btn) {
+    position: relative;
+  }
+
+  :is(.pore-switch, .routine-check, .fin-link-btn, .sidebar-section-add, .sidebar-section-toggle, .pore-codeblock-copy, .pore-block-remove, .db-th-sort, .checklist-section-chevron, .files-tree-chevron, .file-row-more, .fin-cal-nav-btn, .spec-page-container .icon-btn)::before {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, 40px);
+    height: max(100%, 40px);
+    transform: translate(-50%, -50%);
+  }
+
+  /* These cut a long name, and would cut the touch around them too: the room goes inside. */
+  .day-row-source,
+  .db-th-btn {
+    padding-block: 10px;
+    margin-block: -10px;
+  }
+
+  /* Long names wrap instead of losing their end. */
+  .app-settings-content .cascade-item {
+    white-space: normal;
+  }
+}

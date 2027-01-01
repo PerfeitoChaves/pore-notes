@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PAGE_THEME_OPTIONS } from '../src/data/appearanceCatalog.ts';
+import { APP_SHEETS, SCREEN_SHEETS, styles } from './appSheets.ts';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const read = (kind: RegExp) => readdirSync(src, { recursive: true, encoding: 'utf8' })
@@ -23,11 +24,19 @@ it('the styles only use colours and sizes that exist', () => {
   assert.deepEqual([...used].filter((name) => !defined.has(name)), []);
 });
 
-// The sheet of a screen loads after index.css and wins over it, even over what is only for phones.
-it('index.css leaves to the sheet of a screen what that sheet sets', () => {
-  const sets = (sheet: string) => {
+// One that is left out of the list would be a file full of rules that no screen has.
+it('index.css brings every sheet of the app, once', () => {
+  const there = readdirSync(`${src}styles/app`).map((name) => `styles/app/${name}`);
+  assert.deepEqual([...APP_SHEETS].sort(), there.sort());
+  // Anything else written there would come before all of them, or not at all.
+  assert.deepEqual(postcss.parse(readFileSync(`${src}index.css`, 'utf8')).nodes.filter((node: any) => node.type !== 'comment' && node.name !== 'import').map(String), []);
+});
+
+// The sheet of a screen loads after those of the app and wins over them, even over what is only for phones.
+it('the sheets of the app leave to that of a screen what it sets', () => {
+  const sets = (...sheets: string[]) => {
     const found = new Set<string>();
-    postcss.parse(readFileSync(src + sheet, 'utf8')).walkRules((rule: any) => {
+    postcss.parse(styles(sheets)).walkRules((rule: any) => {
       if (rule.parent.name?.endsWith('keyframes')) return;
       rule.each((d: any) => {
         // border-color is a part of border, but border-radius is not.
@@ -37,16 +46,16 @@ it('index.css leaves to the sheet of a screen what that sheet sets', () => {
     });
     return found;
   };
-  const first = sets('index.css');
+  const first = sets(...APP_SHEETS);
   assert.ok(first.size > 5000);
-  const lost = readdirSync(`${src}styles`).flatMap((sheet) => [...sets(`styles/${sheet}`)].filter((it) => first.has(it)).map((it) => `${sheet}: ${it}`));
+  const lost = SCREEN_SHEETS.flatMap((sheet) => [...sets(sheet)].filter((it) => first.has(it)).map((it) => `${sheet}: ${it}`));
   assert.deepEqual(lost, []);
 });
 
 // A page can be light in a dark app, and dark in a light one. What it does not set comes from the app.
 it('a page with a theme of its own has every colour that the dark app changes', () => {
   const sets = new Map<string, Set<string>>();
-  postcss.parse(readFileSync(`${src}index.css`, 'utf8')).walkDecls(/^--/, (d: any) => {
+  postcss.parse(styles(APP_SHEETS)).walkDecls(/^--/, (d: any) => {
     for (const selector of d.parent.selectors ?? []) sets.set(selector, (sets.get(selector) ?? new Set()).add(d.prop));
   });
   // Around the page, and behind a window, it is always the app.
@@ -61,7 +70,7 @@ it('a page with a theme of its own has every colour that the dark app changes', 
 });
 
 /** Every declaration of the app's own styles, with the selector and the media it is under. */
-const declarations = (prop: RegExp) => ['index.css', ...readdirSync(`${src}styles`).map((name) => `styles/${name}`)].flatMap((sheet) => {
+const declarations = (prop: RegExp) => [...APP_SHEETS, ...SCREEN_SHEETS].flatMap((sheet) => {
   const found: { at: string; selector: string; prop: string; value: string }[] = [];
   postcss.parse(readFileSync(src + sheet, 'utf8')).walkDecls(prop, (d: any) => {
     for (let up = d.parent; up; up = up.parent) if (up.name === 'media' && up.params === 'print') return;
@@ -82,7 +91,7 @@ it('every text takes its size from the ruler, and none is too small to read', ()
 
   const ruler = (phone: boolean) => {
     const sizes = new Map<string, number>();
-    postcss.parse(readFileSync(`${src}index.css`, 'utf8')).walkDecls(/^--text-\d+$/, (d: any) => {
+    postcss.parse(styles(APP_SHEETS)).walkDecls(/^--text-\d+$/, (d: any) => {
       const inPhone = d.parent.parent.name === 'media';
       assert.ok(!inPhone || d.parent.parent.params === '(max-width: 767px)');
       if (!inPhone || phone) sizes.set(d.prop, parseFloat(d.value));

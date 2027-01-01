@@ -1,0 +1,976 @@
+/* ==========================================================================
+   HyperOS Fluid Motion System, Acrylic Surfaces, Outline, Find, History & Desktop
+   ========================================================================== */
+
+/* Theme switch: a short crossfade between the old and new colours. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--dur-fluid);
+  animation-timing-function: ease-out;
+  mix-blend-mode: normal;
+}
+
+/* Collapsible Grid Accordion & Smooth Chevron */
+.pore-collapsible {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-fluid) var(--spring-fluid),
+    opacity var(--dur-fast) var(--spring-tactile),
+    visibility 0s linear 260ms;
+}
+
+.pore-collapsible.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-sheet) var(--spring-fluid),
+    opacity var(--dur-fluid) var(--spring-fluid),
+    visibility 0s linear 0s;
+}
+
+.pore-collapsible-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.pore-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--dur-fluid) var(--spring-pop);
+}
+
+.pore-chevron--open {
+  transform: rotate(90deg);
+}
+
+/* Stage continuity & Loading */
+.stage-motion-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: pore-stage-enter var(--dur-fast) ease-out both;
+}
+
+@keyframes pore-stage-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.stage-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-loading-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--ink-muted);
+  animation: pore-pulse-dot 1s ease-in-out infinite;
+}
+
+@keyframes pore-pulse-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1.15);
+  }
+}
+
+/* Tactile Press & Checkbox Spring */
+.icon-btn,
+.primary-mono-btn,
+.spec-chip,
+.fmt-btn,
+.cascade-item,
+.subpage-card,
+.page-type-card,
+.cmd-trigger,
+.note-item {
+  transition-property: background-color, border-color, color, opacity, transform, box-shadow;
+  transition-duration: 180ms;
+  transition-timing-function: var(--spring-fluid);
+}
+
+.icon-btn:active,
+.primary-mono-btn:active,
+.spec-chip:active,
+.fmt-btn:active,
+.cascade-item:active,
+.subpage-card:active,
+.page-type-card:active,
+.cmd-trigger:active {
+  transform: scale(0.96);
+  transition-duration: 90ms;
+  transition-timing-function: var(--spring-tactile);
+}
+
+.page-type-card:hover,
+.subpage-card:hover {
+  box-shadow: var(--shadow-floating);
+}
+
+.task-checkbox,
+.spec-check-box {
+  transition:
+    background-size var(--dur-fluid) var(--spring-fluid),
+    border-color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fluid) var(--spring-pop);
+}
+
+.task-checkbox:active,
+.spec-check-box:active {
+  transform: scale(0.86);
+}
+
+.task-checkbox:checked,
+.spec-check-box--on {
+  animation: pore-check-pop var(--dur-fast) ease-out;
+}
+
+@keyframes pore-check-pop {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Harmonic damped PIN shake */
+@keyframes pin-shake {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  15% {
+    transform: translate3d(-9px, 0, 0);
+  }
+  32% {
+    transform: translate3d(7px, 0, 0);
+  }
+  50% {
+    transform: translate3d(-5px, 0, 0);
+  }
+  68% {
+    transform: translate3d(3px, 0, 0);
+  }
+  84% {
+    transform: translate3d(-1.5px, 0, 0);
+  }
+}
+
+.pin-shake {
+  animation: pin-shake var(--dur-sheet) var(--spring-fluid);
+}
+
+/* Drag lift physics */
+.block-row--dragging,
+.kanban-card--dragging {
+  opacity: 0.72;
+  transform: scale(0.985) rotate(-0.4deg);
+  box-shadow: var(--shadow-elevated);
+}
+
+/* Translucent Acrylic Glass & Popover Entrance */
+.palette-overlay,
+.picker-backdrop {
+  background-color: var(--bg-backdrop);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: opacity var(--dur-fluid) var(--spring-fluid);
+}
+
+.palette-overlay[data-motion='exit'],
+.picker-backdrop[data-motion='exit'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.palette-overlay[data-motion='enter'],
+.picker-backdrop[data-motion='enter'] {
+  opacity: 1;
+}
+
+.palette-dialog,
+.picker-popover,
+.backup-confirm-modal {
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border-color: var(--border-specular);
+  box-shadow: var(--shadow-elevated);
+  transition:
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fluid) var(--spring-fluid),
+    filter var(--dur-fluid) var(--spring-fluid);
+}
+
+.palette-dialog[data-motion='exit'],
+.picker-popover[data-motion='exit'],
+.backup-confirm-modal[data-motion='exit'] {
+  opacity: 0;
+  transform: none;
+  filter: blur(2px);
+}
+
+.palette-dialog[data-motion='enter'],
+.picker-popover[data-motion='enter'],
+.backup-confirm-modal[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
+}
+
+.fmt-popover,
+.cascade-menu,
+.sidebar-new-popover,
+.sidebar-move-popover,
+.slash-menu,
+.wiki-ac-menu,
+.selection-toolbar {
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  border-color: var(--border-specular);
+  box-shadow: var(--shadow-floating);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
+}
+
+@keyframes pore-pop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.group-action-bar {
+  background-color: var(--surface-toast);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-elevated);
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
+}
+
+.toast {
+  background-color: var(--surface-toast);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-elevated);
+  transition:
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fast) var(--spring-fluid);
+}
+
+.toast[data-motion='exit'] {
+  opacity: 0;
+  transform: translate3d(-50%, 0, 0);
+}
+
+.toast[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+
+/* Smooth Sidebar timing refinement */
+.sidebar {
+  transition:
+    width var(--dur-sheet) var(--spring-fluid),
+    border-color var(--dur-fluid) var(--spring-fluid),
+    opacity var(--dur-fluid) var(--spring-fluid);
+}
+
+/* Editor stage wrapper + Note Outline (TOC) */
+.editor-stage-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.note-outline-dock {
+  position: absolute;
+  top: 22px;
+  right: 18px;
+  z-index: 22;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.note-outline-rail,
+.note-outline-popover {
+  pointer-events: auto;
+}
+
+.note-outline-rail {
+  padding: 8px 7px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  opacity: 0.45;
+  transition:
+    opacity var(--dur-fast) var(--spring-fluid),
+    background-color var(--dur-fast) var(--spring-fluid),
+    border-color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fast) var(--spring-pop);
+}
+
+.note-outline-rail:hover,
+.note-outline-rail.is-open {
+  opacity: 1;
+  background-color: var(--surface-glass);
+  border-color: var(--border-hairline);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+}
+
+.note-outline-bars {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.note-outline-bar {
+  height: 2px;
+  border-radius: 2px;
+  background-color: var(--ink-secondary);
+}
+
+.note-outline-bar--l1 {
+  width: 18px;
+}
+.note-outline-bar--l2 {
+  width: 13px;
+}
+.note-outline-bar--l3 {
+  width: 9px;
+  opacity: 0.72;
+}
+.note-outline-bar--l4 {
+  width: 6px;
+  opacity: 0.55;
+}
+
+.note-outline-popover {
+  width: 244px;
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-elevated);
+  padding: 8px;
+  animation: pore-pop-in var(--dur-fluid) var(--spring-pop) both;
+}
+
+.note-outline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 6px;
+  border-bottom: 1px solid var(--border-hairline);
+  margin-bottom: 4px;
+}
+
+.note-outline-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.note-outline-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-outline-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 7px;
+  border-radius: 5px;
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+  text-align: left;
+  transition:
+    background-color var(--dur-fast) var(--spring-tactile),
+    color var(--dur-fast) var(--spring-tactile);
+}
+
+.note-outline-item:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.note-outline-item--l1 {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+.note-outline-item--l2 {
+  padding-left: 14px;
+}
+.note-outline-item--l3 {
+  padding-left: 22px;
+  font-size: var(--text-12);
+}
+.note-outline-item--l4 {
+  padding-left: 28px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+.note-outline-prompt-ico {
+  display: inline-flex;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.note-outline-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pore-outline-flash {
+  animation: pore-outline-flash-anim 1050ms var(--spring-fluid);
+}
+
+/* Ctrl+F hits on the page: every match, and the one the find bar is showing. */
+::highlight(pore-find) {
+  background-color: rgba(250, 204, 21, 0.32);
+  color: inherit;
+}
+
+::highlight(pore-find-current) {
+  background-color: rgba(249, 115, 22, 0.55);
+  color: inherit;
+}
+
+@keyframes pore-outline-flash-anim {
+  0% {
+    background-color: var(--bg-active);
+    box-shadow: 0 0 0 2px var(--border-strong);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: none;
+  }
+}
+
+@media (max-width: 1180px) {
+  .note-outline-rail {
+    display: none;
+  }
+}
+
+/* Note In-Note Find & Replace Bar */
+.note-find-bar {
+  position: fixed;
+  top: 56px;
+  right: 22px;
+  z-index: 42;
+  width: min(360px, calc(100vw - 28px));
+  padding: 7px;
+  border-radius: 10px;
+  border: 1px solid var(--border-specular);
+  background-color: var(--surface-glass-elevated);
+  backdrop-filter: var(--blur-glass);
+  -webkit-backdrop-filter: var(--blur-glass);
+  box-shadow: var(--shadow-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition:
+    transform var(--dur-fluid) var(--spring-pop),
+    opacity var(--dur-fast) var(--spring-fluid);
+}
+
+.note-find-bar[data-motion='exit'] {
+  opacity: 0;
+  transform: none;
+  pointer-events: none;
+}
+
+.note-find-bar[data-motion='enter'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.note-find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.note-find-row--replace {
+  padding-left: 32px;
+}
+
+.note-find-input-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-muted);
+}
+
+.note-find-input-wrap:focus-within {
+  border-color: var(--border-strong);
+}
+
+.note-find-input,
+.note-find-replace-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: var(--text-13);
+  color: var(--ink-primary);
+}
+
+.note-find-replace-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+}
+
+.note-find-replace-input:focus {
+  border-color: var(--border-strong);
+}
+
+.note-find-count {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-11);
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+/* PageTypeModal Tabs */
+.page-type-tabs-wrap {
+  padding: 10px 14px 0;
+}
+
+/* Version History Modal */
+.version-modal {
+  max-width: 720px;
+  width: min(720px, calc(100vw - 28px));
+  max-height: min(560px, 84dvh);
+}
+
+.version-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.version-modal-body {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  min-height: 320px;
+  max-height: 460px;
+  overflow: hidden;
+}
+
+.version-list-col {
+  border-right: 1px solid var(--border-hairline);
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.version-item {
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition:
+    background-color var(--dur-fast) var(--spring-tactile),
+    border-color var(--dur-fast) var(--spring-tactile);
+}
+
+.version-item:hover {
+  background-color: var(--bg-hover);
+}
+
+.version-item.is-active {
+  background-color: var(--bg-active);
+  border-color: var(--border-strong);
+}
+
+.version-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.version-item-time {
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.version-reason-pill {
+  font-size: var(--text-11);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+}
+
+.version-item-meta {
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+.version-preview-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.version-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.version-preview-title {
+  font-size: var(--text-16);
+  font-weight: 600;
+  color: var(--ink-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-preview-content {
+  flex: 1;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-y: auto;
+}
+
+/* Desktop Sync Modal */
+.desktop-modal-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.desktop-sync-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  background-color: var(--bg-canvas);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.desktop-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.desktop-sync-label {
+  font-size: var(--text-13);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.desktop-runtime-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sidebar);
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+.desktop-sync-hint {
+  margin: 0;
+  font-size: var(--text-12);
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.desktop-sync-hint code {
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  padding: 1px 4px;
+  border-radius: 3px;
+  background-color: var(--bg-code);
+}
+
+.desktop-folder-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+}
+
+.desktop-sync-status {
+  margin: 0;
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-primary);
+}
+
+/* Typing motion (lib/motion/typing.ts): the drawn caret and the letters on their way in and out */
+[data-caret-drawn] {
+  caret-color: transparent !important;
+  /* Unseen as it is, each of its blinks would have the screen drawn again. */
+  caret-animation: manual;
+}
+
+/* The letter in the text waits, unseen, for its moving copy to land on it. */
+::highlight(pore-typing) {
+  color: transparent;
+}
+
+.pore-typing-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 12000;
+  overflow: hidden;
+}
+
+.pore-typing-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 100px;
+  height: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pore-letter {
+  position: absolute;
+  white-space: pre;
+  transform-origin: 50% 85%;
+}
+
+/* Grows out of the caret in the accent colour, and cools to the ink. */
+.pore-letter--new {
+  animation:
+    pore-letter-grow var(--motion-letter-dur) var(--motion-letter) both,
+    pore-letter-show 50ms linear both,
+    pore-letter-cool 320ms ease-out both;
+}
+
+/* Plain fields: the letter is already there, and the copy only lights it up. */
+.pore-letter--lit {
+  animation: pore-letter-light 320ms ease-out both;
+}
+
+.pore-letter--gone {
+  animation: pore-letter-shrink 130ms ease-in both;
+}
+
+@keyframes pore-letter-grow {
+  from {
+    scale: 0.5;
+    translate: 0 0.26em;
+  }
+}
+
+@keyframes pore-letter-show {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pore-letter-cool {
+  from {
+    color: var(--letter-light);
+  }
+}
+
+@keyframes pore-letter-light {
+  from {
+    color: var(--letter-light);
+  }
+  to {
+    color: var(--letter-light);
+    opacity: 0;
+  }
+}
+
+@keyframes pore-letter-shrink {
+  to {
+    opacity: 0;
+    scale: 0.55;
+    translate: 0 0.24em;
+  }
+}
+
+.pore-typing-caret {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 2px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, height, opacity;
+}
+
+.pore-typing-caret-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--ink-primary);
+  box-shadow: 0 0 6px rgba(128, 128, 128, 0.22);
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+/* For some five seconds after the last letter. Without end, the screen would be drawn again
+   sixty times a second for as long as a field has the caret. */
+.pore-typing-caret-bar.is-idle {
+  animation: pore-caret-breathe 1.08s ease-in-out 5;
+}
+
+@keyframes pore-caret-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.14;
+  }
+}
+
+.pore-typing-wake {
+  position: absolute;
+  border-radius: 999px;
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  background: linear-gradient(90deg, transparent 0%, var(--ink-primary) 100%);
+  transform-origin: right center;
+}
+
+.pore-typing-wake[data-dir='back'] {
+  background: linear-gradient(270deg, transparent 0%, var(--ink-primary) 100%);
+  transform-origin: left center;
+}
+
+.pore-typing-spark {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  margin-top: -2px;
+  border-radius: 999px;
+  background-color: var(--ink-primary);
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.block-row--fresh {
+  animation: pore-block-fresh-in var(--dur-fast) var(--spring-fluid) both;
+}
+
+@keyframes pore-block-fresh-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media print {
+  .pore-typing-overlay,
+  .pore-typing-layer {
+    display: none !important;
+  }
+
+  [data-caret-drawn] {
+    caret-color: auto !important;
+    caret-animation: auto;
+  }
+}

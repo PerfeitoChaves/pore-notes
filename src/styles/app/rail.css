@@ -1,0 +1,758 @@
+/* ------------------------------------------------------------------
+   Desktop navigation rail + framed stage
+   A slim dark rail holds the main destinations; the notes tree and the
+   workspace sit together in one rounded card inset in the dark frame.
+   Without the rail (phones, focus mode) .app-stage is display: contents,
+   so the original flat layout is untouched.
+------------------------------------------------------------------- */
+.app-stage {
+  display: contents;
+}
+
+.app-rail {
+  display: none;
+}
+
+.app-shell--rail {
+  --rail-bg: var(--frame);
+  --rail-ink: rgba(255, 255, 255, 0.56);
+  --rail-ink-strong: #ffffff;
+  --rail-hover: rgba(255, 255, 255, 0.07);
+  --rail-active: rgba(255, 255, 255, 0.13);
+  /* The active pip, badge and logo dot follow the user's chosen icon
+     accent. */
+  --rail-accent: var(--frame-accent);
+  background-color: var(--rail-bg);
+  padding: 8px 8px 8px 0;
+}
+
+.app-shell--rail > .app-stage {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+}
+
+[data-theme='dark'] .app-shell--rail > .app-stage {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.app-shell--rail > .app-rail {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 64px;
+  flex-shrink: 0;
+  padding: 6px 0 2px;
+  color: var(--rail-ink);
+  user-select: none;
+}
+
+.app-rail-logo {
+  height: 40px;
+  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-20);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  color: var(--rail-ink-strong);
+}
+
+.app-rail-logo-dot {
+  color: var(--rail-accent);
+}
+
+.app-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.app-rail-sep {
+  width: 20px;
+  height: 1px;
+  margin: 4px 0;
+  background-color: rgba(255, 255, 255, 0.09);
+}
+
+.app-rail-spacer {
+  flex: 1;
+}
+
+.app-rail-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--spring-fluid),
+    color var(--dur-fast) var(--spring-fluid),
+    transform var(--dur-fast) var(--spring-pop);
+}
+
+.app-rail-btn:hover {
+  color: var(--rail-ink-strong);
+  background-color: var(--rail-hover);
+}
+
+.app-rail-btn:active {
+  transform: scale(0.96);
+}
+
+/* The pages-panel toggle is a switch, not a place: brighter when on, no pip. */
+.app-rail-btn[aria-pressed='true'] {
+  color: var(--rail-ink-strong);
+}
+
+.app-rail-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.55);
+  outline-offset: 1px;
+}
+
+.app-rail-btn.is-active {
+  color: var(--rail-ink-strong);
+  background-color: var(--rail-active);
+}
+
+/* Small accent pip on the rail's left edge for the current destination. */
+.app-rail-btn.is-active::before {
+  content: '';
+  position: absolute;
+  left: -11px;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: 0 3px 3px 0;
+  background-color: var(--rail-accent);
+  transform: translateY(-50%);
+}
+
+/* Label tooltip, delayed so a quick pass of the mouse stays quiet. */
+.app-rail-btn::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  padding: 5px 9px;
+  border-radius: 7px;
+  /* Fixed dark chip in both themes: --surface-toast turns light in dark mode. */
+  background: #1c1c1e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: var(--text-12);
+  font-weight: 500;
+  white-space: nowrap;
+  box-shadow: var(--shadow-floating);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) var(--spring-fluid);
+}
+
+.app-rail-btn:hover::after {
+  opacity: 1;
+  transform: translate(0, -50%);
+  transition-delay: 380ms;
+}
+
+.app-rail-badge {
+  position: absolute;
+  top: 6px;
+  right: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 999px;
+  border: 2px solid var(--rail-bg);
+  --fill: var(--rail-accent);
+  font-size: var(--text-11);
+  font-weight: 700;
+  line-height: 12px;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.app-rail-cloud--syncing {
+  animation: drive-pulse 1s ease-in-out infinite;
+}
+
+.app-rail-cloud--error::before,
+.app-rail-cloud--needs-auth::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e37400;
+}
+
+/* While the Cofre is open its handle lies down, lit: a reminder from any page. */
+.app-rail-cofre .safe-handle {
+  transform-origin: 12px 11px;
+  transition: transform var(--motion-bounce-dur) var(--motion-bounce);
+}
+
+.app-rail-cofre--open .safe-handle {
+  stroke: var(--rail-accent);
+  transform: rotate(90deg);
+}
+
+/* The rail owns these, so the notes panel drops its duplicates. */
+.sidebar-panel-title {
+  display: none;
+}
+
+.app-shell--rail .sidebar .wordmark,
+.app-shell--rail .sidebar-nav,
+.app-shell--rail .sidebar-footer-railed {
+  display: none;
+}
+
+.app-shell--rail .sidebar-panel-title {
+  display: inline;
+  font-size: var(--text-13);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ink-secondary);
+  user-select: none;
+}
+
+.app-shell--rail .sidebar-header-actions {
+  margin-left: auto;
+}
+
+@media print {
+  .app-rail {
+    display: none !important;
+  }
+
+  .app-shell--rail {
+    padding: 0 !important;
+  }
+
+  .app-shell--rail > .app-stage {
+    display: contents !important;
+  }
+}
+
+/* Galaxy as a view: with the rail, it fills the stage card instead of
+   floating over a blurred window, so the rail stays in reach and the
+   frame stays put. It fades in place rather than popping up. */
+.app-shell--rail .galaxy-backdrop {
+  inset: 8px 8px 8px 64px;
+  padding: 0;
+  border-radius: 14px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.app-shell--rail .knowledge-graph-modal.galaxy-modal {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+.app-shell--rail .knowledge-graph-modal.galaxy-modal[data-motion] {
+  transform: none;
+}
+
+/* ------------------------------------------------------------------
+   Calm note page: the text is the only thing that is always there.
+   Secondary chrome appears where the pointer goes and leaves after.
+------------------------------------------------------------------- */
+.topbar-quiet {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topbar-quiet > * {
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.topbar:hover .topbar-quiet > *,
+.topbar-quiet > :focus-within,
+.topbar-quiet > :focus-visible,
+/* A tool that is switched on is information: keep it in view. */
+.topbar-quiet > .icon-btn--active,
+.topbar-quiet > .fmt-dropdown-wrap:has(.icon-btn--active),
+.topbar-quiet > .pomodoro-wrap:has(.is-running) {
+  opacity: 1;
+}
+
+.save-indicator {
+  transition: opacity var(--dur-fast) ease;
+}
+
+.save-indicator--saved {
+  opacity: 0;
+}
+
+.topbar:hover .save-indicator--saved {
+  opacity: 1;
+}
+
+.workspace .footer-bar {
+  opacity: 0;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.workspace .footer-bar:hover,
+.workspace .footer-bar:focus-within {
+  opacity: 1;
+}
+
+/* Phones have no hover: keep their chrome as it was. */
+@media (hover: none) {
+  .topbar-quiet > *,
+  .save-indicator--saved,
+  .workspace .footer-bar {
+    opacity: 1;
+  }
+}
+
+/* My Day: books in progress */
+
+@media (max-width: 767px) {
+}
+
+/* ==========================================================================
+   Personalization switches from Settings (html data attributes set by usePrefs)
+   ========================================================================== */
+
+/* Solid surfaces: no frosted glass behind menus, dialogs and bars. */
+:root[data-transparency='off'][data-theme] {
+  --blur-glass: none;
+  --surface-glass: var(--bg-canvas);
+  --surface-glass-elevated: var(--bg-canvas);
+}
+
+:root[data-transparency='off'] *,
+:root[data-transparency='off'] *::before,
+:root[data-transparency='off'] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+/* Accent-coloured text cursor, for the native caret and the drawn one. */
+:root[data-caret='accent'] [contenteditable='true'],
+:root[data-caret='accent'] textarea,
+:root[data-caret='accent'] input {
+  caret-color: var(--icon-accent);
+}
+
+.writing-column .pore-typing-caret-bar {
+  background-color: var(--accent-solid, var(--ink-primary));
+}
+
+:root[data-caret='accent'] .pore-typing-caret-bar {
+  background-color: var(--icon-accent);
+}
+
+:root[data-caret='accent'] .pore-typing-wake {
+  background: linear-gradient(90deg, transparent 0%, var(--icon-accent) 100%);
+}
+
+:root[data-caret='accent'] .pore-typing-wake[data-dir='back'] {
+  background: linear-gradient(270deg, transparent 0%, var(--icon-accent) 100%);
+}
+
+/* Rail with names under the icons. */
+.app-shell--rail.app-shell--rail-labels > .app-rail {
+  width: 72px;
+  gap: 4px;
+}
+
+.app-rail--labels .app-rail-btn {
+  width: 60px;
+  height: 50px;
+  grid-template-rows: auto auto;
+  align-content: center;
+  gap: 4px;
+}
+
+.app-rail--labels .app-rail-btn::after {
+  display: none;
+}
+
+.app-rail-label {
+  font-size: var(--text-11);
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.app-rail--labels .app-rail-badge {
+  top: 3px;
+  right: 12px;
+}
+
+.app-rail--labels .app-rail-btn.is-active::before {
+  left: -7px;
+}
+
+/* Settings: list of on/off chips (rail items, Meu Dia cards). */
+.app-settings-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.app-settings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: var(--text-13);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.app-settings-chip:hover {
+  color: var(--ink-primary);
+}
+
+.app-settings-chip.is-on {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover, rgba(127, 127, 127, 0.08));
+  color: var(--ink-primary);
+}
+
+.app-settings-chip-box {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1.5px solid currentColor;
+  display: grid;
+  place-items: center;
+  opacity: 0.7;
+}
+
+.app-settings-chip.is-on .app-settings-chip-box {
+  background-color: var(--icon-accent);
+  border-color: var(--icon-accent);
+  opacity: 1;
+}
+
+.app-settings-chip.is-on .app-settings-chip-box::after {
+  content: '';
+  width: 5px;
+  height: 3px;
+  margin-top: -1px;
+  border-left: 1.5px solid #fff;
+  border-bottom: 1.5px solid #fff;
+  transform: rotate(-45deg);
+}
+
+/* ==========================================================================
+   Side panel views (Buscar, Galeria, Arquivos) shown next to the icon rail
+   ========================================================================== */
+
+.side-view-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.side-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 16px;
+}
+
+.side-view-hint {
+  margin: 8px 12px;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  color: var(--ink-muted);
+}
+
+.side-view-hint-kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+}
+
+.side-view-count {
+  padding: 0 4px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+.side-view-count--bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.side-icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.side-icon-btn:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+/* Search */
+.side-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 6px 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  color: var(--ink-muted);
+  transition: border-color var(--dur-fast) ease;
+}
+
+.side-search-field:focus-within {
+  border-color: var(--border-strong);
+}
+
+.side-search-field input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: var(--text-13);
+}
+
+.side-search-field input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.side-search-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.side-tag {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background-color: var(--bg-hover);
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+
+.side-tag:hover {
+  color: var(--ink-primary);
+}
+
+.side-tag.is-active {
+  border-color: var(--icon-accent);
+  background-color: var(--icon-accent-soft);
+  color: var(--icon-accent-ink);
+}
+
+.side-search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.side-search-result {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.side-search-result:hover {
+  background-color: var(--bg-hover);
+}
+
+.side-search-result.is-active {
+  background-color: var(--bg-active, var(--bg-hover));
+}
+
+.side-search-result-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.side-search-result-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.side-search-result-title {
+  font-size: var(--text-13);
+  font-weight: 500;
+  color: var(--ink-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.side-search-result-snippet {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-12);
+  line-height: 1.4;
+  color: var(--ink-secondary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.side-view-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.side-open-full {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--text-12);
+  cursor: pointer;
+}
+
+.side-open-full:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.library-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl-h-lg);
+  padding: 0 12px;
+  border-radius: var(--ctl-radius-md);
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: var(--text-13);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.library-ghost-btn:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+/* The block a file was opened from, pointed at once on its page. */
+.pore-media-flash {
+  border-radius: 10px;
+  animation: pore-media-flash 1300ms ease-out;
+}
+
+@keyframes pore-media-flash {
+  0%,
+  55% {
+    box-shadow: 0 0 0 3px var(--icon-accent);
+  }
+
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Keyboard shortcuts mean nothing on a touch screen and crowd the command list. */
+  .palette-dialog .kbd-hint {
+    display: none;
+  }
+}

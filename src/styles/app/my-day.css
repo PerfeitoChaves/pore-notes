@@ -1,0 +1,1090 @@
+/* ───────────── Sidebar Meu Dia & Utility Footer ───────────── */
+
+.sidebar-pwa-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+/* ───────────── Backup Confirmation Dialog ───────────── */
+.backup-confirm-modal {
+  width: min(440px, calc(100vw - 32px));
+  padding: 20px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.22);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* All but the header scrolls. As wide as the window, so that focus rings are not cut. */
+.backup-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  margin: 0 -20px -20px;
+  padding: 0 20px 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.backup-modal-body > * {
+  flex-shrink: 0;
+}
+
+.backup-confirm-title {
+  margin: 0;
+  font-size: var(--text-16);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.backup-confirm-desc {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.backup-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ───────────── Prompt Variables, Model & Tags ───────────── */
+.pore-prompt-model-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  font-size: var(--text-11);
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.pore-prompt-meta-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+}
+
+.pore-prompt-model-select {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+.pore-prompt-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: 1;
+  min-width: 140px;
+}
+
+.pore-prompt-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+}
+
+.pore-prompt-tag-remove {
+  font-size: var(--text-12);
+  line-height: 1;
+  color: var(--ink-muted);
+}
+
+.pore-prompt-tag-remove:hover {
+  color: var(--ink-primary);
+}
+
+.pore-prompt-tag-input {
+  width: 72px;
+  min-width: 56px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px dashed var(--border-hairline);
+  border-radius: 999px;
+  background: transparent;
+  font-size: var(--text-12);
+  color: var(--ink-primary);
+  outline: none;
+}
+
+.pore-prompt-tag-input:focus {
+  border-style: solid;
+  border-color: var(--border-strong);
+  width: 110px;
+}
+
+.pore-prompt-vars {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+}
+
+.pore-prompt-vars-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.pore-prompt-vars-clear {
+  font-size: var(--text-12);
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink-secondary);
+}
+
+.pore-prompt-vars-clear:hover {
+  color: var(--ink-primary);
+  text-decoration: underline;
+}
+
+.pore-prompt-var-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pore-prompt-var-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pore-prompt-var-label {
+  font-family: var(--font-mono);
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+}
+
+.pore-prompt-var-input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font-size: var(--text-13);
+  outline: none;
+}
+
+.pore-prompt-var-input:focus {
+  border-color: var(--border-strong);
+  background-color: var(--bg-canvas);
+}
+
+/* ───────────── Wiki-links [[...]] & Backlinks ───────────── */
+.md-wikilink {
+  display: inline;
+  padding: 1px 5px;
+  margin: 0 1px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  color: var(--ink-primary);
+  font-weight: 500;
+  font-size: 0.94em;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
+}
+
+.md-wikilink:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
+.md-wikilink--missing {
+  border-style: dashed;
+  color: var(--ink-muted);
+}
+
+.md-wikilink--missing:hover {
+  color: var(--ink-primary);
+}
+
+.wiki-ac-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 32;
+  width: 280px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-canvas);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+}
+
+.wiki-ac-head {
+  padding: 4px 8px;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.wiki-ac-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+  text-align: left;
+}
+
+.wiki-ac-item--active,
+.wiki-ac-item:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.wiki-ac-item--create {
+  border-top: 1px solid var(--border-hairline);
+  margin-top: 4px;
+  padding-top: 7px;
+  color: var(--ink-primary);
+}
+
+.wiki-ac-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.backlinks-section {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.backlinks-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.backlink-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.backlink-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+  background-color: var(--bg-hover);
+}
+
+.checklist-wikilinks {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.checklist-wikilink-chip {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.checklist-wikilink-chip:hover {
+  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
+}
+
+/* ───────────── Routine PRs, Goal Bar & Duration ───────────── */
+.routine-goal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-sidebar);
+}
+
+.routine-goal-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+}
+
+.routine-goal-info strong {
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-goal-track {
+  flex: 1;
+  max-width: 180px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--border-hairline);
+  overflow: hidden;
+}
+
+.routine-goal-fill {
+  height: 100%;
+  background-color: var(--accent-solid);
+  transition: width var(--dur-fast) ease;
+}
+
+.routine-goal-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.routine-session-clock.is-running {
+  background-color: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.ws-tree-act-btn.is-muted {
+  opacity: 0.55;
+}
+
+.routine-ex-history-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.routine-ex-history-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.routine-pr-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--accent-solid);
+  color: var(--accent-contrast);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+
+/* ───────────── Meu Dia ───────────── */
+.myday-view {
+  width: min(var(--page-wide), 100%);
+  margin: 0 auto;
+  padding: var(--page-pad);
+}
+
+.day-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+
+.day-title {
+  margin: 0;
+  font-size: var(--text-28);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+
+.day-lead {
+  margin: 8px 0 0;
+  max-width: 62ch;
+  font-size: var(--text-16);
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.day-head-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* The day in dots: an hour is a bunch of four, read down then across. */
+.day-field {
+  --dot-size: 15px;
+  display: grid;
+  grid-template-columns: repeat(var(--hours), minmax(0, 1fr));
+  margin: 36px 0 44px;
+}
+
+.day-hour {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.day-hour-dots {
+  display: grid;
+  grid-template: repeat(2, 24px) / repeat(2, 1fr);
+  grid-auto-flow: column;
+}
+
+.day-dot {
+  display: grid;
+  place-items: center;
+}
+
+.day-dot::before {
+  content: '';
+  width: var(--dot-size);
+  height: var(--dot-size);
+  border-radius: 50%;
+  background-color: var(--ink-faint);
+  transform: scale(0.42);
+  transition:
+    transform 260ms var(--ease-out-expo),
+    background-color var(--dur-fast) ease,
+    opacity var(--dur-fast) ease;
+}
+
+.day-dot.is-past::before {
+  transform: scale(0.2);
+}
+
+.day-dot.is-busy {
+  cursor: pointer;
+}
+
+.day-dot.is-busy::before {
+  background-color: var(--dot, var(--accent-solid));
+  transform: scale(1);
+}
+
+/* Calendar colours are picked for white pages; lift them off the dark one. */
+html[data-theme='dark'] :is(.day-dot.is-busy, .day-row-dot[style]) {
+  --dot-lit: color-mix(in oklab, var(--dot, var(--accent-solid)) 62%, white);
+}
+
+html[data-theme='dark'] .day-dot.is-busy:not(.is-now)::before,
+html[data-theme='dark'] .day-row-dot[style] {
+  background-color: var(--dot-lit);
+}
+
+.day-dot.is-busy.is-past::before {
+  opacity: 0.38;
+  transform: scale(0.72);
+}
+
+.day-dot.is-now::before {
+  background-color: var(--icon-accent);
+  opacity: 1;
+  transform: scale(1);
+  box-shadow: 0 0 0 5px var(--icon-accent-soft);
+}
+
+.day-field.is-pointing .day-dot.is-busy:not(.is-lit)::before {
+  opacity: 0.28;
+}
+
+.day-field .day-dot.is-lit::before {
+  opacity: 1;
+  transform: scale(1.22);
+}
+
+.day-hour-label {
+  height: 16px;
+  padding-left: calc(25% - 5px);
+  font-size: var(--text-12);
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-hour-label.is-now {
+  font-weight: 600;
+  color: var(--icon-accent-ink);
+}
+
+/* The one orchestrated moment: the day fills in from morning to night. */
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='minimal']) .day-hour-dots {
+    animation: day-ripen 420ms var(--ease-out-expo) backwards;
+    animation-delay: calc(var(--i) * 22ms);
+  }
+}
+
+@keyframes day-ripen {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+.day-locked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -20px 0 32px;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.day-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 40px 64px;
+  align-items: start;
+}
+
+.day-columns--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.day-main,
+.day-aside {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 36px;
+  min-width: 0;
+}
+
+.day-section h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 10px;
+  font-size: var(--text-16);
+  font-weight: 620;
+  letter-spacing: -0.01em;
+}
+
+.day-section--late h2,
+.day-section--late .day-row-time {
+  color: var(--danger);
+}
+
+.day-empty {
+  margin: 0;
+  max-width: 52ch;
+  font-size: var(--text-14);
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+
+.day-list {
+  margin: 0 -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.day-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.day-row:hover,
+.day-row.is-pointed {
+  background-color: var(--bg-hover);
+}
+
+.day-row-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  /* Same 17px column as the round check marks. */
+  margin: 0 4.5px;
+  border-radius: 50%;
+  background-color: var(--dot, var(--ink-faint));
+}
+
+.day-row-time {
+  flex-shrink: 0;
+  min-width: 42px;
+  font-size: var(--text-14);
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-row-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-16);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.day-row-detail {
+  margin-left: 8px;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.day-row.is-done .day-row-text {
+  color: var(--ink-muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--ink-faint);
+}
+
+.day-row-source {
+  flex-shrink: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-13);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
+
+.day-row-source:hover {
+  color: var(--ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.day-now {
+  display: flex;
+  align-items: center;
+  /* Dot and time sit in the same columns as the rows around it. */
+  gap: 14.6px;
+  padding: 2px 10px 2px 12.5px;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--icon-accent-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-now::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  border: 3px solid var(--icon-accent-soft);
+  border-radius: 50%;
+  background-color: var(--icon-accent);
+  background-clip: padding-box;
+}
+
+.day-now::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background-color: currentColor;
+  opacity: 0.35;
+}
+
+.day-goal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.day-goal span {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+.day-goal span.is-full {
+  background-color: var(--accent-solid);
+  box-shadow: none;
+}
+
+.day-goal-text {
+  margin: 0 0 14px;
+  font-size: var(--text-14);
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.day-goal-text strong {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.day-workout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+
+.day-workout-name {
+  min-width: 0;
+  font-size: var(--text-16);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.day-workout-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.day-book {
+  display: flex;
+  gap: 12px;
+  width: calc(100% + 16px);
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 10px;
+  text-align: left;
+}
+
+.day-book:hover {
+  background-color: var(--bg-hover);
+}
+
+.day-book-text {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.day-book-text strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-14);
+  font-weight: 550;
+  color: var(--ink-primary);
+}
+
+.day-book-meter {
+  height: 4px;
+  margin: 3px 0 1px;
+  border-radius: 2px;
+  background-color: var(--bg-active);
+}
+
+.day-book-meter span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--accent-solid);
+}
+
+@media (max-width: 960px) {
+  .day-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  .day-head {
+    flex-direction: column;
+  }
+
+  .day-head-actions {
+    display: none;
+  }
+
+  /* Two rows of nine hours, so the dots stay big enough to read. */
+  .day-field {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    row-gap: 14px;
+    margin: 26px 0 34px;
+  }
+
+  .day-hour-dots {
+    grid-template-rows: repeat(2, 20px);
+  }
+
+  .day-row {
+    min-height: 46px;
+  }
+
+  /* The check marks are 22px here. */
+  .day-row-dot {
+    margin: 0 7px;
+  }
+
+  .day-now {
+    gap: 16px;
+    padding-left: 15px;
+  }
+}
+
+@media (max-width: 767px) {
+  .routine-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .pore-prompt-var-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .routine-week-strip {
+    gap: 2px;
+  }
+
+  .routine-balance-row {
+    grid-template-columns: 72px 1fr 78px;
+  }
+
+  .routine-checkin-card {
+    padding: 16px;
+  }
+}
+
+/* ───────────── Search Highlighting, Tags Drawer & Trash ───────────── */
+.search-hit {
+  background-color: var(--hl-amarelo);
+  color: var(--ink-primary);
+  padding: 0 2px;
+  border-radius: 2px;
+}
+
+.palette-item-text-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+
+.palette-item-snippet {
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-search-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  color: var(--ink-muted);
+}
+
+.sidebar-search-tag-btn:hover,
+.sidebar-search-tag-btn.is-active {
+  background-color: var(--bg-active);
+  color: var(--ink-primary);
+}
+
+.sidebar-tags-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+.sidebar-tag-chip {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background-color: var(--bg-canvas);
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+}
+
+.sidebar-tag-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--ink-primary);
+}
+
+.sidebar-tag-chip.is-active {
+  background-color: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--accent-contrast);
+}
+
+.sidebar-trash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 6px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+}
+
+.sidebar-trash-empty-btn {
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.sidebar-trash-empty-btn:hover {
+  color: var(--ink-primary);
+  text-decoration: underline;
+}
+
+/* ───────────── Enhanced PIN / Passphrase & Rate-Limit UI ───────────── */
+.pin-boxes--6 {
+  gap: 6px;
+}
+
+.pin-boxes--6 .pin-digit-box {
+  width: 38px;
+  height: 44px;
+  font-size: var(--text-18);
+}
+
+.pin-mode-tabs {
+  width: 100%;
+}
+
+.pin-mode-tabs .segmented-btn {
+  flex: 1;
+}
+
+.pin-passphrase-form {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.pin-passphrase-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.pin-passphrase-input {
+  width: 100%;
+  padding-right: 34px;
+}
+
+.pin-passphrase-eye {
+  position: absolute;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+}
+
+.pin-lockout-msg {
+  margin: 0;
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ───────────── Backup Modal, Inline Save Indicator & Read-Only Tab ───────────── */
+.backup-modal .picker-header {
+  padding: 0;
+  border-bottom: none;
+}
+
+.backup-modal .picker-form {
+  padding: 0;
+}
+
+.save-indicator--inline {
+  margin-left: 8px;
+  flex-shrink: 0;
+}
+
+.readonly-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sidebar);
+  font-size: var(--text-12);
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.readonly-banner,
+.trashed-banner {
+  border-bottom: 1px solid var(--border-hairline);
+}

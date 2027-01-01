@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { APP_SHEETS, styles } from './appSheets.ts';
 import {
   CSS_SPRINGS,
   SPRINGS,
@@ -90,20 +91,20 @@ describe('spring easings', () => {
     }
   });
 
-  it('keeps index.css in step with the springs', () => {
-    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  it('keeps the styles in step with the springs', () => {
+    const css = styles(APP_SHEETS);
     for (const speed of ['fluid', 'snappy'] as const) {
       const block = css.match(
         new RegExp(`html\\[data-motion='${speed}'\\] \\{\\n  /\\* springs \\*/\\n([\\s\\S]*?)\\n\\}`),
       );
-      assert.ok(block, `no spring block for ${speed} in index.css`);
+      assert.ok(block, `no spring block for ${speed} in src/styles/app`);
       const expected = Object.entries(motionTokens(speed))
         .map(([key, value]) => `  ${key}: ${value};`)
         .join('\n');
       assert.equal(
         block[1],
         expected,
-        `index.css springs for ${speed} are out of date; regenerate them from motionTokens('${speed}')`,
+        `the springs of src/styles/app/motion.css for ${speed} are out of date; regenerate them from motionTokens('${speed}')`,
       );
     }
   });
@@ -134,7 +135,7 @@ describe('what the motion looks for', () => {
   });
 
   it('is what the styles make the measure of its items', () => {
-    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const css = styles(APP_SHEETS);
     const rule = css.match(/Lists that flow[^*]*\*\/\s*html\[data-springs='on'\] :is\(([^)]*)\)/)![1];
     assert.deepEqual(namesIn(rule), namesIn(lists));
   });

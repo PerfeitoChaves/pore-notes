@@ -1,6 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    Gastos & Assinaturas — Pore-integrated editorial layout + spiral calendar
-   All selectors strictly scoped to .fin-* and .day-fin-* (no index.css overlap).
+   All selectors strictly scoped to .fin-* and .day-fin-* (no overlap with styles/app).
    ═══════════════════════════════════════════════════════════════════════════ */
 
 .fin-page {

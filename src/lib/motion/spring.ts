@@ -12,7 +12,7 @@
  * its speed on to the next animation instead of starting again from rest.
  *
  * The same equations feed both CSS (as `linear()` easings, written into
- * index.css) and the JavaScript animations, so the two always agree.
+ * styles/app/motion.css) and the JavaScript animations, so the two always agree.
  */
 
 export interface SpringSpec {
@@ -100,7 +100,7 @@ export const SPRINGS: Readonly<Record<SpringName, SpringSpec>> = {
 /** "Rápida" keeps the same shapes on stiffer springs. */
 export const SNAPPY_RESPONSE_SCALE = 0.72;
 
-/** Springs written into index.css as `--motion-<name>` and `--motion-<name>-dur`. */
+/** Springs written into styles/app/motion.css as `--motion-<name>` and `--motion-<name>-dur`. */
 export const CSS_SPRINGS: readonly SpringName[] = [
   'pop',
   'menu',
