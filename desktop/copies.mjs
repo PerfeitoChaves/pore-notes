@@ -107,16 +107,18 @@ export function createCopies({ dir }) {
       const { token, name, size } = await readJson(req);
       const part = making.get(token);
       if (!part) return sendJson(res, 404, { ok: false, error: 'Cópia desconhecida' });
-      if (!isName(name) || part.size !== size || fs.statSync(part.file).size !== size) {
-        giveUp(token);
-        return sendJson(res, isName(name) ? 409 : 400, { ok: false, error: 'A cópia não chegou inteira' });
-      }
       // On the disk before it takes its name: a power cut must not leave an empty copy that looks whole.
       const written = fs.openSync(part.file, 'r+');
+      let whole = false;
       try {
-        fs.fsyncSync(written);
+        whole = part.size === size && fs.fstatSync(written).size === size;
+        if (whole) fs.fsyncSync(written);
       } finally {
         fs.closeSync(written);
+      }
+      if (!whole || !isName(name)) {
+        giveUp(token);
+        return sendJson(res, isName(name) ? 409 : 400, { ok: false, error: 'A cópia não chegou inteira' });
       }
       fs.renameSync(part.file, path.join(dir, name));
       making.delete(token);
