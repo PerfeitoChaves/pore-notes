@@ -31,8 +31,17 @@
     <string name="widget_expense_label">pore. · Gasto rápido</string>
     <string name="widget_expense_desc">Anota um gasto em poucos toques, sem abrir o app.</string>
     <string name="widget_expense_title">Gasto rápido</string>
+    <string name="widget_expense_sum">Hoje: %s</string>
     <string name="widget_expense_new">Anotar um gasto</string>
+    <string name="widget_expense_tile">Gasto em %s</string>
     <string name="widget_expense_other">Outro</string>
+    <string name="widget_income_label">pore. · Entrada rápida</string>
+    <string name="widget_income_desc">Anota um dinheiro que entrou em poucos toques, sem abrir o app.</string>
+    <string name="widget_income_title">Entrada rápida</string>
+    <string name="widget_income_sum">No mês: %s</string>
+    <string name="widget_income_new">Anotar uma entrada</string>
+    <string name="widget_income_tile">Entrada de %s</string>
+    <string name="widget_income_other">Outra</string>
     <string name="widget_subscriptions_label">pore. · Assinaturas</string>
     <string name="widget_subscriptions_desc">O calendário do mês com os dias em que cada assinatura cobra.</string>
     <string name="widget_previous_month">Mês anterior</string>
@@ -54,8 +63,18 @@
         <item quantity="one">%d gasto entra em Finanças quando você abrir a página com o PIN</item>
         <item quantity="other">%d gastos entram em Finanças quando você abrir a página com o PIN</item>
     </plurals>
+    <plurals name="widget_income_waiting">
+        <item quantity="one">%d entrada vai para Finanças quando o app abrir</item>
+        <item quantity="other">%d entradas vão para Finanças quando o app abrir</item>
+    </plurals>
+    <plurals name="widget_income_waiting_locked">
+        <item quantity="one">%d entrada vai para Finanças quando você abrir a página com o PIN</item>
+        <item quantity="other">%d entradas vão para Finanças quando você abrir a página com o PIN</item>
+    </plurals>
     <string name="expense_amount">Quanto foi</string>
     <string name="expense_name">O que foi (opcional)</string>
+    <string name="income_amount">Quanto entrou</string>
+    <string name="income_name">De onde veio (opcional)</string>
     <string name="expense_cancel">Cancelar</string>
     <string name="expense_save">Anotar</string>
     <string name="expense_saved">%s anotado. Entra em Finanças quando o app abrir.</string>

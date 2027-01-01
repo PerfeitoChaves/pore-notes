@@ -144,6 +144,18 @@
         </receiver>
 
         <receiver
+            android:name=".PoreIncomeWidgetProvider"
+            android:label="@string/widget_income_label"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_income_info" />
+        </receiver>
+
+        <receiver
             android:name=".PoreSubscriptionsWidgetProvider"
             android:label="@string/widget_subscriptions_label"
             android:exported="true">
@@ -160,7 +172,7 @@
             android:name=".PoreWidgetReceiver"
             android:exported="false" />
 
-        <!-- Takes down an expense over the home screen, without opening the app. -->
+        <!-- Takes down an expense or an income over the home screen, without opening the app. -->
         <activity
             android:name=".PoreQuickExpenseActivity"
             android:excludeFromRecents="true"

@@ -242,11 +242,15 @@ export type TableAlignment = 'left' | 'center' | 'right';
 
 export type SpellCheckLanguage = 'pt-BR' | 'en-US' | 'es-ES' | 'auto';
 
+/** Where the home-screen widgets of the phone take their colours from: the phone (light or dark) or the app. */
+export type WidgetColorSource = 'device' | 'app';
+
 export interface UserPrefs {
   theme: ThemeMode;
   themePreference: ThemePreference;
   surfaceTone: SurfaceTone;
   iconAccent: IconAccent;
+  widgetColors: WidgetColorSource;
   uiFont: EditorFont;
   uiDensity: UiDensity;
   font: EditorFont;

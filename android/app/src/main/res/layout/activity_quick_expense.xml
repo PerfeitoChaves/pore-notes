@@ -23,6 +23,7 @@
             android:paddingBottom="16dp">
 
             <TextView
+                android:id="@+id/expense_amount_label"
                 style="@style/Widget.Pore.Text.Muted"
                 android:labelFor="@id/expense_amount"
                 android:text="@string/expense_amount" />

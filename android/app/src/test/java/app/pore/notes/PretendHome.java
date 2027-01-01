@@ -55,6 +55,11 @@ final class PretendHome {
         return read("/widgets.json");
     }
 
+    /** The same, in the colours that the app has in one of its palettes, light and dark. */
+    static JSONObject painted() throws Exception {
+        return sample().put("theme", read("/widget-theme.json"));
+    }
+
     /** The icons of its subscriptions, as the app draws them (desktop/tests/home-widgets.test.mjs leaves them there). */
     static JSONObject icons() throws Exception {
         return read("/widget-icons.json");

@@ -53,10 +53,12 @@ public class PoreHomeScreenEntryTest {
     public void theAppHearsOfWhatIsDoneWhileItIsOpen() {
         Plugin app = new Plugin();
         app.load();
-        PoreWidgetStore.spend(ctx, 2590, "", "alimentacao", null, "2027-01-14");
+        PoreWidgetStore.enter(ctx, PoreMoneyFlow.EXPENSE, 2590, "", "alimentacao", null, "2027-01-14");
         assertEquals(List.of("homeScreenEntry"), app.told());
         PoreWidgetStore.tick(ctx, "a tick", true);
         assertEquals(2, app.told().size());
+        PoreWidgetStore.enter(ctx, PoreMoneyFlow.INCOME, 50000, "", "freelance", null, "2027-01-14");
+        assertEquals(3, app.told().size());
     }
 
     @Test
@@ -72,7 +74,7 @@ public class PoreHomeScreenEntryTest {
         Plugin app = new Plugin();
         app.load();
         app.handleOnDestroy();
-        PoreWidgetStore.spend(ctx, 2590, "", "alimentacao", null, "2027-01-14");
+        PoreWidgetStore.enter(ctx, PoreMoneyFlow.EXPENSE, 2590, "", "alimentacao", null, "2027-01-14");
         assertEquals(List.of(), app.told());
     }
 }

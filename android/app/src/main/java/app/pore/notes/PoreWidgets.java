@@ -2,8 +2,10 @@ package app.pore.notes;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
+import android.content.ComponentCallbacks;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.view.View;
@@ -15,10 +17,12 @@ import org.json.JSONObject;
 
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Currency;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -36,6 +40,7 @@ final class PoreWidgets {
             new PoreBillsWidgetProvider(),
             new PoreBalanceWidgetProvider(),
             new PoreExpenseWidgetProvider(),
+            new PoreIncomeWidgetProvider(),
             new PoreSubscriptionsWidgetProvider(),
         };
     }
@@ -48,11 +53,38 @@ final class PoreWidgets {
             if (scene == null) scene = new Scene(ctx);
             widget.refresh(scene, ids);
         }
-        if (scene != null) wakeAtMidnight(ctx);
+        if (scene != null) keepUp(ctx);
+    }
+
+    /** What has the widgets drawn again when nobody touches them. */
+    static void keepUp(Context ctx) {
+        wakeAtMidnight(ctx);
+        watchTheLight(ctx.getApplicationContext());
+    }
+
+    private static Context watched;
+
+    /** As long as this process lives it sees the phone go from light to dark, and tells a launcher that kept the old colours. */
+    private static synchronized void watchTheLight(Context app) {
+        if (watched == app || !PoreWidgetLook.PAINTS) return;
+        watched = app;
+        app.registerComponentCallbacks(new ComponentCallbacks() {
+            private boolean dark = PoreWidgetLook.isDark(app.getResources().getConfiguration());
+
+            @Override
+            public void onConfigurationChanged(Configuration config) {
+                if (dark == PoreWidgetLook.isDark(config)) return;
+                dark = !dark;
+                refreshAll(app);
+            }
+
+            @Override
+            public void onLowMemory() {}
+        });
     }
 
     /** The day turns with the app closed. It does not wake a phone that sleeps: nobody is looking. */
-    static void wakeAtMidnight(Context ctx) {
+    private static void wakeAtMidnight(Context ctx) {
         AlarmManager alarms = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (alarms == null) return;
         Calendar midnight = now();
@@ -107,7 +139,7 @@ final class PoreWidgets {
     }
 
     /** One reading of everything that the widgets draw from. */
-    static final class Scene {
+    static class Scene {
         final Context ctx;
         final JSONObject packet;
         /** Today, as the app left it; null if it never ran, or not for so long that the days ran out. */
@@ -118,9 +150,8 @@ final class PoreWidgets {
         final float fontScale;
         /** Each is read once, and goes once to the launcher even if it is in many days. */
         private final Map<String, Bitmap> icons = new HashMap<>();
-        /** Expenses that the app does not have yet, and how much of them is from today. */
-        final int waiting;
-        final long waitingToday;
+        final PoreWidgetLook look;
+        private final JSONArray inbox;
 
         Scene(Context context) {
             ctx = context.getApplicationContext();
@@ -129,17 +160,18 @@ final class PoreWidgets {
             showsMoney = PoreWidgetStore.showsMoney(ctx);
             ticks = PoreWidgetStore.ticks(ctx);
             fontScale = Math.max(1, ctx.getResources().getConfiguration().fontScale);
-            int count = 0;
-            long cents = 0;
-            JSONArray inbox = PoreWidgetStore.inbox(ctx);
+            look = new PoreWidgetLook(ctx, packet);
+            inbox = PoreWidgetStore.inbox(ctx);
+        }
+
+        /** What was taken down here and the app does not have yet. */
+        List<JSONObject> waiting(PoreMoneyFlow flow) {
+            List<JSONObject> waiting = new ArrayList<>();
             for (int i = 0; i < inbox.length(); i++) {
                 JSONObject entry = inbox.optJSONObject(i);
-                if (entry == null || !"expense".equals(entry.optString("kind"))) continue;
-                count += 1;
-                if (today.equals(entry.optString("date"))) cents += entry.optLong("cents");
+                if (entry != null && flow.key.equals(entry.optString("kind"))) waiting.add(entry);
             }
-            waiting = count;
-            waitingToday = cents;
+            return waiting;
         }
 
         /** `open`, `locked` (every page of Finanças has a PIN) or `none`. */
@@ -148,8 +180,11 @@ final class PoreWidgets {
             return expense == null ? "none" : expense.optString("state", "none");
         }
 
-        RemoteViews views(int layout) {
-            return new RemoteViews(ctx.getPackageName(), layout);
+        /** In its colours. Of a layout with much that is not seen, `seen` says what is. */
+        RemoteViews views(int layout, int... seen) {
+            RemoteViews rv = new RemoteViews(ctx.getPackageName(), layout);
+            look.paint(rv, layout, seen);
+            return rv;
         }
 
         /** A widget that says only one thing, or none (null) and shows its content. */

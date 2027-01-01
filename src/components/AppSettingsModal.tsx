@@ -41,6 +41,7 @@ import type {
   UiDensity,
   UserPrefs,
   ViewMode,
+  WidgetColorSource,
 } from '../types/note';
 import {
   AudioIcon,
@@ -230,6 +231,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['appearance', 'theme', 'Tema do aplicativo', 'claro escuro sistema'],
   ['appearance', 'surfaceTone', 'Paleta de cores', 'cor fundo'],
   ['appearance', 'iconAccent', 'Cor de destaque', 'cor ícones personalizada acento'],
+  ['appearance', 'widgetColors', 'Cor dos widgets', 'tela inicial celular widget claro escuro tema'],
   ['appearance', 'uiFont', 'Fonte da interface', 'tipografia'],
   ['appearance', 'uiDensity', 'Densidade visual', 'compacto espaçamento'],
   ['appearance', 'reduceTransparency', 'Superfícies sólidas', 'transparência vidro desfoque blur'],
@@ -395,8 +397,9 @@ export function AppSettingsModal({
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
     return window.matchMedia('(max-width: 767px)').matches;
   });
-  const matches = SETTINGS_INDEX.filter(([, , title, keywords]) =>
-    searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
+  const isPhone = isAndroidAppRuntime();
+  const matches = SETTINGS_INDEX.filter(([, id, title, keywords]) =>
+    (isPhone || id !== 'widgetColors') && searchKey(title + ' ' + keywords).includes(searchKey(query.trim())));
   const [mediaReport, setMediaReport] = useState<MediaDiagnosticsReport | null>(null);
   const [mediaFilter, setMediaFilter] = useState<'all' | 'image' | 'audio' | 'document' | 'orphan'>('all');
   const [mediaBusy, setMediaBusy] = useState(false);
@@ -796,6 +799,28 @@ export function AppSettingsModal({
                       </label>
                     </div>
                   </div>
+
+                  {isPhone && (
+                    <div className={`page-settings-row${hitClass('widgetColors')}`} {...settingRowProps('widgetColors')}>
+                      <div className="page-settings-row-info">
+                        <span className="page-settings-row-title">Cor dos widgets</span>
+                        <span className="page-settings-row-sub">
+                          {prefs.widgetColors === 'app'
+                            ? 'Na tela inicial, a mesma paleta e destaque daqui. Precisa do Android 12'
+                            : 'Na tela inicial, claros ou escuros como o celular estiver'}
+                        </span>
+                      </div>
+                      <SegmentedControl<WidgetColorSource>
+                        options={[
+                          { value: 'device', label: 'Do aparelho' },
+                          { value: 'app', label: 'Do pore.' },
+                        ]}
+                        value={prefs.widgetColors}
+                        onChange={(widgetColors) => onUpdatePrefs({ widgetColors })}
+                        ariaLabel="Cor dos widgets"
+                      />
+                    </div>
+                  )}
 
                   <div className={`page-settings-row${hitClass('uiFont')}`} {...settingRowProps('uiFont')}>
                     <div className="page-settings-row-info">

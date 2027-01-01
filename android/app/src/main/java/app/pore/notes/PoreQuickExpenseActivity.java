@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -22,11 +24,14 @@ import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONObject;
 
-/** A few lines over the home screen that take down an expense. The app puts it in Finanças when it opens. */
+/** A few lines over the home screen that take down an expense, or an income. The app puts it in Finanças when it opens. */
 public class PoreQuickExpenseActivity extends Activity {
+    private static final String FLOW = "flow";
     private static final String CATEGORY = "category";
     private static final int MOST_DIGITS = 9;
 
+    private PoreMoneyFlow flow;
+    private PoreWidgetLook look;
     private String currency = "BRL";
     private long cents = 0;
     private EditText amount;
@@ -35,22 +40,28 @@ public class PoreQuickExpenseActivity extends Activity {
     private LinearLayout categories;
     private LinearLayout accounts;
 
-    static PendingIntent open(Context ctx, String category) {
+    static PendingIntent open(Context ctx, PoreMoneyFlow flow, String category) {
         Intent intent = new Intent(ctx, PoreQuickExpenseActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            .putExtra(FLOW, flow.key)
             .putExtra(CATEGORY, category);
-        return PendingIntent.getActivity(ctx, category.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        // Android tells two of them apart by this number, and not by what they carry.
+        return PendingIntent.getActivity(ctx, (flow.key + "/" + category).hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        flow = PoreMoneyFlow.of(getIntent().getStringExtra(FLOW));
+        setTitle(flow.title);
         JSONObject packet = PoreWidgetStore.packet(this);
         JSONObject expense = packet == null ? null : packet.optJSONObject("expense");
-        if (expense == null) {
+        JSONObject known = packet == null ? null : packet.optJSONObject(flow.key);
+        if (expense == null || known == null) {
             finish();
             return;
         }
+        look = new PoreWidgetLook(this, packet);
         currency = expense.optString("currency", currency);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_quick_expense);
@@ -69,11 +80,14 @@ public class PoreQuickExpenseActivity extends Activity {
         save = findViewById(R.id.expense_save);
         categories = findViewById(R.id.expense_categories);
         accounts = findViewById(R.id.expense_accounts);
+        TextView label = findViewById(R.id.expense_amount_label);
+        label.setText(flow.amount);
+        name.setHint(flow.name);
 
         String chosen = saved != null ? saved.getString(CATEGORY) : getIntent().getStringExtra(CATEGORY);
-        for (JSONObject c : PoreWidgets.objects(expense, "categories")) chip(categories, c.optString("id"), c.optString("label"), chosen);
-        String last = saved != null ? saved.getString("account") : PoreWidgetStore.lastAccount(this);
-        for (JSONObject a : PoreWidgets.objects(expense, "accounts")) chip(accounts, a.optString("id"), a.optString("name"), last);
+        for (JSONObject c : PoreWidgets.objects(known, "categories")) chip(categories, c.optString("id"), c.optString("label"), chosen);
+        String last = saved != null ? saved.getString("account") : PoreWidgetStore.lastAccount(this, flow);
+        for (JSONObject a : PoreWidgets.objects(known, "accounts")) chip(accounts, a.optString("id"), a.optString("name"), last);
         findViewById(R.id.expense_accounts_row).setVisibility(accounts.getChildCount() > 0 ? View.VISIBLE : View.GONE);
 
         amount.addTextChangedListener(new Cents());
@@ -81,7 +95,41 @@ public class PoreQuickExpenseActivity extends Activity {
         name.setOnEditorActionListener((v, action, event) -> action == EditorInfo.IME_ACTION_DONE && save());
         save.setOnClickListener((v) -> save());
         findViewById(R.id.expense_cancel).setOnClickListener((v) -> finish());
+        if (look.isOfTheApp()) paint(label);
         amount.requestFocus();
+    }
+
+    /** The layouts have the colours of the widgets. These are the ones of the app. */
+    private void paint(TextView label) {
+        findViewById(R.id.expense_panel).setBackgroundTintList(ColorStateList.valueOf(colour(R.color.widget_canvas)));
+        label.setTextColor(colour(R.color.widget_muted));
+        for (EditText field : new EditText[] { amount, name }) {
+            field.setTextColor(colour(R.color.widget_ink));
+            field.setHintTextColor(colour(R.color.widget_muted));
+            field.setHighlightColor(colour(R.color.widget_accent) & 0x00FFFFFF | 0x55000000);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && field.getTextCursorDrawable() != null) {
+                field.getTextCursorDrawable().setTint(colour(R.color.widget_accent));
+            }
+        }
+        name.setBackgroundTintList(ColorStateList.valueOf(colour(R.color.widget_chip)));
+        TextView cancel = findViewById(R.id.expense_cancel);
+        cancel.setTextColor(colour(R.color.widget_ink));
+        cancel.setBackgroundTintList(ColorStateList.valueOf(colour(R.color.widget_chip)));
+        paint((TextView) save, android.R.attr.state_enabled, R.color.widget_muted);
+        for (LinearLayout row : new LinearLayout[] { categories, accounts }) {
+            for (int i = 0; i < row.getChildCount(); i++) paint((TextView) row.getChildAt(i), android.R.attr.state_selected, R.color.widget_ink);
+        }
+    }
+
+    /** What stands out in one of its states, and in the others is a chip with text in that colour. */
+    private void paint(TextView button, int state, int text) {
+        int[][] states = { { state }, {} };
+        button.setTextColor(new ColorStateList(states, new int[] { colour(R.color.widget_on_solid), colour(text) }));
+        button.setBackgroundTintList(new ColorStateList(states, new int[] { colour(R.color.widget_solid), colour(R.color.widget_chip) }));
+    }
+
+    private int colour(int colour) {
+        return look.colour(colour, PoreWidgetLook.isDark(getResources().getConfiguration()));
     }
 
     @Override
@@ -125,7 +173,7 @@ public class PoreQuickExpenseActivity extends Activity {
     private boolean save() {
         if (cents <= 0) return false;
         String category = chosen(categories);
-        PoreWidgetStore.spend(this, cents, name.getText().toString().trim(), category == null ? "outros" : category, chosen(accounts), PoreWidgets.today());
+        PoreWidgetStore.enter(this, flow, cents, name.getText().toString().trim(), category == null ? flow.unsaid : category, chosen(accounts), PoreWidgets.today());
         PoreWidgets.refreshAll(this);
         Toast.makeText(getApplicationContext(), getString(R.string.expense_saved, PoreWidgets.money(cents, currency)), Toast.LENGTH_LONG).show();
         finish();

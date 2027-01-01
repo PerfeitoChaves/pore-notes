@@ -122,6 +122,35 @@ test('the home screen of the phone', { skip, timeout: 120_000 }, async (t) => {
     assert.equal(dentist().done, true, 'it was on the disk');
   });
 
+  await t.test('what came in goes in as an income', async () => {
+    const { spentCents, earnedCents } = phone.packet.days[0];
+    phone.inbox.push({ ...coffee, id: 'wgt_pix', kind: 'income', cents: 7000, name: '', category: 'reembolso' });
+    await comeBack();
+    await page.getByText('1 entrada da tela inicial em Finanças').first().waitFor();
+    await until('the phone to forget the income', () => phone.inbox.length === 0);
+    await until('the new month', () => phone.packet.days[0].earnedCents === earnedCents + 7000);
+    assert.equal(phone.packet.days[0].spentCents, spentCents);
+  });
+
+  await t.test('the widgets go by the phone, or in the colours of the app as soon as they are asked for', async () => {
+    assert.equal(phone.packet.theme, undefined);
+    await page.keyboard.press('Control+,');
+    const settings = page.getByRole('dialog', { name: 'Configurações do aplicativo pore.' });
+    await settings.getByRole('searchbox').fill('widget');
+    await settings.getByRole('button', { name: 'Cor dos widgets' }).click();
+    const source = settings.getByRole('tablist', { name: 'Cor dos widgets' });
+    assert.equal(await source.getByRole('tab', { name: 'Do aparelho' }).getAttribute('aria-selected'), 'true');
+    await source.getByRole('tab', { name: 'Do pore.' }).click();
+    await until('the colours of the app', () => phone.packet.theme);
+    const canvas = phone.packet.theme.light.canvas;
+    await settings.getByRole('button', { name: 'Ártico' }).click();
+    await until('the new palette', () => phone.packet.theme?.light.canvas !== canvas);
+    assert.equal(phone.packet.theme.light.canvas, '#f4f7fa');
+    await source.getByRole('tab', { name: 'Do aparelho' }).click();
+    await until('the colours of the phone', () => phone.packet.theme === undefined);
+    await page.keyboard.press('Escape');
+  });
+
   await t.test('the calendar of the home screen opens the one of the app', async () => {
     phone.actions.push({ kind: 'shortcut', target: 'subscriptions' });
     await page.reload();

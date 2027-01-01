@@ -759,15 +759,15 @@ describe('The app on an Android', () => {
   }, { seconds: 240, anew: true });
 
   // Only a launcher can place a widget. Its window is opened as a touch on one does: by who may, here the system itself.
-  step('takes down an expense from the home screen, and has it in the app', async () => {
+  step('takes down an expense and an income from the home screen, and has them in the app', async () => {
     const known = await shell('dumpsys appwidget');
-    for (const name of ['MyDay', 'QuickCapture', 'Event', 'Bills', 'Balance', 'Expense', 'Subscriptions']) {
+    for (const name of ['MyDay', 'QuickCapture', 'Event', 'Bills', 'Balance', 'Expense', 'Income', 'Subscriptions']) {
       assert.ok(known.includes(`${APP}.Pore${name}WidgetProvider`), `Android does not offer the widget ${name}`);
     }
     const kept = () => shell(`su 0 cat /data/data/${APP}/shared_prefs/pore_widgets_v1.xml`);
     await until('the app has left the days ready', async () => (await kept()).includes('spentCents'));
-    const spend = async (digits, sum) => {
-      await shell(`su 0 am start -W -n ${APP}/.PoreQuickExpenseActivity --es category alimentacao`);
+    const write = async (digits, sum, flow = 'expense', category = 'alimentacao') => {
+      await shell(`su 0 am start -W -n ${APP}/.PoreQuickExpenseActivity --es flow ${flow} --es category ${category}`);
       await until('its window is in front', async () => (await front()).includes('PoreQuickExpenseActivity'));
       await shell(`input text ${digits}`);
       const dump = '/data/local/tmp/screen.xml';
@@ -775,28 +775,30 @@ describe('The app on an Android', () => {
         const screen = await shell(`uiautomator dump ${dump} > /dev/null && cat ${dump}`);
         return screen.includes(sum) && /id\/expense_save"[^>]*? bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/.exec(screen);
       });
-      await shoot(`10-gasto-${digits}`);
+      await shoot(`10-${flow === 'income' ? 'entrada' : 'gasto'}-${digits}`);
       const [left, top, right, bottom] = save.slice(1).map(Number);
       await finger(`${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
       await until('its window leaves', async () => !(await front()).includes('PoreQuickExpenseActivity'));
     };
     // In the pages, on the disk, and no more in the line of what waits.
-    const has = (cents) => until(`the widgets have ${cents} from the app`, async () => {
+    const has = (sum, cents) => until(`the widgets have ${cents} from the app`, async () => {
       const now = await kept();
-      return now.includes(`spentCents&quot;:${cents}`) && /name="inbox">\[\]</.test(now);
+      return now.includes(`${sum}&quot;:${cents}`) && /name="inbox">\[\]</.test(now);
     });
     await press('HOME');
     await until('the app is away', async () => !(await front()).includes(`${APP}/`));
-    await spend('2590', '25,90');
+    await write('2590', '25,90');
     await shell(`am start -W -n ${APP}/.MainActivity`);
     await until('the app is in front', isInFront);
-    await has(2590);
+    await has('spentCents', 2590);
     // With the app in sight behind that window, it never leaves the screen nor comes back to it.
     const told = page.getByText('1 gasto da tela inicial em Finanças').first();
     await told.waitFor({ state: 'detached' });
-    await Promise.all([told.waitFor(), spend('1000', '10,00')]);
-    await has(3590);
-  }, { seconds: 180, anew: true });
+    await Promise.all([told.waitFor(), write('1000', '10,00')]);
+    await has('spentCents', 3590);
+    await Promise.all([page.getByText('1 entrada da tela inicial em Finanças').first().waitFor(), write('50000', '500,00', 'income', 'freelance')]);
+    await has('earnedCents', 50000);
+  }, { seconds: 240, anew: true });
 
   // Whatever happened before.
   it('never crashed nor froze', async () => {

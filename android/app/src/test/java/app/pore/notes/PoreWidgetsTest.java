@@ -8,6 +8,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
 import android.content.Intent;
+import android.graphics.Color;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -20,6 +22,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 
@@ -120,6 +123,7 @@ public class PoreWidgetsTest {
         int[] all = {
             home.place(PoreBillsWidgetProvider.class, 340, 200), home.place(PoreBalanceWidgetProvider.class, 340, 180),
             home.place(PoreExpenseWidgetProvider.class, 340, 190), home.place(PoreSubscriptionsWidgetProvider.class, 340, 380),
+            home.place(PoreIncomeWidgetProvider.class, 340, 190),
         };
         for (int id : all) {
             String seen = home.read(id) + " " + home.described(id);
@@ -132,6 +136,7 @@ public class PoreWidgetsTest {
         assertTrue(home.read(all[1]).contains("R$ 1.842,00"));
         assertTrue(home.read(all[2]).contains("Hoje: R$ 32,90"));
         assertTrue(home.read(all[3]).contains("R$ 144,60"));
+        assertTrue(home.read(all[4]).contains("No mês: R$ 4.200,00"));
         home.touch(all[3], "Esconder valores");
         assertTrue(home.read(all[1]).contains("R$ ••••"));
         assertEquals("R$ •••• + US$ ••••", PoreWidgets.hide("-R$ 1.842,00 + US$ 5,00"));
@@ -164,6 +169,12 @@ public class PoreWidgetsTest {
         assertTrue(home.read(home.place(PoreBillsWidgetProvider.class, 340, 200)).contains(why));
         assertTrue(home.read(home.place(PoreBalanceWidgetProvider.class, 340, 200)).contains(why));
         assertTrue(home.read(home.place(PoreSubscriptionsWidgetProvider.class, 340, 380)).contains(why));
+        // Money can still be taken down, but how much there was is behind the PIN: a zero would not be true.
+        for (int money : new int[] { home.place(PoreExpenseWidgetProvider.class, 340, 190), home.place(PoreIncomeWidgetProvider.class, 340, 190) }) {
+            List<String> seen = home.read(money);
+            assertFalse(seen.toString(), seen.stream().anyMatch((text) -> text.startsWith("Hoje") || text.startsWith("No mês")));
+            assertEquals("the name and the categories", 5, seen.size());
+        }
     }
 
     @Test
@@ -283,7 +294,92 @@ public class PoreWidgetsTest {
         assertEquals(0, inbox().length());
         activity.findViewById(R.id.expense_outside).performClick();
         assertTrue(activity.isFinishing());
-        assertNull(PoreWidgetStore.lastAccount(home.ctx));
+        assertNull(PoreWidgetStore.lastAccount(home.ctx, PoreMoneyFlow.EXPENSE));
+    }
+
+    @Test
+    public void takesDownAnIncomeWithoutOpeningTheApp() throws Exception {
+        home.with(PretendHome.sample());
+        PoreWidgetStore.showMoney(home.ctx, true);
+        int income = home.place(PoreIncomeWidgetProvider.class, 340, 190);
+        int expense = home.place(PoreExpenseWidgetProvider.class, 340, 190);
+        List<String> before = home.read(expense);
+        assertEquals(Arrays.asList("Entrada rápida", "No mês: R$ 4.200,00", "Salário", "Freelance", "Pix", "Rendimentos"), home.read(income));
+        home.touch(income, "Entrada de Freelance / Extra");
+        Intent opened = shadowOf((Application) home.ctx).getNextStartedActivity();
+        home.touch(expense, "Anotar um gasto");
+        assertEquals("each widget opens its own window", "expense", shadowOf((Application) home.ctx).getNextStartedActivity().getStringExtra("flow"));
+
+        PoreQuickExpenseActivity window = Robolectric.buildActivity(PoreQuickExpenseActivity.class, opened).setup().get();
+        assertEquals("Entrada rápida", window.getTitle().toString());
+        assertEquals("Quanto entrou", ((TextView) window.findViewById(R.id.expense_amount_label)).getText().toString());
+        assertEquals("De onde veio (opcional)", ((EditText) window.findViewById(R.id.expense_name)).getHint().toString());
+        ((EditText) window.findViewById(R.id.expense_amount)).append("50000");
+        assertTrue(chip(window, R.id.expense_categories, "Freelance / Extra").isSelected());
+        chip(window, R.id.expense_accounts, "Nubank").performClick();
+        window.findViewById(R.id.expense_save).performClick();
+
+        JSONObject entry = inbox().getJSONObject(0);
+        assertEquals("income", entry.getString("kind"));
+        assertEquals(50000, entry.getInt("cents"));
+        assertEquals("freelance", entry.getString("category"));
+        assertEquals("nu", entry.getString("accountId"));
+        assertEquals("financas", entry.getString("noteId"));
+        assertEquals("the account that receives is not the one that pays", "nu", PoreWidgetStore.lastAccount(home.ctx, PoreMoneyFlow.INCOME));
+        assertNull(PoreWidgetStore.lastAccount(home.ctx, PoreMoneyFlow.EXPENSE));
+        assertTrue(home.read(income).toString(), home.read(income).containsAll(Arrays.asList("No mês: R$ 4.700,00", "1 entrada vai para Finanças quando o app abrir")));
+        assertEquals("money that came in was not spent", before, home.read(expense));
+        // What came in last month and waits still is not of this one.
+        PoreWidgetStore.enter(home.ctx, PoreMoneyFlow.INCOME, 1000, "", "salario", null, "2026-12-31");
+        PoreWidgets.refreshAll(home.ctx);
+        assertTrue(home.read(income).contains("No mês: R$ 4.700,00"));
+    }
+
+    @Test
+    public void anIncomeWithNoCategoryIsNotASalary() throws Exception {
+        home.with(PretendHome.sample());
+        int id = home.place(PoreIncomeWidgetProvider.class, 340, 60);
+        home.touch(id, "Anotar uma entrada");
+        PoreQuickExpenseActivity window = Robolectric.buildActivity(PoreQuickExpenseActivity.class,
+            shadowOf((Application) home.ctx).getNextStartedActivity()).setup().get();
+        ((EditText) window.findViewById(R.id.expense_amount)).append("700");
+        window.findViewById(R.id.expense_save).performClick();
+        assertEquals("reembolso", inbox().getJSONObject(0).getString("category"));
+    }
+
+    @Test
+    public void theIncomeWaitsForAnAppThatKnowsIt() throws Exception {
+        // Updated and not opened yet: what the app left is from the version before.
+        JSONObject old = PretendHome.sample();
+        old.remove("income");
+        home.with(old);
+        int id = home.place(PoreIncomeWidgetProvider.class, 340, 190);
+        assertEquals(Arrays.asList("Entrada rápida", "Abra o pore. uma vez para ligar este widget."), home.read(id));
+        home.look(id).findViewById(android.R.id.background).performClick();
+        assertEquals(MainActivity.class.getName(), shadowOf((Application) home.ctx).getNextStartedActivity().getComponent().getClassName());
+    }
+
+    private int ink(int id) {
+        return ((TextView) home.look(id).findViewById(R.id.widget_title)).getCurrentTextColor();
+    }
+
+    @Test
+    public void followsThePhoneOrTheApp() throws Exception {
+        home.with(PretendHome.sample());
+        int id = home.place(PoreExpenseWidgetProvider.class, 340, 190);
+        assertEquals(Color.parseColor("#22122A"), ink(id));
+        RuntimeEnvironment.setQualifiers("+night");
+        ((Application) home.ctx).onConfigurationChanged(home.ctx.getResources().getConfiguration());
+        // Before Android 12 a widget has the colours that it was made with, until the launcher makes it again.
+        boolean paints = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        if (paints) assertEquals("the one already there turns dark", Color.parseColor("#F5EFF6"), ink(id));
+
+        home.with(PretendHome.painted());
+        if (paints) assertEquals(Color.parseColor("#E5ECF4"), ink(id));
+        int fresh = home.place(PoreExpenseWidgetProvider.class, 340, 190);
+        assertEquals(Color.parseColor(paints ? "#E5ECF4" : "#F5EFF6"), ink(fresh));
+        home.with(PretendHome.sample());
+        assertEquals(Color.parseColor("#F5EFF6"), ink(fresh));
     }
 
     @Test

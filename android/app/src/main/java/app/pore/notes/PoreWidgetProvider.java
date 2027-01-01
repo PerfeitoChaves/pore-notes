@@ -42,7 +42,7 @@ public abstract class PoreWidgetProvider extends AppWidgetProvider {
     @Override
     public void onUpdate(Context ctx, AppWidgetManager manager, int[] ids) {
         refresh(new PoreWidgets.Scene(ctx), ids);
-        PoreWidgets.wakeAtMidnight(ctx);
+        PoreWidgets.keepUp(ctx);
     }
 
     @Override

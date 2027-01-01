@@ -107,10 +107,11 @@ public class PoreSubscriptionsWidgetProvider extends PoreWidgetProvider {
         Bitmap icon = charges == null ? null : scene.icon(charges.get(0));
         RemoteViews rv;
         if (icon != null) {
-            rv = scene.views(large ? R.layout.widget_cal_icon : R.layout.widget_cal_icon_small);
+            int pill = day == today ? R.id.day_pill_today : ahead ? R.id.day_pill : R.id.day_pill_past;
+            rv = scene.views(large ? R.layout.widget_cal_icon : R.layout.widget_cal_icon_small, charges.size() > 1 ? new int[] { pill, R.id.day_count } : new int[] { pill });
             rv.setImageViewBitmap(R.id.day_icon, icon);
             scene.text(rv, R.id.day_count, charges.size() > 1 ? "+" + (charges.size() - 1) : "");
-            scene.text(rv, day == today ? R.id.day_pill_today : ahead ? R.id.day_pill : R.id.day_pill_past, String.valueOf(day));
+            scene.text(rv, pill, String.valueOf(day));
         } else {
             rv = scene.views(R.layout.widget_cal_mark);
             rv.setTextViewText(R.id.day_number, String.valueOf(day));
