@@ -49,6 +49,7 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -105,6 +106,8 @@ public class PoreNativePlugin extends Plugin {
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private final List<JSObject> pendingInbound = new ArrayList<>();
     private boolean jsReadyForInbound = false;
+    /** The window of the quick expense can open over the app, that stays in sight and would not look for it again. */
+    private SharedPreferences.OnSharedPreferenceChangeListener homeScreen;
     /** The colour at the top of the page, once the page has told it. */
     private volatile Integer frameColor;
     private volatile boolean frameDark;
@@ -113,6 +116,7 @@ public class PoreNativePlugin extends Plugin {
     public void load() {
         super.load();
         PoreReminderReceiver.ensureChannel(getContext());
+        homeScreen = PoreWidgetStore.listen(getContext(), () -> notifyListeners("homeScreenEntry", new JSObject()));
         AppCompatActivity activity = getActivity();
         if (activity != null && activity.getIntent() != null) {
             consumeInboundIntent(activity.getIntent());
@@ -122,6 +126,7 @@ public class PoreNativePlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         super.handleOnDestroy();
+        PoreWidgetStore.leave(getContext(), homeScreen);
         ioExecutor.shutdownNow();
         for (File part : pendingSaves.values()) part.delete();
         pendingSaves.clear();
@@ -763,43 +768,38 @@ public class PoreNativePlugin extends Plugin {
         call.resolve(ret);
     }
 
+    /** What the home screen shows from now on, and which of the things done there are already in it. */
     @PluginMethod
     public void updateHomeWidgets(PluginCall call) {
-        Context ctx = getContext();
-        String dateLabel = call.getString("dateLabel", "Hoje");
-        String badgeText = call.getString("badgeText", "Dia pronto");
-        JSArray items = call.getArray("items");
-        JSONArray cleanItems = new JSONArray();
-        if (items != null) {
-            try {
-                List<Object> raw = items.toList();
-                for (Object entry : raw) {
-                    if (entry != null) {
-                        String line = String.valueOf(entry).trim();
-                        if (!line.isEmpty() && cleanItems.length() < 3) {
-                            cleanItems.put(line);
-                        }
-                    }
-                }
-            } catch (Exception ignored) {
-            }
+        JSArray settled = call.getArray("settled");
+        try {
+            PoreWidgetStore.receive(getContext(), call.getString("packet", ""), settled != null ? settled : new JSONArray());
+        } catch (JSONException e) {
+            call.reject("Invalid widget data", e);
+            return;
         }
+        PoreWidgets.refreshAll(getContext());
+        call.resolve();
+    }
 
-        SharedPreferences sp = ctx.getSharedPreferences(
-            PoreMyDayWidgetProvider.WIDGET_PREFS,
-            Context.MODE_PRIVATE
-        );
-        sp.edit()
-            .putString(PoreMyDayWidgetProvider.KEY_DATE_LABEL, dateLabel != null ? dateLabel : "Hoje")
-            .putString(PoreMyDayWidgetProvider.KEY_BADGE, badgeText != null ? badgeText : "Dia pronto")
-            .putString(PoreMyDayWidgetProvider.KEY_ITEMS_JSON, cleanItems.toString())
-            .apply();
+    /** The icons of the subscriptions. They come after the days, which do not wait for them. */
+    @PluginMethod
+    public void saveWidgetIcons(PluginCall call) {
+        try {
+            PoreWidgetStore.saveIcons(getContext(), call.getObject("icons", new JSObject()));
+        } catch (IOException | JSONException | IllegalArgumentException e) {
+            call.reject("Could not keep the icons", e);
+            return;
+        }
+        PoreWidgets.refreshAll(getContext());
+        call.resolve();
+    }
 
-        PoreMyDayWidgetProvider.refreshAllWidgets(ctx);
-        PoreQuickCaptureWidgetProvider.refreshAllWidgets(ctx);
-
+    /** What was ticked and spent on the home screen, for the app to put in the pages. */
+    @PluginMethod
+    public void readWidgetInbox(PluginCall call) {
         JSObject ret = new JSObject();
-        ret.put("ok", true);
+        ret.put("entries", PoreWidgetStore.inbox(getContext()));
         call.resolve(ret);
     }
 

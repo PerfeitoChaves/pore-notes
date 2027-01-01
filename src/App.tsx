@@ -82,6 +82,7 @@ import { useWorkspaceSync } from './hooks/useWorkspaceSync';
 import { syncWindowFrame } from './lib/windowFrame';
 import { usePrefs } from './hooks/usePrefs';
 import { useKeySound } from './hooks/useKeySound';
+import { useHomeWidgets } from './hooks/useHomeWidgets';
 import { useTodayIso } from './hooks/useTodayIso';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { hasArrival } from './lib/account';
@@ -118,13 +119,7 @@ import {
   isMediaLibraryNote,
   isSystemNote,
   PAGE_TYPE_LIST,
-  parseAgendaData,
-  parseChecklistData,
-  parseMatrixData,
-  parseRoutineData,
-  type WeekdayIndex,
 } from './lib/pageTypes';
-import { collectCalendarPageItems } from './lib/calendar';
 import {
   countTodayUnpaidFinances,
   createDefaultFinancesData,
@@ -158,8 +153,6 @@ import type { AppSettingsSection } from './components/AppSettingsModal';
 import type { AiChatScope, FlashcardSource, GeneratedFlashcardDraft } from './lib/aiRag';
 import {
   STUDY_REMINDER_ITEM_ID,
-  collectWorkspaceStudyCards,
-  isCardDue,
   parseFlashcardsData,
   type ManualFlashcard,
 } from './lib/studySystem';
@@ -171,7 +164,6 @@ import {
   printPage,
   setNativeSecureScreen,
   subscribeInboundNativeActions,
-  syncNativeHomeWidgets,
   type InboundNativeAction,
 } from './lib/poreNative';
 import {
@@ -1832,86 +1824,6 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
 
   useCalendarReminders(notes, unlockedIds, handleOpenCalendarItem, showFeedback);
 
-  // Sync live My Day summary to Android Home Screen Widgets
-  useEffect(() => {
-    if (!isNativeAndroid()) return;
-    const timer = window.setTimeout(() => {
-      const todayDow = new Date().getDay() as WeekdayIndex;
-      const publicNotes = notes.filter(n => !n.lock);
-      const pending = countMyDayPendingItems(publicNotes, unlockedIds);
-      const items: string[] = [];
-
-      const calItems = collectCalendarPageItems(publicNotes, unlockedIds, todayIso, todayIso);
-      for (const ci of calItems) {
-        if (items.length >= 3) break;
-        if (ci.done) continue;
-        const prefix = ci.allDay || !ci.start ? '•' : ci.start;
-        items.push(`${prefix} ${ci.title || 'Compromisso'}`);
-      }
-
-      const dueCards = collectWorkspaceStudyCards(publicNotes, unlockedIds).filter((c) =>
-        isCardDue(c.srs),
-      );
-      if (dueCards.length > 0 && items.length < 3) {
-        items.push(
-          `⚡ ${dueCards.length} ${dueCards.length === 1 ? 'flashcard' : 'flashcards'} p/ revisar`,
-        );
-      }
-
-      for (const n of publicNotes) {
-        if (items.length >= 3) break;
-        if (n.trashedAt || n.archived || (n.lock && !unlockedIds.has(n.id))) continue;
-        const pType = getNotePageType(n);
-        if (pType === 'agenda') {
-          const ag = parseAgendaData(n.content);
-          for (const ev of ag.events) {
-            if (ev.date === todayIso && !ev.done && items.length < 3) {
-              items.push(`${ev.startTime} ${ev.title}`);
-            }
-          }
-        } else if (pType === 'matrix') {
-          const mx = parseMatrixData(n.content);
-          for (const it of mx.items) {
-            if (it.quadrant === 'do' && !it.done && items.length < 3) {
-              items.push(`★ ${it.text}`);
-            }
-          }
-        } else if (pType === 'checklist') {
-          const chk = parseChecklistData(n.content);
-          for (const sec of chk.sections) {
-            for (const it of sec.items) {
-              if (it.priority && !it.done && items.length < 3) {
-                items.push(`☐ ${it.text}`);
-              }
-            }
-          }
-        } else if (pType === 'routine') {
-          const rt = parseRoutineData(n.content);
-          const doneSet = new Set(rt.habitLogs[todayIso] ?? []);
-          for (const h of rt.habits) {
-            const scheduledToday = h.days.length === 0 || h.days.includes(todayDow);
-            if (scheduledToday && !doneSet.has(h.id) && items.length < 3) {
-              items.push(`↻ ${h.title}`);
-            }
-          }
-        }
-      }
-
-      const dateLabel = new Date().toLocaleDateString('pt-BR', {
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-      });
-      const badgeText =
-        pending === 0
-          ? 'Tudo em dia ✓'
-          : `${pending} ${pending === 1 ? 'pendente' : 'pendentes'}`;
-
-      void syncNativeHomeWidgets({ dateLabel, badgeText, items });
-    }, 900);
-    return () => window.clearTimeout(timer);
-  }, [notes, unlockedIds, todayIso]);
-
   /** Opens the first calendar page, creating one when none exists. */
   const handleOpenCalendar = useCallback(() => {
     const existing = notes.find(
@@ -1927,6 +1839,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   /** Opens the system Finanças screen (preferring the target or most populated book, creating one if none exists). */
+  const [toSubscriptions, setToSubscriptions] = useState(false);
+  const handleAtSubscriptions = useCallback(() => setToSubscriptions(false), []);
   const handleOpenFinances = useCallback(
     (targetNoteId?: string) => {
       const requestedId = typeof targetNoteId === 'string' ? targetNoteId : undefined;
@@ -2116,6 +2030,24 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     },
     [allEventNotes, isNoteLocked, notes, todayIso, updateNote],
   );
+
+  useHomeWidgets({
+    notes: myDaySourceNotes,
+    todayIso,
+    hidden: prefs.myDayHidden,
+    saveState,
+    readOnly,
+    canWrite: useCallback((n: Note) => !n.lockedEdit && !isNoteLocked(n), [isNoteLocked]),
+    onUpdate: handleUpdateFinanceContent,
+    onCreateFinances: useCallback(
+      (content: string) => {
+        const made = createNewNote({ pageType: 'finances', title: 'Finanças', content }, undefined, { activate: false });
+        if (made) setActiveFinanceNoteId(made.id);
+      },
+      [createNewNote],
+    ),
+    onNotify: showFeedback,
+  });
 
   /** Atomically creates or updates linked Finanças expense items for one or more event vendor payments. */
   const handleSyncEventPaymentsToFinances = useCallback(
@@ -2421,6 +2353,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         setMyDayOpen(false);
         setActiveFolderId(null);
         handleOpenCalendar();
+      } else if (action.target === 'finances') {
+        handleOpenFinances();
+      } else if (action.target === 'subscriptions') {
+        setToSubscriptions(true);
+        handleOpenFinances();
+      } else if (action.target === 'events') {
+        handleOpenEvents();
       } else if (action.target === 'voice_note') {
         setMyDayOpen(false);
         setActiveFolderId(null);
@@ -4363,6 +4302,8 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 />
               ) : (
                 <FinancesPage
+                  toSubscriptions={toSubscriptions}
+                  onAtSubscriptions={handleAtSubscriptions}
                   note={activeFinanceNote}
                   allFinanceNotes={allFinanceNotes}
                   readOnly={readOnly || Boolean(activeFinanceNote.lockedEdit)}

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/Widget.Pore.Root">
+
+    <TextView
+        android:id="@+id/widget_title"
+        style="@style/Widget.Pore.Text.Muted"
+        android:maxLines="2" />
+
+    <LinearLayout
+        android:id="@+id/widget_event"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="bottom"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/widget_big"
+            style="@style/Widget.Pore.Text.Title"
+            android:textSize="40dp" />
+
+        <TextView
+            android:id="@+id/widget_unit"
+            style="@style/Widget.Pore.Text" />
+
+        <ProgressBar
+            android:id="@+id/widget_ready_bar"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="5dp"
+            android:layout_marginTop="10dp"
+            android:max="100"
+            android:maxHeight="5dp"
+            android:minHeight="5dp"
+            android:progressDrawable="@drawable/widget_progress" />
+
+        <TextView
+            android:id="@+id/widget_ready"
+            style="@style/Widget.Pore.Text.Muted"
+            android:layout_marginTop="7dp"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_note"
+        style="@style/Widget.Pore.Text.Note"
+        android:layout_marginTop="10dp" />
+</LinearLayout>

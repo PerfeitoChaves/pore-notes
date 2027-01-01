@@ -19,6 +19,7 @@ const deviceOnly = [
   javaConstant('PoreGoogleAuthPlugin.java', 'PREFS_NAME'),
   javaConstant('PoreNativePlugin.java', 'BIO_PREFS'),
   javaConstant('PoreReminderScheduler.java', 'PREFS'),
+  javaConstant('PoreWidgetStore.java', 'PREFS'),
 ];
 
 const excludes = (xml: string) =>

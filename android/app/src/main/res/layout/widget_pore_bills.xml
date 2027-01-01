@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/Widget.Pore.Root">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_title"
+            style="@style/Widget.Pore.Text.Muted"
+            android:layout_width="0dp"
+            android:layout_weight="1" />
+
+        <ImageView
+            android:id="@+id/widget_eye"
+            style="@style/Widget.Pore.Glyph"
+            android:layout_marginEnd="-8dp"
+            android:src="@drawable/ic_widget_eye" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_total"
+        style="@style/Widget.Pore.Text.Title"
+        android:layout_width="match_parent"
+        android:layout_height="24sp"
+        android:autoSizeMaxTextSize="20sp"
+        android:autoSizeMinTextSize="10sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
+        android:gravity="center_vertical"
+        android:textSize="20sp" />
+
+    <LinearLayout
+        android:id="@+id/widget_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/widget_more"
+        style="@style/Widget.Pore.Text.Muted"
+        android:layout_marginTop="6dp"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/widget_note"
+        style="@style/Widget.Pore.Text.Note"
+        android:layout_marginTop="10dp" />
+</LinearLayout>

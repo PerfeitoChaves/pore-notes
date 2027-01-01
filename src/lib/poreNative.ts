@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
+import type { WidgetEntry, WidgetPacket } from './homeWidgets';
 
 export interface SharedNativeImage {
   name: string;
@@ -9,7 +10,7 @@ export interface SharedNativeImage {
 export type InboundNativeAction =
   | {
       kind: 'shortcut';
-      target: 'new_note' | 'quick_capture' | 'my_day' | 'calendar' | 'voice_note';
+      target: 'new_note' | 'quick_capture' | 'my_day' | 'calendar' | 'voice_note' | 'finances' | 'subscriptions' | 'events';
     }
   | {
       kind: 'share';
@@ -49,11 +50,10 @@ interface PoreNativePluginContract {
   syncScheduledReminders(options: {
     reminders: NativeScheduledReminderInput[];
   }): Promise<{ scheduled: number; ids?: string[] }>;
-  updateHomeWidgets(options: {
-    dateLabel: string;
-    badgeText: string;
-    items: string[];
-  }): Promise<{ ok: boolean }>;
+  // Field names must match PoreNativePlugin's widget methods (checked by tests/nativeBridge.test.ts).
+  updateHomeWidgets(options: { packet: string; settled: string[] }): Promise<void>;
+  saveWidgetIcons(options: { icons: Record<string, string> }): Promise<void>;
+  readWidgetInbox(): Promise<{ entries: WidgetEntry[] }>;
   getBiometricStatus(options?: { noteId?: string }): Promise<{
     available: boolean;
     hasSecret: boolean;
@@ -91,6 +91,7 @@ interface PoreNativePluginContract {
     eventName: 'inboundAction',
     listenerFunc: (action: InboundNativeAction) => void,
   ): Promise<PluginListenerHandle>;
+  addListener(eventName: 'homeScreenEntry', listenerFunc: () => void): Promise<PluginListenerHandle>;
 }
 
 const PoreNative = registerPlugin<PoreNativePluginContract>('PoreNative');
@@ -237,17 +238,44 @@ export function setNativeReminderGroup(
   });
 }
 
-export async function syncNativeHomeWidgets(options: {
-  dateLabel: string;
-  badgeText: string;
-  items: string[];
-}): Promise<void> {
-  if (!isNativeAndroid()) return;
+/**
+ * Leaves with the phone what its home screen shows while the app is closed. `settled` are the things
+ * done there that are already in the pages, and saved: the phone forgets them in the same move.
+ */
+export async function updateNativeHomeWidgets(packet: WidgetPacket, settled: readonly string[]): Promise<void> {
   try {
-    await PoreNative.updateHomeWidgets(options);
+    await PoreNative.updateHomeWidgets({ packet: JSON.stringify(packet), settled: [...settled] });
   } catch {
-    // Best-effort home widget update
+    // The widgets keep what they had; the next change of the pages sends it all again.
   }
+}
+
+/** The pictures of the icons that a packet names, as PNG in base64. False when the phone did not take them. */
+export async function saveNativeWidgetIcons(icons: Record<string, string>): Promise<boolean> {
+  try {
+    await PoreNative.saveWidgetIcons({ icons });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** What was ticked and spent on the home screen and has not entered the pages yet. */
+export async function readNativeWidgetInbox(): Promise<WidgetEntry[]> {
+  try {
+    const res = await PoreNative.readWidgetInbox();
+    return Array.isArray(res?.entries) ? res.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Calls back when something is ticked or spent on the home screen while the app is open. Returns how to stop it. */
+export function subscribeNativeWidgetInbox(onEntry: () => void): () => void {
+  if (!isNativeAndroid()) return () => {};
+  const handle = PoreNative.addListener('homeScreenEntry', onEntry);
+  handle.catch(() => {});
+  return () => void handle.then((h) => h.remove(), () => {});
 }
 
 export async function drainInboundNativeActions(): Promise<InboundNativeAction[]> {

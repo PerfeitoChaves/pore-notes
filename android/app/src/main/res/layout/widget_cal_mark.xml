@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/day"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1">
+
+    <ImageView
+        android:id="@+id/day_charge"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_day_charge"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/day_charged"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_day_charged"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <ImageView
+        android:id="@+id/day_ring"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_day_ring"
+        android:importantForAccessibility="no"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/day_number"
+        style="@style/Widget.Pore.Text"
+        android:layout_gravity="center"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/widget_ink"
+        android:textSize="13dp" />
+
+    <TextView
+        android:id="@+id/day_number_charge"
+        style="@style/Widget.Pore.Text"
+        android:layout_gravity="center"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="@color/widget_on_accent"
+        android:textSize="13dp"
+        android:visibility="gone" />
+</FrameLayout>

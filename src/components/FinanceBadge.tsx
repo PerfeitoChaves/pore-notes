@@ -2,15 +2,13 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type CSSPrope
 import { Capacitor } from '@capacitor/core';
 import { isManagedDesktopServerSession } from '../lib/desktopSync';
 import {
-  getCategoryMeta,
   getFinanceBrand,
   getFinanceBrandImagePath,
   matchFinanceBankBrand,
-  resolveFinanceBrand,
   resolveFinanceCardArt,
   type FinanceAccount,
-  type FinanceItem,
 } from '../lib/finances';
+import { financeBadgeFace, financeIconMediaId, isLightHex, type FinanceBadgeItem } from '../lib/financeBadge';
 import { onMediaUpdated } from '../lib/mediaArrival';
 import { getMediaRecord } from '../lib/mediaStore';
 import {
@@ -22,13 +20,12 @@ import {
 export type FinanceBadgeSize = 'xs' | 'sm' | 'md' | 'cal' | 'lg';
 
 interface FinanceBadgeProps {
-  item: Pick<FinanceItem, 'name' | 'icon' | 'color' | 'category'>;
+  item: FinanceBadgeItem;
   size?: FinanceBadgeSize;
   className?: string;
   tiltDeg?: number;
 }
 
-const CUSTOM_MEDIA_ICON_RE = /^media:([a-zA-Z0-9_-]+)$/;
 const loadedFinanceAssets = new Set<string>();
 
 function markFinanceAssetLoaded(src: string): void {
@@ -81,8 +78,7 @@ function useFinanceAssetAvailable(src: string | null): boolean {
 }
 
 function useLocalLogoBitmap(rawIcon: string): ImageBitmap | null {
-  const match = CUSTOM_MEDIA_ICON_RE.exec(rawIcon);
-  const mediaId = match ? match[1] : null;
+  const mediaId = financeIconMediaId(rawIcon);
   const [state, setState] = useState<{ mediaId: string | null; bitmap: ImageBitmap | null }>({
     mediaId: null,
     bitmap: null,
@@ -198,16 +194,6 @@ function CustomCardCanvas({ bitmap }: { bitmap: ImageBitmap }) {
   );
 }
 
-function isLightHex(hex: string): boolean {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length !== 6) return false;
-  const r = Number.parseInt(clean.slice(0, 2), 16);
-  const g = Number.parseInt(clean.slice(2, 4), 16);
-  const b = Number.parseInt(clean.slice(4, 6), 16);
-  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return false;
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.72;
-}
-
 export function FinanceBadge({
   item,
   size = 'md',
@@ -218,25 +204,19 @@ export function FinanceBadge({
   const uid = rawUid.replace(/[^a-zA-Z0-9_-]/g, '');
   const [failedBrandId, setFailedBrandId] = useState<string | null>(null);
 
-  const rawIcon = item.icon?.trim() ?? '';
-  const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
-  const customBitmap = useLocalLogoBitmap(rawIcon);
+  const { mediaId, brand, glyph: customGlyph, tileBg, tileBg2, tileInk } = financeBadgeFace(item);
+  const isCustomMedia = mediaId !== null;
+  const customBitmap = useLocalLogoBitmap(item.icon ?? '');
 
-  const brand = !isCustomMedia ? resolveFinanceBrand(rawIcon || undefined, item.name) : undefined;
   const brandImgSrc = brand ? getFinanceBrandImagePath(brand.id) : null;
   const brandImgAvailable = useFinanceAssetAvailable(brandImgSrc);
   const showBrandImg = Boolean(brand && brandImgSrc && brandImgAvailable && failedBrandId !== brand.id);
   const brandSvg = brand && !showBrandImg ? renderFinanceBrandSvg(brand.id, uid) : null;
 
-  const fallbackColor = item.color || getCategoryMeta(item.category).color;
-  const tileBg = brand ? brand.tileBg : isCustomMedia ? '#18181B' : fallbackColor;
-  const tileBg2 = brand ? brand.tileBg2 ?? brand.tileBg : isCustomMedia ? '#27272A' : fallbackColor;
-  const tileInk = brand ? brand.tileInk : isLightHex(fallbackColor) ? '#18181B' : '#FFFFFF';
   const isNeutralTile = Boolean(brand?.isNeutralTile);
   const isLightTile =
     isNeutralTile || Boolean(brand?.isLightTile) || (!brand && !isCustomMedia && isLightHex(tileBg));
 
-  const customGlyph = !isCustomMedia && !brand && rawIcon ? rawIcon : null;
   const showCustomImg = isCustomMedia && Boolean(customBitmap);
 
   const style: CSSProperties = {
@@ -295,7 +275,7 @@ export function FinanceBankBadge({
   const [failedBrandId, setFailedBrandId] = useState<string | null>(null);
 
   const rawIcon = account.icon?.trim() ?? '';
-  const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawIcon);
+  const isCustomMedia = financeIconMediaId(rawIcon) !== null;
   const customBitmap = useLocalLogoBitmap(rawIcon);
 
   const explicitBrand = !isCustomMedia && rawIcon ? getFinanceBrand(rawIcon) : undefined;
@@ -367,7 +347,7 @@ export function FinanceCardArt({
   const [failedCardId, setFailedCardId] = useState<string | null>(null);
 
   const rawArt = account.cardArt?.trim() ?? '';
-  const isCustomMedia = CUSTOM_MEDIA_ICON_RE.test(rawArt);
+  const isCustomMedia = financeIconMediaId(rawArt) !== null;
   const customBitmap = useLocalLogoBitmap(rawArt);
 
   const cardPreset = !isCustomMedia ? resolveFinanceCardArt(account) : undefined;

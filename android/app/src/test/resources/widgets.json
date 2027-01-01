@@ -1,0 +1,1573 @@
+{
+ "v": 1,
+ "days": [
+  {
+   "date": "2027-01-14",
+   "label": "Quinta, 14 de janeiro",
+   "rows": [
+    {
+     "title": "Dentista",
+     "hint": "09:00",
+     "done": false,
+     "tick": "[\"agenda\",\"agenda\",\"a1\",\"\"]"
+    },
+    {
+     "title": "Ligar para o buffet",
+     "hint": "15:30",
+     "done": false,
+     "tick": "[\"agenda\",\"agenda\",\"a2\",\"\"]"
+    },
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-14\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": true,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-14\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "156",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 323,70",
+    "rows": [
+     {
+      "name": "Spotify",
+      "when": "sáb",
+      "amount": "R$ 23,90"
+     },
+     {
+      "name": "iCloud",
+      "when": "sáb",
+      "amount": "R$ 14,90"
+     },
+     {
+      "name": "Internet",
+      "when": "seg",
+      "amount": "R$ 119,90"
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.842,00",
+    "end": "R$ 2.368,40",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 13
+   },
+   "spentCents": 3290
+  },
+  {
+   "date": "2027-01-15",
+   "label": "Sexta, 15 de janeiro",
+   "rows": [
+    {
+     "title": "Entregar o relatório",
+     "hint": "10:00",
+     "done": false,
+     "tick": "[\"agenda\",\"agenda\",\"a3\",\"\"]"
+    },
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-15\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-15\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "155",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 323,70",
+    "rows": [
+     {
+      "name": "Spotify",
+      "when": "sáb",
+      "amount": "R$ 23,90"
+     },
+     {
+      "name": "iCloud",
+      "when": "sáb",
+      "amount": "R$ 14,90"
+     },
+     {
+      "name": "Internet",
+      "when": "seg",
+      "amount": "R$ 119,90"
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.842,00",
+    "end": "R$ 2.368,40",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 14
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-16",
+   "label": "Sábado, 16 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-16\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-16\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "154",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 323,70",
+    "rows": [
+     {
+      "name": "Spotify",
+      "when": "Hoje",
+      "amount": "R$ 23,90"
+     },
+     {
+      "name": "iCloud",
+      "when": "Hoje",
+      "amount": "R$ 14,90"
+     },
+     {
+      "name": "Internet",
+      "when": "seg",
+      "amount": "R$ 119,90"
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.803,20",
+    "end": "R$ 2.368,40",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 15
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-17",
+   "label": "Domingo, 17 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-17\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-17\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "153",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 284,90",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "seg",
+      "amount": "R$ 119,90"
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.842,00",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 16
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-18",
+   "label": "Segunda, 18 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-18\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-18\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "152",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 284,90",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Hoje",
+      "amount": "R$ 119,90"
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.722,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 17
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-19",
+   "label": "Terça, 19 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-19\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-19\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "151",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "qua",
+      "amount": "R$ 165,00"
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.722,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 18
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-20",
+   "label": "Quarta, 20 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-20\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-20\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "150",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Hoje",
+      "amount": "R$ 165,00"
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.557,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 19
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-21",
+   "label": "Quinta, 21 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-21\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-21\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "149",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 1.557,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 20
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-22",
+   "label": "Sexta, 22 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-22\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-22\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "148",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.457,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 21
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-23",
+   "label": "Sábado, 23 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-23\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-23\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "147",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.457,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 22
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-24",
+   "label": "Domingo, 24 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-24\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-24\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "146",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     },
+     {
+      "name": "Jogos",
+      "when": "seg",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.457,10",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 23
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-25",
+   "label": "Segunda, 25 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-25\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-25\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "145",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 334,80",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     },
+     {
+      "name": "Jogos",
+      "when": "Hoje",
+      "amount": "R$ 49,90"
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.407,20",
+    "end": "R$ 2.407,20",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 24
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-26",
+   "label": "Terça, 26 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-26\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-26\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "144",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 284,90",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.457,10",
+    "end": "R$ 2.457,10",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 25
+   },
+   "spentCents": 0
+  },
+  {
+   "date": "2027-01-27",
+   "label": "Quarta, 27 de janeiro",
+   "rows": [
+    {
+     "title": "Treino",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h1\",\"2027-01-27\"]"
+    },
+    {
+     "title": "Ler dez páginas",
+     "hint": "Rotina",
+     "done": false,
+     "tick": "[\"habit\",\"rotina\",\"h2\",\"2027-01-27\"]"
+    },
+    {
+     "title": "Pagar o aluguel",
+     "hint": "Fazer agora",
+     "done": false,
+     "tick": "[\"matrix\",\"matriz\",\"m1\",\"\"]"
+    }
+   ],
+   "event": {
+    "title": "Casamento",
+    "big": "143",
+    "unit": "dias",
+    "ready": 14
+   },
+   "bills": {
+    "total": "R$ 284,90",
+    "rows": [
+     {
+      "name": "Internet",
+      "when": "Atrasada",
+      "amount": "R$ 119,90",
+      "late": true
+     },
+     {
+      "name": "Academia",
+      "when": "Atrasada",
+      "amount": "R$ 165,00",
+      "late": true
+     }
+    ],
+    "more": 0
+   },
+   "balance": {
+    "amount": "R$ 2.457,10",
+    "end": "R$ 2.457,10",
+    "month": "janeiro",
+    "points": [
+     0,
+     0,
+     0,
+     0,
+     1000,
+     1000,
+     987,
+     895,
+     879,
+     879,
+     875,
+     723,
+     723,
+     715,
+     715,
+     706,
+     706,
+     677,
+     677,
+     638,
+     638,
+     852,
+     852,
+     852,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840,
+     840
+    ],
+    "today": 26
+   },
+   "spentCents": 0
+  }
+ ],
+ "months": [
+  {
+   "key": "2027-01",
+   "title": "Janeiro",
+   "year": 2027,
+   "first": 5,
+   "length": 31,
+   "total": "R$ 144,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    }
+   ]
+  },
+  {
+   "key": "2027-02",
+   "title": "Fevereiro",
+   "year": 2027,
+   "first": 1,
+   "length": 28,
+   "total": "R$ 184,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    },
+    {
+     "day": 28,
+     "name": "Domínio",
+     "amount": "R$ 40,00",
+     "icon": "[\"\",\"#2563EB\",\"software\"]"
+    }
+   ]
+  },
+  {
+   "key": "2027-03",
+   "title": "Março",
+   "year": 2027,
+   "first": 1,
+   "length": 31,
+   "total": "R$ 144,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    }
+   ]
+  },
+  {
+   "key": "2027-04",
+   "title": "Abril",
+   "year": 2027,
+   "first": 4,
+   "length": 30,
+   "total": "R$ 144,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    }
+   ]
+  },
+  {
+   "key": "2027-05",
+   "title": "Maio",
+   "year": 2027,
+   "first": 6,
+   "length": 31,
+   "total": "R$ 144,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    }
+   ]
+  },
+  {
+   "key": "2027-06",
+   "title": "Junho",
+   "year": 2027,
+   "first": 2,
+   "length": 30,
+   "total": "R$ 144,60",
+   "rows": [
+    {
+     "day": 7,
+     "name": "Netflix",
+     "amount": "R$ 55,90",
+     "icon": "[\"netflix\"]"
+    },
+    {
+     "day": 16,
+     "name": "Spotify",
+     "amount": "R$ 23,90",
+     "icon": "[\"spotify\"]"
+    },
+    {
+     "day": 16,
+     "name": "iCloud",
+     "amount": "R$ 14,90",
+     "icon": "[\"icloud\"]"
+    },
+    {
+     "day": 25,
+     "name": "Jogos",
+     "amount": "R$ 49,90",
+     "icon": "[\"\",\"#DB2777\",\"lazer\"]"
+    }
+   ]
+  }
+ ],
+ "expense": {
+  "state": "open",
+  "noteId": "financas",
+  "currency": "BRL",
+  "categories": [
+   {
+    "id": "alimentacao",
+    "label": "Alimentação"
+   },
+   {
+    "id": "transporte",
+    "label": "Transporte"
+   },
+   {
+    "id": "lazer",
+    "label": "Lazer"
+   },
+   {
+    "id": "moradia",
+    "label": "Casa & Contas"
+   },
+   {
+    "id": "saude",
+    "label": "Saúde & Treino"
+   },
+   {
+    "id": "outros",
+    "label": "Outros"
+   },
+   {
+    "id": "streaming",
+    "label": "Streaming"
+   },
+   {
+    "id": "software",
+    "label": "Apps & IA"
+   },
+   {
+    "id": "educacao",
+    "label": "Educação"
+   }
+  ],
+  "accounts": [
+   {
+    "id": "nu",
+    "name": "Nubank"
+   },
+   {
+    "id": "dinheiro",
+    "name": "Carteira"
+   }
+  ]
+ }
+}
