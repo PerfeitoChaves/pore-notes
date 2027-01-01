@@ -4,11 +4,14 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
+  useState,
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from 'react';
 import { serializeBlocksToContent, type EditorBlock } from '../lib/blocks';
+import { getCaretViewportMetrics } from '../lib/caretCoords';
 import {
   clearInlineFormatting,
   handleListContinuation,
@@ -20,6 +23,7 @@ import {
 } from '../lib/editorShortcuts';
 import { fileToEditorBlock } from '../lib/fileBlocks';
 import { isSafeLinkUrl } from '../lib/markdown';
+import { settleOpenedLines } from '../lib/openedLines';
 import type { EditorFont, Note } from '../types/note';
 import type { EditorCommandHandle } from './BlockEditor';
 import type { InlineFormatAction } from './FormatToolbar';
@@ -78,6 +82,49 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         lastSnapAt: 0,
       };
     }
+
+    /** Lines that a click under the text opened, still empty: on the screen, and not yet in the note. */
+    const [openedLines, setOpenedLines] = useState({ noteId: note.id, lines: '' });
+    const opened = openedLines.noteId === note.id ? openedLines.lines : '';
+    /** What the field shows, and where a selection in it counts. */
+    const text = note.content + opened;
+    const pendingCaretRef = useRef<number | null>(null);
+
+    const storeText = (value: string, caret: number) => {
+      const next = settleOpenedLines(value, caret, note.content, opened);
+      if (next.opened !== opened) setOpenedLines({ noteId: note.id, lines: next.opened });
+      if (next.kept !== note.content || !opened) onUpdateContent(next.kept);
+    };
+
+    /** A click under the last line opens lines down to there, as on paper, with the caret in that one. */
+    const openLinesTo = (clientY: number) => {
+      const el = bodyRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(text.length, text.length);
+      const caret = getCaretViewportMetrics(el);
+      const step = parseFloat(getComputedStyle(el).lineHeight);
+      if (!caret || !(step > 0)) return;
+      const bottom = caret.y + caret.height / 2 + step / 2;
+      const count = Math.ceil((clientY - bottom) / step);
+      if (count <= 0) return;
+      const lines = opened + '\n'.repeat(count);
+      pendingCaretRef.current = note.content.length + lines.length;
+      setOpenedLines({ noteId: note.id, lines });
+    };
+
+    useLayoutEffect(() => {
+      const caret = pendingCaretRef.current;
+      if (caret === null) return;
+      pendingCaretRef.current = null;
+      bodyRef.current?.setSelectionRange(caret, caret);
+    }, [text]);
+
+    /** A click in the field under its last line leaves the caret at the end, with nothing selected. */
+    const handleBodyClick = (e: MouseEvent<HTMLTextAreaElement>) => {
+      const { selectionStart, selectionEnd } = e.currentTarget;
+      if (!e.shiftKey && selectionStart === text.length && selectionEnd === text.length) openLinesTo(e.clientY);
+    };
 
     const pushMarkdownSnap = (coalesce = false) => {
       const now = Date.now();
@@ -151,7 +198,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
 
     useLayoutEffect(() => {
       resizeTextarea();
-    }, [note.id, note.content, font, fontSize]);
+    }, [note.id, text, font, fontSize]);
 
     useEffect(() => {
       const el = bodyRef.current;
@@ -169,7 +216,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
 
     const applyEditResult = (result: EditResult) => {
       pushMarkdownSnap(false);
-      onUpdateContent(result.value);
+      storeText(result.value, result.selectionStart);
       onTypingActivity();
       window.requestAnimationFrame(() => {
         const el = bodyRef.current;
@@ -181,9 +228,9 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
 
     const insertAtSelection = (snippet: string) => {
       const el = bodyRef.current;
-      const start = el ? el.selectionStart : note.content.length;
-      const end = el ? el.selectionEnd : note.content.length;
-      const next = `${note.content.slice(0, start)}${snippet}${note.content.slice(end)}`;
+      const start = el ? el.selectionStart : text.length;
+      const end = el ? el.selectionEnd : text.length;
+      const next = `${text.slice(0, start)}${snippet}${text.slice(end)}`;
       const cursor = start + snippet.length;
       applyEditResult({ value: next, selectionStart: cursor, selectionEnd: cursor });
     };
@@ -205,16 +252,16 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
       () => ({
         applyInlineFormat: (action: InlineFormatAction) => {
           const el = bodyRef.current;
-          const start = el ? el.selectionStart : note.content.length;
-          const end = el ? el.selectionEnd : note.content.length;
+          const start = el ? el.selectionStart : text.length;
+          const end = el ? el.selectionEnd : text.length;
           if (action.kind === 'wrap') {
             applyEditResult(
-              wrapSelection(note.content, start, end, action.prefix, action.suffix),
+              wrapSelection(text, start, end, action.prefix, action.suffix),
             );
           } else if (action.kind === 'textColor') {
             applyEditResult(
               wrapWithTag(
-                note.content,
+                text,
                 start,
                 end,
                 action.color ? `{cor:${action.color}}` : '',
@@ -224,16 +271,16 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
             );
           } else if (action.kind === 'highlight') {
             applyEditResult(
-              wrapBracketedStyle(note.content, start, end, '==', action.color, 'amarelo'),
+              wrapBracketedStyle(text, start, end, '==', action.color, 'amarelo'),
             );
           } else if (action.kind === 'underline') {
             applyEditResult(
-              wrapBracketedStyle(note.content, start, end, '++', action.style, 'solido'),
+              wrapBracketedStyle(text, start, end, '++', action.style, 'solido'),
             );
           } else if (action.kind === 'decoration') {
             applyEditResult(
               wrapWithTag(
-                note.content,
+                text,
                 start,
                 end,
                 `{${action.decoration}}`,
@@ -242,14 +289,14 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
             );
           } else if (action.kind === 'size') {
             applyEditResult(
-              wrapWithTag(note.content, start, end, `{size:${action.size}}`, '{/size}', 'size'),
+              wrapWithTag(text, start, end, `{size:${action.size}}`, '{/size}', 'size'),
             );
           } else if (action.kind === 'font') {
             applyEditResult(
-              wrapWithTag(note.content, start, end, `{font:${action.font}}`, '{/font}', 'font'),
+              wrapWithTag(text, start, end, `{font:${action.font}}`, '{/font}', 'font'),
             );
           } else {
-            applyEditResult(clearInlineFormatting(note.content, start, end));
+            applyEditResult(clearInlineFormatting(text, start, end));
           }
         },
         insertBlockKind: (kind) => {
@@ -277,12 +324,12 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         insertText: (text: string) => insertAtSelection(text),
         insertInlineLink: (label: string, url: string) => {
           const el = bodyRef.current;
-          const start = el ? el.selectionStart : note.content.length;
-          const end = el ? el.selectionEnd : note.content.length;
-          const selected = note.content.slice(start, end);
+          const start = el ? el.selectionStart : text.length;
+          const end = el ? el.selectionEnd : text.length;
+          const selected = text.slice(start, end);
           const finalLabel = selected.trim() || label || url;
           const md = `[${finalLabel}](${url})`;
-          const next = `${note.content.slice(0, start)}${md}${note.content.slice(end)}`;
+          const next = `${text.slice(0, start)}${md}${text.slice(end)}`;
           applyEditResult({
             value: next,
             selectionStart: start + md.length,
@@ -337,7 +384,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
         },
       }),
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      [note.content],
+      [note.content, opened],
     );
 
     const handleTitleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -458,10 +505,10 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
           e.preventDefault();
           const start = el.selectionStart;
           const end = el.selectionEnd;
-          const selected = note.content.slice(start, end);
+          const selected = text.slice(start, end);
           const md = `[${selected}](${pasted})`;
           applyEditResult({
-            value: `${note.content.slice(0, start)}${md}${note.content.slice(end)}`,
+            value: `${text.slice(0, start)}${md}${text.slice(end)}`,
             selectionStart: start + md.length,
             selectionEnd: start + md.length,
           });
@@ -515,12 +562,13 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
           ref={bodyRef}
           className="body-textarea"
           placeholder="Comece a escrever em Markdown ou arraste arquivos aqui…"
-          value={note.content}
+          value={text}
           onChange={(e) => {
             pushMarkdownSnap(true);
-            onUpdateContent(e.target.value);
+            storeText(e.target.value, e.target.selectionStart);
             onTypingActivity();
           }}
+          onClick={handleBodyClick}
           onKeyDown={handleBodyKeyDown}
           onPaste={handlePaste}
           spellCheck={spellCheck}
@@ -528,6 +576,7 @@ export const EditorPane = forwardRef<EditorCommandHandle, EditorPaneProps>(
           {...extAttrs}
           aria-label="Conteúdo da nota em Markdown"
         />
+        <div className="writing-tail" aria-hidden="true" onClick={(e) => openLinesTo(e.clientY)} />
       </div>
     );
   },
