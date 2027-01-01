@@ -16,7 +16,18 @@ async function start(t, options) {
   page.setDefaultTimeout(10_000);
   await page.goto(url, { waitUntil: 'load' });
   const rows = page.locator(`.block-row${LIVE}`);
-  const press = (x, y) => (options.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  /** A page and a line that are new move into place: what is measured or pressed on the way is somewhere else. */
+  const atRest = () => page.evaluate(async () => {
+    const moving = () => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
+    do {
+      await Promise.allSettled(moving().map((a) => a.finished));
+      await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn)));
+    } while (moving().length);
+  });
+  const press = async (x, y) => {
+    await atRest();
+    await (options.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  };
   return {
     page, rows, press,
     /** A new page with this text, a line for each, as one types it. */
@@ -52,14 +63,7 @@ async function start(t, options) {
       }));
     },
     middle: async (row) => {
-      // Where it comes to rest: a page and a line that are new move into place.
-      await page.evaluate(async () => {
-        const moving = () => document.getAnimations().filter((a) => a.playState === 'running' && a.effect?.getComputedTiming().endTime !== Infinity);
-        do {
-          await Promise.allSettled(moving().map((a) => a.finished));
-          await new Promise((drawn) => requestAnimationFrame(() => setTimeout(drawn)));
-        } while (moving().length);
-      });
+      await atRest();
       const box = await row.boundingBox();
       return [box.x + Math.min(160, box.width / 2), box.y + box.height / 2];
     },

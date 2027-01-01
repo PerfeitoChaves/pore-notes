@@ -41,8 +41,15 @@ test('the files of the Cofre', { skip, timeout: 180000 }, async (t) => {
     await plays(film);
     const colour = await film.evaluate(async (video) => {
       video.pause();
+      // Now and then `seeked` comes a few milliseconds before the new picture does, so it is the picture that is waited for.
+      const there = new Promise((done) => {
+        video.requestVideoFrameCallback(function shown(_, { mediaTime }) {
+          if (mediaTime > 2) done();
+          else video.requestVideoFrameCallback(shown);
+        });
+      });
       video.currentTime = 3;
-      await new Promise((done) => { video.addEventListener('seeked', done, { once: true }); });
+      await there;
       const canvas = document.createElement('canvas');
       canvas.getContext('2d').drawImage(video, 0, 0);
       return [...canvas.getContext('2d').getImageData(10, 10, 1, 1).data];
