@@ -12,6 +12,7 @@ import { fetchDriveMediaNow, loadDriveState } from '../lib/driveSync';
 import { dispatchOpenSync, dispatchRequestMediaSync, onDriveStateUpdated } from '../lib/mediaArrival';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { plural } from '../lib/plural';
 import { MEDIA_SORT_LABELS, mediaDayLabel, type MediaSort } from '../lib/sidePanel';
 import { loadSupabaseState } from '../lib/supabaseSync';
 import type { Note } from '../types/note';
@@ -44,10 +45,6 @@ export interface LibraryScreenProps {
   onAddFiles: (files: File[]) => void;
   onDeleteLibraryMedia?: (item: MediaDiagnosticItem) => void | Promise<void>;
   onNotify?: (msg: string) => void;
-}
-
-export function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 /** A choice of this screen that is still there the next time it opens. */

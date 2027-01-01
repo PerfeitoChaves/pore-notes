@@ -5,7 +5,6 @@ import {
   EVENT_STATUS_META,
   formatCountdownLabel,
   formatEventDatePt,
-  getDefaultModulesForPreset,
   getEffectiveEventStatus,
   parseEventsData,
   resolveEventModules,
@@ -15,21 +14,25 @@ import {
   type EventPresetKind,
   type EventStatus,
 } from '../../lib/events';
-import { EVENT_COVER_THEMES, computeEventReadiness } from '../../lib/eventsAnalytics';
+import { computeEventReadiness } from '../../lib/eventsAnalytics';
 import { formatMoney } from '../../lib/finances';
+import { plural } from '../../lib/plural';
 import type { Note } from '../../types/note';
+import { useContextMenu, useMenuButton, type MenuEntry } from '../ContextMenu';
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   CopyIcon,
+  ExternalLinkIcon,
   LockIcon,
+  MoreHorizontalIcon,
   PlusIcon,
-  SearchIcon,
   SlidersAdjustIcon,
   TrashIcon,
 } from '../Icons';
 import { SegmentedControl } from '../SegmentedControl';
-import { EventPresetBadge, EventPresetIcon } from './EventIcons';
+import { EventPresetIcon } from './EventIcons';
+import { EventBar, EventEmpty, EventFigure, EventSearch, EventSection } from './EventsParts';
 
 type GalleryFilter = 'active' | 'concluido' | 'arquivado' | 'all';
 
@@ -40,6 +43,13 @@ const GALLERY_FILTER_OPTIONS = [
   { value: 'all' as const, label: 'Todos' },
 ];
 
+const EMPTY_FILTER: Record<GalleryFilter, string> = {
+  active: 'Nenhum evento em andamento.',
+  concluido: 'Nenhum evento concluído.',
+  arquivado: 'Nenhum evento arquivado.',
+  all: 'Nenhum evento.',
+};
+
 const PRESET_DEFAULT_THEME: Record<EventPresetKind, string> = {
   wedding: 'champagne',
   party: 'rose',
@@ -47,14 +57,6 @@ const PRESET_DEFAULT_THEME: Record<EventPresetKind, string> = {
   trip: 'botanical',
   custom: 'pearl',
 };
-
-const MODULE_LABELS: { key: 'guests' | 'tables' | 'ceremony' | 'music' | 'packing'; label: string }[] = [
-  { key: 'guests', label: 'Convidados' },
-  { key: 'tables', label: 'Mesas' },
-  { key: 'ceremony', label: 'Cerimônia' },
-  { key: 'music', label: 'Trilha' },
-  { key: 'packing', label: 'Kit do dia' },
-];
 
 interface GalleryEntry {
   note: Note;
@@ -65,6 +67,7 @@ interface GalleryEntry {
   countdownDays: number | null;
 }
 
+/** An event in the gallery: all of it opens the event, and what else can be done with it is in its menu. */
 function EventGalleryCard({
   entry,
   readOnly,
@@ -83,158 +86,95 @@ function EventGalleryCard({
   onDelete: () => void;
 }) {
   const { note, locked, data, status, readinessScore, countdownDays } = entry;
+  const openMenu = useMenuButton();
+  const contextMenu = useContextMenu();
   const coverMedia = useMediaUrl(!locked && data?.coverImage ? data.coverImage : '');
-  const hasPhoto = Boolean(!locked && data?.coverImage && coverMedia.url);
-  const themeId = data?.coverStyle ?? 'champagne';
-  const statusMeta = EVENT_STATUS_META[status];
-  const monogram = data ? data.monogram?.trim() || suggestEventMonogram(note.title, data.subtitle) : 'EV';
+  const photo = !locked && data?.coverImage ? coverMedia.url : null;
+  const name = note.title.trim() || 'Evento sem título';
   const summary = data ? summarizeEvent(data) : null;
-  const modules = data ? resolveEventModules(data) : null;
   const isArchived = status === 'arquivado';
+  const expected = data && summary ? data.expectedGuests || summary.guestsTotalPeople : 0;
 
-  const coverStyle = data?.accentColor
-    ? ({ '--ev-card-accent': data.accentColor } as CSSProperties)
-    : undefined;
+  const menu = (): (MenuEntry | false)[] => [
+    { label: 'Abrir', icon: <ExternalLinkIcon size={14} />, onSelect: onOpen },
+    !locked && { label: 'Personalizar', icon: <SlidersAdjustIcon size={14} />, onSelect: onCustomize },
+    !locked && { label: 'Duplicar', icon: <CopyIcon size={14} />, onSelect: onDuplicate },
+    !locked && {
+      label: isArchived ? 'Restaurar' : 'Arquivar',
+      icon: isArchived ? <ArchiveRestoreIcon size={14} /> : <ArchiveIcon size={14} />,
+      onSelect: onToggleArchive,
+    },
+    { kind: 'separator' },
+    { label: 'Excluir', icon: <TrashIcon size={14} />, danger: true, onSelect: onDelete },
+  ];
 
   return (
-    <article className={`ev-hub-card${isArchived ? ' is-archived' : ''}`} data-font={data?.fontStyle ?? 'editorial'}>
-      <button type="button" className="ev-hub-card-cover-btn" onClick={onOpen}>
-        <div
-          className={`ev-hub-card-cover${hasPhoto ? ' has-photo' : ''}`}
-          data-cover={themeId}
-          style={coverStyle}
-        >
-          {hasPhoto && coverMedia.url && (
-            <>
-              <img
-                src={coverMedia.url}
-                alt=""
-                className="ev-hub-card-photo"
-                style={{ objectPosition: `center ${data?.coverFocusY ?? 50}%` }}
-              />
-              <span className="ev-hub-card-scrim" aria-hidden="true" />
-            </>
-          )}
-          <div className="ev-hub-card-cover-top">
-            <span className={`ev-status-pill ev-status-pill--${statusMeta.tone}`}>
-              <span className="ev-status-dot" aria-hidden="true" />
-              <span>{statusMeta.shortLabel}</span>
-            </span>
-            {locked ? (
-              <span className="ev-hub-card-lock" aria-label="Protegido com PIN">
-                <LockIcon size={12} />
-              </span>
-            ) : (
-              <span className="ev-hub-card-countdown">{formatCountdownLabel(countdownDays)}</span>
-            )}
-          </div>
-          <div className="ev-hub-card-monogram-row">
-            <span className="ev-hub-card-monogram">{locked ? '••' : monogram}</span>
-            {data && !locked && (
-              <EventPresetIcon preset={data.preset} size={14} className="ev-hub-card-preset-icon" />
-            )}
-          </div>
-        </div>
-      </button>
+    <article
+      className={`ev-hub-card${isArchived ? ' is-archived' : ''}`}
+      data-font={data?.fontStyle ?? 'editorial'}
+      onContextMenu={readOnly ? undefined : contextMenu(menu)}
+    >
+      <div
+        className={`ev-hub-card-cover${photo ? ' has-photo' : ''}`}
+        data-cover={data?.coverStyle ?? 'champagne'}
+        style={data?.accentColor ? ({ '--ev-card-accent': data.accentColor } as CSSProperties) : undefined}
+      >
+        {photo ? (
+          <img src={photo} alt="" className="ev-hub-card-photo" style={{ objectPosition: `center ${data?.coverFocusY ?? 50}%` }} />
+        ) : (
+          <span className="ev-hub-card-monogram" aria-hidden="true">
+            {locked || !data ? <LockIcon size={20} /> : data.monogram?.trim() || suggestEventMonogram(note.title, data.subtitle)}
+          </span>
+        )}
+      </div>
 
       <div className="ev-hub-card-body">
-        <button type="button" className="ev-hub-card-title-btn" onClick={onOpen}>
-          <strong className="ev-hub-card-title">{note.title.trim() || 'Evento sem título'}</strong>
-          <span className="ev-kpi-sub">
-            {locked
-              ? 'Conteúdo protegido por PIN'
-              : [
-                  data?.eventDate ? formatEventDatePt(data.eventDate) : '',
-                  data?.venueName ?? '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ') || 'Defina data e local'}
-          </span>
+        <button type="button" className="ev-hub-card-open" aria-label={`Abrir ${name}`} onClick={onOpen}>
+          <strong className="ev-hub-card-title">{name}</strong>
         </button>
+        <span className="ev-item-meta">
+          {locked || !data ? (
+            <span>Protegido com PIN</span>
+          ) : (
+            <>
+              <span>{data.eventDate ? formatEventDatePt(data.eventDate) : 'Sem data'}</span>
+              {data.venueName && <span>{data.venueName}</span>}
+            </>
+          )}
+        </span>
 
         {!locked && data && summary && (
           <>
-            <div className="ev-hub-card-progress">
-              <div className="ev-cat-top">
-                <span className="ev-kpi-sub">Prontidão</span>
-                <strong className="ev-hub-card-pct">{readinessScore}%</strong>
-              </div>
-              <div className="ev-progress ev-progress--xs">
-                <div className="ev-progress-fill" style={{ width: `${readinessScore}%` }} />
-              </div>
-            </div>
-
-            <div className="ev-hub-card-metrics">
-              <span>
-                {summary.totalBudgetCents > 0
-                  ? `${formatMoney(summary.contractedCents, data.currency)} / ${formatMoney(summary.totalBudgetCents, data.currency)}`
-                  : 'Orçamento livre'}
+            <div className="ev-hub-card-now">
+              <span className="ev-hub-card-status">
+                <span className={`ev-status-dot ev-status-dot--${EVENT_STATUS_META[status].tone}`} aria-hidden="true" />
+                {EVENT_STATUS_META[status].shortLabel}
               </span>
-              {modules?.guests ? (
-                <span>{summary.guestsConfirmedPeople}/{data.expectedGuests || summary.guestsTotalPeople} conf.</span>
-              ) : (
-                <span>{summary.vendorsContracted} forn.</span>
-              )}
+              {data.eventDate && !isArchived && <strong>{formatCountdownLabel(countdownDays)}</strong>}
             </div>
-
-            {data.palette && data.palette.length > 0 && (
-              <div className="ev-dots-palette" aria-label="Paleta">
-                {data.palette.slice(0, 6).map((sw) => (
-                  <i key={sw.id} style={{ background: sw.hex }} title={sw.name} />
-                ))}
-              </div>
-            )}
+            <EventBar pct={readinessScore} />
+            <ul className="ev-hub-card-facts">
+              <li>{readinessScore}% pronto</li>
+              <li>
+                {summary.totalBudgetCents > 0
+                  ? `${formatMoney(summary.contractedCents, data.currency)} de ${formatMoney(summary.totalBudgetCents, data.currency)}`
+                  : plural(summary.vendorsContracted, 'contrato fechado', 'contratos fechados')}
+              </li>
+              {resolveEventModules(data).guests && expected > 0 && (
+                <li>
+                  {summary.guestsConfirmedPeople} de {plural(expected, 'convidado', 'convidados')}
+                </li>
+              )}
+            </ul>
           </>
         )}
-
-        {!readOnly && (
-          <div className="ev-hub-card-actions">
-            <button type="button" className="ev-btn ev-btn--sm" onClick={onOpen}>
-              Abrir
-            </button>
-            {!locked && (
-              <>
-                <button
-                  type="button"
-                  className="ev-icon-btn ev-icon-btn--bare"
-                  title="Personalizar"
-                  aria-label={`Personalizar ${note.title || 'evento'}`}
-                  onClick={onCustomize}
-                >
-                  <SlidersAdjustIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="ev-icon-btn ev-icon-btn--bare"
-                  title="Duplicar"
-                  aria-label={`Duplicar ${note.title || 'evento'}`}
-                  onClick={onDuplicate}
-                >
-                  <CopyIcon size={14} />
-                </button>
-                <button
-                  type="button"
-                  className="ev-icon-btn ev-icon-btn--bare"
-                  title={isArchived ? 'Restaurar' : 'Arquivar'}
-                  aria-label={isArchived ? `Restaurar ${note.title || 'evento'}` : `Arquivar ${note.title || 'evento'}`}
-                  onClick={onToggleArchive}
-                >
-                  {isArchived ? <ArchiveRestoreIcon size={14} /> : <ArchiveIcon size={14} />}
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="ev-icon-btn ev-icon-btn--bare ev-icon-btn--danger"
-              title="Excluir"
-              aria-label={`Excluir ${note.title || 'evento'}`}
-              onClick={onDelete}
-            >
-              <TrashIcon size={14} />
-            </button>
-          </div>
-        )}
       </div>
+
+      {!readOnly && (
+        <button type="button" className="ev-icon-btn ev-hub-card-menu" aria-label={`Mais ações de ${name}`} onClick={openMenu(menu)}>
+          <MoreHorizontalIcon size={16} />
+        </button>
+      )}
     </article>
   );
 }
@@ -311,76 +251,41 @@ export function EventsHubGallery({
       <div className="spec-page-scroll">
         <div className="spec-page-container ev-page ev-hub">
           <section className="ev-hub-empty-hero">
-            <span className="ev-hub-eyebrow">Central de Eventos</span>
-            <h1 className="ev-hub-hero-title">Planeje momentos memoráveis com clareza</h1>
-            <p className="ev-hub-hero-sub">
-              Organize casamentos, festas, retiros e encontros com identidade própria, convite Save the Date em PNG,
-              orçamento sincronizado com Finanças, fornecedores e cronograma.
+            <h1 className="ev-hub-page-title">Planeje um evento do começo ao fim</h1>
+            <p>
+              Prazos, fornecedores, convidados, orçamento e o roteiro do dia no mesmo lugar. As parcelas podem ir para
+              Finanças, e o convite sai pronto em imagem.
             </p>
             {!readOnly && (
               <div className="ev-hub-hero-actions">
-                <button
-                  type="button"
-                  className="ev-btn ev-btn--primary"
-                  onClick={() => onOpenCreateStudio('wedding')}
-                >
+                <button type="button" className="ev-btn ev-btn--primary" onClick={() => onOpenCreateStudio('wedding')}>
                   <PlusIcon size={14} />
-                  <span>Criar evento personalizado</span>
+                  <span>Novo evento</span>
                 </button>
-                <button
-                  type="button"
-                  className="ev-btn"
-                  onClick={onQuickStartWedding}
-                >
+                <button type="button" className="ev-btn" onClick={onQuickStartWedding}>
                   <span>Planejar Casamento</span>
                 </button>
               </div>
             )}
           </section>
 
-          <section className="ev-hub-templates">
-            <div className="ev-card-head">
-              <h2 className="ev-card-title">Escolha um modelo para começar</h2>
-              <span className="ev-kpi-sub">Todos os módulos e temas podem ser ajustados depois</span>
-            </div>
-            <div className="ev-hub-template-grid">
-              {EVENT_PRESETS.map((preset) => {
-                const themeId = PRESET_DEFAULT_THEME[preset.id];
-                const themeMeta = EVENT_COVER_THEMES.find((t) => t.id === themeId) ?? EVENT_COVER_THEMES[0];
-                const mods = getDefaultModulesForPreset(preset.id);
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={readOnly}
-                    className="ev-hub-template-card"
-                    onClick={() => onOpenCreateStudio(preset.id)}
-                  >
-                    <div
-                      className="ev-hub-template-swatch"
-                      data-cover={themeId}
-                    >
-                      <EventPresetBadge preset={preset.id} size="md" />
-                      <span className="ev-dots-palette" aria-hidden="true">
-                        {themeMeta.defaultPalette.map((sw) => (
-                          <i key={sw.name} style={{ background: sw.hex }} />
-                        ))}
-                      </span>
-                    </div>
-                    <div className="ev-hub-template-body">
-                      <strong>{preset.label}</strong>
-                      <span>{preset.description}</span>
-                      <div className="ev-hub-template-mods">
-                        {MODULE_LABELS.filter((m) => mods[m.key]).map((m) => (
-                          <span key={m.key} className="ev-hub-mod-tag">{m.label}</span>
-                        ))}
-                      </div>
-                    </div>
+          <EventSection title="Ou comece por um modelo">
+            <ul className="ev-outputs">
+              {EVENT_PRESETS.map((preset) => (
+                <li key={preset.id}>
+                  <button type="button" disabled={readOnly} onClick={() => onOpenCreateStudio(preset.id)}>
+                    <span className="ev-seal ev-seal--sm" data-cover={PRESET_DEFAULT_THEME[preset.id]} aria-hidden="true">
+                      <EventPresetIcon preset={preset.id} size={20} />
+                    </span>
+                    <span className="ev-item-text">
+                      <span className="ev-item-title">{preset.label}</span>
+                      <span className="ev-item-meta">{preset.description}</span>
+                    </span>
                   </button>
-                );
-              })}
-            </div>
-          </section>
+                </li>
+              ))}
+            </ul>
+          </EventSection>
         </div>
       </div>
     );
@@ -402,110 +307,54 @@ export function EventsHubGallery({
   return (
     <div className="spec-page-scroll">
       <div className="spec-page-container ev-page ev-hub">
-        <header className="ev-header">
-          <div className="ev-title-group">
-            <h1 className="ev-hub-page-title">Meus Eventos</h1>
-            <p className="ev-subtitle">
-              <span>{entries.length} {entries.length === 1 ? 'evento cadastrado' : 'eventos cadastrados'}</span>
-              <span>· Controle visual, personalização e acompanhamento</span>
-            </p>
-          </div>
+        <header className="ev-hub-head">
+          <h1 className="ev-hub-page-title">Meus Eventos</h1>
           {!readOnly && (
-            <button
-              type="button"
-              className="ev-btn ev-btn--primary"
-              onClick={() => onOpenCreateStudio('wedding')}
-            >
+            <button type="button" className="ev-btn ev-btn--primary" onClick={() => onOpenCreateStudio('wedding')}>
               <PlusIcon size={14} />
               <span>Novo evento</span>
             </button>
           )}
         </header>
 
-        <section className="ev-metric-strip" aria-label="Resumo geral dos eventos">
-          <div className="ev-metric-cell">
-            <span className="ev-kpi-label">Eventos ativos</span>
-            <strong className="ev-kpi-value">{activeEntries.length}</strong>
-            <span className="ev-kpi-sub">{entries.length} no total</span>
-          </div>
-          <div className="ev-metric-cell">
-            <span className="ev-kpi-label">Próximo evento</span>
-            <strong className="ev-kpi-value">
-              {nextUpcoming ? formatCountdownLabel(nextUpcoming.countdownDays) : '—'}
-            </strong>
-            <span className="ev-kpi-sub">{nextUpcoming ? nextUpcoming.note.title || 'Evento' : 'Nenhum agendado'}</span>
-          </div>
-          <div className="ev-metric-cell">
-            <span className="ev-kpi-label">Orçamento ativo (BRL)</span>
-            <strong className="ev-kpi-value">{formatMoney(managedBudgetCents, 'BRL')}</strong>
-            <span className="ev-kpi-sub">Soma dos tetos</span>
-          </div>
-          <div className="ev-metric-cell">
-            <span className="ev-kpi-label">Prontidão média</span>
-            <strong className="ev-kpi-value">{avgReadiness}%</strong>
-            <span className="ev-kpi-sub">{scoredEntries.length} em andamento</span>
-          </div>
-        </section>
+        {/* With only one event, its own card already says all of this. */}
+        {activeEntries.length > 1 && (
+          <section className="ev-metric-strip" aria-label="Resumo dos eventos">
+            <EventFigure
+              label="Próximo"
+              value={nextUpcoming ? formatCountdownLabel(nextUpcoming.countdownDays) : 'Sem data'}
+              sub={nextUpcoming ? nextUpcoming.note.title.trim() || 'Evento sem título' : 'Nenhum evento com data'}
+            />
+            <EventFigure label="Em andamento" value={activeEntries.length} sub={`${plural(entries.length, 'evento', 'eventos')} ao todo`} />
+            <EventFigure label="Orçamento somado" value={formatMoney(managedBudgetCents, 'BRL')} sub="Só os eventos em reais" />
+            <EventFigure label="Prontidão média" value={`${avgReadiness}%`} pct={avgReadiness} />
+          </section>
+        )}
 
         <div className="ev-toolbar">
-          <div className="ev-toolbar-filters">
-            <div className="ev-search-wrap">
-              <SearchIcon size={14} className="ev-search-icon" />
-              <input
-                type="search"
-                className="ev-search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar evento ou local..."
-                aria-label="Buscar eventos"
+          <SegmentedControl options={GALLERY_FILTER_OPTIONS} value={filter} onChange={setFilter} ariaLabel="Filtrar eventos por status" />
+          {(eventNotes.length > 3 || search) && <EventSearch value={search} onChange={setSearch} label="Buscar evento ou local" />}
+        </div>
+
+        {filtered.length > 0 ? (
+          <div className="ev-gallery-grid">
+            {filtered.map((entry) => (
+              <EventGalleryCard
+                key={entry.note.id}
+                entry={entry}
+                readOnly={readOnly}
+                onOpen={() => onSelectEvent(entry.note.id)}
+                onCustomize={() => onCustomizeEvent(entry.note.id)}
+                onDuplicate={() => onDuplicateEvent(entry.note.id)}
+                onToggleArchive={() =>
+                  onToggleArchiveEvent(entry.note.id, entry.status === 'arquivado' ? 'planejando' : 'arquivado')
+                }
+                onDelete={() => onDeleteEvent(entry.note.id, entry.note.title.trim() || 'Evento')}
               />
-            </div>
+            ))}
           </div>
-          <SegmentedControl
-            options={GALLERY_FILTER_OPTIONS}
-            value={filter}
-            onChange={setFilter}
-            ariaLabel="Filtrar eventos por status"
-          />
-        </div>
-
-        <div className="ev-gallery-grid">
-          {filtered.map((entry) => (
-            <EventGalleryCard
-              key={entry.note.id}
-              entry={entry}
-              readOnly={readOnly}
-              onOpen={() => onSelectEvent(entry.note.id)}
-              onCustomize={() => onCustomizeEvent(entry.note.id)}
-              onDuplicate={() => onDuplicateEvent(entry.note.id)}
-              onToggleArchive={() =>
-                onToggleArchiveEvent(
-                  entry.note.id,
-                  entry.status === 'arquivado' ? 'planejando' : 'arquivado',
-                )
-              }
-              onDelete={() => onDeleteEvent(entry.note.id, entry.note.title.trim() || 'Evento')}
-            />
-          ))}
-
-          {!readOnly && (
-            <button
-              type="button"
-              className="ev-hub-add-card"
-              onClick={() => onOpenCreateStudio('wedding')}
-            >
-              <PlusIcon size={20} />
-              <strong>Novo evento</strong>
-              <span>Criar no Estúdio com prévia ao vivo</span>
-            </button>
-          )}
-        </div>
-
-        {filtered.length === 0 && (
-          <div className="ev-empty">
-            <strong>Nenhum evento neste filtro.</strong>
-            <span>Troque o filtro de status ou crie um novo evento.</span>
-          </div>
+        ) : (
+          <EventEmpty title={search.trim() ? 'Nenhum evento com esse nome ou local.' : EMPTY_FILTER[filter]} />
         )}
       </div>
     </div>

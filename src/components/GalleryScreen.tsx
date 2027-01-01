@@ -16,6 +16,7 @@ import type { ImageSize } from '../lib/imageSize';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
 import { formatFileSize } from '../lib/mediaStore';
 import { fade, springTiming, springsOn } from '../lib/motion/runtime';
+import { plural } from '../lib/plural';
 import {
   MEDIA_SORT_LABELS,
   fileBadgeOf,
@@ -40,7 +41,6 @@ import {
   deleteLibraryEntry,
   downloadEntry,
   pageEntries,
-  plural,
   useKept,
   type LibraryScreenProps,
 } from './MediaLibraryParts';

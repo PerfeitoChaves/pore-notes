@@ -2,6 +2,7 @@ import '../styles/media-library.css';
 import '../styles/books-shelf.css';
 import { useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { BOOK_FILE_ACCEPT, formatDuration, isBookFile } from '../lib/bookData';
+import { plural } from '../lib/plural';
 import {
   countBookStatuses,
   filterBooks,
@@ -52,10 +53,6 @@ const SORT_LABELS: Record<BookShelfSort, string> = {
   progress: 'Maior progresso',
   added: 'Adicionados recentemente',
 };
-
-function plural(n: number, one: string, many: string) {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 function statusBadgeLabel(item: BookShelfItem): string | null {
   if (!item.hasFile) return 'Sem arquivo';

@@ -35,9 +35,15 @@ const LISTS = [
   '.gallery-grid',
   '.files-list:not(.files-explorer-list)',
   '.ev-gallery-grid',
-  '.ev-row-list',
-  '.ev-flat-list',
-  '.ev-vendor-grid',
+  '.ev-folds',
+  '.ev-sections',
+  '.ev-section',
+  '.ev-list',
+  '.ev-vendor',
+  '.ev-missing',
+  '.ev-budget',
+  '.ev-kanban-col',
+  '.ev-table-guests',
   '.ev-table-grid',
   '.fin-flat-list',
   '.fin-subs-grid',
@@ -47,7 +53,7 @@ const LISTS = [
 
 /** Menus that React unmounts at once, without a leaving stage of their own. */
 const MENUS =
-  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .page-quick-menu, .ai-page-popover, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop, .ev-menu, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover';
+  '.ctx-menu, .cascade-menu, .fmt-popover, .sidebar-new-popover, .sidebar-move-popover, .slash-menu, .wiki-ac-menu, .selection-popover, .page-quick-menu, .ai-page-popover, .canvas-hud, .group-action-bar, .link-hover-card, .note-outline-popover, .mobile-sheet-backdrop, .ev-inline-popover, .cal-create-menu, .cal-combo-list, .cal-cover-picker, .db-col-popover, .page-cover-gallery-popover';
 
 /** Popovers that become full-width bottom sheets on phones (<= 767px). */
 const MOBILE_SHEET_MENUS =

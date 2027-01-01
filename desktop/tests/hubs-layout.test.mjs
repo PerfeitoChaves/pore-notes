@@ -37,7 +37,7 @@ const faultsOf = () => {
       if (range.getBoundingClientRect().right > box.right + 1) faults.add(`"${node.data.trim().slice(0, 30)}" leaves its box: ${name(el)}`);
     }
   }
-  const lines = new Set([...document.querySelectorAll('.ev-top-bar-right:not(.stage-ghost *) > *')]
+  const lines = new Set([...document.querySelectorAll('.ev-head-actions:not(.stage-ghost *) > *')]
     .filter((el) => el.getClientRects().length).map((el) => { const r = el.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2 / 6); }));
   if (lines.size > 1) faults.add(`the actions of the event in ${lines.size} lines`);
   const scrolls = (el) => el && el !== root && (/auto|scroll|hidden|clip/.test(getComputedStyle(el).overflowX) || scrolls(el.parentElement));

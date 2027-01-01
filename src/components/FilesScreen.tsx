@@ -23,6 +23,7 @@ import { parseMediaLibraryManifest, resolveLibraryFolder } from '../lib/mediaLib
 import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { watchNear } from '../lib/onDemand';
 import { getNotePageType } from '../lib/pageTypes';
+import { plural } from '../lib/plural';
 import { matchesSearch } from '../lib/search';
 import {
   FILE_GROUP_LABELS,
@@ -76,7 +77,6 @@ import {
   deleteLibraryEntry,
   downloadEntry,
   pageEntries,
-  plural,
   useKept,
   type LibraryScreenProps,
 } from './MediaLibraryParts';

@@ -25,7 +25,7 @@ const FORMAT_OPTIONS = [
 ];
 
 const MODE_OPTIONS = [
-  { value: 'paper' as const, label: 'Editorial Claro' },
+  { value: 'paper' as const, label: 'Claro' },
   { value: 'midnight' as const, label: 'Noturno' },
   { value: 'photo' as const, label: 'Foto de capa' },
 ];
@@ -104,7 +104,7 @@ export function EventInviteCardModal({
   } as CSSProperties;
 
   return (
-    <EventModalShell title="Cartão Save the Date & Convite" wide className="ev-modal--studio" onClose={onClose}>
+    <EventModalShell title="Convite em imagem" wide className="ev-modal--studio" onClose={onClose}>
       <div className="ev-invite-studio">
         <div className="ev-invite-stage">
           <div
@@ -132,7 +132,7 @@ export function EventInviteCardModal({
               <span className="ev-invite-divider" aria-hidden="true" />
               <span className="ev-invite-date">
                 {formatEventDatePt(data.eventDate)}
-                {data.eventTime ? ` · ${data.eventTime}` : ''}
+                {data.eventTime ? ` às ${data.eventTime}` : ''}
               </span>
               {showCountdown && (
                 <span className="ev-invite-pill">{formatCountdownLabel(summary.countdownDays)}</span>
@@ -184,22 +184,22 @@ export function EventInviteCardModal({
           </div>
 
           <div className="ev-field">
-            <span className="ev-field-label">Estilo do cartão</span>
+            <span className="ev-field-label">Fundo</span>
             <SegmentedControl
               options={MODE_OPTIONS}
               value={mode}
               onChange={setMode}
-              ariaLabel="Estilo do cartão"
+              ariaLabel="Fundo"
             />
             {mode === 'photo' && !data.coverImage && (
               <span className="ev-kpi-sub">
-                Envie uma foto de capa no banner ou em Personalizar para usar o fundo fotográfico.
+                Ponha uma foto de capa em Personalizar para usar como fundo.
               </span>
             )}
           </div>
 
           <div className="ev-field">
-            <span className="ev-field-label">Informações exibidas</span>
+            <span className="ev-field-label">O que aparece</span>
             <div className="ev-check-group">
               <label className="ev-switch-row">
                 <input
@@ -215,7 +215,7 @@ export function EventInviteCardModal({
                   checked={showVenue}
                   onChange={(e) => setShowVenue(e.target.checked)}
                 />
-                <span>Local da cerimônia e recepção</span>
+                <span>Local</span>
               </label>
               <label className="ev-switch-row">
                 <input
@@ -223,13 +223,13 @@ export function EventInviteCardModal({
                   checked={showDressPalette}
                   onChange={(e) => setShowDressPalette(e.target.checked)}
                 />
-                <span>Traje e paleta de cores</span>
+                <span>Traje e cores</span>
               </label>
             </div>
           </div>
 
           <div className="ev-field">
-            <label className="ev-field-label" htmlFor="ev-invite-note">Mensagem no cartão</label>
+            <label className="ev-field-label" htmlFor="ev-invite-note">Mensagem</label>
             <textarea
               id="ev-invite-note"
               className="ev-textarea"
@@ -237,7 +237,7 @@ export function EventInviteCardModal({
               maxLength={180}
               value={customNote}
               onChange={(e) => setCustomNote(e.target.value)}
-              placeholder="Escreva uma frase curta para os convidados..."
+              placeholder="Uma frase curta para os convidados"
             />
           </div>
 

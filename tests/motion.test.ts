@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import {
   CSS_SPRINGS,
@@ -114,5 +114,28 @@ describe('spring easings', () => {
     assert.equal(Number.isFinite(motion.position(0.2)), true);
     assert.equal(Number.isFinite(motion.velocity(0.2)), true);
     assert.equal(Number.isFinite(settleTime({ damping: NaN, response: 0.3 }, Infinity)), true);
+  });
+});
+
+describe('what the motion looks for', () => {
+  const source = readFileSync(new URL('../src/lib/motion/lists.ts', import.meta.url), 'utf8');
+  const namesIn = (text: string) => [...new Set([...text.matchAll(/\.([a-z][\w-]*)/g)].map((match) => match[1]))].sort();
+  const lists = source.match(/const LISTS = \[([\s\S]*?)\]/)![1].replace(/:not\([^)]*\)/g, '');
+  const menus = source.match(/const MENUS =\s*'([^']*)'/)![1];
+
+  it('is on a screen: a list that changes its name would stop moving, and say nothing', () => {
+    const components = new URL('../src/components/', import.meta.url);
+    const screens = readdirSync(components, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx'))
+      .map((file) => readFileSync(new URL(file.replaceAll('\\', '/'), components), 'utf8'))
+      .join('\n');
+    const missing = [...namesIn(lists), ...namesIn(menus)].filter((name) => !new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(screens));
+    assert.deepEqual(missing, []);
+  });
+
+  it('is what the styles make the measure of its items', () => {
+    const css = readFileSync(new URL('../src/index.css', import.meta.url), 'utf8');
+    const rule = css.match(/Lists that flow[^*]*\*\/\s*html\[data-springs='on'\] :is\(([^)]*)\)/)![1];
+    assert.deepEqual(namesIn(rule), namesIn(lists));
   });
 });

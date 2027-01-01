@@ -52,6 +52,7 @@ import { extensionOf, type ReadableFile } from '../lib/fileKinds';
 import { formatFileSize } from '../lib/mediaStore';
 import { fade, springsOn } from '../lib/motion/runtime';
 import { OnDemand, useOnDemand } from '../lib/onDemand';
+import { plural } from '../lib/plural';
 import { matchesSearch } from '../lib/search';
 import {
   FILE_GROUP_LABELS,
@@ -85,7 +86,7 @@ import {
   RowsIcon,
   TrashIcon,
 } from './Icons';
-import { EmptyLibrary, LibraryFrame, MediaColumns, SORTS, plural, useKept } from './MediaLibraryParts';
+import { EmptyLibrary, LibraryFrame, MediaColumns, SORTS, useKept } from './MediaLibraryParts';
 import { MediaViewer, type ViewedFile } from './MediaViewer';
 import type { SegmentedOption } from './SegmentedControl';
 
