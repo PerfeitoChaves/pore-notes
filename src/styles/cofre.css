@@ -46,7 +46,7 @@
 
 /* Cut from the same skin as the frame around the app. */
 .cofre-dial {
-  --plate: var(--frame, #0c0c0d);
+  --plate: var(--frame);
   display: block;
   width: 176px;
   height: 176px;
@@ -99,13 +99,13 @@
 }
 
 .cofre-dial-turn .cofre-dial-hand {
-  stroke: var(--frame-accent, var(--icon-accent));
+  stroke: var(--frame-accent);
   stroke-width: 4;
   stroke-linecap: round;
 }
 
 .cofre-dial-index {
-  fill: var(--frame-accent, var(--icon-accent));
+  fill: var(--frame-accent);
 }
 
 /* A wrong password: it swings back to where it was. */

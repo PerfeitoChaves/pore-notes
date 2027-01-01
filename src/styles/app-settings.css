@@ -258,86 +258,347 @@
   gap: 10px;
 }
 
-.theme-swatch-grid {
+/* What is picked by looking: a picture of what each choice gives, and its name below. */
+.look-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: 12px 10px;
 }
 
-.theme-swatch-card {
+.look-grid--palettes {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.look-grid--widgets {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.look-grid--accents {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px 2px;
+}
+
+.look-card,
+.look-accent {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 7px 6px 8px;
-  border-radius: 10px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
+  gap: 7px;
+  min-width: 0;
   color: var(--ink-secondary);
-  transition:
-    border-color var(--dur-instant) ease,
-    transform var(--dur-instant) var(--spring-tactile),
-    box-shadow var(--dur-instant) ease,
-    color var(--dur-instant) ease;
 }
 
-.theme-swatch-card:hover {
-  border-color: var(--border-strong);
-  color: var(--ink-primary);
-  transform: translateY(-1px);
+.look-card {
+  border-radius: 10px;
 }
 
-.theme-swatch-card.is-active {
-  border-color: var(--accent-solid);
-  box-shadow: 0 0 0 1px var(--accent-solid);
-  color: var(--ink-primary);
+.look-accent {
+  gap: 5px;
+  padding: 5px 0 4px;
+  border-radius: 10px;
 }
 
-.theme-swatch-window {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  width: 100%;
-  height: 38px;
-  border-radius: 6px;
-  border: 1px solid;
-  overflow: hidden;
-}
-
-.theme-swatch-sidebar {
-  border-right: 1px solid;
-}
-
-.theme-swatch-lines {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  padding: 0 7px;
-}
-
-.theme-swatch-line {
-  display: block;
-  height: 3px;
-  width: 100%;
-  border-radius: 999px;
-}
-
-.theme-swatch-line--title {
-  height: 4px;
-  width: 62%;
-}
-
-.theme-swatch-line--short {
-  width: 78%;
-}
-
-.theme-swatch-label {
-  font-size: 11px;
+.look-name {
+  max-width: 100%;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
+}
+
+.look-grid--accents .look-name {
+  font-size: 11.5px;
+  letter-spacing: -0.01em;
+}
+
+:is(.look-card, .look-accent)[aria-pressed='true'] .look-name {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.look-picture {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 76px;
+  border-radius: 10px;
+  overflow: hidden;
+  transition: box-shadow var(--dur-instant) ease;
+}
+
+/* Light pages are on a light card: the hairline is what tells where the picture ends. */
+.look-picture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--ink-primary) 18%, transparent);
+  border-radius: inherit;
+  transition: border-color var(--dur-instant) ease;
+}
+
+.look-card:hover .look-picture::after {
+  border-color: color-mix(in srgb, var(--ink-primary) 50%, transparent);
+}
+
+.look-card[aria-pressed='true'] .look-picture::after {
+  border-color: transparent;
+}
+
+.look-card[aria-pressed='true'] .look-picture {
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-solid);
+}
+
+.look-picture > [data-mode] {
+  position: absolute;
+  inset: 0;
+}
+
+.look-picture > [data-mode] + [data-mode] {
+  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
+}
+
+.look-picture i {
+  display: block;
+  border-radius: 99px;
+  background-color: currentColor;
+}
+
+/* The app: the frame with its icons, the list, and the page with a button on it. */
+.look-app-frame {
+  position: absolute;
+  inset: 0;
+}
+
+.look-app-frame::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 0 rgba(255, 255, 255, 0.45), 0 20px 0 rgba(255, 255, 255, 0.45);
+}
+
+.look-app-page {
+  position: absolute;
+  inset: 5px 5px 5px 14px;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.look-app--narrow .look-app-page {
+  inset: 0;
+  border-radius: 0;
+}
+
+.look-app-list {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 24%;
+}
+
+.look-app-text {
+  position: absolute;
+  inset: 12px 12px auto calc(24% + 10px);
+  display: grid;
+  gap: 6px;
+}
+
+.look-app--narrow .look-app-text {
+  inset: 15px 14px auto;
+}
+
+.look-app-text i {
+  height: 4px;
+  width: 92%;
+  opacity: 0.3;
+}
+
+.look-app-text i:first-child {
+  height: 6px;
+  width: 64%;
+  opacity: 1;
+}
+
+.look-app-text i:last-child {
+  height: 8px;
+  width: 30px;
+  margin-top: 3px;
+  opacity: 1;
+}
+
+.look-app-button {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+}
+
+.look-accent-dot {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-primary) 14%, transparent);
+  transition: box-shadow var(--dur-instant) ease;
+}
+
+.look-accent:hover .look-accent-dot {
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3px var(--border-strong);
+}
+
+.look-accent[aria-pressed='true'] .look-accent-dot {
+  box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 4px var(--accent-solid);
+}
+
+.look-own {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.look-hue {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.look-hue::-webkit-slider-runnable-track {
+  height: 14px;
+  border-radius: 99px;
+  background: linear-gradient(to right, hsl(0 75% 50%), hsl(60 75% 50%), hsl(120 75% 50%), hsl(180 75% 50%), hsl(240 75% 50%), hsl(300 75% 50%), hsl(359 75% 50%));
+}
+
+.look-hue::-moz-range-track {
+  height: 14px;
+  border-radius: 99px;
+  background: linear-gradient(to right, hsl(0 75% 50%), hsl(60 75% 50%), hsl(120 75% 50%), hsl(180 75% 50%), hsl(240 75% 50%), hsl(300 75% 50%), hsl(359 75% 50%));
+}
+
+.look-hue::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -6px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background-color: var(--look-hue);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.look-hue::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background-color: var(--look-hue);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.look-exact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  flex-shrink: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.look-exact input {
+  width: 40px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background-color: var(--bg-canvas);
+  cursor: pointer;
+}
+
+/* A widget over the wallpaper of the phone. */
+.look-grid--widgets .look-picture {
+  height: 104px;
+}
+
+.look-widget {
+  display: grid;
+  place-items: center;
+  background-color: var(--bg-active);
+}
+
+.look-widget-card {
+  position: relative;
+  width: min(78%, 148px);
+  height: 76px;
+  padding: 10px;
+  border-radius: 14px;
+}
+
+.look-widget-head {
+  display: grid;
+  gap: 5px;
+}
+
+.look-widget-head i {
+  width: 36%;
+  height: 5px;
+}
+
+.look-widget-head i + i {
+  width: 26%;
+  height: 4px;
+}
+
+.look-widget-plus {
+  position: absolute;
+  top: 8px;
+  right: 9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+}
+
+.look-widget-plus::before,
+.look-widget-plus::after {
+  content: '';
+  position: absolute;
+  inset: 8px 5px;
+  background-color: currentColor;
+}
+
+.look-widget-plus::after {
+  transform: rotate(90deg);
+}
+
+.look-widget-tiles {
+  position: absolute;
+  inset: auto 10px 10px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.look-widget-tiles span {
+  display: grid;
+  place-items: center;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.look-widget-tiles i {
+  width: 9px;
+  height: 9px;
 }
 
 .page-theme-chip-grid {
@@ -557,7 +818,6 @@
 }
 
 @media (max-width: 560px) {
-  .theme-swatch-grid,
   .sheet-style-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

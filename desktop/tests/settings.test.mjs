@@ -22,7 +22,7 @@ function outOfLine(beside) {
   const found = [];
   for (const el of document.querySelectorAll('.app-settings-content .page-settings-card :is(button, a, input, select, textarea)')) {
     const box = el.getBoundingClientRect();
-    if (!box.width || el.closest('.app-settings-preview')) continue;
+    if (!box.width) continue;
     const row = el.closest('.page-settings-row');
     if (!row?.querySelector('.page-settings-row-title')) {
       found.push(`${said(el)} has no line of its own`);

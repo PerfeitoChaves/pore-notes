@@ -22,6 +22,9 @@
   --icon-accent-soft: rgba(37, 99, 235, 0.14);
   /* The accent behind something. */
   --accent-fill: var(--icon-accent);
+  /* What stands around the page on a computer, always dark, and the accent on it. */
+  --frame: #0c0c0d;
+  --frame-accent: #60a5fa;
 
   /* Highlights & inline text colors */
   --hl-amarelo: rgba(245, 224, 110, 0.52);
@@ -124,6 +127,7 @@
 
 
 [data-theme='dark'] {
+  --frame: #050505;
   --bg-canvas: #0a0a0a;
   --bg-sidebar: #0f0f0f;
   --bg-hover: #161616;
@@ -268,6 +272,8 @@ html[data-theme='dark'][data-surface='jabuticaba'] {
 }
 
 html[data-surface='paper'] {
+  --frame: #211d17;
+  --frame-accent: #f27a63;
   --bg-canvas: #faf9f6;
   --bg-sidebar: #f3f1ec;
   --bg-hover: #eae7df;
@@ -293,6 +299,7 @@ html[data-surface='paper'] {
 }
 
 html[data-theme='dark'][data-surface='paper'] {
+  --frame: #0b0a09;
   --bg-canvas: #141413;
   --bg-sidebar: #1a1917;
   --bg-hover: #22211e;
@@ -318,6 +325,8 @@ html[data-theme='dark'][data-surface='paper'] {
 }
 
 html[data-surface='sepia'] {
+  --frame: #33210f;
+  --frame-accent: #f59e0b;
   --bg-canvas: #f5efe2;
   --bg-sidebar: #ece3d0;
   --bg-hover: #e4d9c3;
@@ -344,6 +353,7 @@ html[data-surface='sepia'] {
 }
 
 html[data-theme='dark'][data-surface='sepia'] {
+  --frame: #0f0a05;
   --bg-canvas: #1a1510;
   --bg-sidebar: #211b14;
   --bg-hover: #292219;
@@ -370,6 +380,8 @@ html[data-theme='dark'][data-surface='sepia'] {
 }
 
 html[data-surface='nord'] {
+  --frame: #17233a;
+  --frame-accent: #38bdf8;
   --bg-canvas: #f4f7fa;
   --bg-sidebar: #eaf0f6;
   --bg-hover: #e1e9f2;
@@ -396,6 +408,7 @@ html[data-surface='nord'] {
 }
 
 html[data-theme='dark'][data-surface='nord'] {
+  --frame: #0a0e15;
   --bg-canvas: #161b24;
   --bg-sidebar: #1c232e;
   --bg-hover: #222a38;
@@ -422,6 +435,8 @@ html[data-theme='dark'][data-surface='nord'] {
 }
 
 html[data-surface='sage'] {
+  --frame: #12291b;
+  --frame-accent: #34d399;
   --bg-canvas: #f3f7f4;
   --bg-sidebar: #e8f0ea;
   --bg-hover: #dfeae2;
@@ -448,6 +463,7 @@ html[data-surface='sage'] {
 }
 
 html[data-theme='dark'][data-surface='sage'] {
+  --frame: #070c09;
   --bg-canvas: #111814;
   --bg-sidebar: #161f1a;
   --bg-hover: #1d2922;
@@ -474,6 +490,8 @@ html[data-theme='dark'][data-surface='sage'] {
 }
 
 html[data-surface='rose'] {
+  --frame: #34131f;
+  --frame-accent: #f472b6;
   --bg-canvas: #fbf5f6;
   --bg-sidebar: #f5ebed;
   --bg-hover: #efe1e4;
@@ -500,6 +518,7 @@ html[data-surface='rose'] {
 }
 
 html[data-theme='dark'][data-surface='rose'] {
+  --frame: #0e0709;
   --bg-canvas: #191316;
   --bg-sidebar: #21191d;
   --bg-hover: #291f24;
@@ -526,6 +545,8 @@ html[data-theme='dark'][data-surface='rose'] {
 }
 
 html[data-surface='midnight'] {
+  --frame: #141a42;
+  --frame-accent: #818cf8;
   --bg-canvas: #f2f3f9;
   --bg-sidebar: #e7e9f4;
   --bg-hover: #dde0ef;
@@ -552,6 +573,7 @@ html[data-surface='midnight'] {
 }
 
 html[data-theme='dark'][data-surface='midnight'] {
+  --frame: #050812;
   --bg-canvas: #0c101d;
   --bg-sidebar: #111729;
   --bg-hover: #171f36;
@@ -578,6 +600,8 @@ html[data-theme='dark'][data-surface='midnight'] {
 }
 
 html[data-surface='oled'] {
+  --frame: #000000;
+  --frame-accent: #2dd4bf;
   --bg-canvas: #ffffff;
   --bg-sidebar: #ffffff;
   --ink-primary: #000000;
@@ -589,6 +613,7 @@ html[data-surface='oled'] {
 }
 
 html[data-theme='dark'][data-surface='oled'] {
+  --frame: #000000;
   --bg-canvas: #000000;
   --bg-sidebar: #050505;
   --bg-hover: #101010;
@@ -14909,6 +14934,12 @@ html[data-icon-accent='rose'] { --icon-accent: #db2777; --icon-accent-soft: rgba
 html[data-theme='dark'][data-icon-accent='rose'] { --icon-accent: #f472b6; --icon-accent-soft: rgba(244, 114, 182, 0.20); }
 html[data-icon-accent='cyan'] { --icon-accent: #0284c7; --icon-accent-soft: rgba(2, 132, 199, 0.15); }
 html[data-theme='dark'][data-icon-accent='cyan'] { --icon-accent: #38bdf8; --icon-accent-soft: rgba(56, 189, 248, 0.20); }
+/* An accent of one's own is on the frame too, light enough for it. */
+html:not([data-icon-accent='theme']) { --frame-accent: var(--icon-accent); }
+@supports (color: oklch(from red l c h)) {
+  html:not([data-icon-accent='theme']) { --frame-accent: oklch(from var(--icon-accent) max(l, 0.74) c h); }
+}
+html[data-icon-accent='mono'] { --frame-accent: #ffffff; }
 html[data-icon-accent='mono'] { --icon-accent: currentColor; --icon-accent-soft: rgba(128, 128, 128, 0.14); --accent-fill: var(--accent-solid); }
 
 /* Re-apply explicit icon accent inside per-page themed workspaces when user pinned a global accent */
@@ -14948,7 +14979,6 @@ html[data-icon-accent='cyan'] .workspace[data-page-theme='dark'],
 html[data-icon-accent='cyan'] .workspace[data-page-theme='midnight'],
 html[data-icon-accent='cyan'] .workspace[data-page-theme='oled'] { --icon-accent: #38bdf8; --icon-accent-soft: rgba(56, 189, 248, 0.20); }
 
-html[data-icon-accent='mono'] .app-shell--rail { --rail-accent: var(--frame-accent, var(--rail-ink-strong)); }
 html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: currentColor; --icon-accent-soft: rgba(128, 128, 128, 0.14); }
 
 /* The accent as the colour of a text. The accent can be any colour, so here it is as dark, or in the dark
@@ -15187,40 +15217,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   vertical-align: baseline;
 }
 
-/* Settings: Icon accent selector */
-.icon-accent-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.icon-accent-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: var(--ctl-h-sm);
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-canvas);
-  color: var(--ink-secondary);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease, color var(--dur-fast) ease, transform var(--dur-fast) ease;
-}
-.icon-accent-pill:hover {
-  border-color: var(--border-strong);
-  color: var(--ink-primary);
-  background: var(--bg-hover);
-}
-.icon-accent-pill.is-active {
-  border-color: var(--ink-primary);
-  color: var(--ink-primary);
-  background: var(--bg-active);
-  font-weight: 500;
-}
 .icon-accent-dot {
   width: 10px;
   height: 10px;
@@ -17722,20 +17718,16 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
 }
 
 .app-shell--rail {
-  --rail-bg: var(--frame, #0c0c0d);
+  --rail-bg: var(--frame);
   --rail-ink: rgba(255, 255, 255, 0.56);
   --rail-ink-strong: #ffffff;
   --rail-hover: rgba(255, 255, 255, 0.07);
   --rail-active: rgba(255, 255, 255, 0.13);
   /* The active pip, badge and logo dot follow the user's chosen icon
      accent. */
-  --rail-accent: var(--frame-accent, var(--icon-accent));
+  --rail-accent: var(--frame-accent);
   background-color: var(--rail-bg);
   padding: 8px 8px 8px 0;
-}
-
-[data-theme='dark'] .app-shell--rail {
-  --rail-bg: var(--frame, #000000);
 }
 
 .app-shell--rail > .app-stage {
@@ -18188,56 +18180,6 @@ html[data-icon-accent='mono'] .workspace[data-page-theme] { --icon-accent: curre
   border-left: 1.5px solid #fff;
   border-bottom: 1.5px solid #fff;
   transform: rotate(-45deg);
-}
-
-.icon-accent-pill--custom {
-  position: relative;
-}
-
-.icon-accent-custom-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-  border: 0;
-  padding: 0;
-}
-
-.app-settings-preview {
-  display: grid;
-  gap: 6px;
-  padding: 14px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--border-hairline);
-  background-color: var(--bg-canvas);
-}
-
-.app-settings-preview-title {
-  font-weight: 600;
-  color: var(--ink-primary);
-}
-
-.app-settings-preview-body {
-  color: var(--ink-secondary);
-  font-size: 13px;
-}
-
-.app-settings-preview-meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--ink-muted);
-  font-size: 12px;
-}
-
-.app-settings-preview-chip {
-  padding: 2px 8px;
-  border-radius: 6px;
-  background-color: var(--icon-accent-soft);
-  color: var(--icon-accent-ink);
-  font-weight: 500;
 }
 
 /* ==========================================================================

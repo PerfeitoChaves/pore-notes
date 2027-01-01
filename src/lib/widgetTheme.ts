@@ -30,6 +30,38 @@ export interface WidgetTheme {
   dark: WidgetColors;
 }
 
+/** The two looks that the widgets come with, for a phone in light and in dark mode (widget_colors.xml). */
+export const DEVICE_WIDGETS: WidgetTheme = {
+  light: {
+    canvas: '#fefdfe',
+    ink: '#22122a',
+    muted: '#75667c',
+    line: '#ece6ee',
+    box: '#8f7d96',
+    accent: '#ad1a72',
+    on_accent: '#fefdfe',
+    soft: '#f9e4f0',
+    solid: '#3a1842',
+    on_solid: '#fefdfe',
+    chip: '#f4eef5',
+    track: '#ece6ee',
+  },
+  dark: {
+    canvas: '#19111c',
+    ink: '#f5eff6',
+    muted: '#a795ad',
+    line: '#302635',
+    box: '#86738d',
+    accent: '#f37eba',
+    on_accent: '#19111c',
+    soft: '#3a1f33',
+    solid: '#f37eba',
+    on_solid: '#19111c',
+    chip: '#2b2130',
+    track: '#372c3c',
+  },
+};
+
 type Look = Pick<UserPrefs, 'widgetColors' | 'theme' | 'themePreference' | 'surfaceTone' | 'iconAccent' | 'customAccent'>;
 
 const channels = (hex: string) => [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));

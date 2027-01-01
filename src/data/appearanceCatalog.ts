@@ -20,6 +20,8 @@ export interface PaletteTokens {
   deskBg: string;
   ruleColor: string;
   marginColor: string;
+  /** What stands around the page on a computer, with the icons on it. */
+  frame: string;
 }
 
 export interface SurfaceThemeOption {
@@ -49,6 +51,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#ece6ed',
       ruleColor: 'rgba(58, 24, 66, 0.09)',
       marginColor: 'rgba(173, 26, 114, 0.26)',
+      frame: '#200c27',
     },
     dark: {
       bg: '#19111c',
@@ -61,6 +64,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#0f0912',
       ruleColor: 'rgba(245, 239, 246, 0.09)',
       marginColor: 'rgba(243, 126, 186, 0.30)',
+      frame: '#0d0710',
     },
   },
   {
@@ -78,6 +82,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#f2f2f2',
       ruleColor: 'rgba(10, 10, 10, 0.08)',
       marginColor: 'rgba(210, 72, 72, 0.30)',
+      frame: '#0c0c0d',
     },
     dark: {
       bg: '#0a0a0a',
@@ -90,6 +95,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#050505',
       ruleColor: 'rgba(250, 250, 250, 0.08)',
       marginColor: 'rgba(232, 106, 106, 0.32)',
+      frame: '#050505',
     },
   },
   {
@@ -107,6 +113,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#eae6dc',
       ruleColor: 'rgba(42, 36, 26, 0.08)',
       marginColor: 'rgba(198, 76, 68, 0.28)',
+      frame: '#211d17',
     },
     dark: {
       bg: '#141413',
@@ -119,6 +126,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#0c0c0b',
       ruleColor: 'rgba(243, 241, 236, 0.08)',
       marginColor: 'rgba(224, 106, 98, 0.30)',
+      frame: '#0b0a09',
     },
   },
   {
@@ -136,6 +144,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#e2d6be',
       ruleColor: 'rgba(92, 68, 40, 0.10)',
       marginColor: 'rgba(176, 72, 58, 0.32)',
+      frame: '#33210f',
     },
     dark: {
       bg: '#1a1510',
@@ -148,6 +157,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#110d0a',
       ruleColor: 'rgba(239, 228, 210, 0.09)',
       marginColor: 'rgba(218, 104, 88, 0.32)',
+      frame: '#0f0a05',
     },
   },
   {
@@ -165,6 +175,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#dfe7f0',
       ruleColor: 'rgba(30, 52, 80, 0.085)',
       marginColor: 'rgba(186, 84, 96, 0.28)',
+      frame: '#17233a',
     },
     dark: {
       bg: '#161b24',
@@ -177,6 +188,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#0f131a',
       ruleColor: 'rgba(216, 228, 244, 0.085)',
       marginColor: 'rgba(222, 104, 118, 0.30)',
+      frame: '#0a0e15',
     },
   },
   {
@@ -194,6 +206,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#dce7df',
       ruleColor: 'rgba(28, 56, 38, 0.085)',
       marginColor: 'rgba(196, 82, 76, 0.28)',
+      frame: '#12291b',
     },
     dark: {
       bg: '#111814',
@@ -206,6 +219,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#0b100d',
       ruleColor: 'rgba(228, 239, 231, 0.08)',
       marginColor: 'rgba(220, 102, 96, 0.28)',
+      frame: '#070c09',
     },
   },
   {
@@ -223,6 +237,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#eedee2',
       ruleColor: 'rgba(74, 34, 48, 0.085)',
       marginColor: 'rgba(184, 62, 88, 0.30)',
+      frame: '#34131f',
     },
     dark: {
       bg: '#191316',
@@ -235,6 +250,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#100b0d',
       ruleColor: 'rgba(246, 234, 238, 0.085)',
       marginColor: 'rgba(232, 108, 132, 0.32)',
+      frame: '#0e0709',
     },
   },
   {
@@ -252,6 +268,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#dcdfef',
       ruleColor: 'rgba(30, 36, 78, 0.09)',
       marginColor: 'rgba(196, 76, 98, 0.28)',
+      frame: '#141a42',
     },
     dark: {
       bg: '#0c101d',
@@ -264,6 +281,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#070a13',
       ruleColor: 'rgba(220, 228, 255, 0.085)',
       marginColor: 'rgba(232, 102, 120, 0.32)',
+      frame: '#050812',
     },
   },
   {
@@ -281,6 +299,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#efefef',
       ruleColor: 'rgba(0, 0, 0, 0.09)',
       marginColor: 'rgba(216, 68, 68, 0.32)',
+      frame: '#000000',
     },
     dark: {
       bg: '#000000',
@@ -293,6 +312,7 @@ export const SURFACE_THEME_OPTIONS: SurfaceThemeOption[] = [
       deskBg: '#000000',
       ruleColor: 'rgba(255, 255, 255, 0.09)',
       marginColor: 'rgba(240, 104, 104, 0.34)',
+      frame: '#000000',
     },
   },
 ];
@@ -559,20 +579,12 @@ export interface IconAccentOption {
   darkSoft: string;
 }
 
+/** In the order of the rainbow, after the one that follows the palette. */
 export const ICON_ACCENT_OPTIONS: IconAccentOption[] = [
   {
     id: 'theme',
-    label: 'Tema',
-    desc: 'Adapta automaticamente à paleta ativa',
-    light: '#2563eb',
-    dark: '#60a5fa',
-    lightSoft: 'rgba(37, 99, 235, 0.14)',
-    darkSoft: 'rgba(96, 165, 250, 0.18)',
-  },
-  {
-    id: 'cobalt',
-    label: 'Cobalto',
-    desc: 'Azul estúdio de precisão',
+    label: 'Da paleta',
+    desc: 'Muda junto com a paleta',
     light: '#2563eb',
     dark: '#60a5fa',
     lightSoft: 'rgba(37, 99, 235, 0.14)',
@@ -606,6 +618,24 @@ export const ICON_ACCENT_OPTIONS: IconAccentOption[] = [
     darkSoft: 'rgba(52, 211, 153, 0.20)',
   },
   {
+    id: 'cyan',
+    label: 'Ciano',
+    desc: 'Gelo ártico cristalino',
+    light: '#0284c7',
+    dark: '#38bdf8',
+    lightSoft: 'rgba(2, 132, 199, 0.15)',
+    darkSoft: 'rgba(56, 189, 248, 0.20)',
+  },
+  {
+    id: 'cobalt',
+    label: 'Cobalto',
+    desc: 'Azul estúdio de precisão',
+    light: '#2563eb',
+    dark: '#60a5fa',
+    lightSoft: 'rgba(37, 99, 235, 0.14)',
+    darkSoft: 'rgba(96, 165, 250, 0.18)',
+  },
+  {
     id: 'violet',
     label: 'Violeta',
     desc: 'Íris noturno vibrante',
@@ -616,21 +646,12 @@ export const ICON_ACCENT_OPTIONS: IconAccentOption[] = [
   },
   {
     id: 'rose',
-    label: 'Rosé',
+    label: 'Rosa',
     desc: 'Framboesa quartzo suave',
     light: '#db2777',
     dark: '#f472b6',
     lightSoft: 'rgba(219, 39, 119, 0.14)',
     darkSoft: 'rgba(244, 114, 182, 0.20)',
-  },
-  {
-    id: 'cyan',
-    label: 'Ciano',
-    desc: 'Gelo ártico cristalino',
-    light: '#0284c7',
-    dark: '#38bdf8',
-    lightSoft: 'rgba(2, 132, 199, 0.15)',
-    darkSoft: 'rgba(56, 189, 248, 0.20)',
   },
   {
     id: 'mono',
