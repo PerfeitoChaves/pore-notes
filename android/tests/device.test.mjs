@@ -779,10 +779,10 @@ describe('The app on an Android', () => {
     await tap(card.getByRole('button', { name: /^Restaurar a cópia/ }).first());
     const ask = page.getByRole('dialog').filter({ hasText: 'substituirá o espaço atual' });
     await ask.waitFor();
+    // The settings have made way for the question.
+    await card.waitFor({ state: 'detached' });
     await tap(ask.getByRole('button', { name: 'Cancelar' }));
     await ask.waitFor({ state: 'detached' });
-    await tap(page.getByRole('button', { name: 'Fechar configurações' }));
-    await card.waitFor({ state: 'detached' });
   }, { seconds: 150, anew: true });
 
   // Only a launcher can place a widget. Its window is opened as a touch on one does: by who may, here the system itself.

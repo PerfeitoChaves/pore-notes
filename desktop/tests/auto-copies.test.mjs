@@ -234,11 +234,22 @@ test('on the phone', { skip, timeout: 120_000 }, async (t) => {
 
   await title.fill('Mudou de nome');
   await saved(page, 'Mudou de nome');
-  const card = await openCard(page);
-  await card.getByText('em Documentos/Pore').waitFor();
-  await card.getByRole('button', { name: 'Voltar para uma cópia' }).click();
-  await card.getByRole('button', { name: /^Restaurar/ }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Restaurar backup' }).click();
+  const ask = page.getByRole('dialog').filter({ hasText: 'substituirá o espaço atual' });
+  const choose = async () => {
+    const card = await openCard(page);
+    await card.getByText('em Documentos/Pore').waitFor();
+    await card.getByRole('button', { name: 'Voltar para uma cópia' }).click();
+    await card.getByRole('button', { name: /^Restaurar/ }).click();
+    // The settings make way for the question.
+    await ask.waitFor();
+    await card.waitFor({ state: 'detached' });
+  };
+  await choose();
+  await ask.getByRole('button', { name: 'Cancelar' }).click();
+  await ask.waitFor({ state: 'detached' });
+  assert.equal(await title.inputValue(), 'Mudou de nome');
+  await choose();
+  await ask.getByRole('button', { name: 'Restaurar backup' }).click();
   await saved(page, 'Escrito no celular');
   await until('what was here before', () => [...kept.keys()].some((name) => name.startsWith('pore-antes-')));
   const before = [...kept].find(([name]) => name.startsWith('pore-antes-'))[1];
