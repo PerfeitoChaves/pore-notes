@@ -6,15 +6,33 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// Alone, it is one screen to accept. With 'email' too, Google shows another, with a box to tick
-// for the Drive, and whoever leaves it unticked comes in without the permission.
-const SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+/**
+ * What the app asks Google for. Each has a key of its own, in a file of its own, so that whoever only
+ * wants the notes in the Drive is never asked for the calendar, and one goes on without the other.
+ */
+const SERVICES = {
+  // Alone, it is one screen to accept. With 'email' too, Google shows another, with a box to tick
+  // for the Drive, and whoever leaves it unticked comes in without the permission.
+  drive: {
+    scope: 'https://www.googleapis.com/auth/drive.appdata',
+    file: 'google-auth.json',
+    account: 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)',
+    emailIn: (body) => body?.user?.emailAddress,
+  },
+  calendar: {
+    scope: 'https://www.googleapis.com/auth/calendar.readonly',
+    file: 'google-calendar.json',
+    // The main calendar of an account goes by its e-mail.
+    account: 'https://www.googleapis.com/calendar/v3/calendars/primary?fields=id',
+    emailIn: (body) => body?.id,
+  },
+};
+const serviceOf = (name) => (name === 'calendar' ? 'calendar' : 'drive');
 /** What says who the person is. Only asked for to open an account, never for the Drive alone. */
 const WHO = 'openid email';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 const REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
-const ACCOUNT_ENDPOINT = 'https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)';
 const CLIENT_ID_RE = /^[\w-]+\.apps\.googleusercontent\.com$/;
 const FLOW_TIMEOUT_MS = 3 * 60 * 1000;
 const WAIT_POLL_MS = 20_000;
@@ -86,13 +104,13 @@ export function resolveVaultDir(rootDir) {
   }
 }
 
-function authFilePath(vaultDir) {
-  return path.join(vaultDir, 'google-auth.json');
+function authFilePath(vaultDir, service) {
+  return path.join(vaultDir, SERVICES[service].file);
 }
 
-function readStoredCredentials(vaultDir) {
+function readStoredCredentials(vaultDir, service = 'drive') {
   try {
-    const p = authFilePath(vaultDir);
+    const p = authFilePath(vaultDir, service);
     if (!fs.existsSync(p)) return null;
     const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
     if (!raw || typeof raw !== 'object') return null;
@@ -112,8 +130,8 @@ function readStoredCredentials(vaultDir) {
   }
 }
 
-function saveStoredCredentials(vaultDir, record) {
-  const filePath = authFilePath(vaultDir);
+function saveStoredCredentials(vaultDir, record, service = 'drive') {
+  const filePath = authFilePath(vaultDir, service);
   fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
   const payload = JSON.stringify({ ...record, v: 1, updatedAt: Date.now() }, null, 2);
@@ -189,14 +207,14 @@ function clientFor(stored) {
   return kept && !kept.builtIn ? kept : builtInClient() ?? kept;
 }
 
-async function fetchAccountEmail(accessToken) {
+async function fetchAccountEmail(accessToken, service) {
   try {
-    const res = await fetch(ACCOUNT_ENDPOINT, {
+    const res = await fetch(SERVICES[service].account, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(OAUTH_FETCH_TIMEOUT_MS),
     });
     if (!res.ok) return undefined;
-    const email = (await res.json())?.user?.emailAddress;
+    const email = SERVICES[service].emailIn(await res.json());
     return typeof email === 'string' && email.includes('@') ? email : undefined;
   } catch {
     return undefined;
@@ -307,7 +325,7 @@ function renderCallbackPage({ ok, title, subtitle }) {
 }
 
 let activeFlow = null;
-const refreshPromisesByVault = new Map();
+const refreshPromises = new Map();
 
 function wakeFlowWaiters(flow) {
   if (!flow) return;
@@ -348,9 +366,9 @@ function cancelActiveFlow(reason = 'Login cancelado.') {
   wakeFlowWaiters(flow);
 }
 
-function buildPublicStatus(vaultDir) {
-  const stored = readStoredCredentials(vaultDir);
-  const client = clientFor(stored);
+function buildPublicStatus(vaultDir, service = 'drive') {
+  const stored = readStoredCredentials(vaultDir, service);
+  const client = clientFor(readStoredCredentials(vaultDir));
   const ownClient = Boolean(client && !client.builtIn);
   return {
     ok: true,
@@ -364,9 +382,9 @@ function buildPublicStatus(vaultDir) {
   };
 }
 
-function removeStoredCredentials(vaultDir) {
+function removeStoredCredentials(vaultDir, service = 'drive') {
   try {
-    fs.rmSync(authFilePath(vaultDir), { force: true });
+    fs.rmSync(authFilePath(vaultDir, service), { force: true });
   } catch {
     // Held by another program: what is in it no longer opens anything.
   }
@@ -427,12 +445,16 @@ function emailInProof(idToken) {
 
 /**
  * `chooseAccount`: shows every account of the browser, instead of going back to the last one.
- * `nonce`: brings back the proof of who it is too, with this number in it.
+ * `nonce`: brings back the proof of who it is too, with this number in it. Only with the Drive.
  */
-async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {}) {
-  const proves = typeof nonce === 'string' && /^[0-9a-f]{64}$/.test(nonce);
-  const stored = readStoredCredentials(vaultDir);
-  const client = clientFor(stored);
+async function startConnectFlow(vaultDir, { chooseAccount = false, nonce, service: asked } = {}) {
+  const service = serviceOf(asked);
+  const { scope } = SERVICES[service];
+  const proves = service === 'drive' && typeof nonce === 'string' && /^[0-9a-f]{64}$/.test(nonce);
+  const stored = readStoredCredentials(vaultDir, service);
+  // A registration that the person brought is kept with the Drive, and serves for both.
+  const main = service === 'drive' ? stored : readStoredCredentials(vaultDir);
+  const client = clientFor(main);
   if (!client) throw new SignInError('Falta registrar o pore. no Google.', 'unregistered');
 
   cancelActiveFlow('Novo login iniciado.');
@@ -444,6 +466,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
 
   const flow = {
     id: flowId,
+    service,
     state,
     codeVerifier,
     status: 'pending',
@@ -526,12 +549,17 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
         redirectUri,
       });
 
+      const granted = String(tokenData.scope ?? '').split(' ').includes(scope);
+      if (service === 'calendar' && !granted) {
+        throw new SignInError('O Google não deixou o pore. ler a sua agenda. Conecte de novo e permita na página dele.');
+      }
+
       if (proves) {
         if (!tokenData.id_token) throw new SignInError('O Google não disse qual é a conta. Tente entrar de novo.');
         flow.idToken = tokenData.id_token;
         flow.accountEmail = emailInProof(tokenData.id_token);
         // With more than one thing asked for, Google lets the person leave the Drive out.
-        flow.drive = String(tokenData.scope ?? '').split(' ').includes(SCOPE);
+        flow.drive = granted;
         if (!flow.drive) {
           // What is kept is of whoever was in before.
           if (stored && !stored.builtIn) saveStoredCredentials(vaultDir, client);
@@ -556,7 +584,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
         );
       }
 
-      const email = flow.accountEmail || (await fetchAccountEmail(tokenData.access_token)) || (same ? stored.accountEmail : undefined);
+      const email = flow.accountEmail || (await fetchAccountEmail(tokenData.access_token, service)) || (same ? stored.accountEmail : undefined);
 
       const expiresIn = Number(tokenData.expires_in) || 3600;
       saveStoredCredentials(vaultDir, {
@@ -565,7 +593,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
         accessToken: tokenData.access_token,
         expiresAt: Date.now() + expiresIn * 1000,
         accountEmail: email,
-      });
+      }, service);
 
       flow.status = 'done';
       flow.error = null;
@@ -573,7 +601,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
         ok: true,
         title: 'Conectado ao Google',
         subtitle: email
-          ? `Conta ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
+          ? `${service === 'calendar' ? 'Agenda de' : 'Conta'} ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
           : 'Sessão contínua ativada. Você já pode fechar esta aba e voltar para o pore.',
       });
     } catch (err) {
@@ -625,7 +653,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
     client_id: client.clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: proves ? `${WHO} ${SCOPE}` : SCOPE,
+    scope: proves ? `${WHO} ${scope}` : scope,
     ...(proves ? { nonce } : {}),
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
@@ -633,7 +661,8 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
     prompt: chooseAccount ? 'select_account consent' : 'consent',
     state,
   });
-  if (!chooseAccount && stored?.accountEmail) authParams.set('login_hint', stored.accountEmail);
+  const known = stored?.accountEmail || main?.accountEmail;
+  if (!chooseAccount && known) authParams.set('login_hint', known);
   flow.authUrl = `${AUTH_ENDPOINT}?${authParams.toString()}`;
 
   flow.timer = setTimeout(() => {
@@ -652,12 +681,13 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce } = {})
   return { ok: true, flowId: flow.id, authUrl: flow.authUrl };
 }
 
-async function refreshAccessToken(vaultDir) {
-  const existingPromise = refreshPromisesByVault.get(vaultDir);
+async function refreshAccessToken(vaultDir, service) {
+  const key = authFilePath(vaultDir, service);
+  const existingPromise = refreshPromises.get(key);
   if (existingPromise) return existingPromise;
 
   const task = (async () => {
-    const stored = readStoredCredentials(vaultDir);
+    const stored = readStoredCredentials(vaultDir, service);
     if (!stored?.refreshToken || !stored?.clientId || !stored?.clientSecret) {
       return {
         statusCode: 401,
@@ -699,7 +729,7 @@ async function refreshAccessToken(vaultDir) {
         accessToken: data.access_token,
         expiresAt,
         refreshToken: data.refresh_token || stored.refreshToken,
-      });
+      }, service);
       return {
         statusCode: 200,
         payload: {
@@ -718,7 +748,7 @@ async function refreshAccessToken(vaultDir) {
     ) {
       // Who it was stays, so that signing in again is with the same account.
       const { clientId, clientSecret, builtIn, accountEmail } = stored;
-      saveStoredCredentials(vaultDir, { clientId, clientSecret, builtIn, accountEmail });
+      saveStoredCredentials(vaultDir, { clientId, clientSecret, builtIn, accountEmail }, service);
       return {
         statusCode: 401,
         payload: {
@@ -739,15 +769,26 @@ async function refreshAccessToken(vaultDir) {
       },
     };
   })().finally(() => {
-    refreshPromisesByVault.delete(vaultDir);
+    refreshPromises.delete(key);
   });
 
-  refreshPromisesByVault.set(vaultDir, task);
+  refreshPromises.set(key, task);
   return task;
+}
+
+/**
+ * Out of the calendar alone, its key is only forgotten here: for Google a permission taken back is all
+ * of them, and the notes of every device of the person would stop too.
+ */
+function disconnectCalendar(vaultDir) {
+  if (activeFlow?.service === 'calendar') cancelActiveFlow('Desconectado.');
+  removeStoredCredentials(vaultDir, 'calendar');
+  return buildPublicStatus(vaultDir, 'calendar');
 }
 
 async function disconnectGoogle(vaultDir) {
   cancelActiveFlow('Desconectado.');
+  removeStoredCredentials(vaultDir, 'calendar');
   const stored = readStoredCredentials(vaultDir);
   const tokenToRevoke = stored?.refreshToken || stored?.accessToken;
   if (tokenToRevoke) {
@@ -774,7 +815,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
   const pathname = urlObj.pathname;
 
   if (pathname === '/__pore_google/status' && req.method === 'GET') {
-    sendJson(res, 200, buildPublicStatus(vaultDir));
+    sendJson(res, 200, buildPublicStatus(vaultDir, serviceOf(urlObj.searchParams.get('service'))));
     return true;
   }
 
@@ -820,7 +861,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
     const flowId = urlObj.searchParams.get('flowId') || '';
     const flow = activeFlow;
     if (!flow || (flowId && flow.id !== flowId)) {
-      const stored = readStoredCredentials(vaultDir);
+      const stored = readStoredCredentials(vaultDir, serviceOf(urlObj.searchParams.get('service')));
       sendJson(res, 200, {
         ok: true,
         status: stored?.refreshToken ? 'done' : 'cancelled',
@@ -849,7 +890,7 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
     }
 
     if (res.writableEnded || res.destroyed) return true;
-    const stored = readStoredCredentials(vaultDir);
+    const stored = readStoredCredentials(vaultDir, flow.service);
     const { idToken } = flow;
     flow.idToken = undefined;
     sendJson(res, 200, {
@@ -868,7 +909,8 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
   if (pathname === '/__pore_google/token' && req.method === 'POST') {
     const body = await readJsonBody(req).catch(() => ({}));
     const forceRefresh = Boolean(body?.forceRefresh);
-    const stored = readStoredCredentials(vaultDir);
+    const service = serviceOf(body?.service);
+    const stored = readStoredCredentials(vaultDir, service);
 
     if (!stored?.refreshToken) {
       sendJson(res, 401, { ok: false, needsAuth: true, error: 'Conecte sua conta do Google.' });
@@ -890,13 +932,14 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
       return true;
     }
 
-    const result = await refreshAccessToken(vaultDir);
+    const result = await refreshAccessToken(vaultDir, service);
     sendJson(res, result.statusCode, result.payload);
     return true;
   }
 
   if (pathname === '/__pore_google/disconnect' && req.method === 'POST') {
-    const status = await disconnectGoogle(vaultDir);
+    const body = await readJsonBody(req).catch(() => ({}));
+    const status = serviceOf(body?.service) === 'calendar' ? disconnectCalendar(vaultDir) : await disconnectGoogle(vaultDir);
     sendJson(res, 200, status);
     return true;
   }

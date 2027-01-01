@@ -5,6 +5,7 @@ import {
   parseCalendarData,
   todayIso as calTodayIso,
 } from '../lib/calendar';
+import { withMirror } from '../lib/calendarMirror';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   SHEET_STYLE_OPTIONS,
@@ -1395,7 +1396,7 @@ export function CommandPalette({
       for (const note of notes) {
         if (note.trashedAt || note.archived || (note.lock && !unlockedIds.has(note.id))) continue;
         if (getNotePageType(note) !== 'calendar') continue;
-        const data = parseCalendarData(note.content);
+        const data = withMirror(parseCalendarData(note.content));
         const calName = new Map(data.calendars.map((c) => [c.id, c.name]));
         const people = new Map(data.contacts.map((c) => [c.id, c.name]));
         for (const item of data.items) {

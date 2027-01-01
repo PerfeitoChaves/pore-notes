@@ -1,5 +1,5 @@
 import '../styles/finances.css';
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react';
 import { useTodayIso } from '../hooks/useTodayIso';
 import {
   addDays as calAddDays,
@@ -7,6 +7,7 @@ import {
   toggleCalendarItemInContent,
   type CalendarDayItem,
 } from '../lib/calendar';
+import { getMirror, onMirror } from '../lib/calendarMirror';
 import {
   collectUpcomingFinances,
   formatMoney,
@@ -196,6 +197,7 @@ export function MyDayView({
     [todayIso],
   );
 
+  const googleEvents = useSyncExternalStore(onMirror, getMirror);
   const summary = useMemo(() => {
     const unlockedActive = notes.filter(
       (n) => !n.archived && (!n.lock || unlockedIds.has(n.id)),
@@ -410,7 +412,9 @@ export function MyDayView({
       totalDone,
       totalPending: totalInteractive - totalDone,
     };
-  }, [notes, unlockedIds, todayIso, todayDow]);
+    // `googleEvents` is read by `collectCalendarPageItems`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, unlockedIds, todayIso, todayDow, googleEvents]);
 
   const toggleCalendarItem = (noteId: string, itemId: string, date: string) => {
     const target = notes.find((n) => n.id === noteId);

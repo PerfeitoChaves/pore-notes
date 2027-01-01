@@ -607,8 +607,33 @@ button.cal-list-dnum:hover { background: var(--bg-hover); }
 /* editor: see "CALENDÁRIO — editor" below */
 .cal-menu-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; }
 
+.cal-google-add {
+  display: flex; align-items: center; gap: 8px; margin-top: 2px; padding: 5px 6px; border-radius: 5px;
+  font-size: var(--text-13); color: var(--ink-secondary); text-align: left;
+}
+.cal-google-add:hover { background: var(--bg-hover); color: var(--ink-primary); }
+.cal-google { display: flex; flex-direction: column; gap: 16px; }
+.cal-google-account { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: var(--text-13); color: var(--ink-secondary); }
+.cal-google-account > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--ink-primary); }
+.cal-google-list { margin: 0 -6px; padding: 0; border: 0; min-width: 0; }
+.cal-google-list > legend { padding: 0 6px 6px; font-size: var(--text-12); font-weight: 600; color: var(--ink-muted); }
+.cal-google-list .cal-source { padding: 8px 6px; font-size: var(--text-14); }
+.cal-source-box.is-off { background: transparent; }
+
 @media (max-width: 760px) {
-  .cal-rail { display: none; }
+  .cal-body { position: relative; }
+  .cal-rail {
+    position: absolute; inset: 0 auto 0 0; z-index: 30; width: min(320px, 86%); padding: 14px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-canvas); box-shadow: 16px 0 44px rgba(0, 0, 0, 0.18); overscroll-behavior: contain;
+    transition: transform var(--dur-fluid) var(--spring-fluid, ease);
+  }
+  .cal-rail[data-motion='exit'] { transform: translateX(-105%); }
+  .cal-rail-scrim { position: absolute; inset: 0; z-index: 29; background: var(--bg-backdrop); transition: opacity var(--dur-fluid) ease; }
+  .cal-rail-scrim[data-motion='exit'] { opacity: 0; }
+  .cal-rail .cal-source, .cal-rail .cal-google-add, .cal-google-list .cal-source { min-height: 44px; font-size: var(--text-16); }
+  .cal-rail .cal-source-box, .cal-google-list .cal-source-box { width: 20px; height: 20px; }
+  .cal-rail .cal-sources-head .icon-btn { width: 40px; height: 40px; margin-right: -6px; }
+  .cal-rail-hint { display: none; }
   .cal-toolbar { padding: 8px 10px; gap: 6px; }
   .cal-title-input { display: none; }
   .cal-period { font-size: var(--text-13); }
@@ -1211,7 +1236,10 @@ button.cal-list-dnum:hover { background: var(--bg-hover); }
 /* Meu Dia + calendário */
 
 /* Calendário — escopo de evento recorrente */
-.cal-scope-backdrop { z-index: 310; align-items: center; padding-top: 16px; }
+.cal-scope-backdrop { z-index: 310; }
+@media (min-width: 761px) {
+  .cal-scope-backdrop { align-items: center; padding-top: 16px; }
+}
 .cal-scope-dialog { max-width: 360px; }
 .cal-scope-title { font-size: var(--text-18); font-weight: 600; margin: 4px 0 14px; color: var(--ink-primary); }
 .cal-scope-options { display: flex; flex-direction: column; gap: 2px; }
@@ -1362,7 +1390,7 @@ button.cal-heat-cell:focus-visible { outline: 2px solid var(--accent-solid); out
 .cal-sheet-fieldset:disabled .cal-color-pick,
 .cal-sheet-fieldset:disabled .cal-reminder-add,
 .cal-sheet-fieldset:disabled .cal-seg { pointer-events: none; }
-.cal-source-sub { margin-left: auto; color: var(--ink-muted); display: inline-flex; }
+.cal-source-sub { margin-left: auto; color: var(--ink-muted); display: inline-flex; font-weight: 700; }
 .cal-source-sub.is-error { color: var(--danger); }
 .cal-ics-sheet { max-width: 520px; }
 .cal-ics-help { margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: var(--bg-hover); font-size: var(--text-13); line-height: 1.5; color: var(--ink-secondary); }

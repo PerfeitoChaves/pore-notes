@@ -2,17 +2,19 @@ import { useModalStage } from '../ModalPresence';
 import { createPortal } from 'react-dom';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useBackLayer } from '../../hooks/useBackLayer';
-import type { NativeCalendar } from '../../lib/calendar';
+import { isMirror, type NativeCalendar } from '../../lib/calendar';
 import { CloseIcon } from '../Icons';
 
-function Sheet({ title, onClose, children, onSubmit, footer }: {
+export function Sheet({ title, onClose, children, onSubmit, footer }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
-  onSubmit: (e: FormEvent) => void;
+  /** Without it, what is inside may have forms of its own. */
+  onSubmit?: (e: FormEvent) => void;
   footer: ReactNode;
 }) {
   const stage = useModalStage();
+  const Box = onSubmit ? 'form' : 'div';
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -29,7 +31,7 @@ function Sheet({ title, onClose, children, onSubmit, footer }: {
   return createPortal(
     <div data-motion={stage}
       className="cal-editor-backdrop cal-scope-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <form data-motion={stage} className="cal-sheet cal-sheet--small cal-ics-sheet" role="dialog" aria-label={title} onSubmit={onSubmit}>
+      <Box data-motion={stage} className="cal-sheet cal-sheet--small cal-ics-sheet" role="dialog" aria-label={title} onSubmit={onSubmit}>
         <div className="cal-sheet-top">
           <span className="cal-editor-source">{title}</span>
           <span className="cal-editor-spacer" />
@@ -42,7 +44,7 @@ function Sheet({ title, onClose, children, onSubmit, footer }: {
           <span className="cal-editor-spacer" />
           {footer}
         </div>
-      </form>
+      </Box>
     </div>,
     document.body,
   );
@@ -122,8 +124,8 @@ export function SubscribeDialog({
           <strong>Proton Calendar:</strong> Configurações → Calendários → escolha a agenda → <em>Compartilhar com qualquer pessoa</em> → crie e copie o link.
         </p>
         <p className="cal-hint">
-          A agenda aparece aqui só para leitura e é atualizada a cada 30 minutos enquanto o calendário estiver aberto. O link fica salvo só neste
-          aparelho; trate-o como senha.
+          A agenda aparece aqui só para leitura e é atualizada a cada 30 minutos enquanto o calendário estiver aberto. O link fica guardado
+          nesta página; trate-o como senha.
         </p>
       </div>
     </Sheet>
@@ -148,7 +150,7 @@ export function ImportDialog({
   onImport: (target: { calendarId: string } | { newName: string }) => void;
   onClose: () => void;
 }) {
-  const own = calendars.filter((c) => !c.subscription);
+  const own = calendars.filter((c) => !isMirror(c));
   const [target, setTarget] = useState<string>('__new');
   const [newName, setNewName] = useState(calendarName || fileName.replace(/\.ics$/i, '') || 'Importada');
 

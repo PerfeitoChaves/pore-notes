@@ -2,7 +2,7 @@
 // browser return to the PC, and what is left on the disk.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -162,6 +162,88 @@ describe('signing in with Google on the PC', () => {
     await signIn();
     const off = await pc.call('disconnect', {});
     assert.deepEqual([off.connected, off.configured, off.clientId], [false, true, MINE.id]);
+  });
+
+  describe('for the calendar', () => {
+    const calendar = { service: 'calendar' };
+    const status = () => pc.call('status?service=calendar');
+    const opens = async (body) => (await pc.call('token', body)).accessToken;
+
+    it('asks only to read it, apart from the Drive, and for the same account', async () => {
+      pc.ship(APP);
+      await signIn({ chooseAccount: true });
+      const before = readFileSync(record(), 'utf8');
+      assert.equal((await status()).connected, false);
+
+      const { asked, end } = await signIn(calendar);
+      assert.equal(asked.scope, 'https://www.googleapis.com/auth/calendar.readonly');
+      assert.equal(asked.login_hint, 'ana@exemplo.com');
+      assert.deepEqual([end.status, end.connected, end.accountEmail], ['done', true, 'ana@exemplo.com']);
+      assert.deepEqual([await opens(calendar), await opens({})], ['agenda de ana@exemplo.com', 'de ana@exemplo.com']);
+      assert.equal(readFileSync(record(), 'utf8'), before, 'what opens the Drive was not touched');
+      assert.equal(await opens({ ...calendar, forceRefresh: true }), 'agenda renovada');
+      assert.equal(await opens({ forceRefresh: true }), 'renovado');
+    });
+
+    it('can be of another account', async () => {
+      pc.ship(APP);
+      await signIn({ chooseAccount: true });
+      pc.google.email = 'trabalho@exemplo.com';
+      const { asked } = await signIn({ ...calendar, chooseAccount: true });
+      assert.equal(asked.login_hint, undefined);
+      assert.deepEqual([(await status()).accountEmail, (await pc.call('status')).accountEmail], ['trabalho@exemplo.com', 'ana@exemplo.com']);
+      // The next time it is the one of the calendar.
+      assert.equal((await signIn(calendar)).asked.login_hint, 'trabalho@exemplo.com');
+    });
+
+    it('works for someone who never used the Drive', async () => {
+      pc.ship(APP);
+      await signIn(calendar);
+      assert.deepEqual([(await status()).connected, (await pc.call('status')).connected], [true, false]);
+    });
+
+    // Taking a permission back at Google takes back every one the app has, on every device.
+    it('is forgotten without taking the Drive along', async () => {
+      pc.ship(APP);
+      await signIn({ chooseAccount: true });
+      await signIn(calendar);
+      assert.equal((await pc.call('disconnect', calendar)).connected, false);
+      assert.deepEqual(pc.google.revoked, []);
+      assert.equal(await opens({}), 'de ana@exemplo.com');
+      assert.equal((await pc.call('token', calendar)).needsAuth, true);
+      assert.ok(!readdirSync(pc.vault).some((name) => readFileSync(join(pc.vault, name), 'utf8').includes('agenda de')));
+    });
+
+    it('goes too when the person leaves', async () => {
+      pc.ship(APP);
+      await signIn({ chooseAccount: true });
+      await signIn(calendar);
+      await pc.call('disconnect', {});
+      assert.deepEqual([(await status()).connected, (await status()).accountEmail], [false, null]);
+    });
+
+    it('says so when the person did not let it be read', async () => {
+      pc.ship(APP);
+      pc.google.calendar = false;
+      const { end } = await signIn(calendar);
+      assert.equal(end.status, 'error');
+      assert.match(end.error, /agenda/);
+      assert.equal((await status()).connected, false);
+    });
+
+    it('knows who it was when the session ends', async () => {
+      pc.ship(APP);
+      await signIn(calendar);
+      pc.google.clients[APP.id] = 'outra';
+      assert.equal((await pc.call('token', { ...calendar, forceRefresh: true })).needsAuth, true);
+      assert.deepEqual([(await status()).connected, (await status()).accountEmail], [false, 'ana@exemplo.com']);
+    });
+
+    it('is opened with the registration a person brought', async () => {
+      pc.ship(APP);
+      await pc.call('configure', { credentialsJson: download(MINE) });
+      assert.equal((await signIn(calendar)).asked.client_id, MINE.id);
+    });
   });
 
   it('is ready for the installer from the secret that holds the file, which it never shows', () => {

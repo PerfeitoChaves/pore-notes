@@ -9,6 +9,7 @@ import static org.junit.Assert.assertTrue;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 
 import androidx.credentials.exceptions.GetCredentialCancellationException;
 import androidx.credentials.exceptions.GetCredentialUnknownException;
@@ -43,6 +44,7 @@ import java.util.List;
 @Config(sdk = { 24, 36 }, application = Application.class)
 public class PoreGoogleAuthTest {
     private static final String DRIVE = "https://www.googleapis.com/auth/drive.appdata";
+    private static final String CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
 
     private final Context phone = RuntimeEnvironment.getApplication();
 
@@ -126,14 +128,55 @@ public class PoreGoogleAuthTest {
 
     @Test
     public void asksForTheDriveFolderAloneAndForTheAccount() {
-        AuthorizationRequest first = PoreGoogleAuthPlugin.request(null, true);
+        AuthorizationRequest first = PoreGoogleAuthPlugin.request(DRIVE, null, true);
         assertEquals(Collections.singletonList(new Scope(DRIVE)), first.getRequestedScopes());
         assertEquals(AuthorizationRequest.Prompt.SELECT_ACCOUNT, first.getPrompt());
 
-        AuthorizationRequest again = PoreGoogleAuthPlugin.request("ana@exemplo.com", false);
+        AuthorizationRequest again = PoreGoogleAuthPlugin.request(DRIVE, "ana@exemplo.com", false);
         assertEquals("ana@exemplo.com", again.getAccount().name);
         assertEquals("com.google", again.getAccount().type);
         assertEquals(AuthorizationRequest.Prompt.NOT_SET, again.getPrompt());
+    }
+
+    /** Whoever only wants the notes in the Drive is not asked for the calendar, nor the other way round. */
+    @Test
+    public void asksOnlyToReadTheCalendar() {
+        assertEquals(DRIVE, PoreGoogleAuthPlugin.scopeOf(null));
+        assertEquals(DRIVE, PoreGoogleAuthPlugin.scopeOf("outra coisa"));
+        assertEquals(CALENDAR, PoreGoogleAuthPlugin.scopeOf("calendar"));
+        AuthorizationRequest asked = PoreGoogleAuthPlugin.request(CALENDAR, "ana@exemplo.com", false);
+        assertEquals(Collections.singletonList(new Scope(CALENDAR)), asked.getRequestedScopes());
+    }
+
+    /** What is kept of the calendar and of the Drive, in the phone. */
+    @Test
+    public void forgetsTheCalendarWithoutTheDrive() {
+        SharedPreferences kept = phone.getSharedPreferences("google", Context.MODE_PRIVATE);
+        PoreGoogleAuthPlugin.keep(kept, DRIVE, "ana@exemplo.com");
+        PoreGoogleAuthPlugin.keep(kept, CALENDAR, "trabalho@exemplo.com");
+        assertEquals("trabalho@exemplo.com", PoreGoogleAuthPlugin.emailFor(kept, CALENDAR));
+
+        // Google may not say whose it is. It is not of whoever is in the Drive for that.
+        PoreGoogleAuthPlugin.keep(kept, CALENDAR, null);
+        assertNull(PoreGoogleAuthPlugin.emailFor(kept, CALENDAR));
+
+        PoreGoogleAuthPlugin.forget(kept, CALENDAR);
+        assertFalse(PoreGoogleAuthPlugin.isConnected(kept, CALENDAR));
+        assertTrue(PoreGoogleAuthPlugin.isConnected(kept, DRIVE));
+        // The first time, it is with the account that is in already.
+        assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailFor(kept, CALENDAR));
+
+        PoreGoogleAuthPlugin.keep(kept, CALENDAR, "ana@exemplo.com");
+        PoreGoogleAuthPlugin.forget(kept, DRIVE);
+        assertTrue("who leaves leaves it all", kept.getAll().isEmpty());
+    }
+
+    /** The main calendar of an account goes by its e-mail. */
+    @Test
+    public void readsWhoseItIsFromEachService() throws Exception {
+        assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailIn(DRIVE, "{\"user\":{\"emailAddress\":\"ana@exemplo.com\"}}"));
+        assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailIn(CALENDAR, "{\"id\":\"ana@exemplo.com\"}"));
+        assertNull(PoreGoogleAuthPlugin.emailIn(CALENDAR, "{\"id\":\"primary\"}"));
     }
 
     @Test
@@ -168,7 +211,7 @@ public class PoreGoogleAuthTest {
     }
 
     private static Task<AuthorizationResult> renewed(AuthorizationClient google, String email) {
-        Task<AuthorizationResult> task = PoreGoogleAuthPlugin.authorize(google, email);
+        Task<AuthorizationResult> task = PoreGoogleAuthPlugin.authorize(google, DRIVE, email);
         ShadowLooper.idleMainLooper();
         assertTrue(task.isComplete());
         return task;

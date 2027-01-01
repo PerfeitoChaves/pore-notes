@@ -16,7 +16,16 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Note, WorkspaceStructure } from '../types/note';
 import { createSeedNotes } from '../data/seedNotes';
 import { syncFiles, type FileVersion, type StuckFile } from './driveFiles';
-import { DriveAuthError, DriveDropError, DriveFullError, DriveOffError, hashText, pool } from './driveShared';
+import {
+  DriveAuthError,
+  DriveDropError,
+  DriveFullError,
+  DriveOffError,
+  hashText,
+  pool,
+  switchOnAt,
+  type GoogleRefusal,
+} from './driveShared';
 import { mediaInUse } from './mediaRefs.ts';
 import {
   inferMimeFromFilename,
@@ -224,8 +233,13 @@ function saveAccount(authMode: DriveSyncState['authMode'], email: string | null 
   saveDriveState({ ...prev, authMode, accountEmail: email || (chosen ? undefined : prev.accountEmail) });
 }
 
+/** Each thing the app asks Google for has a key of its own. Without a name, it is the Drive's. */
+export interface GoogleService {
+  service?: 'calendar';
+}
+
 interface PoreGoogleAuthPlugin {
-  getAppInfo(): Promise<{
+  getAppInfo(opts?: GoogleService): Promise<{
     available: boolean;
     packageName: string;
     sha1: string;
@@ -235,13 +249,13 @@ interface PoreGoogleAuthPlugin {
   /** The phone's own list of accounts. Rejects as `connect` does, which then goes on with the one chosen. */
   signIn(opts: { serverClientId: string; nonce: string }): Promise<{ idToken: string; accountEmail: string }>;
   /** Rejects with a `SignInRefusal` as its code. */
-  connect(opts: { chooseAccount: boolean }): Promise<{
+  connect(opts: { chooseAccount: boolean } & GoogleService): Promise<{
     ok: boolean;
     accessToken: string;
     expiresAt: number;
     accountEmail: string | null;
   }>;
-  getToken(opts: { forceRefresh?: boolean }): Promise<{
+  getToken(opts: { forceRefresh?: boolean } & GoogleService): Promise<{
     ok: boolean;
     accessToken?: string;
     expiresAt?: number;
@@ -249,10 +263,10 @@ interface PoreGoogleAuthPlugin {
     needsAuth?: boolean;
     error?: string;
   }>;
-  disconnect(): Promise<{ ok: boolean }>;
+  disconnect(opts?: GoogleService): Promise<{ ok: boolean }>;
 }
 
-const PoreGoogleAuth = registerPlugin<PoreGoogleAuthPlugin>('PoreGoogleAuth');
+export const PoreGoogleAuth = registerPlugin<PoreGoogleAuthPlugin>('PoreGoogleAuth');
 
 export interface AndroidGoogleStatus {
   available: boolean;
@@ -290,7 +304,7 @@ export async function getAndroidGoogleStatus(): Promise<AndroidGoogleStatus> {
   }
 }
 
-const refusedOnAndroid = (err: { message?: string; code?: SignInRefusal }) => {
+export const refusedOnAndroid = (err: { message?: string; code?: SignInRefusal }) => {
   throw new GoogleSignInError(err.message || 'O Google não respondeu.', err.code);
 };
 
@@ -372,7 +386,7 @@ let backendAvailableHint: boolean | null = null;
 let tokenRefreshInFlight: Promise<string> | null = null;
 let tokenRefreshForced = false;
 
-function canUseBackendOrigin(): boolean {
+export function canUseBackendOrigin(): boolean {
   if (typeof window === 'undefined') return false;
   if (Capacitor.isNativePlatform()) return false;
   return window.location.hostname === '127.0.0.1' || window.location.hostname === 'localhost';
@@ -402,7 +416,7 @@ export function hasValidDriveToken(): boolean {
   return readToken() !== null;
 }
 
-async function backendFetch(
+export async function backendFetch(
   path: string,
   init: RequestInit & { timeoutMs?: number } = {},
 ): Promise<Response> {
@@ -540,7 +554,24 @@ async function requestBackendToken(forceRefresh: boolean): Promise<string> {
   return task;
 }
 
-async function signInOnPc({ chooseAccount = false, nonce, onAuthUrl, signal }: SignInOptions): Promise<GoogleEntry> {
+interface PcAnswer {
+  ok?: boolean;
+  status?: string;
+  error?: string | null;
+  code?: SignInRefusal | null;
+  accountEmail?: string | null;
+  drive?: boolean;
+  idToken?: string;
+}
+
+/** Google's page in the PC's own browser, until the person says yes or no there. */
+export async function askGoogleOnPc({
+  chooseAccount = false,
+  nonce,
+  onAuthUrl,
+  signal,
+  service,
+}: SignInOptions & GoogleService): Promise<PcAnswer> {
   const giveUp = async () => {
     await cancelGoogleBackendConnect();
     return new GoogleSignInError('Login cancelado.', 'cancelled');
@@ -548,7 +579,7 @@ async function signInOnPc({ chooseAccount = false, nonce, onAuthUrl, signal }: S
 
   const startRes = await backendFetch('/__pore_google/connect', {
     method: 'POST',
-    body: JSON.stringify({ chooseAccount, nonce }),
+    body: JSON.stringify({ chooseAccount, nonce, service }),
   });
   const start = (await startRes.json().catch(() => null)) as {
     flowId?: string;
@@ -568,32 +599,18 @@ async function signInOnPc({ chooseAccount = false, nonce, onAuthUrl, signal }: S
 
     let waitRes: Response;
     try {
-      waitRes = await backendFetch(`/__pore_google/wait?flowId=${encodeURIComponent(start.flowId)}`, { signal });
+      const of = service ? `&service=${service}` : '';
+      waitRes = await backendFetch(`/__pore_google/wait?flowId=${encodeURIComponent(start.flowId)}${of}`, { signal });
     } catch (err) {
       if (signal?.aborted) throw await giveUp();
       throw err instanceof Error ? err : new Error('Conexão interrompida durante o login.');
     }
 
-    const wait = (await waitRes.json().catch(() => null)) as {
-      ok?: boolean;
-      status?: string;
-      error?: string | null;
-      code?: SignInRefusal | null;
-      accountEmail?: string | null;
-      drive?: boolean;
-      idToken?: string;
-    } | null;
+    const wait = (await waitRes.json().catch(() => null)) as PcAnswer | null;
     if (!waitRes.ok || !wait?.ok) {
       throw new Error(wait?.error || 'Erro ao aguardar confirmação do Google.');
     }
-    if (wait.status === 'done') {
-      // What is kept here still opens the Drive of the account that was in before.
-      localStorage.removeItem(TOKEN_KEY);
-      const drive = wait.drive !== false;
-      if (drive) await requestBackendToken(false);
-      saveAccount('backend', wait.accountEmail, chooseAccount);
-      return { idToken: wait.idToken, drive };
-    }
+    if (wait.status === 'done') return wait;
     if (wait.status === 'cancelled') throw new GoogleSignInError(wait.error || 'Login cancelado.', 'cancelled');
     if (wait.status === 'error') {
       throw new GoogleSignInError(wait.error || 'Login com o Google não foi concluído.', wait.code);
@@ -602,6 +619,16 @@ async function signInOnPc({ chooseAccount = false, nonce, onAuthUrl, signal }: S
 
   await cancelGoogleBackendConnect();
   throw new GoogleSignInError('O Google não respondeu a tempo.');
+}
+
+async function signInOnPc(opts: SignInOptions): Promise<GoogleEntry> {
+  const answer = await askGoogleOnPc(opts);
+  // What is kept here still opens the Drive of the account that was in before.
+  localStorage.removeItem(TOKEN_KEY);
+  const drive = answer.drive !== false;
+  if (drive) await requestBackendToken(false);
+  saveAccount('backend', answer.accountEmail, Boolean(opts.chooseAccount));
+  return { idToken: answer.idToken, drive };
 }
 
 export async function ensureDriveAccessToken(opts?: { forceRefresh?: boolean }): Promise<string> {
@@ -831,19 +858,11 @@ const waitToRetry = (attempt: number) =>
 
 /** Why Google refused it, for the person to read. */
 async function refusalOf(res: Response): Promise<Error> {
-  const { error } = (await res.json().catch(() => ({}))) as {
-    error?: {
-      message?: string;
-      errors?: { reason?: string }[];
-      details?: { reason?: string; metadata?: { activationUrl?: string } }[];
-    };
-  };
+  const { error } = (await res.json().catch(() => ({}))) as { error?: GoogleRefusal };
   const detail = error?.message ?? '';
   if (res.status === 403) {
-    const off = error?.details?.find((d) => d.reason === 'SERVICE_DISABLED');
-    if (off || error?.errors?.some((e) => e.reason === 'accessNotConfigured')) {
-      return new DriveOffError(off?.metadata?.activationUrl);
-    }
+    const off = switchOnAt(error);
+    if (off !== null) return new DriveOffError(off);
     if (/storage/i.test(detail)) return new DriveFullError();
   }
   if (res.status === 413) return new Error('O Google Drive recusou o arquivo por ser grande demais.');

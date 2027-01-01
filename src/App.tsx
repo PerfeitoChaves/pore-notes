@@ -76,6 +76,7 @@ import { useAppUpdate } from './hooks/useAppUpdate';
 import { useArchiveTransfers } from './hooks/useArchiveTransfers';
 import { useAutoCopies } from './hooks/useAutoCopies';
 import { useCalendarReminders } from './hooks/useCalendarReminders';
+import { useGoogleCalendar } from './hooks/useGoogleCalendar';
 import { useNavigationAndTabs } from './hooks/useNavigationAndTabs';
 import { useStudyReminders } from './hooks/useStudyReminders';
 import { useEdgeSwipe } from './hooks/useEdgeSwipe';
@@ -1842,6 +1843,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   );
 
   useCalendarReminders(notes, unlockedIds, handleOpenCalendarItem, showFeedback);
+  useGoogleCalendar(notes, unlockedIds, () => showFeedback('O Google parou de mandar a sua agenda. Conecte de novo no Calendário.', 6000));
 
   /** Opens the first calendar page, creating one when none exists. */
   const handleOpenCalendar = useCallback(() => {
