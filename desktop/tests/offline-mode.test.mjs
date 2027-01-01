@@ -16,6 +16,10 @@ test('app navigates and saves local data cleanly while completely offline', { sk
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.locator('.app-rail').waitFor({ state: 'visible' });
 
+  // The app can do without the network once its service worker has put all of it away: on a busy
+  // computer that is later than the network's first pause.
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+
   // Go completely offline
   await context.setOffline(true);
 
