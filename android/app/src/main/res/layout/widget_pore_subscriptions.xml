@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/Widget.Pore.Root">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_title"
+            style="@style/Widget.Pore.Text.Title" />
+
+        <ImageView
+            android:id="@+id/widget_previous"
+            style="@style/Widget.Pore.Glyph"
+            android:contentDescription="@string/widget_previous_month"
+            android:src="@drawable/ic_widget_previous" />
+
+        <ImageView
+            android:id="@+id/widget_next"
+            style="@style/Widget.Pore.Glyph"
+            android:contentDescription="@string/widget_next_month"
+            android:src="@drawable/ic_widget_next" />
+
+        <TextView
+            android:id="@+id/widget_total"
+            style="@style/Widget.Pore.Text.Muted"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:gravity="end" />
+
+        <ImageView
+            android:id="@+id/widget_eye"
+            style="@style/Widget.Pore.Glyph"
+            android:layout_marginEnd="-8dp"
+            android:src="@drawable/ic_widget_eye" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_weekdays"
+        android:layout_width="match_parent"
+        android:layout_height="18dp"
+        android:orientation="horizontal" />
+
+    <LinearLayout
+        android:id="@+id/widget_weeks"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical" />
+
+    <LinearLayout
+        android:id="@+id/widget_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/widget_note"
+        style="@style/Widget.Pore.Text.Note"
+        android:layout_marginTop="10dp" />
+</LinearLayout>

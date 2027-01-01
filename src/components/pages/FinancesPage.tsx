@@ -17,6 +17,7 @@ import {
   deleteGoalEntry,
   MAX_FINANCE_ITEMS,
   addFinanceItems,
+  createQuickFinanceItem,
   duplicateFinanceItem,
   exportFinancesToCsv,
   formatCentsForInput,
@@ -33,7 +34,6 @@ import {
   getOccurrencesForMonth,
   makeFinanceItemId,
   markOverduePaidInMonth,
-  matchFinanceBrandByName,
   parseFinancesData,
   parseIsoDateParts,
   parseMoneyInputToCents,
@@ -122,6 +122,9 @@ interface FinancesPageProps {
   onLockNow?: () => void;
   onOpenPinModal?: (mode: PinModalMode) => void;
   onNotify?: (msg: string) => void;
+  /** Asked for from the phone's home screen: goes to the calendar of subscriptions, and says when it is there. */
+  toSubscriptions?: boolean;
+  onAtSubscriptions?: () => void;
 }
 
 type HubTab = 'overview' | 'ledger' | 'wallet' | 'plan';
@@ -240,6 +243,8 @@ export function FinancesPage({
   onLockNow,
   onOpenPinModal,
   onNotify,
+  toSubscriptions = false,
+  onAtSubscriptions,
 }: FinancesPageProps) {
   const [data, commit] = useNoteJsonState(
     note.id,
@@ -290,10 +295,17 @@ export function FinancesPage({
     onNotify?.(`Caderno "${label}" excluído`);
   };
 
-  const [activeTab, setActiveTab] = useState<HubTab>('overview');
+  const [activeTab, setActiveTab] = useState<HubTab>(toSubscriptions ? 'wallet' : 'overview');
   const tabsRef = useRef<HTMLElement | null>(null);
   const tabGlider = useTabGlider(tabsRef, activeTab);
-  const [walletSubTab, setWalletSubTab] = useState<WalletSubTab>('accounts');
+  const [walletSubTab, setWalletSubTab] = useState<WalletSubTab>(toSubscriptions ? 'subscriptions' : 'accounts');
+  // The page may be open already, on another tab, when the phone's calendar is touched.
+  useEffect(() => {
+    if (!toSubscriptions) return;
+    setActiveTab('wallet');
+    setWalletSubTab('subscriptions');
+    onAtSubscriptions?.();
+  }, [onAtSubscriptions, toSubscriptions]);
   const [planSubTab, setPlanSubTab] = useState<PlanSubTab>('planning');
   const [viewYear, setViewYear] = useState(todayParts.year);
   const [viewMonth0, setViewMonth0] = useState(todayParts.monthIndex0);
@@ -532,29 +544,8 @@ export function FinancesPage({
     if (readOnly) return;
     const cleanedName = input.name.trim();
     if (!cleanedName || input.amountCents <= 0) return;
-    const brand = matchFinanceBrandByName(cleanedName);
-    const defaultDate = isCurrentMonth ? todayIso : formatIsoDate(viewYear, viewMonth0, 1);
-    const accountId = input.accountId?.trim() || undefined;
-    const category: FinanceCategory =
-      input.kind === 'income'
-        ? brand?.kind === 'income'
-          ? brand.category
-          : 'salario'
-        : brand?.category ?? (input.kind === 'subscription' ? 'streaming' : 'outros');
-    const created: FinanceItem = {
-      id: makeFinanceItemId(),
-      name: cleanedName,
-      amountCents: input.amountCents,
-      kind: input.kind,
-      cycle: input.kind === 'subscription' ? (brand?.cycle ?? 'monthly') : 'once',
-      category,
-      startDate: defaultDate,
-      ...(brand ? { icon: brand.id, color: brand.color } : {}),
-      ...(accountId ? { accountId, paymentMethod: accountNameMap.get(accountId) } : {}),
-      active: true,
-      autoPay: input.kind === 'subscription',
-      paidDates: input.kind !== 'subscription' && defaultDate <= todayIso ? [defaultDate] : [],
-    };
+    const date = isCurrentMonth ? todayIso : formatIsoDate(viewYear, viewMonth0, 1);
+    const created = createQuickFinanceItem(data, { ...input, name: cleanedName, date }, todayIso);
     if (addItems([created]) > 0) onNotify?.(`Adicionado: ${cleanedName}`);
   };
 

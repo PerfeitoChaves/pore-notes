@@ -194,3 +194,29 @@ describe('What leaves the app', () => {
     assert.match(javaMethod('printPage'), /createPrintDocumentAdapter/);
   });
 });
+
+describe('Android home-screen widgets bridge', () => {
+  const sent = (method: string) => new RegExp(`PoreNative\\.${method}\\(\\{([^}]*(?:\\[[^\\]]*\\])?[^}]*)\\}`).exec(ts)?.[1] ?? '';
+  const reads = (method: string) => [...javaMethod(method).matchAll(/call\.get(?:String|Array|Object)\("([^"]+)"/g)].map((m) => m[1]).sort();
+
+  it('the web side sends exactly what the plugin reads', () => {
+    assert.deepEqual(reads('updateHomeWidgets'), ['packet', 'settled']);
+    assert.match(sent('updateHomeWidgets'), /\bpacket:.*\bsettled:/);
+    assert.deepEqual(reads('saveWidgetIcons'), ['icons']);
+    assert.match(sent('saveWidgetIcons'), /\bicons\b/);
+  });
+
+  it('what was done on the home screen comes under the name the web side reads', () => {
+    assert.ok(javaReplies('readWidgetInbox').has('entries'));
+    assert.match(ts, /res\?\.entries/);
+  });
+
+  it('every page that a widget opens is one the web side knows', () => {
+    const folder = new URL('../android/app/src/main/java/app/pore/notes/', import.meta.url);
+    const asked = readdirSync(folder).flatMap((file) =>
+      [...read(`../android/app/src/main/java/app/pore/notes/${file}`).matchAll(/PoreWidgets\.open\([^,]+, "([^"]+)"\)/g)].map((m) => m[1]));
+    const known = new Set([.../kind: 'shortcut';\s+target: ([^;]+);/.exec(ts)![1].matchAll(/'([^']+)'/g)].map((m) => m[1]));
+    assert.ok(asked.length >= 7, asked.join());
+    assert.deepEqual(asked.filter((target) => !known.has(target)), []);
+  });
+});

@@ -2045,7 +2045,8 @@ export function setCategoryBudget(
 /* ─────────────────────────── Workspace & Meu Dia ─────────────────────────── */
 
 /** Unpaid bills are shown from the start of the month, and for at least the last seven days. */
-function overdueSince(todayIso: string): string {
+/** How far back an unpaid bill is still asked for: the month so far, and never less than a week. */
+export function overdueSince(todayIso: string): string {
   const monthStart = `${todayIso.slice(0, 7)}-01`;
   const weekAgo = shiftIsoDateDays(todayIso, -7);
   return weekAgo < monthStart ? weekAgo : monthStart;
@@ -2553,6 +2554,43 @@ export function updateFinanceItem(
       }
       return withActive(next, active, todayIso);
     }),
+  };
+}
+
+export interface QuickFinanceEntry {
+  name: string;
+  amountCents: number;
+  kind: 'expense' | 'subscription' | 'income';
+  /** The day it is charged. One that is not ahead is already paid. */
+  date: string;
+  accountId?: string;
+  category?: FinanceCategory;
+  id?: string;
+}
+
+/** An entry made from little more than a name and a sum: a known brand brings its logo and category. */
+export function createQuickFinanceItem(data: FinancesData, entry: QuickFinanceEntry, todayIso: string): FinanceItem {
+  const { amountCents, kind, date } = entry;
+  const name = entry.name.trim();
+  const brand = matchFinanceBrandByName(name);
+  const account = data.accounts?.find((a) => a.id === entry.accountId);
+  const fallback: FinanceCategory =
+    kind === 'income'
+      ? brand?.kind === 'income' ? brand.category : 'salario'
+      : brand?.category ?? (kind === 'subscription' ? 'streaming' : 'outros');
+  return {
+    id: entry.id ?? makeFinanceItemId(),
+    name,
+    amountCents,
+    kind,
+    cycle: kind === 'subscription' ? (brand?.cycle ?? 'monthly') : 'once',
+    category: entry.category ?? fallback,
+    startDate: date,
+    ...(brand ? { icon: brand.id, color: brand.color } : {}),
+    ...(account ? { accountId: account.id, paymentMethod: account.name } : {}),
+    active: true,
+    autoPay: kind === 'subscription',
+    paidDates: kind !== 'subscription' && date <= todayIso ? [date] : [],
   };
 }
 

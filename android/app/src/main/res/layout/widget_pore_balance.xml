@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    style="@style/Widget.Pore.Root">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="-8dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            style="@style/Widget.Pore.Text.Muted"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:text="@string/widget_balance_title" />
+
+        <TextView
+            android:id="@+id/widget_total"
+            style="@style/Widget.Pore.Text.Title"
+            android:layout_marginEnd="2dp" />
+
+        <ImageView
+            android:id="@+id/widget_eye"
+            style="@style/Widget.Pore.Glyph"
+            android:layout_marginEnd="-8dp"
+            android:src="@drawable/ic_widget_eye" />
+    </LinearLayout>
+
+    <!-- Comes as one shade, and takes its colour here: so it follows the dark mode by itself. -->
+    <ImageView
+        android:id="@+id/widget_line"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:tint="@color/widget_accent" />
+
+    <TextView
+        android:id="@+id/widget_end"
+        style="@style/Widget.Pore.Text.Muted"
+        android:layout_marginTop="6dp"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/widget_note"
+        style="@style/Widget.Pore.Text.Note"
+        android:layout_marginTop="10dp" />
+</LinearLayout>

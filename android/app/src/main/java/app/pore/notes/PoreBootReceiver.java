@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Alarms are cleared on reboot and on app update: put the saved reminders back. */
+/** Alarms are cleared on reboot and on app update: put the saved reminders back, and the widgets' midnight. */
 public class PoreBootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
@@ -15,6 +15,10 @@ public class PoreBootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
             || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             PoreReminderScheduler.rescheduleSaved(context);
+            // Where the widgets kept their lines up to 1.0.228.
+            context.deleteSharedPreferences("pore_home_widgets_v1");
         }
+        // After an update a widget can look different, and with another date or place it can be another day.
+        PoreWidgets.refreshAll(context);
     }
 }

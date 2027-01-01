@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widgets, in the colours of the app. values-night has the other half. -->
+<resources>
+    <color name="widget_canvas">#FEFDFE</color>
+    <color name="widget_ink">#22122A</color>
+    <color name="widget_muted">#75667C</color>
+    <color name="widget_line">#ECE6EE</color>
+    <color name="widget_box">#8F7D96</color>
+    <color name="widget_accent">#AD1A72</color>
+    <color name="widget_on_accent">#FEFDFE</color>
+    <color name="widget_soft">#F9E4F0</color>
+    <color name="widget_solid">#3A1842</color>
+    <color name="widget_on_solid">#FEFDFE</color>
+    <color name="widget_chip">#F4EEF5</color>
+    <color name="widget_track">#ECE6EE</color>
+</resources>

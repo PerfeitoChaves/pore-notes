@@ -1,47 +1,19 @@
 package app.pore.notes;
 
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProvider;
-import android.content.ComponentName;
-import android.content.Context;
+import android.view.View;
 import android.widget.RemoteViews;
 
-public class PoreQuickCaptureWidgetProvider extends AppWidgetProvider {
-    public static void refreshAllWidgets(Context ctx) {
-        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-        if (mgr == null) return;
-        ComponentName cn = new ComponentName(ctx, PoreQuickCaptureWidgetProvider.class);
-        int[] ids = mgr.getAppWidgetIds(cn);
-        if (ids != null && ids.length > 0) {
-            updateWidgets(ctx, mgr, ids);
-        }
-    }
-
-    private static void updateWidgets(Context ctx, AppWidgetManager mgr, int[] appWidgetIds) {
-        for (int widgetId : appWidgetIds) {
-            RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_pore_quick);
-            rv.setOnClickPendingIntent(
-                R.id.widget_quick_brand,
-                PoreMyDayWidgetProvider.buildShortcutPendingIntent(ctx, "my_day", 9201)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_quick_new,
-                PoreMyDayWidgetProvider.buildShortcutPendingIntent(ctx, "new_note", 9202)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_quick_voice,
-                PoreMyDayWidgetProvider.buildShortcutPendingIntent(ctx, "voice_note", 9203)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_quick_myday,
-                PoreMyDayWidgetProvider.buildShortcutPendingIntent(ctx, "my_day", 9204)
-            );
-            mgr.updateAppWidget(widgetId, rv);
-        }
-    }
-
+/** A note, a voice note and the day, one touch away. */
+public class PoreQuickCaptureWidgetProvider extends PoreWidgetProvider {
     @Override
-    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        updateWidgets(context, appWidgetManager, appWidgetIds);
+    RemoteViews draw(PoreWidgets.Scene scene, int width, int height) {
+        RemoteViews rv = scene.views(R.layout.widget_pore_quick);
+        // In little room, what the buttons say is worth more than the name.
+        rv.setViewVisibility(R.id.widget_quick_brand, width < 320 * scene.fontScale ? View.GONE : View.VISIBLE);
+        rv.setOnClickPendingIntent(R.id.widget_quick_brand, PoreWidgets.open(scene.ctx, "my_day"));
+        rv.setOnClickPendingIntent(R.id.widget_quick_new, PoreWidgets.open(scene.ctx, "new_note"));
+        rv.setOnClickPendingIntent(R.id.widget_quick_voice, PoreWidgets.open(scene.ctx, "voice_note"));
+        rv.setOnClickPendingIntent(R.id.widget_quick_myday, PoreWidgets.open(scene.ctx, "my_day"));
+        return rv;
     }
 }

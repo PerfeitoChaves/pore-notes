@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same names as values/widget_colors.xml, for a phone in dark mode. -->
+<resources>
+    <color name="widget_canvas">#19111C</color>
+    <color name="widget_ink">#F5EFF6</color>
+    <color name="widget_muted">#A795AD</color>
+    <color name="widget_line">#302635</color>
+    <color name="widget_box">#86738D</color>
+    <color name="widget_accent">#F37EBA</color>
+    <color name="widget_on_accent">#19111C</color>
+    <color name="widget_soft">#3A1F33</color>
+    <color name="widget_solid">#F37EBA</color>
+    <color name="widget_on_solid">#19111C</color>
+    <color name="widget_chip">#2B2130</color>
+    <color name="widget_track">#372C3C</color>
+</resources>

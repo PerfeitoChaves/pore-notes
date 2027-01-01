@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- widget_cal_icon, for when the calendar has little room. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/day"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1">
+
+    <FrameLayout
+        android:layout_width="30dp"
+        android:layout_height="25dp"
+        android:layout_gravity="center">
+
+        <ImageView
+            android:id="@+id/day_icon"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
+
+        <TextView
+            android:id="@+id/day_count"
+            style="@style/Widget.Pore.DayPill"
+            android:layout_height="12dp"
+            android:layout_gravity="top|start"
+            android:background="@drawable/widget_day_pill_today"
+            android:minWidth="15dp"
+            android:textColor="@color/widget_on_accent"
+            android:textSize="9dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/day_pill"
+            style="@style/Widget.Pore.DayPill"
+            android:layout_height="12dp"
+            android:layout_gravity="bottom|end"
+            android:background="@drawable/widget_day_pill"
+            android:minWidth="15dp"
+            android:textColor="@color/widget_canvas"
+            android:textSize="9dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/day_pill_past"
+            style="@style/Widget.Pore.DayPill"
+            android:layout_height="12dp"
+            android:layout_gravity="bottom|end"
+            android:background="@drawable/widget_day_pill_past"
+            android:minWidth="15dp"
+            android:textColor="@color/widget_ink"
+            android:textSize="9dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/day_pill_today"
+            style="@style/Widget.Pore.DayPill"
+            android:layout_height="12dp"
+            android:layout_gravity="bottom|end"
+            android:background="@drawable/widget_day_pill_today"
+            android:minWidth="15dp"
+            android:textColor="@color/widget_on_accent"
+            android:textSize="9dp"
+            android:visibility="gone" />
+    </FrameLayout>
+</FrameLayout>

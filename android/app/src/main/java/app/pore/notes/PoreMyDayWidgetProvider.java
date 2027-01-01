@@ -1,112 +1,76 @@
 package app.pore.notes;
 
-import android.app.PendingIntent;
-import android.appwidget.AppWidgetManager;
-import android.appwidget.AppWidgetProvider;
-import android.content.ComponentName;
-import android.content.Context;
-import android.content.Intent;
-import android.content.SharedPreferences;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.StrikethroughSpan;
 import android.view.View;
 import android.widget.RemoteViews;
 
-import org.json.JSONArray;
+import org.json.JSONObject;
 
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
-
-public class PoreMyDayWidgetProvider extends AppWidgetProvider {
-    public static final String WIDGET_PREFS = "pore_home_widgets_v1";
-    public static final String KEY_DATE_LABEL = "date_label";
-    public static final String KEY_BADGE = "badge_text";
-    public static final String KEY_ITEMS_JSON = "items_json";
-
-    public static PendingIntent buildShortcutPendingIntent(Context ctx, String target, int reqCode) {
-        Intent intent = new Intent(ctx, MainActivity.class);
-        intent.setAction("app.pore.notes.SHORTCUT");
-        intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_NEW_TASK);
-        intent.putExtra("pore_shortcut_target", target);
-        return PendingIntent.getActivity(
-            ctx,
-            reqCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
-    }
-
-    public static void refreshAllWidgets(Context ctx) {
-        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
-        if (mgr == null) return;
-        ComponentName cn = new ComponentName(ctx, PoreMyDayWidgetProvider.class);
-        int[] ids = mgr.getAppWidgetIds(cn);
-        if (ids != null && ids.length > 0) {
-            updateWidgets(ctx, mgr, ids);
-        }
-    }
-
-    private static void updateWidgets(Context ctx, AppWidgetManager mgr, int[] appWidgetIds) {
-        SharedPreferences sp = ctx.getSharedPreferences(WIDGET_PREFS, Context.MODE_PRIVATE);
-        String defaultDate = new SimpleDateFormat("EEE, d 'de' MMM", new Locale("pt", "BR"))
-            .format(new Date());
-        String dateLabel = sp.getString(KEY_DATE_LABEL, defaultDate);
-        String badgeText = sp.getString(KEY_BADGE, "Dia pronto");
-        String rawItems = sp.getString(KEY_ITEMS_JSON, "[]");
-
-        String line1 = "Dia livre · Toque em + Nota para capturar";
-        String line2 = "";
-        String line3 = "";
-        try {
-            JSONArray arr = new JSONArray(rawItems);
-            if (arr.length() > 0) line1 = arr.optString(0, line1);
-            if (arr.length() > 1) line2 = arr.optString(1, "");
-            if (arr.length() > 2) line3 = arr.optString(2, "");
-        } catch (Exception ignored) {
-        }
-
-        for (int widgetId : appWidgetIds) {
-            RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget_pore_myday);
-            rv.setTextViewText(R.id.widget_myday_date, dateLabel);
-            rv.setTextViewText(R.id.widget_myday_badge, badgeText);
-            rv.setTextViewText(R.id.widget_myday_line1, line1);
-
-            if (line2 != null && !line2.isEmpty()) {
-                rv.setTextViewText(R.id.widget_myday_line2, line2);
-                rv.setViewVisibility(R.id.widget_myday_line2, View.VISIBLE);
-            } else {
-                rv.setViewVisibility(R.id.widget_myday_line2, View.GONE);
-            }
-
-            if (line3 != null && !line3.isEmpty()) {
-                rv.setTextViewText(R.id.widget_myday_line3, line3);
-                rv.setViewVisibility(R.id.widget_myday_line3, View.VISIBLE);
-            } else {
-                rv.setViewVisibility(R.id.widget_myday_line3, View.GONE);
-            }
-
-            rv.setOnClickPendingIntent(
-                R.id.widget_myday_root,
-                buildShortcutPendingIntent(ctx, "my_day", 9101)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_btn_new_note,
-                buildShortcutPendingIntent(ctx, "new_note", 9102)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_btn_voice,
-                buildShortcutPendingIntent(ctx, "voice_note", 9103)
-            );
-            rv.setOnClickPendingIntent(
-                R.id.widget_btn_calendar,
-                buildShortcutPendingIntent(ctx, "calendar", 9104)
-            );
-
-            mgr.updateAppWidget(widgetId, rv);
-        }
-    }
-
+/** The day, to be ticked without opening the app. */
+public class PoreMyDayWidgetProvider extends PoreWidgetProvider {
     @Override
-    public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        updateWidgets(context, appWidgetManager, appWidgetIds);
+    RemoteViews draw(PoreWidgets.Scene scene, int width, int height) {
+        RemoteViews rv = scene.views(R.layout.widget_pore_myday);
+        rv.setOnClickPendingIntent(android.R.id.background, PoreWidgets.open(scene.ctx, "my_day"));
+        rv.setOnClickPendingIntent(R.id.widget_new, PoreWidgets.open(scene.ctx, "new_note"));
+        scene.text(rv, R.id.widget_date, scene.day == null ? "" : scene.day.optString("label"));
+        rv.removeAllViews(R.id.widget_list);
+
+        JSONObject[] rows = scene.day == null ? new JSONObject[0] : PoreWidgets.objects(scene.day, "rows");
+        String missing = scene.missing();
+        scene.note(rv, missing == null && rows.length == 0 ? scene.ctx.getString(R.string.widget_myday_empty) : missing, R.id.widget_list);
+        // With the height of one line of icons, the day itself is worth more than its name.
+        boolean low = height < 130 * scene.fontScale && rows.length > 0;
+        rv.setViewVisibility(R.id.widget_header, low ? View.GONE : View.VISIBLE);
+        int left = 0;
+        int toTick = 0;
+        for (JSONObject row : rows) {
+            if (!row.has("tick")) continue;
+            toTick += 1;
+            if (!done(scene, row)) left += 1;
+        }
+        scene.text(rv, R.id.widget_left, toTick == 0 ? "" : left == 0 ? "tudo feito" : left + " por fazer");
+
+        int room = height - 28 - 10 - (low ? 0 : (int) Math.max(40, 37 * scene.fontScale));
+        // The name of the day already says how many there are; without it, the last line does.
+        int fits = low ? PoreWidgets.fit(room, 37, (int) (22 * scene.fontScale), rows.length) : Math.min(rows.length, room / 37);
+        for (int i = 0; i < fits; i++) rv.addView(R.id.widget_list, row(scene, rows[i], low && i == 0));
+        scene.text(rv, R.id.widget_more, low && fits < rows.length ? "mais " + (rows.length - fits) : "");
+        return rv;
+    }
+
+    /** As it was left here, or else as the app knows it. */
+    private static boolean done(PoreWidgets.Scene scene, JSONObject row) {
+        Boolean changed = scene.ticks.get(row.optString("tick"));
+        return changed != null ? changed : row.optBoolean("done");
+    }
+
+    private static RemoteViews row(PoreWidgets.Scene scene, JSONObject row, boolean atTheTop) {
+        RemoteViews rv = scene.views(R.layout.widget_row_task);
+        rv.setViewVisibility(R.id.row_line, atTheTop ? View.INVISIBLE : View.VISIBLE);
+        String title = row.optString("title");
+        String tick = row.optString("tick");
+        boolean done = done(scene, row);
+        boolean late = row.optBoolean("late") && !done;
+
+        rv.setViewVisibility(R.id.row_box, !tick.isEmpty() && !done ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(R.id.row_box_done, done ? View.VISIBLE : View.GONE);
+        rv.setViewVisibility(R.id.row_dot, tick.isEmpty() && !done ? View.VISIBLE : View.GONE);
+        if (!tick.isEmpty()) {
+            rv.setOnClickPendingIntent(R.id.row_tick, PoreWidgets.touch(scene.ctx, done ? PoreWidgetReceiver.NOT_DONE : PoreWidgetReceiver.DONE, tick));
+            rv.setContentDescription(R.id.row_tick, (done ? "Desmarcar: " : "Marcar: ") + title);
+        }
+
+        SpannableString crossed = new SpannableString(title);
+        crossed.setSpan(new StrikethroughSpan(), 0, title.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        rv.setTextViewText(R.id.row_title, title);
+        rv.setTextViewText(R.id.row_title_done, crossed);
+        rv.setViewVisibility(R.id.row_title, done ? View.GONE : View.VISIBLE);
+        rv.setViewVisibility(R.id.row_title_done, done ? View.VISIBLE : View.GONE);
+        scene.text(rv, R.id.row_hint, late ? "" : row.optString("hint"));
+        scene.text(rv, R.id.row_hint_late, late ? row.optString("hint") : "");
+        return rv;
     }
 }
