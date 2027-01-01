@@ -49,18 +49,42 @@ const isEventPage = (url: string) => /^https:\/\/(www|calendar)\.google\.com\/ca
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 
-/** Google keeps the text of an event as it was pasted: plain, or with the markup of a page. */
+const decoded = (text: string) => text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, dec?: string, hex?: string, name?: string) => {
+  if (name) return ENTITIES[name.toLowerCase()] ?? whole;
+  const code = parseInt(dec ?? hex ?? '', dec ? 10 : 16);
+  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+});
+
+/**
+ * Google keeps the text of an event as it was pasted: plain, or with the markup of a page. It is read
+ * once from end to end, as a browser does, so what is taken out never joins the rest into a new tag.
+ */
 function plainText(text: string): string {
-  return text
-    .replace(/<a\b[^>]*?href="([^"]*)"[^>]*>(.*?)<\/a>/gis, (_, url: string, said: string) => (said.includes(url) ? said : `${said} (${url})`))
-    .replace(/<li\b[^>]*>/gi, '\n• ')
-    .replace(/<br\s*\/?>|<\/(p|div|ul|ol|h\d)>/gi, '\n')
-    .replace(/<\/?[a-z][^>]*>/gi, '')
-    .replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, dec?: string, hex?: string, name?: string) => {
-      if (name) return ENTITIES[name.toLowerCase()] ?? whole;
-      const code = parseInt(dec ?? hex ?? '', dec ? 10 : 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    })
+  let out = '';
+  let link: { url: string; from: number } | null = null;
+  for (let at = 0; at < text.length; ) {
+    const open = text.indexOf('<', at);
+    const close = open < 0 ? -1 : text.indexOf('>', open);
+    if (close < 0) {
+      out += decoded(text.slice(at));
+      break;
+    }
+    const inside = text.slice(open + 1, close);
+    const tag = /^\/?[a-z][^\s/]*/i.exec(inside)?.[0].toLowerCase();
+    // A "<" of the text, as in "2 < 3".
+    out += decoded(text.slice(at, tag ? open : open + 1));
+    at = tag ? close + 1 : open + 1;
+    if (tag === 'li') out += '\n• ';
+    else if (tag && /^(br|\/(p|div|ul|ol|h\d))$/.test(tag)) out += '\n';
+    else if (tag === 'a') {
+      const url = /\shref="([^"]*)"/i.exec(inside)?.[1];
+      link = url ? { url: decoded(url), from: out.length } : null;
+    } else if (tag === '/a' && link) {
+      if (!out.includes(link.url, link.from)) out += ` (${link.url})`;
+      link = null;
+    }
+  }
+  return out
     .replace(/[ \t\u00a0]+\n/g, '\n')
     .replace(/\n{2,}(?=• )/g, '\n')
     .replace(/\n{3,}/g, '\n\n')

@@ -122,6 +122,9 @@ describe('events of the Google calendar', () => {
     assert.equal(item.notes, 'Levar:\n• exame\n• R&D <novo>\nficha (https://exemplo.com/x) ok');
     assert.equal(item.link, 'https://meet.google.com/abc-defg-hij');
     assert.equal(item.origin, 'https://www.google.com/calendar/event?eid=abc');
+    // Signs of the text stay, and a tag cut in two does not come back whole.
+    const [odd] = pageWith([event({ description: '2 < 3 e 5 > 4, <scr<b>ipt>x</script><A class="l" HREF="https://exemplo.com/?a=1&amp;b=2">veja</A> e 1 <b' })]).items;
+    assert.equal(odd.notes, '2 < 3 e 5 > 4, ipt>xveja (https://exemplo.com/?a=1&b=2) e 1 <b');
     const [zoom] = pageWith([event({
       conferenceData: { entryPoints: [{ entryPointType: 'phone', uri: 'tel:+55' }, { entryPointType: 'video', uri: 'https://zoom.us/j/1' }] },
     })]).items;
