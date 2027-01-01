@@ -189,11 +189,6 @@ export function extractVimeoId(url: string): string | null {
   return null;
 }
 
-export function normalizeHighlightColor(raw?: string): HighlightColor {
-  const lower = raw?.trim().toLowerCase() as HighlightColor;
-  return VALID_HIGHLIGHT_COLORS.has(lower) ? lower : 'amarelo';
-}
-
 export function normalizePostitColor(raw?: string): PostitColor {
   const lower = raw?.trim().toLowerCase() as PostitColor;
   return VALID_POSTIT_COLORS.has(lower) ? lower : 'amarelo';

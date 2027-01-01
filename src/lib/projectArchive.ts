@@ -1146,17 +1146,6 @@ export async function decryptProjectFile(
 }
 
 /**
- * Browser helper: inspects a Blob/File/ArrayBuffer as a Pore project, applying SVG sanitization.
- */
-export async function inspectProjectFile(
-  input: Blob | ArrayBuffer,
-): Promise<ParsedProjectArchive | null> {
-  const buffer = input instanceof ArrayBuffer ? input : await input.arrayBuffer();
-  const { sanitizeSvgBlob } = await import('./mediaStore');
-  return inspectProjectBytes(buffer, { sanitizeSvg: sanitizeSvgBlob });
-}
-
-/**
  * Browser helper: computes subtree stats (notes, subfolders, media count & size) before exporting.
  */
 export async function previewProjectExportSubtree(params: {

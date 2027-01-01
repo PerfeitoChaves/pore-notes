@@ -589,10 +589,6 @@ export function getTodayIsoLocal(): string {
 
 /* ─────────────────────────── Lookups ─────────────────────────── */
 
-export function getFinancePreset(key: string | undefined): FinanceServicePreset | undefined {
-  return getFinanceBrand(key);
-}
-
 export function getCycleLabel(cycle: BillingCycle, short = false): string {
   const found = CYCLE_MAP.get(cycle);
   if (!found) return 'Mensal';

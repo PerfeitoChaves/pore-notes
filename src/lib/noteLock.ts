@@ -51,10 +51,6 @@ export function isValidSecret(
   return /^\d{4}$/.test(secret) || /^\d{6}$/.test(secret) || (secret.length >= 6 && secret.length <= 128);
 }
 
-export function isValidPin(pin: string): boolean {
-  return /^\d{4}$/.test(pin) || /^\d{6}$/.test(pin);
-}
-
 export const MIN_PBKDF2_ITERATIONS = 10_000;
 export const MAX_PBKDF2_ITERATIONS = 5_000_000;
 
@@ -276,22 +272,6 @@ export async function createLockedNoteSession(
 }
 
 /**
- * Encrypts note content using Web Crypto PBKDF2 (600k iterations) + AES-GCM (256-bit).
- */
-export async function encryptNoteContent(
-  content: string,
-  secret: string,
-  options?: { mode?: LockSecretMode; hideTitle?: boolean; title?: string; icon?: string },
-): Promise<NoteLockPayload> {
-  const { payload } = await createLockedNoteSession(
-    { content, title: options?.title, icon: options?.icon },
-    secret,
-    options,
-  );
-  return payload;
-}
-
-/**
  * Decrypts locked note payload and returns decrypted data plus a non-extractable session key.
  * Legacy 100k-iteration AES-GCM or `fallback` payloads are automatically flagged for upgrade.
  */
@@ -386,17 +366,6 @@ export async function decryptNotePayload(
   } catch {
     return null;
   }
-}
-
-/**
- * Decrypts locked note content using the secret. Returns null if secret is incorrect.
- */
-export async function decryptNoteContent(
-  lock: NoteLockPayload,
-  secret: string,
-): Promise<string | null> {
-  const res = await decryptNotePayload(lock, secret);
-  return res ? res.content : null;
 }
 
 /* ─────────────────────────── Binary Media Crypto ─────────────────────────── */

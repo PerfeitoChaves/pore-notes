@@ -9,7 +9,7 @@ import {
   type FsrsGrade,
 } from './fsrs.ts';
 
-export { dueAtForInterval, startOfStudyDay } from './fsrs.ts';
+export { startOfStudyDay } from './fsrs.ts';
 
 export type FlashcardGrade = FsrsGrade;
 

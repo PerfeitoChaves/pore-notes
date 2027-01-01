@@ -201,8 +201,11 @@ test('the files of the pages between two devices', { skip, timeout: 240000, conc
         return Object.values(notes).map((note) => note.f);
       });
       await until('the page did not get to Drive', () => drive.uploads.some((u) => u.includes('Receita da avó')));
-      const before = await pagesOn();
-      await until('the sync did not end', async () => (await agreed()).length === before.length);
+      // Counted anew each time: the others may still be on their way to Drive.
+      const before = await until('the sync did not end', async () => {
+        const there = await pagesOn();
+        return there.length > 0 && (await agreed()).length === there.length && there;
+      });
 
       // Browsers clear what a site keeps when the disk fills up. What is small, as the state of the sync, stays.
       // From a picture of the same address: with the app open, its databases would not go.

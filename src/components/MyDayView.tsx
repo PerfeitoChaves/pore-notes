@@ -22,7 +22,6 @@ import {
 } from '../lib/events';
 import {
   getNotePageType,
-  getTodayIso,
   makePageItemId,
   parseAgendaData,
   parseChecklistData,
@@ -98,44 +97,6 @@ function parseIsoLocal(iso: string): Date {
 function formatFullDatePt(iso: string): string {
   const d = parseIsoLocal(iso);
   return `${WEEKDAYS_PT[d.getDay()]}, ${d.getDate()} de ${MONTHS_PT[d.getMonth()]}`;
-}
-
-/**
- * Counts today's remaining unchecked Agenda, Routine, Matrix ('do'), and priority Checklist items.
- */
-export function countMyDayPendingItems(notes: Note[], unlockedIds: Set<string>): number {
-  const todayIso = getTodayIso();
-  const todayDow = parseIsoLocal(todayIso).getDay() as WeekdayIndex;
-  let pending = 0;
-
-  for (const n of notes) {
-    if (n.archived) continue;
-    if (n.lock && !unlockedIds.has(n.id)) continue;
-    const pType = getNotePageType(n);
-
-    if (pType === 'agenda') {
-      const ag = parseAgendaData(n.content);
-      pending += ag.events.filter((e) => e.date === todayIso && !e.done).length;
-    } else if (pType === 'routine') {
-      const rt = parseRoutineData(n.content);
-      const doneSet = new Set(rt.habitLogs[todayIso] ?? []);
-      for (const h of rt.habits) {
-        if ((h.days.length === 0 || h.days.includes(todayDow)) && !doneSet.has(h.id)) {
-          pending += 1;
-        }
-      }
-    } else if (pType === 'matrix') {
-      const mx = parseMatrixData(n.content);
-      pending += mx.items.filter((it) => it.quadrant === 'do' && !it.done).length;
-    } else if (pType === 'checklist') {
-      const chk = parseChecklistData(n.content);
-      for (const sec of chk.sections) {
-        pending += sec.items.filter((it) => it.priority && !it.done).length;
-      }
-    }
-  }
-
-  return pending;
 }
 
 function formatShortDatePt(iso: string): string {

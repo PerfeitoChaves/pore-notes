@@ -7,7 +7,7 @@ import { enableDriveSync, loadDriveState, syncWithDrive, type SyncAdapter } from
 import {
   deleteMediaRecordsByIds, listAllRawMediaRecords, putRawMediaRecords, type StoredMediaRecord,
 } from '../../src/lib/mediaStore';
-import { encryptNoteContent } from '../../src/lib/noteLock';
+import { createLockedNoteSession } from '../../src/lib/noteLock';
 import { deleteVersionSnapshotsForNotes, saveNoteVersionSnapshot } from '../../src/lib/versionHistory';
 
 const STATE = 'pore.drive.state.v1';
@@ -143,7 +143,7 @@ const locked = (r: StoredMediaRecord, noteId: string, iv: string): StoredMediaRe
 });
 /** A page with a PIN, as it is stored. `list` false: as versions up to 1.0.132 stored it. */
 const withPin = async (id: string, content: string, list = true): Promise<Note> => {
-  const lock: NoteLockPayload & { media?: string[] } = await encryptNoteContent(content, '123456');
+  const lock: NoteLockPayload & { media?: string[] } = (await createLockedNoteSession({ content }, '123456')).payload;
   if (!list) delete lock.media;
   return page(id, '', { lock });
 };

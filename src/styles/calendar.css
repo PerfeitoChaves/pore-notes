@@ -1210,7 +1210,6 @@ button.cal-list-dnum:hover { background: var(--bg-hover); }
 
 /* Meu Dia + calendário */
 
-
 /* Calendário — escopo de evento recorrente */
 .cal-scope-backdrop { z-index: 310; align-items: center; padding-top: 16px; }
 .cal-scope-dialog { max-width: 360px; }

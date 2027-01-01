@@ -1,6 +1,5 @@
 import {
   DEFAULT_BUDGET_RULE,
-  FINANCE_CATEGORIES,
   addFinanceItems,
   diffIsoDays,
   formatIsoDate,
@@ -1221,7 +1220,3 @@ export function buildItemsFromImport(
       };
     });
 }
-
-/** Ensures every expense category label is easily accessible for UI filters. */
-export const EXPENSE_CATEGORIES = FINANCE_CATEGORIES.filter((c) => c.flow === 'expense');
-export const INCOME_CATEGORIES = FINANCE_CATEGORIES.filter((c) => c.flow === 'income');
