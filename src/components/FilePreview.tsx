@@ -286,7 +286,11 @@ export function FileContent(props: ContentProps) {
         <ZipReader key={file.key} file={file}>
           {(inside) => (
             <FileContent
-              file={file.saveOutside ? { ...inside, saveOutside: () => file.saveOutside?.(inside) } : inside}
+              file={{
+                ...inside,
+                offline: file.offline,
+                ...(file.saveOutside && { saveOutside: () => file.saveOutside?.(inside) }),
+              }}
               onNotify={onNotify}
             />
           )}

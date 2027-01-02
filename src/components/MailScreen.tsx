@@ -15,7 +15,7 @@ import {
   readMailList,
   readMailTags,
 } from '../lib/googleMail';
-import { safeMail } from '../lib/mailHtml';
+import { bringPictures, safeMail, type SafeMail } from '../lib/mailHtml';
 import { foldQuotes, INBOX, isInText, MAIL_BOXES, mailUrl, mailWhen, type Letter, type Mail, type MailFile, type MailQuery, type MailTag } from '../lib/mailList';
 import { isSafeLinkUrl } from '../lib/mediaSafety';
 import { downloadBlob, formatFileSize } from '../lib/mediaStore';
@@ -29,14 +29,28 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   FilePlusIcon,
+  LinesIcon,
   MoreHorizontalIcon,
+  PaperclipIcon,
   RefreshCwIcon,
+  RowsIcon,
   SearchIcon,
   StarIcon,
 } from './Icons';
+import { MailClip } from './MailClip';
+import { MailChips, MailFileName, MailFileTile, viewedFile } from './MailFiles';
 import { useKept } from './MediaLibraryParts';
+import { MediaViewer, type ViewedFile } from './MediaViewer';
+import { SegmentedControl } from './SegmentedControl';
 
 const PICTURES = ['ask', 'always'] as const;
+/** All of each e-mail, with the one that is open at its side; a line for each, as wide as there is room for; or only the files. */
+const VIEWS = ['full', 'lines', 'files'] as const;
+const VIEW_OPTIONS = [
+  { value: 'full', label: 'Completa', icon: <RowsIcon size={16} /> },
+  { value: 'lines', label: 'Compacta', icon: <LinesIcon size={16} /> },
+  { value: 'files', label: 'Só os anexos', icon: <PaperclipIcon size={16} /> },
+] as const;
 /** Typing a search asks Gmail only when it stops. */
 const TYPING_MS = 400;
 
@@ -52,12 +66,15 @@ interface MailScreenProps {
 
 /** The person's Gmail: the boxes, the tags, the search, and what each e-mail says. Only to read. */
 export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailScreenProps) {
-  const { query, thread } = useSyncExternalStore(onMail, getMailPlace);
+  const { query: asked, thread } = useSyncExternalStore(onMail, getMailPlace);
+  const [view, setView] = useKept('pore.mail.view', VIEWS, 'full');
+  const query = useMemo(() => (view === 'files' ? { ...asked, files: true } : asked), [asked, view]);
   const list = useSyncExternalStore(onMail, () => getMailList(query));
   const tags = useSyncExternalStore(onMail, getMailTags);
   const mail = useSyncExternalStore(onMail, () => getMail(thread));
   const [pictures, setPictures] = useKept('pore.mail.pictures', PICTURES, 'always');
   const [asking, setAsking] = useState(false);
+  const [seen, setSeen] = useState<{ files: ViewedFile[]; index: number } | null>(null);
   const menuButton = useMenuButton();
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -72,7 +89,7 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
   const readAt = useCallback(() => getMailList(query)?.readAt ?? 0, [query]);
   const { link, isIn, error, read, connect, disconnect, signIn } = useGoogleMail(readAll, readAt);
 
-  const look = (next: Partial<MailQuery>) => goToMail({ query: { ...query, ...next }, thread: null });
+  const look = (next: Partial<MailQuery>) => goToMail({ query: { ...asked, ...next }, thread: null });
   /** All of it, as at Gmail: the filters are of the box before. */
   const goTo = (box: string) => look({ ...INBOX, box });
   const close = () => {
@@ -102,10 +119,12 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
   }
 
   const boxName = MAIL_BOXES.find(({ id }) => id === query.box)?.name ?? tags?.find(({ id }) => id === query.box)?.name ?? 'Tag';
-  const filtered = query.unread || query.files || query.search !== '';
+  const filtered = asked.unread || asked.files || asked.search !== '';
+  const open = (one: Mail) => goToMail({ thread: one.thread });
+  const files = view === 'files' ? list?.mails.flatMap((one) => one.files.map((file) => ({ one, file }))) ?? [] : [];
   return (
     <div className="mail-screen">
-      <div className={`mail-places${mail ? ' is-reading' : ''}`}>
+      <div className={`mail-places${view === 'full' ? '' : ' is-wide'}${view === 'lines' ? ' is-lines' : ''}${mail ? ' is-reading' : ''}`}>
         <div className="mail-side">
           <header className="mail-head">
             <h1>E-mails</h1>
@@ -146,17 +165,20 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
         <section className="mail-column" aria-label={boxName}>
           <div className="mail-ask">
             <Search key={query.box} value={query.search} where={boxName} onSearch={(search) => look({ search })} />
-            <div className="mail-filters" role="group" aria-label="Filtros">
-              <FilterButton active={query.unread} onClick={() => look({ unread: !query.unread })}>Não lidos</FilterButton>
-              <FilterButton active={query.files} onClick={() => look({ files: !query.files })}>Com anexo</FilterButton>
+            <div className="mail-filters">
+              <div role="group" aria-label="Filtros">
+                <FilterButton active={asked.unread} onClick={() => look({ unread: !asked.unread })}>Não lidos</FilterButton>
+                {view !== 'files' && <FilterButton active={asked.files} onClick={() => look({ files: !asked.files })}>Com anexo</FilterButton>}
+              </div>
+              <SegmentedControl className="mail-views" role="group" ariaLabel="Forma de ver" options={VIEW_OPTIONS} value={view} onChange={setView} />
             </div>
           </div>
           {error && <GoogleProblem error={error} onRetry={() => void read()} />}
           {!list ? (
             !error && <p className="mail-empty" role="status">Lendo os seus e-mails…</p>
-          ) : list.mails.length === 0 ? (
+          ) : (view === 'files' ? files.length === 0 && !list.next : list.mails.length === 0) ? (
             <div className="mail-empty" role="status">
-              <p>{filtered ? 'Nenhum e-mail com esses filtros.' : 'Nada por aqui.'}</p>
+              <p>{view === 'files' ? 'Nenhum anexo por aqui.' : filtered ? 'Nenhum e-mail com esses filtros.' : 'Nada por aqui.'}</p>
               {query.search && query.box !== 'all' && (
                 <button type="button" className="drive-btn" onClick={() => look({ box: 'all' })}>Buscar em todos</button>
               )}
@@ -166,11 +188,33 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
             </div>
           ) : (
             <>
-              <ul className="mail-list" ref={listRef} onKeyDown={walk}>
-                {list.mails.map((one) => (
-                  <MailRow key={one.thread} mail={one} tags={tags} box={query.box} active={one.thread === thread} onOpen={() => goToMail({ thread: one.thread })} />
-                ))}
-              </ul>
+              {view === 'files' ? (
+                <ul className="files-grid mail-grid" ref={listRef} aria-label="Anexos">
+                  {files.map(({ one, file }, index) => (
+                    <MailFileTile
+                      key={file.key}
+                      mail={one}
+                      file={file}
+                      active={one.thread === thread}
+                      onLook={() => setSeen({ files: files.map((each) => viewedFile(each.file, each.one.at)), index })}
+                      onOpen={() => open(one)}
+                    />
+                  ))}
+                </ul>
+              ) : (
+                <ul className="mail-list" ref={listRef} onKeyDown={walk}>
+                  {list.mails.map((one) => (
+                    <li key={one.thread}>
+                      <div className="mail-item">
+                        <MailRow mail={one} tags={tags} box={query.box} active={one.thread === thread} clip={view === 'lines'} onOpen={() => open(one)} />
+                        {view === 'full' && one.files.length > 0 && (
+                          <MailChips mail={one} onLook={(index) => setSeen({ files: one.files.map((file) => viewedFile(file, one.at)), index })} />
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {list.next && <More onMore={() => read(() => readMailList(query, { more: true }))} />}
             </>
           )}
@@ -188,6 +232,7 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
                 dark={dark}
                 url={mailUrl(mail.thread, link?.email)}
                 onClose={close}
+                onLook={(files, index) => setSeen({ files, index })}
                 onCreateTask={onCreateTask}
                 onCreatePage={onCreatePage}
                 onNotify={onNotify}
@@ -198,6 +243,15 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
           )}
         </section>
       </div>
+      {seen && (
+        <MediaViewer
+          items={seen.files}
+          index={seen.index}
+          onIndex={(index) => setSeen({ ...seen, index })}
+          onClose={() => setSeen(null)}
+          onNotify={onNotify}
+        />
+      )}
     </div>
   );
 }
@@ -287,24 +341,31 @@ const Tags = ({ tags }: { tags: MailTag[] }) =>
     </span>
   );
 
-function MailRow({ mail, tags, box, active, onOpen }: { mail: Mail; tags: MailTag[] | null; box: string; active: boolean; onOpen: () => void }) {
+function MailRow({ mail, tags, box, active, clip, onOpen }: {
+  mail: Mail;
+  tags: MailTag[] | null;
+  box: string;
+  active: boolean;
+  /** Its files are not told of under it. */
+  clip: boolean;
+  onOpen: () => void;
+}) {
   return (
-    <li>
-      <button type="button" className={`mail-row${mail.unread ? ' is-unread' : ''}`} aria-current={active} onClick={onOpen}>
-        <span className="mail-row-who">
-          {mail.unread && <span className="sr-only">Não lido. </span>}
-          <span>{mail.who}</span>
-          {mail.count > 1 && <span className="mail-row-count" aria-label={`, ${mail.count} mensagens`}>{mail.count}</span>}
-        </span>
-        <span className="mail-row-when">
-          {mail.starred && <span className="mail-star" role="img" aria-label="Com estrela"><StarIcon size={12} filled /></span>}
-          <time dateTime={new Date(mail.at).toISOString()}>{mailWhen(mail.at)}</time>
-        </span>
-        <span className="mail-row-subject">{mail.subject}</span>
-        {mail.snippet && <span className="mail-row-snippet">{mail.snippet}</span>}
-        <Tags tags={tagsOf(mail, tags, box)} />
-      </button>
-    </li>
+    <button type="button" className={`mail-row${mail.unread ? ' is-unread' : ''}`} aria-current={active} onClick={onOpen}>
+      <span className="mail-row-who">
+        {mail.unread && <span className="sr-only">Não lido. </span>}
+        <span>{mail.who}</span>
+        {mail.count > 1 && <span className="mail-row-count" aria-label={`, ${mail.count} mensagens`}>{mail.count}</span>}
+      </span>
+      <span className="mail-row-when">
+        {clip && <MailClip mail={mail} />}
+        {mail.starred && <span className="mail-star" role="img" aria-label="Com estrela"><StarIcon size={12} filled /></span>}
+        <time dateTime={new Date(mail.at).toISOString()}>{mailWhen(mail.at)}</time>
+      </span>
+      <span className="mail-row-subject">{mail.subject}</span>
+      {mail.snippet && <span className="mail-row-snippet">{mail.snippet}</span>}
+      <Tags tags={tagsOf(mail, tags, box)} />
+    </button>
   );
 }
 
@@ -335,13 +396,14 @@ const ActionName = ({ long, short }: { long: string; short: string }) => (
   </>
 );
 
-function Reader({ mail, tags, pictures, url, dark, onClose, onCreateTask, onCreatePage, onNotify }: MailScreenProps & {
+function Reader({ mail, tags, pictures, url, dark, onClose, onLook, onCreateTask, onCreatePage, onNotify }: MailScreenProps & {
   mail: Mail;
   tags: MailTag[] | null;
   /** The person always wants the pictures from outside. */
   pictures: boolean;
   url: string;
   onClose: () => void;
+  onLook: (files: ViewedFile[], index: number) => void;
 }) {
   const [letters, setLetters] = useState(() => getLetters(mail));
   const [error, setError] = useState<Error | null>(null);
@@ -412,7 +474,7 @@ function Reader({ mail, tags, pictures, url, dark, onClose, onCreateTask, onCrea
                   </time>
                   {letter.to && <span className="letter-to">para {letter.to}</span>}
                 </button>
-                {open && <LetterBody letter={letter} fold={i > 0} remote={pictures || shown} onRemote={() => setShown(true)} dark={dark} onNotify={onNotify} />}
+                {open && <LetterBody letter={letter} fold={i > 0} remote={pictures || shown} onRemote={() => setShown(true)} dark={dark} onLook={onLook} onNotify={onNotify} />}
               </article>
             );
           })
@@ -433,7 +495,7 @@ function usePicturesOf(letter: Letter): ReadonlyMap<string, string> | null {
     let here = true;
     const made = new Map<string, string>();
     void Promise.allSettled(wanted.map(async (file) => {
-      const blob = await readMailFile(letter.id, file);
+      const blob = await readMailFile(file);
       if (here) made.set(file.cid!, URL.createObjectURL(blob));
     })).then(() => here && setUrls(made));
     return () => {
@@ -444,13 +506,14 @@ function usePicturesOf(letter: Letter): ReadonlyMap<string, string> | null {
   return urls;
 }
 
-function LetterBody({ letter, fold, remote, onRemote, dark, onNotify }: {
+function LetterBody({ letter, fold, remote, onRemote, dark, onLook, onNotify }: {
   letter: Letter;
   /** It answers another that is above it: what it repeats of that one is folded away. */
   fold: boolean;
   remote: boolean;
   onRemote: () => void;
   dark: boolean;
+  onLook: (files: ViewedFile[], index: number) => void;
   onNotify: MailScreenProps['onNotify'];
 }) {
   const pictures = usePicturesOf(letter);
@@ -476,23 +539,26 @@ function LetterBody({ letter, fold, remote, onRemote, dark, onNotify }: {
         pieces.map((piece, i) =>
           typeof piece === 'string'
             ? <PlainText key={i} text={piece} fold={fold} />
-            : <MailFrame key={i} page={piece.page} plain={piece.plain} title={`E-mail de ${letter.from.name}`} />)
+            : <MailFrame key={i} mail={piece} title={`E-mail de ${letter.from.name}`} />)
       )}
       {files.length > 0 && (
         <ul className="letter-files" aria-label="Anexos">
-          {files.map((file) => <li key={file.id}><FileButton message={letter.id} file={file} onNotify={onNotify} /></li>)}
+          {files.map((file, i) => (
+            <LetterFile key={file.key} file={file} onLook={() => onLook(files.map((one) => viewedFile(one, letter.at)), i)} onNotify={onNotify} />
+          ))}
         </ul>
       )}
     </div>
   );
 }
 
-function FileButton({ message, file, onNotify }: { message: string; file: MailFile; onNotify: MailScreenProps['onNotify'] }) {
+function LetterFile({ file, onLook, onNotify }: { file: MailFile; onLook: () => void; onNotify: MailScreenProps['onNotify'] }) {
   const [busy, setBusy] = useState(false);
+  const size = formatFileSize(file.size);
   const save = async () => {
     setBusy(true);
     try {
-      await downloadBlob(await readMailFile(message, file), file.name);
+      await downloadBlob(await readMailFile(file), file.name);
     } catch (err) {
       onNotify(`Não deu para baixar ${file.name}. ${errorOf(err).message}`, 6000);
     } finally {
@@ -500,11 +566,14 @@ function FileButton({ message, file, onNotify }: { message: string; file: MailFi
     }
   };
   return (
-    <button type="button" className="letter-file" disabled={busy} aria-label={`Baixar ${file.name}, ${formatFileSize(file.size)}`} onClick={() => void save()}>
-      <DownloadIcon size={16} />
-      <span className="letter-file-name">{file.name}</span>
-      <span className="letter-file-size">{busy ? 'Baixando…' : formatFileSize(file.size)}</span>
-    </button>
+    <li className="letter-file">
+      <button type="button" className="letter-file-open" aria-label={`Ver ${file.name}, ${size}`} title={file.name} onClick={onLook}>
+        <MailFileName file={file}><span className="letter-file-size">{busy ? 'Baixando…' : size}</span></MailFileName>
+      </button>
+      <button type="button" className="icon-btn" disabled={busy} aria-label={`Baixar ${file.name}`} title="Baixar" onClick={() => void save()}>
+        <DownloadIcon size={16} />
+      </button>
+    </li>
   );
 }
 
@@ -529,7 +598,7 @@ function PlainText({ text, fold }: { text: string; fold: boolean }) {
 }
 
 /** What a stranger wrote, in a frame that runs nothing. It is as tall as what is in it, and as wide as there is room for. */
-function MailFrame({ page, plain, title }: { page: string; plain: boolean; title: string }) {
+function MailFrame({ mail: { page, outside, plain }, title }: { mail: SafeMail; title: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const watching = useRef<ResizeObserver | null>(null);
   useLayoutEffect(() => () => watching.current?.disconnect(), []);
@@ -546,6 +615,7 @@ function MailFrame({ page, plain, title }: { page: string; plain: boolean; title
     /** One made for a wide screen is drawn smaller, instead of going off the side. */
     const fitWidth = () => {
       body.style.setProperty('zoom', '1');
+      bringPictures(doc, outside);
       if (root.scrollWidth > root.clientWidth + 1) body.style.setProperty('zoom', String(Math.max(0.35, root.clientWidth / root.scrollWidth)));
       fitHeight();
     };

@@ -1491,6 +1491,15 @@ export function RowsIcon(props: IconProps) {
   );
 }
 
+/** Only the lines, one close to the other. */
+export function LinesIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <path d="M3 5.5h18M3 9.8h18M3 14.2h18M3 18.5h18" />
+    </SvgBase>
+  );
+}
+
 /** A list at one side, and what is picked in it at the other. */
 export function ListPreviewIcon(props: IconProps) {
   return (

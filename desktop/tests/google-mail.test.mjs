@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { openApp, skip } from './app.mjs';
+import { pdf } from './book.mjs';
 import { file, html, letter, pretendGmail, text, together } from './gmail-fixture.mjs';
 import { APP, startPc } from './google-fixture.mjs';
 
@@ -13,7 +14,7 @@ const ANA = 'ana@exemplo.com';
 const BIA = '"Souza, Bia" <bia@exemplo.com>';
 const SECRET = 'a senha do portão é pitangueira';
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-const INVOICE = Buffer.from(Array.from({ length: 3000 }, (_, i) => (i * 7) % 256));
+const INVOICE = pdf('', ['Proposta']).buffer;
 
 /** What the PC's server lets the page do, which also holds inside of an e-mail. */
 const [RULES] = /default-src 'self';[^"]+/.exec(await readFile(new URL('../pore-server.mjs', import.meta.url), 'utf8'));
@@ -26,13 +27,21 @@ const PICTURES = ['antiga.png', 'foto.png', 'fundo.png'].map((name) => `${OUT}/$
 const HOSTILE = `<html><head>
   <meta http-equiv="refresh" content="0;url=${OUT}/refresh"><base href="${OUT}/base/">
   <link rel="stylesheet" href="${OUT}/folha.css">
-  <style>@import url(${OUT}/import.css); .hero { background: url(${OUT}/fundo.png); min-height: 100vh } html, body { height: 100% !important }</style>
+  <style>@import url(${OUT}/import.css); .hero { background: url(${OUT}/fundo.png); min-height: 100vh } html, body { height: 100% !important }
+    .ponto { width: 1px; height: 1px } .casa { background: url(https://192.168.0.1/css); background-image: url(https://\\31 92.168.0.1/escrito) }</style>
   <script>window.top.mau = 'script'</script>
 </head><body onload="window.top.mau = 'onload'" style="margin: 10px; height: 100vh">
   <div class="hero"><h1>Só hoje</h1></div>
   <img src="${OUT}/foto.png" alt="A foto" width="40" height="30" onerror="window.top.mau = 'onerror'">
   <img src="http://fora.exemplo/antiga.png" alt="Outra" srcset="${OUT}/grande.png 2x">
   <img src="${OUT}/espiao.gif" width="1" height="1" alt="">
+  ${[
+    '<img src="*" style="width: 1px; height: 1px">', '<img src="*" class="ponto">', '<div style="display: none"><img src="*"></div>',
+    '<div style="max-height: 0; overflow: hidden"><img src="*"></div>', '<img src="*" style="opacity: 0">', '<img src="*" width="0">',
+    '<img src="*" style="position: absolute; left: -9999px">',
+  ].map((spy, i) => spy.replaceAll('*', `${OUT}/espiao${i}.gif`)).join('\n  ')}
+  <img src="https://192.168.0.1/reiniciar" alt=""><img src="//localhost/a" alt=""><img src="http://roteador.local/b" alt=""><img src="https://[::1]/c" alt="">
+  <img src="https://3232235521/d" alt=""><img src="${OUT}:8443/e" alt=""><p class="casa" background="https://10.0.0.1/f">Em casa</p>
   <img src="/icon-192.png" alt="Do app">
   <svg><script>window.top.mau = 'svg'</script></svg>
   <iframe src="${OUT}/dentro.html"></iframe>
@@ -66,7 +75,9 @@ const mailbox = () => pretendGmail({
         text(`Sua fatura ${n} chegou.\nVeja em https://banco.exemplo/fatura/${n}.\n\nObrigado`)),
     ]])),
     largo: [letter('Jornal <jornal@exemplo.com>', 'Notícias da semana', ['INBOX'], 300, html(WIDE))],
-    contrato: [letter('Caio <caio@exemplo.com>', 'Contrato assinado', ['STARRED', 'Label_trab'], 400, together(text('Segue.'), file('contrato.pdf', 'application/pdf', INVOICE)))],
+    contrato: [letter('Caio <caio@exemplo.com>', 'Contrato assinado', ['STARRED', 'Label_trab'], 400, together(
+      text('Segue.'), file('contrato.pdf', 'application/pdf', INVOICE), file('foto.png', 'image/png', PIXEL), file('leia-me.md', 'text/markdown', Buffer.from(`# Leia isto\n\n![](${OUT}/nota.png)\n`)),
+    ))],
     ...Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`antigo${i}`, [letter('Arquivo <arquivo@exemplo.com>', `Antigo ${i}`, [], 2000 + i)]])),
   },
 });
@@ -130,7 +141,7 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
     st.after(() => context.close());
     const outside = [];
-    await context.route(/fora\.exemplo|banco\.exemplo/, (route) => {
+    await context.route(/fora\.exemplo|banco\.exemplo|192\.168|10\.0\.0|localhost\/|roteador|::1/, (route) => {
       outside.push(route.request().url());
       return route.fulfill({ contentType: 'image/png', body: PIXEL });
     });
@@ -181,7 +192,10 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       assert.equal(asked.scope, 'https://www.googleapis.com/auth/gmail.readonly');
       await shows(rows, ['Souza, Bia: Orçamento da festa', ...BILLS]);
       const { search, key } = gmail.asked.find((a) => a.path === 'threads/orcamento');
-      assert.deepEqual([search.get('format'), search.getAll('metadataHeaders'), key], ['metadata', ['From', 'To', 'Subject'], `Bearer correio de ${ANA}`]);
+      assert.equal(key, `Bearer correio de ${ANA}`);
+      assert.match(search.get('fields'), /filename/);
+      assert.doesNotMatch(search.get('fields'), /\bdata\b/, 'what is written in them stays at Gmail until one is opened');
+      assert.deepEqual(await card.locator('.day-mail').filter({ has: page.getByRole('img', { name: '1 anexo' }) }).locator('.day-mail-subject').allInnerTexts(), ['Orçamento da festa']);
     });
 
     await st.test('the starred are one touch away', async () => {
@@ -321,6 +335,18 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       assert.equal(await row.locator('.mail-tag-dot').evaluate((dot) => getComputedStyle(dot).backgroundColor), 'rgb(22, 167, 101)');
     });
 
+    await st.test('it says what files came with each one, and shows them without opening it', async () => {
+      const files = screen.getByRole('list', { name: 'Anexos de Orçamento da festa' });
+      assert.deepEqual(await files.getByRole('button').allInnerTexts(), ['proposta final.pdf'], 'the map is in the text');
+      assert.equal(await screen.getByRole('list', { name: /^Anexos de/ }).count(), 1);
+      await files.getByRole('button', { name: 'Ver proposta final.pdf' }).click();
+      const viewer = page.getByRole('dialog', { name: 'proposta final.pdf' });
+      await viewer.locator('canvas').first().waitFor();
+      assert.equal(await reader.getByText('Escolha um e-mail para ler.').isVisible(), true);
+      await page.keyboard.press('Escape');
+      await viewer.waitFor({ state: 'detached' });
+    });
+
     await st.test('the boxes and the tags are the ones of Gmail', async () => {
       assert.deepEqual(await screen.locator('.mail-box').allInnerTexts(),
         ['Entrada', 'Com estrela', 'Enviados', 'Promoções', 'Social', 'Todos', 'Casa', 'Freelas']);
@@ -402,11 +428,36 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
     await st.test('its own pictures are in the text, and its files can be kept', async () => {
       const last = reader.locator('.letter').last();
       await shows(() => last.frameLocator('iframe').getByRole('img', { name: 'Mapa' }).evaluate((img) => img.naturalWidth), 1);
-      assert.deepEqual(await last.getByRole('list', { name: 'Anexos' }).getByRole('button').allInnerTexts(), ['proposta final.pdf\n3 KB']);
-      const [download] = await Promise.all([page.waitForEvent('download'), last.getByRole('button', { name: /^Baixar proposta final\.pdf/ }).click()]);
+      const files = last.getByRole('list', { name: 'Anexos' });
+      assert.deepEqual(await files.getByRole('listitem').allInnerTexts(), ['proposta final.pdf\n582 B']);
+      const [download] = await Promise.all([page.waitForEvent('download'), files.getByRole('button', { name: 'Baixar proposta final.pdf' }).click()]);
       assert.equal(download.suggestedFilename(), 'proposta final.pdf');
       const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
       assert.equal(hash(await readFile(await download.path())), hash(INVOICE));
+      assert.equal(gmail.asked.filter(({ path }) => path.endsWith('proposta%20final.pdf') || path.endsWith('proposta final.pdf')).length, 1, 'it was already here');
+    });
+
+    await st.test('a file opens here, one after the other, and what a stranger wrote in it fetches nothing', async () => {
+      await box('Freelas').click();
+      await screen.getByRole('button', { name: 'Ver mais 1' }).waitFor();
+      await open('Contrato assinado');
+      outside.length = 0;
+      await reader.getByRole('button', { name: /^Ver contrato\.pdf/ }).click();
+      await page.getByRole('dialog', { name: 'contrato.pdf' }).locator('canvas').first().waitFor();
+      await page.getByRole('button', { name: 'Próximo' }).click();
+      const photo = page.getByRole('dialog', { name: 'foto.png' });
+      await shows(() => photo.getByRole('img', { name: 'foto.png' }).evaluate((img) => img.naturalWidth).catch(() => 0), 1);
+      const [download] = await Promise.all([page.waitForEvent('download'), photo.getByRole('button', { name: 'Baixar foto.png' }).click()]);
+      assert.deepEqual(await readFile(await download.path()), PIXEL);
+      await page.getByRole('button', { name: 'Próximo' }).click();
+      const notes = page.getByRole('dialog', { name: 'leia-me.md' });
+      await notes.getByText('Leia isto').waitFor();
+      await page.waitForTimeout(400);
+      assert.deepEqual(outside, []);
+      await page.keyboard.press('Escape');
+      await notes.waitFor({ state: 'detached' });
+      await reader.getByRole('heading', { name: 'Contrato assinado' }).waitFor();
+      await box('Entrada').click();
     });
 
     await st.test('the pictures from outside are there, and nothing else is fetched, the spy least of all', async () => {
@@ -505,6 +556,50 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       assert.deepEqual(await reader.locator('.mail-tag').allInnerTexts(), ['Freelas']);
     });
 
+    await st.test('in lines, the list takes all the room and the one that opens takes its place', async () => {
+      const see = (name) => screen.getByRole('group', { name: 'Forma de ver' }).getByRole('button', { name });
+      await box('Entrada').click();
+      await see('Compacta').click();
+      const row = live(page, '.mail-row').filter({ hasText: 'Orçamento da festa' });
+      await shows(async () => (await live(page, '.mail-row').evaluateAll((all) => all.every((one) => one.offsetWidth > 900 && one.offsetHeight < 50))), true);
+      assert.equal(await reader.isVisible(), false);
+      assert.equal(await row.getByRole('img', { name: '1 anexo' }).count(), 1);
+      await row.click();
+      await reader.getByRole('heading', { name: 'Orçamento da festa' }).waitFor();
+      assert.equal(await row.isVisible(), false);
+      assert.equal(await box('Entrada').isVisible(), true);
+      await reader.getByRole('button', { name: 'Voltar para a lista' }).click();
+      await shows(() => row.evaluate((el) => el === document.activeElement), true);
+    });
+
+    await st.test('only the files, drawn small, each with the e-mail it came in', async () => {
+      const see = (name) => screen.getByRole('group', { name: 'Forma de ver' }).getByRole('button', { name });
+      await see('Só os anexos').click();
+      const names = () => live(page, '.mail-tile-name').allInnerTexts();
+      await shows(names, ['proposta final.pdf']);
+      await box('Todos').click();
+      await shows(names, ['proposta final.pdf', 'contrato.pdf', 'foto.png', 'leia-me.md']);
+      assert.ok(gmail.asked.filter(({ path }) => path === 'threads').at(-1).search.get('q').includes('has:attachment'));
+      await shows(() => live(page, '.file-tile-look').evaluateAll((all) => all.map((one) => one.dataset.look)), ['page', 'page', 'picture', 'words']);
+      await screen.getByRole('button', { name: /^Ver foto\.png/ }).click();
+      await page.getByRole('dialog', { name: 'foto.png' }).getByText('3 de 4').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      await screen.getByRole('button', { name: 'Abrir o e-mail Contrato assinado, de Caio' }).first().click();
+      await reader.getByRole('heading', { name: 'Contrato assinado' }).waitFor();
+      await reader.getByRole('button', { name: 'Voltar para a lista' }).click();
+      await box('Social').click();
+      await screen.getByText('Nenhum anexo por aqui.').waitFor();
+      // It is as it was left, and the filter of the files was never the person's.
+      await page.reload();
+      await page.locator('.title-input').first().waitFor();
+      await page.locator('.app-rail-btn[data-opens="screen:mail"]').click();
+      await shows(names, ['proposta final.pdf']);
+      await see('Completa').click();
+      await shows(rows, inbox);
+      await open('Fatura 2');
+    });
+
     await st.test('one opens at Gmail, in the right account', async () => {
       const [there] = await Promise.all([context.waitForEvent('page'), reader.getByRole('link', { name: 'Abrir no Gmail' }).click()]);
       assert.equal(there.url(), `https://mail.google.com/mail/?authuser=${encodeURIComponent(ANA)}#all/fatura2`);
@@ -595,12 +690,14 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
 
     /** Everything that is touched is as big as a finger, and nothing goes off the side. */
     const fits = async (place, least) => {
-      const targets = await place.locator('a, button, summary').evaluateAll((all) => all.filter((el) => el.checkVisibility()).map((el) => {
+      const all = () => place.locator('a, button, summary').evaluateAll((all) => all.filter((el) => el.checkVisibility()).map((el) => {
         const { width, height } = el.getBoundingClientRect();
         return { name: el.getAttribute('aria-label') ?? el.textContent, width: Math.round(width), height: Math.round(height) };
       }));
+      const targets = await all();
       assert.ok(targets.length >= least, `${targets.length} things to touch`);
-      assert.deepEqual(targets.filter(({ width, height }) => width < 44 || height < 44), []);
+      // The one just touched is still coming back to its size.
+      await shows(async () => (await all()).filter(({ width, height }) => width < 44 || height < 44), []);
       const wide = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       assert.ok(wide <= 0, `the screen scrolls sideways by ${wide}`);
     };
@@ -627,6 +724,11 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       await live(page, '.mail-box').filter({ hasText: 'Entrada' }).tap();
       await live(page, '.mail-row').filter({ hasText: 'Notícias da semana' }).waitFor();
       await fits(live(page, '.mail-screen'), 15);
+      for (const [name, least] of [['Só os anexos', 12], ['Compacta', 15], ['Completa', 15]]) {
+        await live(page, '.mail-views').getByRole('button', { name }).tap();
+        await live(page, name === 'Só os anexos' ? '.mail-tile' : '.mail-row').first().waitFor();
+        await fits(live(page, '.mail-screen'), least);
+      }
       await live(page, '.mail-row').filter({ hasText: 'Notícias da semana' }).tap();
       await reader.getByRole('heading', { name: 'Notícias da semana' }).waitFor();
       assert.equal(await column.isVisible(), false);

@@ -7,7 +7,7 @@ export const html = (words) => ({ mimeType: 'text/html', body: { size: words.len
 /** With a `cid`, the text of the e-mail calls for it. */
 export const file = (filename, mimeType, bytes, cid) => ({
   mimeType, filename, bytes,
-  headers: cid ? [{ name: 'Content-ID', value: `<${cid}>` }] : [],
+  headers: [{ name: 'Content-Disposition', value: `${cid ? 'inline' : 'attachment'}; filename="${filename}"` }, ...(cid ? [{ name: 'Content-ID', value: `<${cid}>` }] : [])],
   body: { size: bytes.length, attachmentId: `anexo-${filename}` },
 });
 export const together = (...parts) => ({ mimeType: 'multipart/mixed', parts });
@@ -33,13 +33,17 @@ export function pretendGmail({ threads, labels = [] }) {
   const wordsOf = (part) => `${part.body?.data ? Buffer.from(part.body.data, 'base64url') : ''}${(part.parts ?? []).map(wordsOf).join(' ')}`;
   const matches = (one, wanted, q) => wanted.every((label) => one.labels.includes(label)) && q.every((word) => {
     if (word === 'is:unread') return one.labels.includes('UNREAD');
-    if (word === 'has:attachment') return filesOf(one.payload).some((part) => !part.headers.length);
+    if (word === 'has:attachment') return filesOf(one.payload).some((part) => part.headers.length === 1);
     if (word === '-in:drafts') return !one.labels.includes('DRAFT');
     if (word.startsWith('-category:')) return !one.labels.includes(`CATEGORY_${word.slice(10).toUpperCase()}`);
     return `${one.from} ${one.subject} ${wordsOf(one.payload)}`.toLowerCase().includes(word.toLowerCase());
   });
   const versionOf = (id) => String(gmail.versions[id] ?? 1);
-  const sent = ({ bytes: _bytes, parts, ...part }) => ({ ...part, ...(parts && { parts: parts.map(sent) }) });
+  /** What is written in it only goes to who asks for it. */
+  const sent = ({ bytes: _bytes, parts, body, ...part }, words) => {
+    const { data, ...rest } = body ?? {};
+    return { ...part, ...(body && { body: words && data ? { ...rest, data } : rest }), ...(parts && { parts: parts.map((one) => sent(one, words)) }) };
+  };
 
   const answers = (path, search) => {
     if (path === 'labels') return { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, ...gmail.labels.map(({ color: _color, ...label }) => ({ ...label, type: 'user' }))] };
@@ -51,12 +55,12 @@ export function pretendGmail({ threads, labels = [] }) {
       return found && { size: found.bytes.length, data: Buffer.from(found.bytes).toString('base64url') };
     }
     if (kind === 'threads') {
-      const whole = search.get('format') === 'full';
+      const words = !search.has('fields') || /\bdata\b/.test(search.get('fields'));
       return gmail.threads[id] && {
         id, historyId: versionOf(id),
         messages: gmail.threads[id].map((one, n) => {
           const headers = [{ name: 'From', value: one.from }, { name: 'To', value: one.to }, { name: 'Subject', value: one.subject }];
-          return { id: `${id}_${n}`, threadId: id, labelIds: one.labels, internalDate: String(one.at), payload: whole ? { ...sent(one.payload), headers: [...(one.payload.headers ?? []), ...headers] } : { headers } };
+          return { id: `${id}_${n}`, threadId: id, labelIds: one.labels, internalDate: String(one.at), payload: { ...sent(one.payload, words), headers: [...(one.payload.headers ?? []), ...headers] } };
         }),
       };
     }

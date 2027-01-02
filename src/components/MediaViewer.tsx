@@ -15,7 +15,7 @@ import { useMediaUrl } from '../hooks/useMediaUrl';
 import { sanitizeDisplayMediaUrl } from '../lib/mediaSafety';
 import type { ReadableFile } from '../lib/fileKinds';
 import type { MediaDiagnosticItem } from '../lib/mediaDiagnostics';
-import { downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
+import { downloadBlob, downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { stretch } from '../lib/motion/expand';
 import {
   fade,
@@ -29,9 +29,13 @@ import { mediaDayLabel } from '../lib/sidePanel';
 import { thumbOf } from '../lib/thumbs';
 import { syncWindowFrame } from '../lib/windowFrame';
 import { FilePreview, storedFile } from './FilePreview';
+import { useFileUrl } from './readers/useFile';
 import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon, TrashIcon } from './Icons';
 
-/** A file to look at: one that the app keeps with the pages, or one of the Cofre, which says how it is read. */
+/**
+ * A file to look at: one that the app keeps with the pages, or one from elsewhere, which says how it is read.
+ * One with no `src` has no address of its own, and comes only when it is asked for.
+ */
 export interface ViewedFile extends MediaDiagnosticItem {
   file?: ReadableFile;
   /** Its small picture, shown while the whole of it comes. */
@@ -113,15 +117,21 @@ function zoomImage(img: HTMLElement, thumb: HTMLElement, opening: boolean, now?:
   });
 }
 
-function ImageSlide({
-  item,
-  current,
-  onReady,
-}: {
+interface SlideProps {
   item: ViewedFile;
   current: boolean;
   onReady: () => void;
-}) {
+}
+
+/** A picture with no address of its own. */
+function ComingSlide({ file, ...props }: SlideProps & { file: ReadableFile }) {
+  const read = useFileUrl(file);
+  if (read.status === 'reading') return <p className="viewer-note" role="status">Abrindo…</p>;
+  if (read.status === 'broken') return <p className="viewer-note">Não foi possível abrir esta imagem. {read.why}</p>;
+  return <ImageSlide {...props} item={{ ...props.item, src: read.value }} />;
+}
+
+function ImageSlide({ item, current, onReady }: SlideProps) {
   const { url, error } = useMediaUrl(item.src);
   const [broken, setBroken] = useState(false);
   // Shown through the picture until all of it is decoded, so it never opens blank.
@@ -627,7 +637,10 @@ export function MediaViewer({
           aria-label={saveOutside ? 'Salvar fora do Cofre' : `Baixar ${item.name}`}
           onClick={() => {
             if (saveOutside) return saveOutside();
-            downloadMediaSrc(item.src, item.name).catch(() => onNotify?.('Não foi possível baixar o arquivo.'));
+            const saved = item.src || !item.file
+              ? downloadMediaSrc(item.src, item.name)
+              : item.file.load().then((blob) => downloadBlob(blob!, item.name));
+            saved.catch(() => onNotify?.('Não foi possível baixar o arquivo.'));
           }}
         >
           <DownloadIcon size={20} />
@@ -656,7 +669,9 @@ export function MediaViewer({
               inert={i !== index}
             >
               <div className="viewer-zoom">
-                {items[i].kind === 'image' ? (
+                {items[i].kind === 'image' && !items[i].src && items[i].file ? (
+                  <ComingSlide file={items[i].file!} item={items[i]} current={i === index} onReady={onReady} />
+                ) : items[i].kind === 'image' ? (
                   <ImageSlide item={items[i]} current={i === index} onReady={onReady} />
                 ) : (
                   <FilePreview file={items[i].file ?? storedFile(items[i])} onNotify={onNotify} />

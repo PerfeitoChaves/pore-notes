@@ -57,6 +57,24 @@ describe('the list of e-mails', () => {
     assert.equal(mailOf({ id: 't1' }), null);
   });
 
+  it('tells of the files of the whole conversation, without the pictures of the text', () => {
+    const file = (filename: string, mimeType: string, all: Record<string, string> = {}) =>
+      ({ filename, mimeType, headers: headers(all), body: { attachmentId: `anexo ${filename}`, size: 10 } });
+    const withFiles = (id: string, labelIds: string[], ...parts: ReturnType<typeof file>[]): GmailMessage =>
+      // The words are left at Gmail: only how long they are comes.
+      ({ id, labelIds, payload: { mimeType: 'multipart/mixed', headers: headers({ From: 'bia@exemplo.com' }), parts: [{ mimeType: 'text/html', body: { size: 90 } }, ...parts] } });
+    const mail = mailOf(talk(
+      withFiles('a', [], file('antigo.pdf', 'application/pdf')),
+      withFiles('b', [], file('logo.png', 'image/png', { 'Content-ID': '<logo>', 'Content-Disposition': 'inline; filename="logo.png"' }),
+        file('foto.png', 'image/png', { 'Content-ID': '<foto>', 'Content-Disposition': 'attachment; filename="foto.png"' })),
+      withFiles('c', ['DRAFT'], file('rascunho.pdf', 'application/pdf')),
+    ))!;
+    assert.deepEqual(mail.files.map(({ key, message, id, name }) => [key, message, id, name]), [
+      ['b/1', 'b', 'anexo foto.png', 'foto.png'], ['a/0', 'a', 'anexo antigo.pdf', 'antigo.pdf'],
+    ]);
+    assert.deepEqual(mailOf(talk(message({})))!.files, []);
+  });
+
   it('turns the first words into plain text', () => {
     const snippet = 'Oi Ana, d&#39;água &amp; luz &lt;ok&gt;\u200c\u034f  &#x1F389;&#0;';
     assert.equal(mailOf({ ...talk(message({})), snippet })!.snippet, "Oi Ana, d'água & luz <ok> 🎉");

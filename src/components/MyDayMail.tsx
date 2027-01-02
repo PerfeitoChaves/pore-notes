@@ -5,6 +5,7 @@ import { INBOX, mailUrl, mailWhen, type Mail } from '../lib/mailList';
 import { useContextMenu, useMenuButton, type MenuEntry } from './ContextMenu';
 import { GoogleProblem, GoogleSignIn } from './GoogleSignIn';
 import { MoreHorizontalIcon, PlusIcon } from './Icons';
+import { MailClip } from './MailClip';
 import { SegmentedControl } from './SegmentedControl';
 
 /** What is worth a look here. The rest is in the screen of the e-mails. */
@@ -118,7 +119,10 @@ export function MyDayMail({ onOpen, onHide, onCreateTask, onCreatePage }: MyDayM
               >
                 <button type="button" className="day-mail-open" onClick={() => open(mail.thread)}>
                   <span className="day-mail-from">{mail.from}</span>
-                  <time className="day-mail-when" dateTime={new Date(mail.at).toISOString()}>{mailWhen(mail.at)}</time>
+                  <span className="day-mail-when">
+                    <MailClip mail={mail} />
+                    <time dateTime={new Date(mail.at).toISOString()}>{mailWhen(mail.at)}</time>
+                  </span>
                   <span className="day-mail-subject">{mail.subject}</span>
                 </button>
                 {entries.length > 0 && (

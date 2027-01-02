@@ -213,7 +213,7 @@
 }
 
 /* Small pictures, whole and scrambled on the disk, one for each file that has any. */
-.file-tile-look > img,
+.file-tile-look > img:not(.peek-paper),
 .file-glyph > img {
   position: absolute;
   inset: 0;

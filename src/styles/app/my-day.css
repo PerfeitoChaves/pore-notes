@@ -904,9 +904,16 @@ html[data-theme='dark'] .day-row-dot[style] {
 }
 
 .day-mail-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-12);
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.day-mail-when > .mail-clip {
+  display: inline-flex;
 }
 
 .day-mail-subject {

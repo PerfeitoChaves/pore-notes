@@ -68,9 +68,18 @@ async function makePeek(
 ): Promise<FilePeek | null> {
   if (isCancelled()) return null;
   const blob = (await getMediaRecord(item.id))?.blob;
+  return blob ? peekOf(blob, item, isCancelled) : null;
+}
+
+/** The beginning of a file, wherever it is kept. A `page` holds an address, for who asked to let go of. */
+export async function peekOf(
+  blob: Blob,
+  item: { name: string; mime: string },
+  isCancelled: () => boolean,
+): Promise<FilePeek | null> {
   if (isCancelled()) return null;
   const reader = readerOf(item);
-  if (!blob || blob.size > (LIMITS[reader ?? ''] ?? Infinity)) return null;
+  if (blob.size > (LIMITS[reader ?? ''] ?? Infinity)) return null;
   const start = async (bytes: number) => decodeText(new Uint8Array(await blob.slice(0, bytes).arrayBuffer()));
 
   switch (reader) {
