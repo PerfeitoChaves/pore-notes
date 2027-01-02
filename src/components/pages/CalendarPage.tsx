@@ -15,7 +15,8 @@ import { useBackLayer } from '../../hooks/useBackLayer';
 import { useNarrowScreen } from '../../hooks/useNarrowScreen';
 import { usePresence } from '../../hooks/usePresence';
 import { getMirror, onMirror, withMirror } from '../../lib/calendarMirror';
-import { canReadGoogleCalendar, getGoogleCalendarLink, onGoogleCalendarLink, readGoogleCalendars } from '../../lib/googleCalendar';
+import { getGoogleCalendarLink, onGoogleCalendarLink, readGoogleCalendars } from '../../lib/googleCalendar';
+import { canReadGoogle } from '../../lib/googleService';
 import { followGoogle, type GoogleCalendarInfo } from '../../lib/googleEvents';
 import {
   addDays,
@@ -1738,7 +1739,7 @@ export function CalendarPage({
   const addCalendarMenu = (e: React.MouseEvent) =>
     ctx(() => [
       { label: 'Nova agenda', icon: <PlusIcon size={14} />, onSelect: () => setNewCalName('') },
-      canReadGoogleCalendar() && { label: 'Google Agenda…', icon: <GoogleMark />, onSelect: () => setGoogleOpen(Date.now()) },
+      canReadGoogle() && { label: 'Google Agenda…', icon: <GoogleMark />, onSelect: () => setGoogleOpen(Date.now()) },
       { label: 'Assinar agenda por link (Google, Proton…)', icon: <LinkIcon size={14} />, onSelect: () => setSubscribeOpen(true) },
       { label: 'Importar arquivo .ics…', icon: <UploadIcon size={14} />, onSelect: pickImportFile },
       { kind: 'separator' },
@@ -1942,7 +1943,7 @@ export function CalendarPage({
           if (cal?.google) void readGoogleCalendars([cal.google]).catch(() => {});
         },
       },
-      canReadGoogleCalendar() &&
+      canReadGoogle() &&
         Boolean(data.calendars.find((c) => c.id === source.calendarId)?.google) && {
           label: 'Escolher agendas do Google…',
           icon: <GoogleMark />,
@@ -2265,7 +2266,7 @@ export function CalendarPage({
                   }}
                 />
               )}
-              {!readOnly && canReadGoogleCalendar() && (googleCalendars.length === 0 || !googleLink || googleLink.expired) && (
+              {!readOnly && canReadGoogle() && (googleCalendars.length === 0 || !googleLink || googleLink.expired) && (
                 <button type="button" className="cal-google-add" onClick={() => setGoogleOpen(Date.now())}>
                   <GoogleMark />
                   <span>{googleCalendars.length === 0 ? 'Trazer do Google Agenda' : googleLink ? 'Conectar o Google de novo' : 'Conectar o Google aqui'}</span>

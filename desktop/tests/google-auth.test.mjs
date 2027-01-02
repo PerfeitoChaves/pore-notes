@@ -164,9 +164,12 @@ describe('signing in with Google on the PC', () => {
     assert.deepEqual([off.connected, off.configured, off.clientId], [false, true, MINE.id]);
   });
 
-  describe('for the calendar', () => {
-    const calendar = { service: 'calendar' };
-    const status = () => pc.call('status?service=calendar');
+  for (const { service, name, scope, refused } of [
+    { service: 'calendar', name: 'agenda', scope: 'https://www.googleapis.com/auth/calendar.readonly', refused: /agenda/ },
+    { service: 'mail', name: 'correio', scope: 'https://www.googleapis.com/auth/gmail.metadata', refused: /e-mails/ },
+  ]) describe(`for the ${service}`, () => {
+    const only = { service };
+    const status = () => pc.call(`status?service=${service}`);
     const opens = async (body) => (await pc.call('token', body)).accessToken;
 
     it('asks only to read it, apart from the Drive, and for the same account', async () => {
@@ -175,13 +178,13 @@ describe('signing in with Google on the PC', () => {
       const before = readFileSync(record(), 'utf8');
       assert.equal((await status()).connected, false);
 
-      const { asked, end } = await signIn(calendar);
-      assert.equal(asked.scope, 'https://www.googleapis.com/auth/calendar.readonly');
+      const { asked, end } = await signIn(only);
+      assert.equal(asked.scope, scope);
       assert.equal(asked.login_hint, 'ana@exemplo.com');
       assert.deepEqual([end.status, end.connected, end.accountEmail], ['done', true, 'ana@exemplo.com']);
-      assert.deepEqual([await opens(calendar), await opens({})], ['agenda de ana@exemplo.com', 'de ana@exemplo.com']);
+      assert.deepEqual([await opens(only), await opens({})], [`${name} de ana@exemplo.com`, 'de ana@exemplo.com']);
       assert.equal(readFileSync(record(), 'utf8'), before, 'what opens the Drive was not touched');
-      assert.equal(await opens({ ...calendar, forceRefresh: true }), 'agenda renovada');
+      assert.equal(await opens({ ...only, forceRefresh: true }), `${name} de novo`);
       assert.equal(await opens({ forceRefresh: true }), 'renovado');
     });
 
@@ -189,16 +192,16 @@ describe('signing in with Google on the PC', () => {
       pc.ship(APP);
       await signIn({ chooseAccount: true });
       pc.google.email = 'trabalho@exemplo.com';
-      const { asked } = await signIn({ ...calendar, chooseAccount: true });
+      const { asked } = await signIn({ ...only, chooseAccount: true });
       assert.equal(asked.login_hint, undefined);
       assert.deepEqual([(await status()).accountEmail, (await pc.call('status')).accountEmail], ['trabalho@exemplo.com', 'ana@exemplo.com']);
-      // The next time it is the one of the calendar.
-      assert.equal((await signIn(calendar)).asked.login_hint, 'trabalho@exemplo.com');
+      // The next time it is the one chosen for this.
+      assert.equal((await signIn(only)).asked.login_hint, 'trabalho@exemplo.com');
     });
 
     it('works for someone who never used the Drive', async () => {
       pc.ship(APP);
-      await signIn(calendar);
+      await signIn(only);
       assert.deepEqual([(await status()).connected, (await pc.call('status')).connected], [true, false]);
     });
 
@@ -206,43 +209,43 @@ describe('signing in with Google on the PC', () => {
     it('is forgotten without taking the Drive along', async () => {
       pc.ship(APP);
       await signIn({ chooseAccount: true });
-      await signIn(calendar);
-      assert.equal((await pc.call('disconnect', calendar)).connected, false);
+      await signIn(only);
+      assert.equal((await pc.call('disconnect', only)).connected, false);
       assert.deepEqual(pc.google.revoked, []);
       assert.equal(await opens({}), 'de ana@exemplo.com');
-      assert.equal((await pc.call('token', calendar)).needsAuth, true);
-      assert.ok(!readdirSync(pc.vault).some((name) => readFileSync(join(pc.vault, name), 'utf8').includes('agenda de')));
+      assert.equal((await pc.call('token', only)).needsAuth, true);
+      assert.ok(!readdirSync(pc.vault).some((name) => readFileSync(join(pc.vault, name), 'utf8').includes(`${name} de`)));
     });
 
     it('goes too when the person leaves', async () => {
       pc.ship(APP);
       await signIn({ chooseAccount: true });
-      await signIn(calendar);
+      await signIn(only);
       await pc.call('disconnect', {});
       assert.deepEqual([(await status()).connected, (await status()).accountEmail], [false, null]);
     });
 
     it('says so when the person did not let it be read', async () => {
       pc.ship(APP);
-      pc.google.calendar = false;
-      const { end } = await signIn(calendar);
+      pc.google[service] = false;
+      const { end } = await signIn(only);
       assert.equal(end.status, 'error');
-      assert.match(end.error, /agenda/);
+      assert.match(end.error, refused);
       assert.equal((await status()).connected, false);
     });
 
     it('knows who it was when the session ends', async () => {
       pc.ship(APP);
-      await signIn(calendar);
+      await signIn(only);
       pc.google.clients[APP.id] = 'outra';
-      assert.equal((await pc.call('token', { ...calendar, forceRefresh: true })).needsAuth, true);
+      assert.equal((await pc.call('token', { ...only, forceRefresh: true })).needsAuth, true);
       assert.deepEqual([(await status()).connected, (await status()).accountEmail], [false, 'ana@exemplo.com']);
     });
 
     it('is opened with the registration a person brought', async () => {
       pc.ship(APP);
       await pc.call('configure', { credentialsJson: download(MINE) });
-      assert.equal((await signIn(calendar)).asked.client_id, MINE.id);
+      assert.equal((await signIn(only)).asked.client_id, MINE.id);
     });
   });
 

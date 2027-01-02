@@ -435,7 +435,7 @@ export function CommandPalette({
         section: 'Ações',
         label: 'Abrir Meu Dia (visão global de hoje)',
         shortcut: 'Alt+H',
-        keywords: 'meu dia hoje agenda treinos prioridades resumo',
+        keywords: 'meu dia hoje agenda treinos prioridades resumo emails gmail',
         icon: 'myday',
         run: onOpenMyDay,
       },

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * What the app asks Google for. Each has a key of its own, in a file of its own, so that whoever only
- * wants the notes in the Drive is never asked for the calendar, and one goes on without the other.
+ * wants the notes in the Drive is never asked for the calendar, and each goes on without the others.
  */
 const SERVICES = {
   // Alone, it is one screen to accept. With 'email' too, Google shows another, with a box to tick
@@ -25,9 +25,20 @@ const SERVICES = {
     // The main calendar of an account goes by its e-mail.
     account: 'https://www.googleapis.com/calendar/v3/calendars/primary?fields=id',
     emailIn: (body) => body?.id,
+    whose: 'Agenda de',
+    refused: 'O Google não deixou o pore. ler a sua agenda. Conecte de novo e permita na página dele.',
+  },
+  mail: {
+    // Who wrote, the subject and the date. With it, Google never hands over what a message says.
+    scope: 'https://www.googleapis.com/auth/gmail.metadata',
+    file: 'google-mail.json',
+    account: 'https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress',
+    emailIn: (body) => body?.emailAddress,
+    whose: 'Gmail de',
+    refused: 'O Google não deixou o pore. ver a lista dos seus e-mails. Conecte de novo e permita na página dele.',
   },
 };
-const serviceOf = (name) => (name === 'calendar' ? 'calendar' : 'drive');
+const serviceOf = (name) => (name === 'calendar' || name === 'mail' ? name : 'drive');
 /** What says who the person is. Only asked for to open an account, never for the Drive alone. */
 const WHO = 'openid email';
 const AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
@@ -452,7 +463,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce, servic
   const { scope } = SERVICES[service];
   const proves = service === 'drive' && typeof nonce === 'string' && /^[0-9a-f]{64}$/.test(nonce);
   const stored = readStoredCredentials(vaultDir, service);
-  // A registration that the person brought is kept with the Drive, and serves for both.
+  // A registration that the person brought is kept with the Drive, and serves for all.
   const main = service === 'drive' ? stored : readStoredCredentials(vaultDir);
   const client = clientFor(main);
   if (!client) throw new SignInError('Falta registrar o pore. no Google.', 'unregistered');
@@ -550,9 +561,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce, servic
       });
 
       const granted = String(tokenData.scope ?? '').split(' ').includes(scope);
-      if (service === 'calendar' && !granted) {
-        throw new SignInError('O Google não deixou o pore. ler a sua agenda. Conecte de novo e permita na página dele.');
-      }
+      if (service !== 'drive' && !granted) throw new SignInError(SERVICES[service].refused);
 
       if (proves) {
         if (!tokenData.id_token) throw new SignInError('O Google não disse qual é a conta. Tente entrar de novo.');
@@ -601,7 +610,7 @@ async function startConnectFlow(vaultDir, { chooseAccount = false, nonce, servic
         ok: true,
         title: 'Conectado ao Google',
         subtitle: email
-          ? `${service === 'calendar' ? 'Agenda de' : 'Conta'} ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
+          ? `${SERVICES[service].whose ?? 'Conta'} ${email} conectada com renovação automática. Você já pode fechar esta aba e voltar para o pore.`
           : 'Sessão contínua ativada. Você já pode fechar esta aba e voltar para o pore.',
       });
     } catch (err) {
@@ -777,18 +786,18 @@ async function refreshAccessToken(vaultDir, service) {
 }
 
 /**
- * Out of the calendar alone, its key is only forgotten here: for Google a permission taken back is all
- * of them, and the notes of every device of the person would stop too.
+ * Out of the calendar or of the mail alone, its key is only forgotten here: for Google a permission
+ * taken back is all of them, and the notes of every device of the person would stop too.
  */
-function disconnectCalendar(vaultDir) {
-  if (activeFlow?.service === 'calendar') cancelActiveFlow('Desconectado.');
-  removeStoredCredentials(vaultDir, 'calendar');
-  return buildPublicStatus(vaultDir, 'calendar');
+function disconnectOne(vaultDir, service) {
+  if (activeFlow?.service === service) cancelActiveFlow('Desconectado.');
+  removeStoredCredentials(vaultDir, service);
+  return buildPublicStatus(vaultDir, service);
 }
 
 async function disconnectGoogle(vaultDir) {
   cancelActiveFlow('Desconectado.');
-  removeStoredCredentials(vaultDir, 'calendar');
+  for (const service of Object.keys(SERVICES)) if (service !== 'drive') removeStoredCredentials(vaultDir, service);
   const stored = readStoredCredentials(vaultDir);
   const tokenToRevoke = stored?.refreshToken || stored?.accessToken;
   if (tokenToRevoke) {
@@ -939,7 +948,8 @@ export async function handleGoogleAuthRoute(req, res, urlObj, readJsonBody, send
 
   if (pathname === '/__pore_google/disconnect' && req.method === 'POST') {
     const body = await readJsonBody(req).catch(() => ({}));
-    const status = serviceOf(body?.service) === 'calendar' ? disconnectCalendar(vaultDir) : await disconnectGoogle(vaultDir);
+    const service = serviceOf(body?.service);
+    const status = service === 'drive' ? await disconnectGoogle(vaultDir) : disconnectOne(vaultDir, service);
     sendJson(res, 200, status);
     return true;
   }

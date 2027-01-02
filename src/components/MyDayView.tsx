@@ -43,11 +43,14 @@ import {
 import { formatDuration } from '../lib/bookData';
 import { describeDay, formatClock, minutesOf, type DayBlock } from '../lib/dayField';
 import { listReadingNow } from '../lib/bookLinks';
+import { canReadGoogle } from '../lib/googleService';
+import type { Mail } from '../lib/mailList';
 import type { MyDaySection, Note } from '../types/note';
 import { BookCover } from './BookCover';
 import { DayField } from './DayField';
 import { FinanceBadge } from './FinanceBadge';
 import { CalendarGridIcon, CheckIcon, FlashcardsIcon, LockIcon, PlusIcon } from './Icons';
+import { MyDayMail } from './MyDayMail';
 
 interface MyDayViewProps {
   notes: Note[];
@@ -61,8 +64,11 @@ interface MyDayViewProps {
   onOpenBooks?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
+  onCreateTaskFromMail?: (mail: Mail, url: string) => void;
+  onCreatePageFromMail?: (mail: Mail, url: string) => void;
   /** Cards the user turned off in Settings. */
   hiddenSections?: readonly MyDaySection[];
+  onHideSection: (section: MyDaySection) => void;
 }
 
 const WEEKDAYS_PT = [
@@ -145,7 +151,10 @@ export function MyDayView({
   onOpenBooks,
   onOpenStudyDeck,
   onNotify,
+  onCreateTaskFromMail,
+  onCreatePageFromMail,
   hiddenSections = [],
+  onHideSection,
 }: MyDayViewProps) {
   const shows = (section: MyDaySection) => !hiddenSections.includes(section);
   // Follows midnight: an app left open overnight shows the new day.
@@ -695,7 +704,8 @@ export function MyDayView({
   const primaryFinanceCurrency: CurrencyCode = financeCurrencies[0]?.[0] ?? 'BRL';
   const primaryFinanceRemaining = financeCurrencies[0]?.[1] ?? 0;
   const primaryFinanceParts = formatMoneyParts(primaryFinanceRemaining, primaryFinanceCurrency);
-  const hasAside = workouts.length > 0 || reading.length > 0 || showFinances || showEvents || shows('study');
+  const showMail = shows('mail') && canReadGoogle();
+  const hasAside = workouts.length > 0 || reading.length > 0 || showFinances || showEvents || showMail || shows('study');
 
   return (
     <div className="spec-page-scroll">
@@ -806,6 +816,14 @@ export function MyDayView({
 
           {hasAside && (
             <aside className="day-aside">
+              {showMail && (
+                <MyDayMail
+                  onHide={() => onHideSection('mail')}
+                  onCreateTask={onCreateTaskFromMail}
+                  onCreatePage={onCreatePageFromMail}
+                />
+              )}
+
               {showFinances && (
                 <section className="day-section">
                   <h2>

@@ -180,3 +180,32 @@ describe('an event that ends after midnight', () => {
     assert.deepEqual([back.date, back.start, back.end, back.endDate], ['2026-12-31', '22:00', '02:00', undefined]);
   });
 });
+
+describe('a task made from outside the calendar', () => {
+  const task = { title: 'Responder a Bia', date: '2027-01-12', link: 'https://mail.google.com/mail/#all/t1' };
+
+  it('goes in with the rest, for the whole day', () => {
+    const before = cal.serializeCalendarData({ ...cal.parseCalendarData(''), items: [cal.createCalItem({ date: '2027-01-10', title: 'Já estava' })] });
+    const { content, itemId } = cal.addTaskToContent(before, task);
+    const items = cal.parseCalendarData(content).items;
+    assert.deepEqual(items.map((i) => i.title), ['Já estava', 'Responder a Bia']);
+    const made = items[1];
+    assert.deepEqual([made.id, made.kind, made.allDay, made.date, made.link], [itemId, 'task', true, task.date, task.link]);
+  });
+
+  it('goes to a calendar that is the person\'s own', () => {
+    const data = cal.parseCalendarData('');
+    const followed = { id: 'google-1', name: 'Trabalho', color: '#d50000', google: 'trabalho@exemplo.com' };
+    const mine = { id: 'meu', name: 'Meu', color: '#1a73e8' };
+    const at = (calendars: unknown[], hiddenSources: string[] = []) => {
+      const raw = JSON.stringify({ ...data, calendars, settings: { ...data.settings, hiddenSources } });
+      const { content, itemId } = cal.addTaskToContent(raw, task);
+      return cal.parseCalendarData(content).items.find((i) => i.id === itemId)?.calendarId;
+    };
+    const principal = data.calendars[0];
+    assert.equal(at([followed, principal, mine]), principal.id);
+    // Where it will be seen.
+    assert.equal(at([principal, followed, mine], [`native:${principal.id}`]), 'meu');
+    assert.equal(at([principal, followed], [`native:${principal.id}`]), principal.id);
+  });
+});

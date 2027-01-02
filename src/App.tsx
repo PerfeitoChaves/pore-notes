@@ -112,6 +112,8 @@ import {
   setLibraryMediaFolder,
   setLibraryMediaName,
 } from './lib/mediaLibrary';
+import { addTaskToContent } from './lib/calendar';
+import { pageFromMail, type Mail } from './lib/mailList';
 import type { MediaDiagnosticItem } from './lib/mediaDiagnostics';
 import { revealMedia } from './lib/revealMedia';
 import {
@@ -192,7 +194,7 @@ import { lazyScreen, preloadScreens } from './lib/lazyScreen';
 import { resolveEffectiveThemePolarity } from './data/appearanceCatalog';
 import { findCofre, lockCofreWhenDone, useCofre } from './lib/cofre';
 import { widgetTheme } from './lib/widgetTheme';
-import type { LibraryScreen, Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
+import type { LibraryScreen, MyDaySection, Note, PageType, SheetStyle, SideView, SurfaceTone, ViewMode } from './types/note';
 
 const BooksScreen = lazyScreen(() =>
   import('./components/BooksScreen').then((m) => ({ default: m.BooksScreen })),
@@ -1853,6 +1855,56 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     if (existing) handleSelectNote(existing.id);
     else handleCreatePageOfType('calendar');
   }, [notes, handleSelectNote, handleCreatePageOfType]);
+
+  const handleCreateTaskFromMail = useCallback(
+    (mail: Mail, url: string) => {
+      const calendars = notes.filter((n) => !n.trashedAt && !n.archived && getNotePageType(n) === 'calendar');
+      const open = calendars.find((n) => !n.lockedEdit && (!n.lock || unlockedIds.has(n.id)));
+      if (!open && calendars.length > 0) {
+        showFeedback('O seu calendário está protegido. Desbloqueie para guardar tarefas nele.', 5000);
+        return;
+      }
+      const { content, itemId } = addTaskToContent(open?.content ?? createDefaultPageContent('calendar'), {
+        title: mail.subject,
+        date: todayIso,
+        notes: `E-mail de ${mail.from}`,
+        link: url,
+      });
+      if (open) updateNote(open.id, { content });
+      const calendar = open ?? createNewNote(
+        { pageType: 'calendar', title: getPageTypeMeta('calendar').defaultTitle, content },
+        undefined,
+        { activate: false },
+      );
+      if (!calendar) return;
+      showFeedback('Tarefa criada para hoje.', 5000, {
+        label: 'Abrir',
+        run: () => handleOpenCalendarItem(calendar.id, itemId, todayIso),
+      });
+    },
+    [notes, unlockedIds, todayIso, updateNote, createNewNote, showFeedback, handleOpenCalendarItem],
+  );
+
+  const handleCreatePageFromMail = useCallback(
+    (mail: Mail, url: string) => {
+      createNewNote({ pageType: 'note', title: mail.subject, content: pageFromMail(mail, url) });
+      setActiveFolderId(null);
+      setMyDayOpen(false);
+    },
+    [createNewNote],
+  );
+
+  const handleHideMyDaySection = useCallback(
+    (section: MyDaySection) => {
+      const before = prefs.myDayHidden;
+      updatePrefs({ myDayHidden: [...before, section] });
+      showFeedback('Cartão escondido. Ele volta em Configurações, Meu Dia.', 6000, {
+        label: 'Desfazer',
+        run: () => updatePrefs({ myDayHidden: before }),
+      });
+    },
+    [prefs.myDayHidden, updatePrefs, showFeedback],
+  );
 
   const financesPendingCount = useMemo(
     () => countTodayUnpaidFinances(allFinanceNotes, unlockedIds, todayIso),
@@ -4414,7 +4466,10 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onOpenBooks={() => handleOpenLibrary('books')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
+                onCreateTaskFromMail={readOnly ? undefined : handleCreateTaskFromMail}
+                onCreatePageFromMail={readOnly ? undefined : handleCreatePageFromMail}
                 hiddenSections={prefs.myDayHidden}
+                onHideSection={handleHideMyDaySection}
               />
             )
             ) : activeFolder ? (

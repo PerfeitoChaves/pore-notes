@@ -95,6 +95,26 @@ export function GoogleSignIn({
   );
 }
 
+/** Why what is at Google could not be read, and what to do about it. */
+export function GoogleProblem({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <p className="drive-error" role="alert">
+      {error.message}{' '}
+      {error instanceof GoogleOffError && (
+        <>
+          <a className="drive-link" href={error.url} target="_blank" rel="noopener noreferrer">
+            Ligue na página do Google
+          </a>
+          {' e espere uns minutos. '}
+        </>
+      )}
+      <button type="button" className="drive-link" onClick={onRetry}>
+        Tentar de novo
+      </button>
+    </p>
+  );
+}
+
 /** What someone does once at Google, so that it lets the app in. */
 function GoogleRegistration({
   title,

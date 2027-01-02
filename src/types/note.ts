@@ -197,7 +197,8 @@ export type MyDaySection =
   | 'matrix'
   | 'highlights'
   | 'finances'
-  | 'events';
+  | 'events'
+  | 'mail';
 
 export type HighlightColor =
   | 'amarelo'

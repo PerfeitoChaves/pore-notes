@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
-import { GoogleOffError } from '../../lib/driveShared';
 import {
   connectGoogleCalendar,
   disconnectGoogleCalendar,
@@ -10,7 +9,7 @@ import {
   type GoogleCalendarChoice,
 } from '../../lib/googleCalendar';
 import type { GoogleCalendarInfo } from '../../lib/googleEvents';
-import { GoogleSignIn } from '../GoogleSignIn';
+import { GoogleProblem, GoogleSignIn } from '../GoogleSignIn';
 import { CheckIcon } from '../Icons';
 import { Sheet } from './IcsDialogs';
 
@@ -170,22 +169,7 @@ export function GoogleCalendarDialog({
           ) : (
             !error && <p className="drive-text" role="status">Lendo as suas agendas…</p>
           )}
-          {error && (
-            <p className="drive-error" role="alert">
-              {error.message}{' '}
-              {error instanceof GoogleOffError && (
-                <>
-                  <a className="drive-link" href={error.url} target="_blank" rel="noopener noreferrer">
-                    Ligue na página do Google
-                  </a>
-                  {' e espere uns minutos. '}
-                </>
-              )}
-              <button type="button" className="drive-link" onClick={() => void (choices ? save() : load())}>
-                Tentar de novo
-              </button>
-            </p>
-          )}
+          {error && <GoogleProblem error={error} onRetry={() => void (choices ? save() : load())} />}
         </div>
       )}
     </Sheet>

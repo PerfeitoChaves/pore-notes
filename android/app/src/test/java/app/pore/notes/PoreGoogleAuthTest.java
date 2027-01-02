@@ -36,7 +36,9 @@ import org.robolectric.shadows.ShadowLooper;
 
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
 /** Signing in with Google: what is asked, and what is read from the answer by Google's own library. */
@@ -45,6 +47,7 @@ import java.util.List;
 public class PoreGoogleAuthTest {
     private static final String DRIVE = "https://www.googleapis.com/auth/drive.appdata";
     private static final String CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+    private static final String MAIL = "https://www.googleapis.com/auth/gmail.metadata";
 
     private final Context phone = RuntimeEnvironment.getApplication();
 
@@ -138,19 +141,22 @@ public class PoreGoogleAuthTest {
         assertEquals(AuthorizationRequest.Prompt.NOT_SET, again.getPrompt());
     }
 
-    /** Whoever only wants the notes in the Drive is not asked for the calendar, nor the other way round. */
+    /** Whoever only wants the notes in the Drive is not asked for the rest, nor the other way round. */
     @Test
-    public void asksOnlyToReadTheCalendar() {
+    public void asksForOneThingAtATime() {
         assertEquals(DRIVE, PoreGoogleAuthPlugin.scopeOf(null));
         assertEquals(DRIVE, PoreGoogleAuthPlugin.scopeOf("outra coisa"));
         assertEquals(CALENDAR, PoreGoogleAuthPlugin.scopeOf("calendar"));
-        AuthorizationRequest asked = PoreGoogleAuthPlugin.request(CALENDAR, "ana@exemplo.com", false);
-        assertEquals(Collections.singletonList(new Scope(CALENDAR)), asked.getRequestedScopes());
+        assertEquals(MAIL, PoreGoogleAuthPlugin.scopeOf("mail"));
+        for (String scope : new String[] { CALENDAR, MAIL }) {
+            AuthorizationRequest asked = PoreGoogleAuthPlugin.request(scope, "ana@exemplo.com", false);
+            assertEquals(Collections.singletonList(new Scope(scope)), asked.getRequestedScopes());
+        }
     }
 
-    /** What is kept of the calendar and of the Drive, in the phone. */
+    /** What is kept of each permission, in the phone. */
     @Test
-    public void forgetsTheCalendarWithoutTheDrive() {
+    public void forgetsTheCalendarAndTheMailWithoutTheDrive() {
         SharedPreferences kept = phone.getSharedPreferences("google", Context.MODE_PRIVATE);
         PoreGoogleAuthPlugin.keep(kept, DRIVE, "ana@exemplo.com");
         PoreGoogleAuthPlugin.keep(kept, CALENDAR, "trabalho@exemplo.com");
@@ -167,6 +173,15 @@ public class PoreGoogleAuthTest {
         assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailFor(kept, CALENDAR));
 
         PoreGoogleAuthPlugin.keep(kept, CALENDAR, "ana@exemplo.com");
+        PoreGoogleAuthPlugin.keep(kept, MAIL, "correio@exemplo.com");
+        assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailFor(kept, CALENDAR));
+        PoreGoogleAuthPlugin.forget(kept, CALENDAR);
+        assertEquals("correio@exemplo.com", PoreGoogleAuthPlugin.emailFor(kept, MAIL));
+        PoreGoogleAuthPlugin.forget(kept, MAIL);
+        assertFalse(PoreGoogleAuthPlugin.isConnected(kept, MAIL));
+        assertTrue(PoreGoogleAuthPlugin.isConnected(kept, DRIVE));
+
+        PoreGoogleAuthPlugin.keep(kept, MAIL, "ana@exemplo.com");
         PoreGoogleAuthPlugin.forget(kept, DRIVE);
         assertTrue("who leaves leaves it all", kept.getAll().isEmpty());
     }
@@ -177,6 +192,9 @@ public class PoreGoogleAuthTest {
         assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailIn(DRIVE, "{\"user\":{\"emailAddress\":\"ana@exemplo.com\"}}"));
         assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailIn(CALENDAR, "{\"id\":\"ana@exemplo.com\"}"));
         assertNull(PoreGoogleAuthPlugin.emailIn(CALENDAR, "{\"id\":\"primary\"}"));
+        assertEquals("ana@exemplo.com", PoreGoogleAuthPlugin.emailIn(MAIL, "{\"emailAddress\":\"ana@exemplo.com\"}"));
+        assertEquals(3, new HashSet<>(Arrays.asList(
+            PoreGoogleAuthPlugin.accountUrl(DRIVE), PoreGoogleAuthPlugin.accountUrl(CALENDAR), PoreGoogleAuthPlugin.accountUrl(MAIL))).size());
     }
 
     @Test

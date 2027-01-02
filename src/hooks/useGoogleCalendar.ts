@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef } from 'react';
 import { parseCalendarData } from '../lib/calendar';
 import { getMirror } from '../lib/calendarMirror';
 import {
-  canReadGoogleCalendar,
   getGoogleCalendarLink,
   onGoogleCalendarLink,
   readGoogleCalendars,
   restoreGoogleCalendar,
 } from '../lib/googleCalendar';
+import { canReadGoogle } from '../lib/googleService';
 import { getNotePageType } from '../lib/pageTypes';
 import type { Note } from '../types/note';
 
@@ -48,7 +48,7 @@ export function useGoogleCalendar(notes: Note[], unlockedIds: Set<string>, onExp
   const reading = useRef(false);
   const failedAt = useRef(0);
   useEffect(() => {
-    if (!followed || !canReadGoogleCalendar()) return;
+    if (!followed || !canReadGoogle()) return;
     const ids = followed.split('\n');
     const read = async (every: number) => {
       const link = getGoogleCalendarLink();

@@ -67,6 +67,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private static final String KEY_EMAIL = "email";
     private static final String SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
     private static final String SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+    /** Who wrote, the subject and the date. With it, Google never hands over what a message says. */
+    private static final String SCOPE_MAIL = "https://www.googleapis.com/auth/gmail.metadata";
     private static final long TOKEN_TTL_MS = 50L * 60L * 1000L;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
@@ -157,9 +159,10 @@ public class PoreGoogleAuthPlugin extends Plugin {
             || said.contains("Developer console");
     }
 
-    /** What the page wants opened: the calendar, to read it, or else the Drive folder. Never both at once. */
+    /** What the page wants opened: the calendar, the list of e-mails, or else the Drive folder. One at a time. */
     static String scopeOf(String service) {
-        return "calendar".equals(service) ? SCOPE_CALENDAR : SCOPE_DRIVE_APPDATA;
+        if ("calendar".equals(service)) return SCOPE_CALENDAR;
+        return "mail".equals(service) ? SCOPE_MAIL : SCOPE_DRIVE_APPDATA;
     }
 
     private static String scopeOf(PluginCall call) {
@@ -168,7 +171,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     /** Where what is kept of a permission is. The Drive has the names it had before there was another. */
     private static String keyOf(String scope, String name) {
-        return SCOPE_CALENDAR.equals(scope) ? "calendar_" + name : name;
+        if (SCOPE_CALENDAR.equals(scope)) return "calendar_" + name;
+        return SCOPE_MAIL.equals(scope) ? "mail_" + name : name;
     }
 
     static boolean isConnected(SharedPreferences kept, String scope) {
@@ -187,11 +191,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     /** Without the Drive there is nobody in, and nothing of them stays. */
     static void forget(SharedPreferences kept, String scope) {
-        if (SCOPE_CALENDAR.equals(scope)) {
-            kept.edit().remove(keyOf(scope, KEY_CONNECTED)).remove(keyOf(scope, KEY_EMAIL)).apply();
-        } else {
-            kept.edit().clear().apply();
-        }
+        if (SCOPE_DRIVE_APPDATA.equals(scope)) kept.edit().clear().apply();
+        else kept.edit().remove(keyOf(scope, KEY_CONNECTED)).remove(keyOf(scope, KEY_EMAIL)).apply();
     }
 
     /**
@@ -474,8 +475,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
     public void disconnect(PluginCall call) {
         String scope = scopeOf(call);
         String lastToken = cachedAccessTokens.get(scope);
-        if (SCOPE_CALENDAR.equals(scope)) cachedAccessTokens.remove(scope);
-        else cachedAccessTokens.clear();
+        if (SCOPE_DRIVE_APPDATA.equals(scope)) cachedAccessTokens.clear();
+        else cachedAccessTokens.remove(scope);
         forget(prefs(), scope);
 
         if (lastToken != null && !lastToken.isEmpty()) {
@@ -513,19 +514,24 @@ public class PoreGoogleAuthPlugin extends Plugin {
     /** Whose it is, in what the service answered. The main calendar of an account goes by its e-mail. */
     static String emailIn(String scope, String answer) throws JSONException {
         JSONObject said = new JSONObject(answer);
-        String email = SCOPE_CALENDAR.equals(scope)
-            ? said.optString("id", "")
-            : said.getJSONObject("user").optString("emailAddress", "");
+        String email;
+        if (SCOPE_CALENDAR.equals(scope)) email = said.optString("id", "");
+        else if (SCOPE_MAIL.equals(scope)) email = said.optString("emailAddress", "");
+        else email = said.getJSONObject("user").optString("emailAddress", "");
         return email.contains("@") ? email : null;
+    }
+
+    /** Where each service says whose it is. */
+    static String accountUrl(String scope) {
+        if (SCOPE_CALENDAR.equals(scope)) return "https://www.googleapis.com/calendar/v3/calendars/primary?fields=id";
+        if (SCOPE_MAIL.equals(scope)) return "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress";
+        return "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
     }
 
     private String fetchUserEmail(String scope, String accessToken) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(SCOPE_CALENDAR.equals(scope)
-                ? "https://www.googleapis.com/calendar/v3/calendars/primary?fields=id"
-                : "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)");
-            conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) new URL(accountUrl(scope)).openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);

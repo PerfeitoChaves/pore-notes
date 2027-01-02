@@ -767,10 +767,12 @@ describe('The app on an Android', () => {
     const card = page.locator('.copies-card');
     const before = await there();
     await tap(card.getByRole('button', { name: 'Copiar agora' }));
-    // It may be the second one of the day, which takes the place of the first.
+    // It may be the second one of the day, which takes the place of the first. Past midnight that one stays.
+    const dayOf = (name) => name.slice(0, 'pore-copia-2027-01-31'.length);
     const name = await until('the copy is there', async () => {
       const now = await there();
-      return now.length === 1 && now[0] !== before[0] && now[0];
+      const [made, ...others] = now.filter((one) => !before.includes(one));
+      return made && !others.length && now.filter((one) => dayOf(one) === dayOf(made)).length === 1 && made;
     }, 40);
     const files = unzipSync(await adb('exec-out', 'cat', `${folder}/${name}`));
     assert.ok(JSON.parse(strFromU8(files['workspace.json'])).notes.some((note) => note.title === 'Escrito no telefone'));

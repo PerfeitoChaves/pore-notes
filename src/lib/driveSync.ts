@@ -233,9 +233,12 @@ function saveAccount(authMode: DriveSyncState['authMode'], email: string | null 
   saveDriveState({ ...prev, authMode, accountEmail: email || (chosen ? undefined : prev.accountEmail) });
 }
 
+/** What the app reads at Google besides the Drive. */
+export type GoogleServiceName = 'calendar' | 'mail';
+
 /** Each thing the app asks Google for has a key of its own. Without a name, it is the Drive's. */
 export interface GoogleService {
-  service?: 'calendar';
+  service?: GoogleServiceName;
 }
 
 interface PoreGoogleAuthPlugin {

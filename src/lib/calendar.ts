@@ -1682,6 +1682,19 @@ export function collectCalendarPageItems(
   return out;
 }
 
+/** Puts a task for the whole day in the first calendar of the page that is the person's own and shows. */
+export function addTaskToContent(
+  raw: string,
+  task: Pick<CalItem, 'title' | 'date' | 'notes' | 'link'>,
+): { content: string; itemId: string } {
+  const data = parseCalendarData(raw);
+  const shown = data.calendars.find((c) => !isMirror(c) && !data.settings.hiddenSources.includes(`native:${c.id}`));
+  const item = createCalItem({
+    ...task, kind: 'task', calendarId: shown?.id ?? DEFAULT_CALENDAR_ID, allDay: true, start: undefined, end: undefined,
+  });
+  return { content: serializeCalendarData({ ...data, items: [...data.items, item] }), itemId: item.id };
+}
+
 /** Toggles a task occurrence (single or repeating) inside a calendar page's raw content. */
 export function toggleCalendarItemInContent(raw: string, itemId: string, date: string): string {
   const data = parseCalendarData(raw);

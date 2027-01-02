@@ -852,6 +852,80 @@ html[data-theme='dark'] .day-row-dot[style] {
   background-color: var(--accent-solid);
 }
 
+.day-mail-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  /* The row of the title is as tall as in the cards without a button. */
+  margin: -6px -6px -6px 0;
+}
+
+.day-section > .segmented-control {
+  margin-bottom: 8px;
+}
+
+.day-section > .drive-error {
+  margin-bottom: 8px;
+}
+
+.day-mail {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  transition: background-color var(--dur-fast) ease;
+}
+
+.day-mail:hover {
+  background-color: var(--bg-hover);
+}
+
+.day-mail-open {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 7px 4px 7px 10px;
+  border-radius: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+
+.day-mail-from,
+.day-mail-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.day-mail-from {
+  font-size: var(--text-14);
+  font-weight: 600;
+}
+
+.day-mail-when {
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.day-mail-subject {
+  grid-column: 1 / -1;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+}
+
+.day-mail-off {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.day-mail-off h2 {
+  margin: 0;
+}
+
 @media (max-width: 960px) {
   .day-columns {
     grid-template-columns: minmax(0, 1fr);
@@ -890,6 +964,37 @@ html[data-theme='dark'] .day-row-dot[style] {
   .day-now {
     gap: 16px;
     padding-left: 15px;
+  }
+
+  /* A finger's size for all that is touched in the e-mails. */
+  .day-mail .icon-btn,
+  .day-mail-tools .icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .day-mail-tools {
+    margin: -12px -12px -12px 0;
+  }
+
+  .day-section > .segmented-control .segmented-btn {
+    height: 44px;
+  }
+
+  .day-mail-open {
+    padding-block: 10px;
+  }
+
+  .day-mail-tools .day-row-source,
+  .day-mail-more,
+  .day-mail-off > .day-row-source {
+    min-height: 44px;
+    margin-block: 0;
+  }
+
+  .day-mail-tools .day-row-source {
+    display: inline-flex;
+    align-items: center;
   }
 }
 
