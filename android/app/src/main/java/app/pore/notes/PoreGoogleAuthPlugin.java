@@ -43,6 +43,7 @@ import com.google.android.gms.tasks.Task;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -53,6 +54,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -63,12 +66,16 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private static final String KEY_LAST_TOKEN = "last_token";
     private static final String KEY_EMAIL = "email";
     private static final String SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
+    private static final String SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
+    /** The e-mails, only to read: with it nothing can be sent, changed or deleted. */
+    private static final String SCOPE_MAIL = "https://www.googleapis.com/auth/gmail.readonly";
     private static final long TOKEN_TTL_MS = 50L * 60L * 1000L;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();
     private ActivityResultLauncher<IntentSenderRequest> intentSenderLauncher;
     private String pendingConnectCallId;
-    private volatile String cachedAccessToken;
+    /** The last key of each permission. */
+    private final Map<String, String> cachedAccessTokens = new ConcurrentHashMap<>();
 
     @Override
     public void load() {
@@ -152,24 +159,60 @@ public class PoreGoogleAuthPlugin extends Plugin {
             || said.contains("Developer console");
     }
 
+    /** What the page wants opened: the calendar, the list of e-mails, or else the Drive folder. One at a time. */
+    static String scopeOf(String service) {
+        if ("calendar".equals(service)) return SCOPE_CALENDAR;
+        return "mail".equals(service) ? SCOPE_MAIL : SCOPE_DRIVE_APPDATA;
+    }
+
+    private static String scopeOf(PluginCall call) {
+        return scopeOf(call.getString("service"));
+    }
+
+    /** Where what is kept of a permission is. The Drive has the names it had before there was another. */
+    private static String keyOf(String scope, String name) {
+        if (SCOPE_CALENDAR.equals(scope)) return "calendar_" + name;
+        return SCOPE_MAIL.equals(scope) ? "mail_" + name : name;
+    }
+
+    static boolean isConnected(SharedPreferences kept, String scope) {
+        return kept.getBoolean(keyOf(scope, KEY_CONNECTED), false);
+    }
+
+    /** The account of this permission or, before there is one, the one that is in already. */
+    static String emailFor(SharedPreferences kept, String scope) {
+        String email = kept.getString(keyOf(scope, KEY_EMAIL), null);
+        return email != null || isConnected(kept, scope) ? email : kept.getString(KEY_EMAIL, null);
+    }
+
+    static void keep(SharedPreferences kept, String scope, String email) {
+        kept.edit().putBoolean(keyOf(scope, KEY_CONNECTED), true).putString(keyOf(scope, KEY_EMAIL), email).apply();
+    }
+
+    /** Without the Drive there is nobody in, and nothing of them stays. */
+    static void forget(SharedPreferences kept, String scope) {
+        if (SCOPE_DRIVE_APPDATA.equals(scope)) kept.edit().clear().apply();
+        else kept.edit().remove(keyOf(scope, KEY_CONNECTED)).remove(keyOf(scope, KEY_EMAIL)).apply();
+    }
+
     /**
-     * Only the Drive folder: with the e-mail too, Google shows one more screen, with a box to tick.
+     * One permission alone: with the e-mail too, Google shows one more screen, with a box to tick.
      * {@code email}: the account in use, when it is known. {@code choose}: show every account instead.
      */
-    static AuthorizationRequest request(String email, boolean choose) {
+    static AuthorizationRequest request(String scope, String email, boolean choose) {
         AuthorizationRequest.Builder request = AuthorizationRequest.builder()
-            .setRequestedScopes(Collections.singletonList(new Scope(SCOPE_DRIVE_APPDATA)));
+            .setRequestedScopes(Collections.singletonList(new Scope(scope)));
         if (choose) request.setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT);
         else if (email != null) request.setAccount(new Account(email, "com.google"));
         return request.build();
     }
 
     /** With the account in use; without naming it, if the phone does not know it by that name. */
-    static Task<AuthorizationResult> authorize(AuthorizationClient google, String email) {
-        Task<AuthorizationResult> named = google.authorize(request(email, false));
+    static Task<AuthorizationResult> authorize(AuthorizationClient google, String scope, String email) {
+        Task<AuthorizationResult> named = google.authorize(request(scope, email, false));
         if (email == null) return named;
         return named.continueWithTask(task ->
-            task.isSuccessful() || isTransientError(task.getException()) ? task : google.authorize(request(null, false)));
+            task.isSuccessful() || isTransientError(task.getException()) ? task : google.authorize(request(scope, null, false)));
     }
 
     @Override
@@ -186,12 +229,13 @@ public class PoreGoogleAuthPlugin extends Plugin {
     public void getAppInfo(PluginCall call) {
         Context ctx = getContext();
         SharedPreferences sp = prefs();
+        String scope = scopeOf(call);
         JSObject ret = new JSObject();
         ret.put("available", true);
         ret.put("packageName", ctx.getPackageName());
         ret.put("sha1", computeSigningSha1(ctx));
-        ret.put("connected", sp.getBoolean(KEY_CONNECTED, false));
-        String email = sp.getString(KEY_EMAIL, null);
+        ret.put("connected", isConnected(sp, scope));
+        String email = sp.getString(keyOf(scope, KEY_EMAIL), null);
         if (email != null && !email.isEmpty()) {
             ret.put("accountEmail", email);
         } else {
@@ -254,7 +298,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                         return;
                     }
                     // What is kept opens the Drive of whoever was in before.
-                    cachedAccessToken = null;
+                    cachedAccessTokens.remove(SCOPE_DRIVE_APPDATA);
                     prefs().edit().putBoolean(KEY_CONNECTED, false).putString(KEY_EMAIL, google.getId()).apply();
                     JSObject ret = new JSObject();
                     ret.put("idToken", google.getIdToken());
@@ -287,7 +331,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
         }
 
         AuthorizationClient google = Identity.getAuthorizationClient(activity);
-        (choosesAccount(call) ? google.authorize(request(null, true)) : authorize(google, prefs().getString(KEY_EMAIL, null)))
+        String scope = scopeOf(call);
+        (choosesAccount(call) ? google.authorize(request(scope, null, true)) : authorize(google, scope, emailFor(prefs(), scope)))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
                     PendingIntent pendingIntent = authResult.getPendingIntent();
@@ -322,20 +367,18 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     private void completeConnect(PluginCall call, String accessToken) {
         SharedPreferences sp = prefs();
+        String scope = scopeOf(call);
         // Whoever chose an account may be someone else now.
-        String existingEmail = choosesAccount(call) ? null : sp.getString(KEY_EMAIL, null);
-        cachedAccessToken = accessToken;
-        sp.edit()
-            .putBoolean(KEY_CONNECTED, true)
-            .remove(KEY_LAST_TOKEN)
-            .apply();
+        String existingEmail = choosesAccount(call) ? null : emailFor(sp, scope);
+        cachedAccessTokens.put(scope, accessToken);
+        keep(sp, scope, existingEmail);
 
         long expiresAt = System.currentTimeMillis() + TOKEN_TTL_MS;
 
         ioExecutor.execute(() -> {
-            String email = fetchUserEmail(accessToken);
+            String email = fetchUserEmail(scope, accessToken);
             if (email == null) email = existingEmail;
-            sp.edit().putString(KEY_EMAIL, email).apply();
+            keep(sp, scope, email);
             JSObject ret = new JSObject();
             ret.put("ok", true);
             ret.put("accessToken", accessToken);
@@ -351,8 +394,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     @PluginMethod
     public void getToken(PluginCall call) {
-        SharedPreferences sp = prefs();
-        if (!sp.getBoolean(KEY_CONNECTED, false)) {
+        String scope = scopeOf(call);
+        if (!isConnected(prefs(), scope)) {
             JSObject ret = new JSObject();
             ret.put("ok", false);
             ret.put("needsAuth", true);
@@ -362,10 +405,10 @@ public class PoreGoogleAuthPlugin extends Plugin {
         }
 
         boolean forceRefresh = Boolean.TRUE.equals(call.getBoolean("forceRefresh", false));
-        String lastToken = cachedAccessToken;
+        String lastToken = cachedAccessTokens.get(scope);
 
         if (forceRefresh && lastToken != null && !lastToken.isEmpty()) {
-            cachedAccessToken = null;
+            cachedAccessTokens.remove(scope);
             ClearTokenRequest clearReq = ClearTokenRequest.builder()
                 .setToken(lastToken)
                 .build();
@@ -379,11 +422,12 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     private void runSilentAuthorize(PluginCall call) {
         SharedPreferences sp = prefs();
-        authorize(Identity.getAuthorizationClient(getContext()), sp.getString(KEY_EMAIL, null))
+        String scope = scopeOf(call);
+        authorize(Identity.getAuthorizationClient(getContext()), scope, emailFor(sp, scope))
             .addOnSuccessListener(authResult -> {
                 if (authResult.hasResolution()) {
-                    cachedAccessToken = null;
-                    sp.edit().putBoolean(KEY_CONNECTED, false).remove(KEY_LAST_TOKEN).apply();
+                    cachedAccessTokens.remove(scope);
+                    sp.edit().putBoolean(keyOf(scope, KEY_CONNECTED), false).apply();
                     JSObject ret = new JSObject();
                     ret.put("ok", false);
                     ret.put("needsAuth", true);
@@ -402,12 +446,12 @@ public class PoreGoogleAuthPlugin extends Plugin {
                     return;
                 }
 
-                cachedAccessToken = token;
+                cachedAccessTokens.put(scope, token);
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("accessToken", token);
                 ret.put("expiresAt", System.currentTimeMillis() + TOKEN_TTL_MS);
-                String email = sp.getString(KEY_EMAIL, null);
+                String email = emailFor(sp, scope);
                 if (email != null && !email.isEmpty()) {
                     ret.put("accountEmail", email);
                 } else {
@@ -429,10 +473,11 @@ public class PoreGoogleAuthPlugin extends Plugin {
 
     @PluginMethod
     public void disconnect(PluginCall call) {
-        SharedPreferences sp = prefs();
-        String lastToken = cachedAccessToken;
-        cachedAccessToken = null;
-        sp.edit().clear().apply();
+        String scope = scopeOf(call);
+        String lastToken = cachedAccessTokens.get(scope);
+        if (SCOPE_DRIVE_APPDATA.equals(scope)) cachedAccessTokens.clear();
+        else cachedAccessTokens.remove(scope);
+        forget(prefs(), scope);
 
         if (lastToken != null && !lastToken.isEmpty()) {
             ClearTokenRequest clearReq = ClearTokenRequest.builder()
@@ -466,11 +511,27 @@ public class PoreGoogleAuthPlugin extends Plugin {
         }
     }
 
-    private String fetchUserEmail(String accessToken) {
+    /** Whose it is, in what the service answered. The main calendar of an account goes by its e-mail. */
+    static String emailIn(String scope, String answer) throws JSONException {
+        JSONObject said = new JSONObject(answer);
+        String email;
+        if (SCOPE_CALENDAR.equals(scope)) email = said.optString("id", "");
+        else if (SCOPE_MAIL.equals(scope)) email = said.optString("emailAddress", "");
+        else email = said.getJSONObject("user").optString("emailAddress", "");
+        return email.contains("@") ? email : null;
+    }
+
+    /** Where each service says whose it is. */
+    static String accountUrl(String scope) {
+        if (SCOPE_CALENDAR.equals(scope)) return "https://www.googleapis.com/calendar/v3/calendars/primary?fields=id";
+        if (SCOPE_MAIL.equals(scope)) return "https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress";
+        return "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)";
+    }
+
+    private String fetchUserEmail(String scope, String accessToken) {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)");
-            conn = (HttpURLConnection) url.openConnection();
+            conn = (HttpURLConnection) new URL(accountUrl(scope)).openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(4000);
             conn.setReadTimeout(4000);
@@ -485,8 +546,7 @@ public class PoreGoogleAuthPlugin extends Plugin {
                     sb.append(line);
                 }
             }
-            String email = new JSONObject(sb.toString()).getJSONObject("user").optString("emailAddress", "");
-            return email.contains("@") ? email : null;
+            return emailIn(scope, sb.toString());
         } catch (Exception ignored) {
             return null;
         } finally {

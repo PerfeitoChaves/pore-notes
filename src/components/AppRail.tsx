@@ -6,6 +6,7 @@ import {
   CalendarIcon,
   CloudIcon,
   EventsIcon,
+  MailIcon,
   FileDocIcon,
   FolderIcon,
   GraphNetworkIcon,
@@ -39,6 +40,7 @@ interface AppRailProps {
   financesActive: boolean;
   financesPendingCount?: number;
   eventsActive?: boolean;
+  mailActive?: boolean;
   eventsPendingCount?: number;
   galleryActive: boolean;
   filesActive: boolean;
@@ -51,6 +53,8 @@ interface AppRailProps {
   onOpenCalendar: () => void;
   onOpenFinances: () => void;
   onOpenEvents?: () => void;
+  /** Only where the app can read Gmail. */
+  onOpenMail?: () => void;
   onOpenGallery: () => void;
   onOpenFiles: () => void;
   onOpenCofre: () => void;
@@ -190,6 +194,7 @@ export function AppRail({
   financesActive,
   financesPendingCount,
   eventsActive = false,
+  mailActive = false,
   eventsPendingCount,
   galleryActive,
   filesActive,
@@ -202,6 +207,7 @@ export function AppRail({
   onOpenCalendar,
   onOpenFinances,
   onOpenEvents,
+  onOpenMail,
   onOpenGallery,
   onOpenFiles,
   onOpenCofre,
@@ -232,15 +238,17 @@ export function AppRail({
           ? 'finances'
           : eventsActive
             ? 'events'
-            : galleryActive
-              ? 'gallery'
-              : filesActive
-                ? 'files'
-                : cofreActive
-                  ? 'cofre'
-                  : galaxyOpen
-                    ? 'graph'
-                    : null,
+            : mailActive
+              ? 'mail'
+              : galleryActive
+                ? 'gallery'
+                : filesActive
+                  ? 'files'
+                  : cofreActive
+                    ? 'cofre'
+                    : galaxyOpen
+                      ? 'graph'
+                      : null,
     layoutKey,
   );
   return (
@@ -332,6 +340,17 @@ export function AppRail({
             onClick={onOpenEvents}
           >
             <EventsIcon size={20} />
+          </RailButton>
+        )}
+        {shows('mail') && onOpenMail && (
+          <RailButton
+            name={nameOf('E-mails')}
+            label="E-mails do Gmail"
+            active={mailActive}
+            opens="screen:mail"
+            onClick={onOpenMail}
+          >
+            <MailIcon size={20} />
           </RailButton>
         )}
         {shows('gallery') && (

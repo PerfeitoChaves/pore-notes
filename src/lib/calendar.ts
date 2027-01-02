@@ -3,6 +3,7 @@
  * every Agenda page and the habits of every Routine page, read and written in place (no copies).
  */
 import type { Note } from '../types/note';
+import { withMirror } from './calendarMirror';
 import { HOLIDAY_SOURCE_ID, holidaysBetween } from './holidays';
 import {
   getNotePageType,
@@ -60,6 +61,8 @@ export interface CalItem {
   people?: string[];
   /** Related link (meeting, ticket, document…). */
   link?: string;
+  /** The event's own page in the Google calendar it comes from, which is where it can be changed. */
+  origin?: string;
   /**
    * Minutes before the start to remind. All-day items count from 09:00 of the day
    * (0 = no dia às 9h, 1440 = 1 dia antes às 9h).
@@ -107,7 +110,12 @@ export interface NativeCalendar {
   color: string;
   /** Read-only calendar mirrored from an iCal link (Google, Proton, Outlook…). */
   subscription?: CalendarSubscription;
+  /** Read-only calendar of the person's Google account: its id there. Each device reads its events (`calendarMirror`). */
+  google?: string;
 }
+
+/** What is in it comes from elsewhere, and can only be changed there. */
+export const isMirror = (calendar: NativeCalendar | undefined) => Boolean(calendar?.subscription || calendar?.google);
 
 export interface CalendarSubscription {
   url: string;
@@ -917,6 +925,7 @@ export function parseCalendarData(raw: string): CalendarData {
               if (typeof sub.fetchedAt === 'number') cal.subscription.fetchedAt = sub.fetchedAt;
               if (typeof sub.error === 'string' && sub.error) cal.subscription.error = sub.error.slice(0, 300);
             }
+            if (typeof cc.google === 'string' && cc.google) cal.google = cc.google.slice(0, 300);
             return cal;
           })
           .filter((c): c is NativeCalendar => c !== null)
@@ -1017,7 +1026,7 @@ export function listSources(
     hidden: hidden.has(`native:${c.id}`),
     calendarId: c.id,
     noteId: calNote.id,
-    readOnly: Boolean(c.subscription),
+    readOnly: isMirror(c),
   }));
   for (const note of allNotes) {
     if (!isReadable(note, unlockedIds)) continue;
@@ -1645,7 +1654,7 @@ export function collectCalendarPageItems(
   for (const note of notes) {
     if (note.trashedAt || note.archived || (note.lock && !unlockedIds.has(note.id))) continue;
     if (getNotePageType(note) !== 'calendar') continue;
-    const data = parseCalendarData(note.content);
+    const data = withMirror(parseCalendarData(note.content));
     const hidden = new Set(data.settings.hiddenSources);
     const sources: CalendarSourceInfo[] = data.calendars
       .filter((c) => !hidden.has(`native:${c.id}`))
@@ -1671,6 +1680,19 @@ export function collectCalendarPageItems(
     }
   }
   return out;
+}
+
+/** Puts a task for the whole day in the first calendar of the page that is the person's own and shows. */
+export function addTaskToContent(
+  raw: string,
+  task: Pick<CalItem, 'title' | 'date' | 'notes' | 'link'>,
+): { content: string; itemId: string } {
+  const data = parseCalendarData(raw);
+  const shown = data.calendars.find((c) => !isMirror(c) && !data.settings.hiddenSources.includes(`native:${c.id}`));
+  const item = createCalItem({
+    ...task, kind: 'task', calendarId: shown?.id ?? DEFAULT_CALENDAR_ID, allDay: true, start: undefined, end: undefined,
+  });
+  return { content: serializeCalendarData({ ...data, items: [...data.items, item] }), itemId: item.id };
 }
 
 /** Toggles a task occurrence (single or repeating) inside a calendar page's raw content. */

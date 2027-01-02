@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   configureBackendGoogle,
-  DriveOffError,
   getAndroidGoogleStatus,
   getBackendGoogleStatus,
   getDriveClientId,
@@ -12,6 +11,7 @@ import {
   type AndroidGoogleStatus,
   type BackendGoogleStatus,
 } from '../lib/driveSync';
+import { GoogleOffError } from '../lib/driveShared';
 import { CopyIcon, ExternalLinkIcon } from './Icons';
 
 /**
@@ -19,12 +19,14 @@ import { CopyIcon, ExternalLinkIcon } from './Icons';
  * says no. The registration of the app at Google only shows when that is what is missing.
  */
 export function GoogleSignIn({
+  label = 'Entrar com o Google',
   busy,
   authUrl,
   error,
   onEnter,
   onCancel,
 }: {
+  label?: string;
   busy: boolean;
   /** Google's page, while it is open in the PC's browser. */
   authUrl: string | null;
@@ -61,14 +63,14 @@ export function GoogleSignIn({
       ) : (
         <button type="button" className="google-btn" onClick={onEnter} disabled={busy}>
           <img src="/google-g.svg" alt="" />
-          <span>{busy ? 'Esperando o Google…' : 'Entrar com o Google'}</span>
+          <span>{busy ? 'Esperando o Google…' : label}</span>
         </button>
       )}
 
       {error && reason !== 'unregistered' && (
         <p className={reason === 'cancelled' ? 'drive-hint' : 'drive-error'} role="alert">
           {error.message}
-          {error instanceof DriveOffError && (
+          {error instanceof GoogleOffError && (
             <>
               {' '}
               <a href={error.url} target="_blank" rel="noopener noreferrer" className="drive-link">
@@ -90,6 +92,26 @@ export function GoogleSignIn({
         </button>
       )}
     </>
+  );
+}
+
+/** Why what is at Google could not be read, and what to do about it. */
+export function GoogleProblem({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  return (
+    <p className="drive-error" role="alert">
+      {error.message}{' '}
+      {error instanceof GoogleOffError && (
+        <>
+          <a className="drive-link" href={error.url} target="_blank" rel="noopener noreferrer">
+            Ligue na página do Google
+          </a>
+          {' e espere uns minutos. '}
+        </>
+      )}
+      <button type="button" className="drive-link" onClick={onRetry}>
+        Tentar de novo
+      </button>
+    </p>
   );
 }
 

@@ -628,6 +628,8 @@ export function EventEditor({
   const formRef = useRef<HTMLFormElement>(null);
   const notesRef = useRef<HTMLTextAreaElement>(null);
   const allContacts = useMemo(() => [...contacts, ...newContacts], [contacts, newContacts]);
+  /** What can only be read has no use for the fields that are empty. */
+  const shows = (has: unknown) => !readOnlyNote || Boolean(has);
 
   useEffect(() => {
     if (isNew) titleRef.current?.focus();
@@ -740,7 +742,7 @@ export function EventEditor({
         className={`cal-sheet${hasCover ? ' has-cover' : ''}`}
         style={{ '--cal-color': effectiveColor } as React.CSSProperties}
         role="dialog"
-        aria-label={isNew ? `Novo ${kindLabel}` : `Editar ${kindLabel}`}
+        aria-label={isNew ? `Novo ${kindLabel}` : readOnlyNote ? `Ver ${kindLabel}` : `Editar ${kindLabel}`}
         onSubmit={handleSubmit}
       >
         {hasCover && (
@@ -757,7 +759,9 @@ export function EventEditor({
         )}
 
         <div className="cal-sheet-top">
-          {!limited ? (
+          {readOnlyNote && !limited ? (
+            <span className="cal-editor-source">{item.origin ? 'Google Agenda' : 'Só para ler'}</span>
+          ) : !limited ? (
             <div className="cal-seg" role="radiogroup" aria-label="Tipo">
               {(['event', 'task'] as CalItemKind[]).map((k) => (
                 <button
@@ -899,7 +903,7 @@ export function EventEditor({
                     />
                   </>
                 )}
-                {!limited && (
+                {!limited && shows(draft.allDay) && (
                   <label className="cal-switch">
                     <input
                       type="checkbox"
@@ -919,7 +923,7 @@ export function EventEditor({
               </div>
             </Prop>
 
-            {!limited && (
+            {!limited && shows(draft.repeat) && (
               <Prop icon={<RepeatIcon size={16} />} label="Repetir" align="start">
                 <div className="cal-field-col">
                   <select
@@ -1066,7 +1070,7 @@ export function EventEditor({
               </Prop>
             )}
 
-            {!limited && (
+            {!limited && shows(draft.reminders?.length) && (
               <Prop icon={<BellIcon size={16} />} label="Lembretes" align="start">
                 <ReminderField
                   value={draft.reminders ?? []}
@@ -1093,7 +1097,7 @@ export function EventEditor({
               </Prop>
             )}
 
-            {!limited && (
+            {!limited && shows(false) && (
               <Prop icon={<PaletteIcon size={16} />} label="Cor">
                 <div className="cal-color-pick" role="radiogroup" aria-label="Cor">
                   <button
@@ -1136,7 +1140,7 @@ export function EventEditor({
               </Prop>
             )}
 
-            {!limited && (
+            {!limited && shows(draft.people?.length) && (
               <Prop icon={<UsersIcon size={16} />} label="Pessoas" align="start">
                 <div className="cal-field-col">
                   <PeopleField
@@ -1158,7 +1162,7 @@ export function EventEditor({
               </Prop>
             )}
 
-            {!limited && (
+            {!limited && shows(draft.location) && (
               <Prop icon={<MapPinIcon size={16} />} label="Local" align="start">
                 <PlaceField
                   value={draft.location ?? ''}
@@ -1169,28 +1173,30 @@ export function EventEditor({
               </Prop>
             )}
 
-            {!limited && (
+            {!limited && shows(draft.link) && (
               <Prop icon={<LinkIcon size={16} />} label="Link" align="start">
                 <LinkField value={draft.link ?? ''} onChange={(link) => set({ link })} />
               </Prop>
             )}
 
-            <Prop icon={<AlignLeftIcon size={16} />} label="Descrição" align="start">
-              <textarea
-                ref={notesRef}
-                className="cal-body-input"
-                placeholder="Detalhes, pauta, o que levar…"
-                rows={3}
-                value={draft.notes ?? ''}
-                onChange={(e) => {
-                  set({ notes: e.target.value });
-                  const el = e.currentTarget;
-                  el.style.height = 'auto';
-                  el.style.height = `${Math.min(360, el.scrollHeight + 2)}px`;
-                }}
-                aria-label="Descrição"
-              />
-            </Prop>
+            {shows(draft.notes) && (
+              <Prop icon={<AlignLeftIcon size={16} />} label="Descrição" align="start">
+                <textarea
+                  ref={notesRef}
+                  className="cal-body-input"
+                  placeholder="Detalhes, pauta, o que levar…"
+                  rows={3}
+                  value={draft.notes ?? ''}
+                  onChange={(e) => {
+                    set({ notes: e.target.value });
+                    const el = e.currentTarget;
+                    el.style.height = 'auto';
+                    el.style.height = `${Math.min(360, el.scrollHeight + 2)}px`;
+                  }}
+                  aria-label="Descrição"
+                />
+              </Prop>
+            )}
           </div>
         </div>
         </fieldset>
@@ -1198,7 +1204,13 @@ export function EventEditor({
         <div className="cal-sheet-foot">
           {readOnlyNote ? (
             <>
-              <span className="cal-hint cal-sheet-keys">{readOnlyNote}</span>
+              {item.origin ? (
+                <a className="cal-inline-link" href={item.origin} target="_blank" rel="noopener noreferrer">
+                  Mudar no Google Agenda <ExternalLinkIcon size={12} />
+                </a>
+              ) : (
+                <span className="cal-hint">{readOnlyNote}</span>
+              )}
               <span className="cal-editor-spacer" />
               <button type="button" className="cal-btn cal-btn--primary" onClick={onClose}>
                 Fechar

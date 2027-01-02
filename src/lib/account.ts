@@ -19,6 +19,8 @@ import {
   takeDriveToken,
   type SignInOptions,
 } from './driveSync';
+import { disconnectGoogleCalendar } from './googleCalendar';
+import { disconnectGoogleMail } from './googleMail';
 import { whenWritesSettled } from './persistence';
 import {
   adoptSession,
@@ -158,6 +160,8 @@ async function emptyDevice(emptyWorkspace: () => Promise<void>): Promise<void> {
   await supabaseSettled();
   // First, or the notes of the next person would go to the folder of this one.
   await disconnectMirrorDirectory();
+  await disconnectGoogleCalendar();
+  await disconnectGoogleMail();
   await emptyWorkspace();
   await whenWritesSettled();
   for (const key of Object.keys(localStorage)) if (PERSONAL.test(key)) localStorage.removeItem(key);

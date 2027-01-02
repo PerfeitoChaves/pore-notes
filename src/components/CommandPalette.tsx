@@ -5,6 +5,7 @@ import {
   parseCalendarData,
   todayIso as calTodayIso,
 } from '../lib/calendar';
+import { withMirror } from '../lib/calendarMirror';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   SHEET_STYLE_OPTIONS,
@@ -63,6 +64,7 @@ import {
   DownloadIcon,
   DumbbellIcon,
   EventsIcon,
+  MailIcon,
   FileDocIcon,
   FilePlusIcon,
   FlashcardsIcon,
@@ -109,6 +111,7 @@ import {
   VideoIcon,
   ZapIcon,
 } from './Icons';
+import { canReadGoogle } from '../lib/googleService';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -251,6 +254,7 @@ interface PaletteEntry {
     | 'calendar'
     | 'finances'
     | 'events'
+    | 'mail'
     | 'library'
     | 'book'
     | 'stream'
@@ -461,6 +465,18 @@ export function CommandPalette({
               keywords: 'eventos casamento festa cronograma fornecedores convidados rsvp datas orcamento',
               icon: 'events' as const,
               run: onOpenEvents,
+            },
+          ]
+        : []),
+      ...(onOpenLibrary && canReadGoogle()
+        ? [
+            {
+              id: 'action-mail',
+              section: 'Ações' as const,
+              label: 'Abrir E-mails (o seu Gmail)',
+              keywords: 'abrir emails e-mail gmail correio mensagens caixa de entrada tags',
+              icon: 'mail' as const,
+              run: () => onOpenLibrary('mail'),
             },
           ]
         : []),
@@ -1395,7 +1411,7 @@ export function CommandPalette({
       for (const note of notes) {
         if (note.trashedAt || note.archived || (note.lock && !unlockedIds.has(note.id))) continue;
         if (getNotePageType(note) !== 'calendar') continue;
-        const data = parseCalendarData(note.content);
+        const data = withMirror(parseCalendarData(note.content));
         const calName = new Map(data.calendars.map((c) => [c.id, c.name]));
         const people = new Map(data.contacts.map((c) => [c.id, c.name]));
         for (const item of data.items) {
@@ -1734,6 +1750,8 @@ export function CommandPalette({
         return <CreditCardIcon size={14} />;
       case 'events':
         return <EventsIcon size={14} />;
+      case 'mail':
+        return <MailIcon size={14} />;
       case 'library':
         return <FolderIcon size={14} />;
       case 'myday':

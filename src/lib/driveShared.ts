@@ -2,17 +2,37 @@
 
 export class DriveAuthError extends Error {}
 
-/** The app's registration at Google has the Drive switched off. */
-export class DriveOffError extends Error {
+/** The app's registration at Google has one of its services switched off. */
+export class GoogleOffError extends Error {
   /** Where to switch it on. */
   readonly url: string;
-  constructor(activationUrl = '') {
-    super('O registro do pore. no Google está com o Drive desligado.');
+  constructor(what: string, service: string, activationUrl = '') {
+    super(`O registro do pore. no Google está com ${what} desligado.`);
     // It came from the network and goes into a link: only a page of Google's will do.
     this.url = /^https:\/\/console\.(cloud|developers)\.google\.com\//.test(activationUrl)
       ? activationUrl
-      : 'https://console.cloud.google.com/apis/library/drive.googleapis.com';
+      : `https://console.cloud.google.com/apis/library/${service}`;
   }
+}
+
+export class DriveOffError extends GoogleOffError {
+  constructor(activationUrl?: string) {
+    super('o Drive', 'drive.googleapis.com', activationUrl);
+  }
+}
+
+/** Why Google said no, as its services tell it. */
+export interface GoogleRefusal {
+  message?: string;
+  errors?: { reason?: string }[];
+  details?: { reason?: string; metadata?: { activationUrl?: string } }[];
+}
+
+/** Where to switch the service on, when it is that it is off (or '', if Google does not say). */
+export function switchOnAt(error: GoogleRefusal | undefined): string | null {
+  const off = error?.details?.find((d) => d.reason === 'SERVICE_DISABLED');
+  if (off) return off.metadata?.activationUrl ?? '';
+  return error?.errors?.some((e) => e.reason === 'accessNotConfigured') ? '' : null;
 }
 
 /** Google was not reached, or no longer is. */

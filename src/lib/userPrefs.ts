@@ -118,11 +118,11 @@ export const VALID_PAGE_WIDTHS: ReadonlySet<PageWidth> = new Set<PageWidth>([
 ]);
 
 const VALID_RAIL_ITEMS: ReadonlySet<RailItem> = new Set<RailItem>([
-  'books', 'gallery', 'files', 'cofre', 'myday', 'calendar', 'finances', 'events', 'graph', 'theme',
+  'books', 'gallery', 'files', 'cofre', 'myday', 'calendar', 'finances', 'events', 'mail', 'graph', 'theme',
 ]);
 const VALID_SIDE_VIEWS: ReadonlySet<SideView> = new Set<SideView>(['pages', 'search', 'books']);
 const VALID_MY_DAY_SECTIONS: ReadonlySet<MyDaySection> = new Set<MyDaySection>([
-  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights', 'finances', 'events',
+  'overdue', 'reading', 'study', 'agenda', 'routine', 'matrix', 'highlights', 'finances', 'events', 'mail',
 ]);
 const VALID_AUTO_LOCK_MINUTES = new Set([0, 5, 15, 30]);
 const VALID_UI_DENSITIES = new Set<UiDensity>(['compact', 'comfortable', 'spacious']);

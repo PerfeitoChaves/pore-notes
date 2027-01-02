@@ -22,6 +22,12 @@ export const download = ({ id, secret }, kind = 'installed') => JSON.stringify({
 
 const outside = globalThis.fetch;
 
+const DRIVE = 'https://www.googleapis.com/auth/drive.appdata';
+/** What the keys and the sessions of each permission are called here, besides the Drive's. */
+const CALENDAR = 'https://www.googleapis.com/auth/calendar.readonly';
+const MAIL = 'https://www.googleapis.com/auth/gmail.readonly';
+const NAMES = { [CALENDAR]: 'agenda', [MAIL]: 'correio' };
+
 /** Google's side: what it knows, who is at the browser, and what was asked of it. */
 function pretendGoogle() {
   const codes = new Map();
@@ -30,6 +36,11 @@ function pretendGoogle() {
     email: 'ana@exemplo.com',
     /** Whether the person ticks the box of the Drive, when Google shows one. */
     drive: true,
+    /** …and whether the person lets the calendar and the list of e-mails be read. */
+    calendar: true,
+    mail: true,
+    /** Whether the sessions that it gave are over, as they are after a week while the app is being tested. */
+    over: false,
     revoked: [],
     renewed: [],
   };
@@ -45,6 +56,12 @@ function pretendGoogle() {
       if (!google.drive) return answer(403, { error: { message: 'Insufficient Permission' } });
       return answer(200, { user: { emailAddress: init.headers.Authorization.replace('Bearer de ', '') } });
     }
+    if (pathname === '/calendar/v3/calendars/primary') {
+      return answer(200, { id: init.headers.Authorization.replace('Bearer agenda de ', '') });
+    }
+    if (hostname + pathname === 'gmail.googleapis.com/gmail/v1/users/me/profile') {
+      return answer(200, { emailAddress: init.headers.Authorization.replace('Bearer correio de ', '') });
+    }
     assert.equal(hostname + pathname, 'oauth2.googleapis.com/token');
     const ask = Object.fromEntries(new URLSearchParams(init.body));
     if (google.clients[ask.client_id] !== ask.client_secret) {
@@ -53,17 +70,25 @@ function pretendGoogle() {
     if (ask.grant_type === 'refresh_token') {
       google.renewed.push(ask.client_id);
       // A session belongs to the registration that opened it.
-      if (ask.refresh_token !== `sessao de ${ask.client_id}`) return answer(400, { error: 'invalid_grant' });
-      return answer(200, { access_token: 'renovado', expires_in: 3600 });
+      const [, what, whose] = /^(sessao|agenda|correio) de (.*)$/.exec(ask.refresh_token) ?? [];
+      if (google.over || whose !== ask.client_id) return answer(400, { error: 'invalid_grant' });
+      return answer(200, { access_token: what === 'sessao' ? 'renovado' : `${what} de novo`, expires_in: 3600 });
     }
     const asked = codes.get(ask.code);
     assert.equal(createHash('sha256').update(ask.code_verifier).digest('base64url'), asked.code_challenge);
     assert.equal(ask.redirect_uri, asked.redirect_uri);
-    const scopes = asked.scope.split(' ').filter((scope) => google.drive || !scope.includes('drive'));
+    const scopes = asked.scope.split(' ')
+      .filter((scope) => (google.drive || scope !== DRIVE) && (google.calendar || scope !== CALENDAR) && (google.mail || scope !== MAIL));
+    // Each key opens only what it was asked for.
+    const name = NAMES[asked.scope];
     const proof = scopes.includes('openid')
       && { id_token: `x.${Buffer.from(JSON.stringify({ aud: ask.client_id, email: google.email, nonce: asked.nonce })).toString('base64url')}.x` };
     return answer(200, {
-      access_token: `de ${google.email}`, expires_in: 3600, refresh_token: `sessao de ${ask.client_id}`, scope: scopes.join(' '), ...proof,
+      access_token: `${name ? `${name} ` : ''}de ${google.email}`,
+      expires_in: 3600,
+      refresh_token: `${name ?? 'sessao'} de ${ask.client_id}`,
+      scope: scopes.join(' '),
+      ...proof,
     });
   };
   /** The person picks the account and says yes: the browser goes back to the PC. Tells what was asked. */

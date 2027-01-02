@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MyDaySection, Note, SaveState } from '../types/note';
+import { getMirror, onMirror } from '../lib/calendarMirror';
 import { applyWidgetEntries, buildWidgetPacket, isDrawnInWidgets, type WidgetEntry } from '../lib/homeWidgets';
 import { financeBadgeItem } from '../lib/financeBadge';
 import { isNativeAndroid, readNativeWidgetInbox, saveNativeWidgetIcons, subscribeNativeWidgetInbox, updateNativeHomeWidgets } from '../lib/poreNative';
@@ -80,12 +81,13 @@ export function useHomeWidgets({
     setSettled((before) => [...before, ...waiting.ids]);
   }, [saveState]);
 
+  const googleEvents = useSyncExternalStore(onMirror, getMirror);
   const latest = useRef({ notes, todayIso, hidden, theme, settled });
   const stale = useRef(true);
   useEffect(() => {
     latest.current = { notes, todayIso, hidden, theme, settled };
     stale.current = true;
-  }, [hidden, notes, settled, theme, todayIso]);
+  }, [googleEvents, hidden, notes, settled, theme, todayIso]);
 
   /** The icons that the phone has from this app, drawn once each time it opens: an update may bring other logos. */
   const drawnIcons = useRef(new Set<string>());
@@ -124,7 +126,7 @@ export function useHomeWidgets({
     if (!isNativeAndroid()) return;
     const timer = window.setTimeout(send, 900);
     return () => window.clearTimeout(timer);
-  }, [drawn, hidden, send, settled, theme, todayIso]);
+  }, [drawn, googleEvents, hidden, send, settled, theme, todayIso]);
 
   // Leaving the app is when the home screen comes into view.
   useEffect(() => {

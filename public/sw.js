@@ -8,6 +8,7 @@ const PRECACHE_URLS = [
   '/manifest.webmanifest',
   '/icon-192.png',
   '/icon-512.png',
+  '/google-g.svg',
 ];
 
 // No skipWaiting(): a new build waits until every tab of the old one closes. Activating it at

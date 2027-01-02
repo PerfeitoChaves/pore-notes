@@ -114,9 +114,11 @@ describe('pore-server', () => {
     assert.deepEqual([mine.dir, mine.copies], [path.join(vaultDir, 'copias'), []]);
   });
 
-  it('lets the page ask GitHub for the latest version', () => {
+  it('lets the page ask GitHub for the latest version, and Google for the calendar and the e-mails', () => {
     const csp = /const CSP_HEADER =\s*"([^"]+)"/.exec(fs.readFileSync(SERVER, 'utf8'))[1];
     assert.match(csp, /connect-src [^;]*https:\/\/api\.github\.com /);
+    assert.match(csp, /connect-src [^;]*https:\/\/www\.googleapis\.com /);
+    assert.match(csp, /connect-src [^;]*https:\/\/gmail\.googleapis\.com /);
   });
 
   it('survives malformed percent-encoding in the path', async () => {

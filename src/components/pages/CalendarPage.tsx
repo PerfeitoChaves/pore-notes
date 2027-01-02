@@ -7,10 +7,17 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { Note } from '../../types/note';
 import { useBackLayer } from '../../hooks/useBackLayer';
+import { useNarrowScreen } from '../../hooks/useNarrowScreen';
+import { usePresence } from '../../hooks/usePresence';
+import { getMirror, onMirror, withMirror } from '../../lib/calendarMirror';
+import { getGoogleCalendarLink, onGoogleCalendarLink, readGoogleCalendars } from '../../lib/googleCalendar';
+import { canReadGoogle } from '../../lib/googleService';
+import { followGoogle, type GoogleCalendarInfo } from '../../lib/googleEvents';
 import {
   addDays,
   clockAt,
@@ -23,6 +30,7 @@ import {
   diffDays,
   formatLongDate,
   hhmmOf,
+  isMirror,
   layoutTimedDay,
   listSources,
   minutesOf,
@@ -58,6 +66,7 @@ import {
   replaceCalendarItems,
 } from '../../lib/calendar';
 import { GoalEditor, type GoalTrackOption } from '../calendar/GoalEditor';
+import { GoogleCalendarDialog } from '../calendar/GoogleCalendarDialog';
 import { ImportDialog, SubscribeDialog } from '../calendar/IcsDialogs';
 import { downloadText, exportIcs, mergeImported, parseIcs, slugForFile, type IcsImport } from '../../lib/ics';
 import { fetchIcsFeed } from '../../lib/icsFeed';
@@ -990,6 +999,10 @@ function MiniMonth({
 
 /* ───────────────────────────── Page ───────────────────────────── */
 
+const GoogleMark = ({ size = 14 }: { size?: number }) => <img src="/google-g.svg" alt="" width={size} height={size} />;
+
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+
 export function CalendarPage({
   note,
   allNotes,
@@ -1001,17 +1014,24 @@ export function CalendarPage({
   onSelectNote,
   focusRequest,
 }: CalendarPageProps) {
-  const [data, commit] = useNoteJsonState<CalendarData>(
+  const [page, commit] = useNoteJsonState<CalendarData>(
     note.id,
     note.content,
     parseCalendarData,
     onUpdateContent,
   );
+  const googleEvents = useSyncExternalStore(onMirror, getMirror);
+  const googleLink = useSyncExternalStore(onGoogleCalendarLink, getGoogleCalendarLink);
+  /** The page with the events of Google's calendars. What is saved is always made from the page alone. */
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `withMirror` reads `googleEvents`
+  const data = useMemo(() => withMirror(page), [page, googleEvents]);
   const ctx = useContextMenu();
   const [view, setViewState] = useState<CalView>(readView);
   const [today, setToday] = useState(todayIso);
   const [cursor, setCursor] = useState(todayIso);
-  const [railOpen, setRailOpen] = useState(() => {
+  const narrow = useNarrowScreen();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [railPinned, setRailPinned] = useState(() => {
     try {
       return localStorage.getItem(RAIL_KEY) !== '0';
     } catch {
@@ -1023,9 +1043,16 @@ export function CalendarPage({
   const [createMenu, setCreateMenu] = useState(false);
   const [goalEditor, setGoalEditor] = useState<{ goal: CalGoal; isNew: boolean } | null>(null);
   const [subscribeOpen, setSubscribeOpen] = useState(false);
+  /** When it was opened: again right after closing, it starts anew. */
+  const [googleOpen, setGoogleOpen] = useState(0);
   const [pendingImport, setPendingImport] = useState<{ fileName: string; parsed: IcsImport } | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [newCalName, setNewCalName] = useState<string | null>(null);
+  /** The panel beside the days. On a phone it comes over them, when it is asked for. */
+  const drawer = usePresence(narrow && drawerOpen);
+  const railOpen = narrow ? drawer.mounted : railPinned;
+  const closeDrawer = () => setDrawerOpen(false);
+  useBackLayer(narrow && drawerOpen, closeDrawer);
   // Android's back closes the create menu and cancels the new calendar's name, like Escape,
   // before it can leave the page. Both live in the rail, so they count only while it is open.
   useBackLayer(createMenu && railOpen && !readOnly, () => setCreateMenu(false));
@@ -1049,7 +1076,11 @@ export function CalendarPage({
   }, []);
 
   const toggleRail = () => {
-    setRailOpen((open) => {
+    if (narrow) {
+      setDrawerOpen((open) => !open);
+      return;
+    }
+    setRailPinned((open) => {
       try {
         localStorage.setItem(RAIL_KEY, open ? '0' : '1');
       } catch {
@@ -1418,16 +1449,17 @@ export function CalendarPage({
   const duplicateOccurrence = useCallback(
     (occ: CalOccurrence) => {
       if (readOnly || occ.sourceKind !== 'native') return;
+      const series = data.items.find((i) => i.id === occ.itemId);
+      if (!series) return;
       commit((prev) => {
-        const series = prev.items.find((i) => i.id === occ.itemId);
-        if (!series) return prev;
         const item = series.repeat ? resolveOccurrence(series, occ.seriesDate) : series;
         const now = Date.now();
         const copy: CalItem = {
           ...item,
           id: makePageItemId('cal'),
           uid: undefined,
-          calendarId: prev.calendars.find((c) => c.id === item.calendarId)?.subscription ? DEFAULT_CALENDAR_ID : item.calendarId,
+          origin: undefined,
+          calendarId: isMirror(prev.calendars.find((c) => c.id === item.calendarId)) ? DEFAULT_CALENDAR_ID : item.calendarId,
           title: item.title ? `${item.title} (cópia)` : '',
           repeat: undefined,
           done: false,
@@ -1440,7 +1472,7 @@ export function CalendarPage({
         return { ...prev, items: [...prev.items, copy] };
       });
     },
-    [commit, readOnly],
+    [commit, readOnly, data.items],
   );
 
   const setItemColor = useCallback(
@@ -1689,9 +1721,25 @@ export function CalendarPage({
       settings: { ...prev.settings, hiddenSources: prev.settings.hiddenSources.filter((s) => s !== `native:${id}`) },
     }));
 
+  const googleCalendars = useMemo(
+    () => page.calendars.flatMap((c): GoogleCalendarInfo[] => (c.google ? [{ id: c.google, name: c.name, color: c.color }] : [])),
+    [page.calendars],
+  );
+  const follow = (chosen: GoogleCalendarInfo[]) => {
+    commit((prev) => followGoogle(prev, chosen));
+    setGoogleOpen(0);
+  };
+  const googleProblem = (googleId: string | undefined): string | null => {
+    if (!googleId) return null;
+    if (!googleLink) return 'não conectado neste aparelho';
+    if (googleLink.missing?.includes(googleId)) return `não está na conta ${googleLink.email ?? 'conectada neste aparelho'}`;
+    return googleLink.problem ?? null;
+  };
+
   const addCalendarMenu = (e: React.MouseEvent) =>
     ctx(() => [
       { label: 'Nova agenda', icon: <PlusIcon size={14} />, onSelect: () => setNewCalName('') },
+      canReadGoogle() && { label: 'Google Agenda…', icon: <GoogleMark />, onSelect: () => setGoogleOpen(Date.now()) },
       { label: 'Assinar agenda por link (Google, Proton…)', icon: <LinkIcon size={14} />, onSelect: () => setSubscribeOpen(true) },
       { label: 'Importar arquivo .ics…', icon: <UploadIcon size={14} />, onSelect: pickImportFile },
       { kind: 'separator' },
@@ -1891,10 +1939,18 @@ export function CalendarPage({
         onSelect: () => {
           const cal = data.calendars.find((c) => c.id === source.calendarId);
           if (cal?.subscription) void refreshSubscription(cal.id, cal.subscription.url);
+          // How it goes shows in the row.
+          if (cal?.google) void readGoogleCalendars([cal.google]).catch(() => {});
         },
       },
+      canReadGoogle() &&
+        Boolean(data.calendars.find((c) => c.id === source.calendarId)?.google) && {
+          label: 'Escolher agendas do Google…',
+          icon: <GoogleMark />,
+          onSelect: () => setGoogleOpen(Date.now()),
+        },
       source.readOnly && {
-        label: 'Parar de assinar',
+        label: 'Tirar deste calendário',
         icon: <TrashIcon size={14} />,
         danger: true,
         onSelect: () => unsubscribe(source.calendarId as string),
@@ -1923,9 +1979,10 @@ export function CalendarPage({
     setCursor(focusRequest.date);
     if (view === 'list' || isLongView(view)) setView('day');
     const item = data.items.find((i) => i.id === focusRequest.itemId);
+    const readOnlyItem = isMirror(data.calendars.find((c) => c.id === item?.calendarId));
     if (item?.repeat) {
-      setEditor({ item: resolveOccurrence(item, focusRequest.date), isNew: false, source: 'native', seriesDate: focusRequest.date });
-    } else if (item) setEditor({ item, isNew: false, source: 'native' });
+      setEditor({ item: resolveOccurrence(item, focusRequest.date), isNew: false, source: 'native', seriesDate: focusRequest.date, readOnly: readOnlyItem });
+    } else if (item) setEditor({ item, isNew: false, source: 'native', readOnly: readOnlyItem });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRequest?.token]);
 
@@ -2027,12 +2084,23 @@ export function CalendarPage({
     if (s.kind === 'agenda') return 'Página Agenda';
     if (s.kind === 'routine') return 'Página de rotina (hábitos)';
     if (s.kind === 'holiday') return 'Feriados nacionais, pontos facultativos e datas comemorativas';
-    const sub = data.calendars.find((c) => c.id === s.calendarId)?.subscription;
+    const calendar = data.calendars.find((c) => c.id === s.calendarId);
+    if (calendar?.google) {
+      const problem = googleProblem(calendar.google);
+      if (problem) return `Google Agenda: ${problem}`;
+      return googleLink?.readAt ? `Google Agenda (somente leitura) · atualizada às ${clock(googleLink.readAt)}` : 'Google Agenda (somente leitura)';
+    }
+    const sub = calendar?.subscription;
     if (!sub) return 'Agenda deste calendário';
     if (sub.error) return `Agenda assinada — erro ao atualizar: ${sub.error}`;
     return sub.fetchedAt
-      ? `Agenda assinada (somente leitura) · atualizada às ${new Date(sub.fetchedAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+      ? `Agenda assinada (somente leitura) · atualizada às ${clock(sub.fetchedAt)}`
       : 'Agenda assinada (somente leitura)';
+  };
+
+  const sourceFails = (s: CalendarSourceInfo) => {
+    const calendar = data.calendars.find((c) => c.id === s.calendarId);
+    return Boolean(calendar?.subscription?.error || googleProblem(calendar?.google));
   };
 
   const sourceRow = (s: CalendarSourceInfo) =>
@@ -2063,10 +2131,10 @@ export function CalendarPage({
         <span className="cal-source-name">{s.name}</span>
         {s.readOnly && (
           <span
-            className={`cal-source-sub${data.calendars.find((c) => c.id === s.calendarId)?.subscription?.error ? ' is-error' : ''}`}
+            className={`cal-source-sub${sourceFails(s) ? ' is-error' : ''}`}
             aria-hidden="true"
           >
-            <LinkIcon size={12} />
+            {sourceFails(s) ? '!' : data.calendars.find((c) => c.id === s.calendarId)?.google ? <GoogleMark size={12} /> : <LinkIcon size={12} />}
           </span>
         )}
       </label>
@@ -2075,7 +2143,7 @@ export function CalendarPage({
   return (
     <div className={`cal-page${railOpen ? '' : ' is-rail-closed'}`}>
       <header className="cal-toolbar">
-        <button type="button" className="icon-btn" onClick={toggleRail} aria-label={railOpen ? 'Esconder painel do calendário' : 'Mostrar painel do calendário'} title="Painel do calendário">
+        <button type="button" className="icon-btn" onClick={toggleRail} aria-label={(narrow ? drawerOpen : railPinned) ? 'Esconder painel do calendário' : 'Mostrar painel do calendário'} title="Painel do calendário">
           <SidebarIcon size={16} />
         </button>
         <input
@@ -2118,8 +2186,9 @@ export function CalendarPage({
       </header>
 
       <div className="cal-body">
+        {narrow && drawer.mounted && <div className="cal-rail-scrim" data-motion={drawer.stage} onClick={closeDrawer} />}
         {railOpen && (
-          <aside className="cal-rail" aria-label="Agendas">
+          <aside className="cal-rail" data-motion={narrow ? drawer.stage : undefined} aria-label="Agendas">
             {!readOnly && (
               <div className="cal-create">
                 <button type="button" className="cal-create-btn" onClick={() => openCreate(cursor, isDayless(view) ? null : 9 * 60)} title="Criar (C)">
@@ -2161,7 +2230,10 @@ export function CalendarPage({
               today={today}
               weekStartsOn={weekStartsOn}
               busy={miniBusy}
-              onPick={(d) => setCursor(d)}
+              onPick={(d) => {
+                setCursor(d);
+                closeDrawer();
+              }}
             />
 
             <div className="cal-sources">
@@ -2193,6 +2265,12 @@ export function CalendarPage({
                     if (e.key === 'Escape') setNewCalName(null);
                   }}
                 />
+              )}
+              {!readOnly && canReadGoogle() && (googleCalendars.length === 0 || !googleLink || googleLink.expired) && (
+                <button type="button" className="cal-google-add" onClick={() => setGoogleOpen(Date.now())}>
+                  <GoogleMark />
+                  <span>{googleCalendars.length === 0 ? 'Trazer do Google Agenda' : googleLink ? 'Conectar o Google de novo' : 'Conectar o Google aqui'}</span>
+                </button>
               )}
               {pageSources.length > 0 && (
                 <>
@@ -2391,11 +2469,11 @@ export function CalendarPage({
             key={ed.item.id}
             item={ed.item}
             isNew={ed.isNew}
-            calendars={ed.readOnly ? nativeCalendars : nativeCalendars.filter((c) => !c.subscription)}
+            calendars={ed.readOnly ? nativeCalendars : nativeCalendars.filter((c) => !isMirror(c))}
             contacts={data.contacts}
             ownerNoteId={note.id}
             limited={ed.source === 'agenda' ? 'agenda' : null}
-            readOnlyNote={ed.readOnly ? 'Agenda assinada: edite no app de origem (Google, Proton…).' : undefined}
+            readOnlyNote={ed.readOnly ? 'Mude no app de onde ele vem.' : undefined}
             onSave={saveEditor}
             onDuplicate={
               readOnly || ed.source !== 'native'
@@ -2412,6 +2490,7 @@ export function CalendarPage({
                         ...draft,
                         id: makePageItemId('cal'),
                         uid: undefined,
+                        origin: undefined,
                         calendarId: ed.readOnly ? DEFAULT_CALENDAR_ID : draft.calendarId,
                         title: draft.title ? `${draft.title} (cópia)` : '',
                         done: false,
@@ -2466,6 +2545,9 @@ export function CalendarPage({
       </ModalPresence>
       <ModalPresence value={scopeRequest}>
         {(req) => <ScopeDialog request={req} />}
+      </ModalPresence>
+      <ModalPresence value={googleOpen}>
+        {(opened) => <GoogleCalendarDialog key={opened} followed={googleCalendars} onFollow={follow} onClose={() => setGoogleOpen(0)} />}
       </ModalPresence>
       <ModalPresence value={subscribeOpen}>
         {() => <SubscribeDialog onSubscribe={subscribe} onClose={() => setSubscribeOpen(false)} />}

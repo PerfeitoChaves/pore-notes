@@ -26,7 +26,7 @@ const DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
 
 /* ───────────────────────────── Export ───────────────────────────── */
 
-function escapeText(text: string): string {
+export function escapeText(text: string): string {
   return text.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
 }
 
@@ -62,7 +62,7 @@ function localZone(): string {
 const compactDate = (iso: string) => iso.replace(/-/g, '');
 const compactTime = (hhmm: string) => `${hhmm.replace(':', '')}00`;
 
-function utcStamp(ms: number): string {
+export function utcStamp(ms: number): string {
   return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 }
 

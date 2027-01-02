@@ -26,6 +26,7 @@ import {
   type MediaDiagnosticItem,
   type MediaDiagnosticsReport,
 } from '../lib/mediaDiagnostics';
+import { canReadGoogle } from '../lib/googleService';
 import { downloadBlob, downloadMediaSrc, formatFileSize } from '../lib/mediaStore';
 import { loadReaderPrefs, resetReaderPrefs, saveReaderPrefs } from '../lib/readerPrefs';
 import { parsePrefsBundle, serializePrefs } from '../lib/storage';
@@ -167,6 +168,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
   { id: 'calendar', label: 'Calendário' },
   { id: 'finances', label: 'Finanças' },
   { id: 'events', label: 'Eventos' },
+  { id: 'mail', label: 'E-mails' },
   { id: 'graph', label: 'Galáxia' },
   { id: 'theme', label: 'Tema claro/escuro' },
 ];
@@ -176,6 +178,7 @@ const MY_DAY_SECTION_OPTIONS: { id: MyDaySection; label: string }[] = [
   { id: 'agenda', label: 'Agenda de hoje' },
   { id: 'finances', label: 'Gastos & Assinaturas' },
   { id: 'events', label: 'Eventos & Prazos' },
+  { id: 'mail', label: 'E-mails' },
   { id: 'reading', label: 'Lendo agora' },
   { id: 'study', label: 'Estudos' },
   { id: 'routine', label: 'Rotinas' },
@@ -258,7 +261,7 @@ const SETTINGS_INDEX: Array<[AppSettingsSection, string, string, string]> = [
   ['motion', 'keySound', 'Som das teclas', 'teclado barulho áudio mecânico opera gx digitação'],
   ['motion', 'keySoundPack', 'Tipo de som', 'macio clique máquina de escrever gota kalimba teclado'],
   ['motion', 'keySoundVolume', 'Volume das teclas', 'som teclado alto baixo'],
-  ['myday', 'myDayHidden', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura'],
+  ['myday', 'myDayHidden', 'Cartões do Meu Dia', 'seções hoje esconder agenda estudos leitura emails gmail'],
   ['myday', 'myDayStartup', 'Abrir o Meu Dia ao iniciar', 'inicialização tela inicial'],
   ['editor', 'viewMode', 'Modo padrão das notas', 'markdown blocos leitura'],
   ['editor', 'font', 'Fonte padrão das notas', 'tipografia'],
@@ -1323,7 +1326,7 @@ export function AppSettingsModal({
                       </span>
                     </div>
                     <VisibilityChips<RailItem>
-                      options={RAIL_ITEM_OPTIONS.filter(({ id }) => id !== 'cofre' || hasCofre)}
+                      options={RAIL_ITEM_OPTIONS.filter(({ id }) => (id !== 'cofre' || hasCofre) && (id !== 'mail' || canReadGoogle()))}
                       hidden={prefs.railHidden}
                       label="Itens visíveis na barra de ícones"
                       onChange={(railHidden) => onUpdatePrefs({ railHidden })}
@@ -1434,7 +1437,7 @@ export function AppSettingsModal({
                       </span>
                     </div>
                     <VisibilityChips<MyDaySection>
-                      options={MY_DAY_SECTION_OPTIONS}
+                      options={MY_DAY_SECTION_OPTIONS.filter((card) => card.id !== 'mail' || canReadGoogle())}
                       hidden={prefs.myDayHidden}
                       label="Cartões visíveis no Meu Dia"
                       onChange={(myDayHidden) => onUpdatePrefs({ myDayHidden })}

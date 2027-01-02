@@ -1415,6 +1415,15 @@ export function StarIcon({ filled = false, ...props }: IconProps & { filled?: bo
   );
 }
 
+export function MailIcon(props: IconProps) {
+  return (
+    <SvgBase {...props}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <polyline points="3.6 7 12 13 20.4 7" />
+    </SvgBase>
+  );
+}
+
 export function WavyLineIcon(props: IconProps) {
   return (
     <SvgBase {...props}>
