@@ -314,7 +314,7 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
 
     await st.test('a line tells of the whole conversation', async () => {
       const row = live(page, '.mail-row').first();
-      assert.match(await row.innerText(), /^Não lido\.\s+eu, Souza\s+3\s+\d\d:\d\d|ontem/);
+      assert.match(await row.innerText(), /^Não lido\.\s+eu, Souza\s+3\s+(?:\d\d:\d\d|ontem)\s+Orçamento da festa\s/);
       assert.deepEqual(await row.locator('.mail-tag').allInnerTexts(), ['Casa']);
       assert.equal(await row.locator('.mail-tag-dot').evaluate((dot) => getComputedStyle(dot).backgroundColor), 'rgb(22, 167, 101)');
     });
