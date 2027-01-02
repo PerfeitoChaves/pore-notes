@@ -114,6 +114,34 @@ describe('pore-server', () => {
     assert.deepEqual([mine.dir, mine.copies], [path.join(vaultDir, 'copias'), []]);
   });
 
+  it('never takes pages it cannot read for an empty disk, and brings back the last good copy of broken ones', async () => {
+    const ask = async (action, body) => {
+      const res = await fetch(`http://127.0.0.1:${port}/__pore_vault/${action}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'X-Pore-Client': '1', 'Content-Type': 'application/json' },
+        body: body && JSON.stringify(body),
+      });
+      return { status: res.status, ...(await res.json()) };
+    };
+    const file = path.join(vaultDir, 'notes.json');
+    await ask('write', { key: 'notes', savedAt: 10, data: [{ id: 'a' }] });
+    assert.deepEqual((await ask('read')).records.notes, { savedAt: 10, data: [{ id: 'a' }] });
+
+    // Cut in the middle, as when the power goes.
+    fs.writeFileSync(file, '{"savedAt":20,"data":[{"id":"a"},{"i');
+    assert.deepEqual((await ask('read')).records.notes, { savedAt: 10, data: [{ id: 'a' }] });
+    const aside = fs.readdirSync(vaultDir).find((name) => name.startsWith('notes-danificado-'));
+    assert.match(fs.readFileSync(path.join(vaultDir, aside), 'utf8'), /"savedAt":20/, 'the broken one is kept');
+
+    // Something there that does not open.
+    fs.mkdirSync(file);
+    assert.equal((await ask('read')).status, 500);
+    assert.equal((await ask('write', { key: 'notes', savedAt: 30, data: [] })).ok, false);
+    fs.rmdirSync(file);
+    fs.rmSync(path.join(vaultDir, aside));
+    fs.rmSync(path.join(vaultDir, 'snapshots'), { recursive: true, force: true });
+  });
+
   it('lets the page ask GitHub for the latest version, and Google for the calendar and the e-mails', () => {
     const csp = /const CSP_HEADER =\s*"([^"]+)"/.exec(fs.readFileSync(SERVER, 'utf8'))[1];
     assert.match(csp, /connect-src [^;]*https:\/\/api\.github\.com /);

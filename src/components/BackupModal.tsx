@@ -16,6 +16,8 @@ interface BackupModalProps {
   folderCount: number;
   /** Whether what is here now is copied before the restore. */
   keepsCurrent: boolean;
+  /** Whether other devices take what changes here. */
+  synced: boolean;
   onConfirmDownload: () => void;
   onExport: (options: { includeMedia: boolean; password?: string }) => Promise<void>;
   onDecrypted: (parsed: RestorableBackup) => void;
@@ -28,6 +30,7 @@ export function BackupModal({
   noteCount,
   folderCount,
   keepsCurrent,
+  synced,
   onExport,
   onConfirmDownload,
   onDecrypted,
@@ -296,6 +299,7 @@ export function BackupModal({
                 {keepsCurrent
                   ? 'O que está aqui agora é guardado antes, em Cópia automática: dá para voltar.'
                   : 'Faça um backup antes se desejar preservar o estado atual.'}
+                {synced && ' Os outros aparelhos da sua conta ficam iguais a este.'}
               </p>
 
               {error && <p className="pin-error-msg" role="alert">{error}</p>}

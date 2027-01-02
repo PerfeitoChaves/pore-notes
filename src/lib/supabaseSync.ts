@@ -10,9 +10,9 @@
  *    for Supabase Realtime, with automatic token refresh and strict client-side key validation.
  */
 import type { Note, WorkspaceStructure } from '../types/note.ts';
-import { createSeedNotes } from '../data/seedNotes.ts';
+import { createSeedNotes, createSeedWorkspace } from '../data/seedNotes.ts';
 import { hashText, pool } from './driveShared.ts';
-import type { SyncAdapter, SyncResult } from './driveSync.ts';
+import type { SavedMark, SyncAdapter, SyncResult } from './driveSync.ts';
 import {
   isStudySyncDataEmpty,
   mergeStudySyncData,
@@ -57,15 +57,32 @@ export interface SupabaseSession {
   email: string;
 }
 
+/** A page, or the folders, that the cloud does not have as it is here. */
+export interface RefusedPage {
+  h: string;
+  title: string;
+  why: string;
+  at: number;
+}
+
 export interface SupabaseSyncState {
   enabled: boolean;
   lastSyncAt?: number;
   lastError?: string;
   accountEmail?: string;
-  /** noteId -> last agreed hash and updatedAt timestamp. */
-  notes: Record<string, { h: string; u?: number }>;
+  /**
+   * noteId -> last agreed hash and updatedAt timestamp. `r` is the one the cloud has, when it is not
+   * the same: a page with something this version does not know has another hash here.
+   */
+  notes: Record<string, { h: string; r?: string; u?: number }>;
   structure?: { h: string; u?: number };
   study?: { h: string };
+  /** What does not go up, and why. `h` is the text that was refused, `at` when it was last tried. */
+  refused?: Record<string, RefusedPage>;
+  /** Pages a backup brought back: that they were deleted in the cloud does not count. */
+  restored?: string[];
+  /** How far the storage of this device has to be for `notes` and `structure` to be true. */
+  saved?: SavedMark;
 }
 
 export interface SupabaseNoteRow {
@@ -104,6 +121,9 @@ const OWNER_KEY = 'pore.supabase.owner.v1';
 const VERIFIER_KEY = 'pore.supabase.verifier.v1';
 const FETCH_TIMEOUT_MS = 18_000;
 const TOKEN_REFRESH_MARGIN_MS = 90_000;
+/** How long a page the server refused waits before it is tried again as it is. */
+const REFUSED_WAIT_MS = 5 * 60_000;
+const NO_ROOM = 'Sua conta chegou ao limite de espaço para textos.';
 /** Mirrors the 2 MB CHECK constraint in `supabase/schema.sql`. */
 export const MAX_TEXT_CONTENT_BYTES = 2 * 1024 * 1024;
 const enc = new TextEncoder();
@@ -294,6 +314,9 @@ export function loadSupabaseState(): SupabaseSyncState {
         structure:
           raw.structure && typeof raw.structure.h === 'string' ? raw.structure : undefined,
         study: raw.study && typeof raw.study.h === 'string' ? raw.study : undefined,
+        refused: raw.refused && typeof raw.refused === 'object' ? raw.refused : undefined,
+        restored: Array.isArray(raw.restored) ? raw.restored : undefined,
+        saved: raw.saved && typeof raw.saved.notes === 'number' ? raw.saved : undefined,
       };
     }
   } catch {
@@ -311,7 +334,24 @@ export function saveSupabaseState(state: SupabaseSyncState): void {
  * device that lost its pages and kept this record would erase every one of them from the cloud.
  */
 export function forgetSupabaseBaseline(): void {
-  saveSupabaseState({ ...loadSupabaseState(), notes: {}, structure: undefined, study: undefined });
+  saveSupabaseState({ ...loadSupabaseState(), notes: {}, structure: undefined, study: undefined, saved: undefined });
+}
+
+/**
+ * Forgets it too when the storage has an older version of the pages than the one that was agreed on:
+ * the app closed before saving, or the save failed. What is missing here would pass for something
+ * deleted, and what is old here for something new, and the cloud has the only good copy.
+ */
+export function forgetBaselineIfBehind(loaded: SavedMark): void {
+  const { saved } = loadSupabaseState();
+  if (saved && (loaded.notes < saved.notes || loaded.workspace < saved.workspace)) forgetSupabaseBaseline();
+}
+
+/** A backup brought these back: they go up again, even the ones that were deleted in the cloud. */
+export function markRestoredNotes(ids: string[]): void {
+  const state = loadSupabaseState();
+  const fresh = ids.filter((id) => !Object.prototype.hasOwnProperty.call(state.notes, id));
+  if (fresh.length) saveSupabaseState({ ...state, restored: [...new Set([...(state.restored ?? []), ...fresh])] });
 }
 
 /* ───────────────────────────── Canonical Hashing ───────────────────────────── */
@@ -341,12 +381,46 @@ function computeStudySyncHash(d: StudySyncData): string {
   return hashText(canonical(d));
 }
 
+/** The folders of a new install that nobody used, which the other devices may have deleted long ago. */
+function withoutUnusedSeeds(s: WorkspaceStructure, notes: Note[]): WorkspaceStructure {
+  const used = new Set(notes.filter((n) => !isUntouchedSeed(n)).flatMap((n) => [n.folderId, n.categoryId]));
+  const seed = createSeedWorkspace().structure;
+  const categories = s.categories.filter(
+    (c) => used.has(c.id) || !seed.categories.some((x) => x.id === c.id && x.name === c.name && x.folderId === c.folderId),
+  );
+  const folders = s.folders.filter(
+    (f) =>
+      used.has(f.id) ||
+      categories.some((c) => c.folderId === f.id) ||
+      s.folders.some((x) => x.parentId === f.id) ||
+      !seed.folders.some((x) => x.id === f.id && x.name === f.name),
+  );
+  return { folders, categories };
+}
+
 function isUntouchedSeed(n: Note): boolean {
   const seed = createSeedNotes().find((s) => s.id === n.id);
   return Boolean(seed && n.updatedAt - n.createdAt === seed.updatedAt - seed.createdAt);
 }
 
 /* ───────────────────────────── Row Serialization (Text Only) ───────────────────────────── */
+
+class PageTooBig extends Error {}
+
+/** Without the two things JSON takes and Postgres does not: a null character and half of an emoji. */
+function storable<T>(value: T): T {
+  if (typeof value === 'string') {
+    return value
+      .split('\0')
+      .join('')
+      .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (c) => (c.length === 2 ? c : '\uFFFD')) as T;
+  }
+  if (Array.isArray(value)) return value.map(storable) as T;
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [storable(k), storable(v)])) as T;
+  }
+  return value;
+}
 
 export function noteToSupabaseRow(
   note: Note,
@@ -355,7 +429,7 @@ export function noteToSupabaseRow(
 ): SupabaseNoteRow {
   const contentBytes = enc.encode(note.content ?? '').byteLength;
   if (contentBytes > MAX_TEXT_CONTENT_BYTES) {
-    throw new Error(
+    throw new PageTooBig(
       `A página "${note.title || 'Sem título'}" excede 2 MB de texto e não pôde subir para o Supabase.`,
     );
   }
@@ -373,10 +447,10 @@ export function noteToSupabaseRow(
   return {
     user_id: userId,
     id,
-    title: title ?? '',
-    content: content ?? '',
+    title: storable(title ?? ''),
+    content: storable(content ?? ''),
     page_type: pageType ?? 'note',
-    meta: rest as Record<string, unknown>,
+    meta: storable(rest as Record<string, unknown>),
     content_hash: contentHash,
     created_at: createdAt,
     updated_at: updatedAt,
@@ -499,6 +573,27 @@ async function sbFetch(
   // "0-999/2300": how many there are in all, when it was asked with `count=exact`.
   const total = Number(res.headers.get('Content-Range')?.split('/')[1] || NaN);
   return { ok: res.ok, status: res.status, data, total: Number.isFinite(total) ? total : undefined };
+}
+
+const bodyOf = (res: { data: unknown }) => (res.data as Record<string, unknown>) ?? null;
+
+/** What went wrong with a request, to be thrown. */
+function failure(res: { status: number; data: unknown }): Error {
+  const message = translateSupabaseError(res.status, bodyOf(res));
+  return res.status === 401 ? new SupabaseAuthError(message) : new Error(message);
+}
+
+/**
+ * Whether the server refused what was in the request, and not who asked or the moment. Of the codes of
+ * Postgres: 22 is a value it does not take, 23 a rule of the table, 54 a size, and P0001 our own limit.
+ */
+function isRefusal(res: { status: number; data: unknown }): boolean {
+  return res.status === 413 || (res.status < 500 && /^(22|23|54|P0001)/.test(String(bodyOf(res)?.code ?? '')));
+}
+
+/** The ids a write really reached. A server that does not say is taken at its word. */
+function reached(res: { data: unknown }, asked: string[]): Set<string> {
+  return new Set(Array.isArray(res.data) ? res.data.map((r: { id?: string; key?: string }) => r.id ?? r.key ?? '') : asked);
 }
 
 /** The rows a request brought. Throws what to tell the person if it was refused. */
@@ -903,7 +998,7 @@ export async function disableSupabaseSync(fetchImpl: typeof fetch = fetch): Prom
     ).catch(() => {});
   }
   saveSupabaseSession(null);
-  saveSupabaseState({ enabled: false, notes: {} });
+  saveSupabaseState({ enabled: false, notes: {}, restored: loadSupabaseState().restored });
 }
 
 /* ───────────────────────────── Text-Only 3-Way Sync Engine ───────────────────────────── */
@@ -999,6 +1094,8 @@ async function runSupabaseSyncPass(
     conflicts: 0,
   };
   let needsFollowUp = false;
+  /** What is true of the notes even if the rest of the pass fails. */
+  let sentSoFar: SupabaseSyncState['notes'] | undefined;
 
   try {
     // 1. What the cloud has, by its hashes: the text only comes for what changed.
@@ -1031,20 +1128,43 @@ async function runSupabaseSyncPass(
       ...Object.keys(state.notes),
     ]);
 
-    const ownNoteState = (id: string) =>
-      Object.prototype.hasOwnProperty.call(state.notes, id) ? state.notes[id] : undefined;
+    const restored = new Set(state.restored);
+    const ownNoteState = (id: string): SupabaseSyncState['notes'][string] | undefined =>
+      Object.prototype.hasOwnProperty.call(state.notes, id) ? state.notes[id] : restored.has(id) ? { h: '' } : undefined;
+    const refused: NonNullable<SupabaseSyncState['refused']> = {};
+    const refuse = (id: string, h: string, title: string, why: string) => {
+      refused[id] = { h, title, why, at: Date.now() };
+    };
+    /** Refused a moment ago, and the same: the answer would be the same. */
+    const stillRefused = (id: string, h: string) => {
+      const before = state.refused?.[id];
+      if (!before || before.h !== h || Date.now() - before.at > REFUSED_WAIT_MS) return false;
+      refused[id] = before;
+      return true;
+    };
 
-    const toPushRows: SupabaseNoteRow[] = [];
-    const toTombstoneIds: string[] = [];
+    /** `was` is the row that was there when this device looked, and the only one it may write over. */
+    const toPush: Array<{ row: SupabaseNoteRow; was?: NoteIndexRow }> = [];
+    const queuePush = (note: Note, h: string, was?: NoteIndexRow) => {
+      if (stillRefused(note.id, h)) return;
+      try {
+        toPush.push({ row: noteToSupabaseRow(note, session.userId, h), was });
+      } catch (err) {
+        if (!(err instanceof PageTooBig)) throw err;
+        refuse(note.id, h, note.title, 'Tem mais de 2 MB de texto, e a nuvem não aceita. Divida em mais de uma.');
+      }
+    };
+    const toTombstone: NoteIndexRow[] = [];
     const pendingUpserts: Array<{ note: Note; rh: string }> = [];
     const pendingDeletes: string[] = [];
 
+    const agreedThere = (id: string) => ownNoteState(id)?.r ?? ownNoteState(id)?.h;
     const localHashes = new Map(notes.map((n) => [n.id, computeNoteSyncHash(n, adapter.normalize)]));
     const changedThere = [...remoteMap.values()].filter(
       (row) =>
         row.deleted_at == null &&
         row.content_hash !== localHashes.get(row.id) &&
-        row.content_hash !== ownNoteState(row.id)?.h,
+        row.content_hash !== agreedThere(row.id),
     );
     const texts = await fetchRemoteNotes(config, session.accessToken, changedThere.map((row) => row.id), fetchImpl);
     for (const { id } of changedThere) {
@@ -1066,27 +1186,33 @@ async function runSupabaseSyncPass(
       const lh = localHashes.get(id) ?? '';
       const rh = remoteActive && R ? R.content_hash : '';
       const localChanged = !S || lh !== S.h;
-      const remoteChanged = !S || rh !== S.h;
+      const remoteChanged = !S || rh !== agreedThere(id);
 
       if (L && remoteActive && R) {
         if (lh === rh) {
           state.notes[id] = { h: lh, u: L.updatedAt };
+        } else if (!localChanged && !remoteChanged) {
+          // The same page, with something in the cloud that this version does not know.
         } else if (localChanged && !remoteChanged) {
-          toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+          queuePush(L, lh, R);
         } else if (!localChanged && remoteChanged) {
           const parsed = supabaseRowToNote(R, adapter.normalize);
           if (parsed) pendingUpserts.push({ note: parsed, rh });
         } else {
           // Both changed since last sync: newest wins, losing copy preserved in version history.
           const remoteNote = supabaseRowToNote(R, adapter.normalize);
+          if (!remoteNote) {
+            refuse(id, lh, L.title, 'Na nuvem está salva por uma versão mais nova do pore. Atualize o app neste aparelho.');
+            continue;
+          }
           const seed = !S && isUntouchedSeed(L);
           if (!seed) result.conflicts += 1;
-          if (remoteNote && (seed || remoteNote.updatedAt > L.updatedAt)) {
+          if (seed || remoteNote.updatedAt > L.updatedAt) {
             await adapter.keepConflictCopy(L, { side: 'local', isSeed: seed });
             pendingUpserts.push({ note: remoteNote, rh });
           } else {
-            if (remoteNote) await adapter.keepConflictCopy(remoteNote, { side: 'remote', isSeed: seed });
-            toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+            await adapter.keepConflictCopy(remoteNote, { side: 'remote', isSeed: seed });
+            queuePush(L, lh, R);
           }
         }
       } else if (L && !remoteActive) {
@@ -1094,16 +1220,16 @@ async function runSupabaseSyncPass(
           // Deleted remotely while untouched locally -> remove local copy. A deletion always leaves
           // its mark there: with no row at all, it was the cloud that was emptied, and the note goes up again.
           pendingDeletes.push(id);
-        } else if (R && R.deleted_at != null && Number(R.deleted_at) > L.updatedAt && !S) {
-          // Remote tombstone is newer than untouched local install -> honor deletion.
+        } else if (R && !S && (Number(R.deleted_at) > L.updatedAt || isUntouchedSeed(L))) {
+          // Deleted after it was last written here. A sample page is as new as the install, and says nothing.
           pendingDeletes.push(id);
         } else {
-          toPushRows.push(noteToSupabaseRow(L, session.userId, lh));
+          queuePush(L, lh, R);
         }
       } else if (!L && remoteActive && R) {
         if (S && !remoteChanged) {
           // Deleted locally -> write tombstone remotely so other devices delete too.
-          toTombstoneIds.push(id);
+          toTombstone.push(R);
         } else {
           const parsed = supabaseRowToNote(R, adapter.normalize);
           if (parsed) pendingUpserts.push({ note: parsed, rh });
@@ -1113,60 +1239,109 @@ async function runSupabaseSyncPass(
       }
     }
 
-    // 2. Push note upserts in small batches (50 per request)
-    if (toPushRows.length > 0) {
-      const chunks: SupabaseNoteRow[][] = [];
-      for (let i = 0; i < toPushRows.length; i += 50) {
-        chunks.push(toPushRows.slice(i, i + 50));
+    // 2. Push. Each write says which row it is over: one that changed after the list was read is not
+    // touched, and the next pass compares the two.
+    sentSoFar = state.notes;
+    const sent = (row: SupabaseNoteRow) => {
+      state.notes[row.id] = { h: row.content_hash, u: row.updated_at };
+      result.uploaded += 1;
+    };
+    const why = (res: { status: number; data: unknown }) =>
+      /pore_quota_exceeded/.test(String(bodyOf(res)?.message ?? ''))
+        ? NO_ROOM
+        : `A nuvem recusou: ${translateSupabaseError(res.status, bodyOf(res))}`;
+    /** New pages refused in a row for want of room. After three, the others would hear the same. */
+    let noRoom = 0;
+    const pushNew = async (rows: SupabaseNoteRow[]): Promise<void> => {
+      if (noRoom >= 3) {
+        for (const row of rows) refuse(row.id, row.content_hash, row.title, NO_ROOM);
+        return;
       }
-      for (const batch of chunks) {
-        const upRes = await sbFetch(
-          config,
-          '/rest/v1/pore_notes?on_conflict=user_id,id',
-          {
-            method: 'POST',
-            accessToken: session.accessToken,
-            headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-            body: JSON.stringify(batch),
-          },
-          fetchImpl,
-        );
-        if (!upRes.ok) {
-          throw new Error(
-            translateSupabaseError(upRes.status, (upRes.data as Record<string, unknown>) ?? null),
-          );
+      const res = await sbFetch(
+        config,
+        '/rest/v1/pore_notes?on_conflict=user_id,id&select=id',
+        {
+          method: 'POST',
+          accessToken: session.accessToken,
+          headers: { Prefer: 'resolution=ignore-duplicates,return=representation' },
+          body: JSON.stringify(rows),
+        },
+        fetchImpl,
+      );
+      if (res.ok) {
+        noRoom = 0;
+        const done = reached(res, rows.map((r) => r.id));
+        for (const row of rows) {
+          if (done.has(row.id)) sent(row);
+          else needsFollowUp = true;
         }
-        for (const row of batch) {
-          state.notes[row.id] = { h: row.content_hash, u: row.updated_at };
-          result.uploaded += 1;
-        }
+        return;
       }
+      if (!isRefusal(res)) throw failure(res);
+      // One bad page and the server takes none of them: the good ones go by themselves.
+      if (rows.length > 1) for (const row of rows) await pushNew([row]);
+      else {
+        if (why(res) === NO_ROOM) noRoom += 1;
+        refuse(rows[0].id, rows[0].content_hash, rows[0].title, why(res));
+      }
+    };
+    const isFresh = (x: (typeof toPush)[number]) => !x.was;
+    let batch: SupabaseNoteRow[] = [];
+    let size = 0;
+    for (const { row } of toPush.filter(isFresh)) {
+      if (batch.length && (batch.length === 50 || size + row.content.length > MAX_TEXT_CONTENT_BYTES)) {
+        await pushNew(batch);
+        batch = [];
+        size = 0;
+      }
+      batch.push(row);
+      size += row.content.length;
     }
+    if (batch.length) await pushNew(batch);
+
+    /** The row as this device saw it, and no other. */
+    const sameRow = (was: NoteIndexRow) =>
+      `/rest/v1/pore_notes?id=eq.${encodeURIComponent(was.id)}&user_id=eq.${encodeURIComponent(session.userId)}` +
+      (was.deleted_at == null
+        ? `&content_hash=eq.${encodeURIComponent(was.content_hash)}&deleted_at=is.null`
+        : `&deleted_at=eq.${was.deleted_at}`) +
+      '&select=id';
+    const patchRow = (was: NoteIndexRow, body: Partial<SupabaseNoteRow>) =>
+      sbFetch(
+        config,
+        sameRow(was),
+        {
+          method: 'PATCH',
+          accessToken: session.accessToken,
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify(body),
+        },
+        fetchImpl,
+      );
+    await pool(toPush.filter((x) => !isFresh(x)), 6, async ({ row, was }) => {
+      const { user_id: _user, id, ...body } = row;
+      const res = await patchRow(was!, body);
+      if (res.ok) {
+        if (reached(res, [id]).has(id)) sent(row);
+        else needsFollowUp = true;
+      } else if (isRefusal(res)) refuse(id, row.content_hash, row.title, why(res));
+      else throw failure(res);
+    });
 
     // 3. Push soft-delete tombstones for locally deleted notes
-    if (toTombstoneIds.length > 0) {
-      const now = Date.now();
-      await pool(toTombstoneIds, 4, async (id) => {
-        const patchRes = await sbFetch(
-          config,
-          `/rest/v1/pore_notes?id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(session.userId)}`,
-          {
-            method: 'PATCH',
-            accessToken: session.accessToken,
-            headers: { Prefer: 'return=minimal' },
-            body: JSON.stringify({ deleted_at: now, content: '', title: '', meta: {}, content_hash: '' }),
-          },
-          fetchImpl,
-        );
-        if (!patchRes.ok) {
-          throw new Error(
-            translateSupabaseError(patchRes.status, (patchRes.data as Record<string, unknown>) ?? null),
-          );
-        }
-        delete state.notes[id];
-        result.deletedRemote += 1;
-      });
-    }
+    const now = Date.now();
+    await pool(toTombstone, 4, async (was) => {
+      const res = await patchRow(was, { deleted_at: now, content: '', title: '', meta: {}, content_hash: '' });
+      if (!res.ok) throw failure(res);
+      if (!reached(res, [was.id]).has(was.id)) {
+        // Someone wrote in it meanwhile: the next pass brings it back.
+        needsFollowUp = true;
+        return;
+      }
+      delete state.notes[was.id];
+      result.deletedRemote += 1;
+    });
+    sentSoFar = { ...state.notes };
 
     // 4. Reconcile workspace structure (folders & categories)
     const remoteWsRow = remoteStateRows.find((r) => r.key === 'workspace');
@@ -1175,47 +1350,49 @@ async function runSupabaseSyncPass(
     const agreedStructure = state.structure;
     let pendingStructure: { value: WorkspaceStructure; h: string; u: number } | undefined;
 
+    /** Whether it went: another device may have written it meanwhile, or the server refused it. */
     const pushStateRow = async (
       key: 'workspace' | 'study',
       payload: unknown,
       contentHash: string,
       updatedAt: number,
-    ) => {
+    ): Promise<boolean> => {
+      if (stillRefused(`#${key}`, contentHash)) return false;
+      const was = remoteStateRows.find((r) => r.key === key);
+      const body = { payload: storable(payload), content_hash: contentHash, updated_at: updatedAt };
+      const mine = `user_id=eq.${encodeURIComponent(session.userId)}&key=eq.${key}`;
       const res = await sbFetch(
         config,
-        '/rest/v1/pore_state?on_conflict=user_id,key',
+        was
+          ? `/rest/v1/pore_state?${mine}&content_hash=eq.${encodeURIComponent(was.content_hash)}&select=key`
+          : '/rest/v1/pore_state?on_conflict=user_id,key&select=key',
         {
-          method: 'POST',
+          method: was ? 'PATCH' : 'POST',
           accessToken: session.accessToken,
-          headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-          body: JSON.stringify({
-            user_id: session.userId,
-            key,
-            payload,
-            content_hash: contentHash,
-            updated_at: updatedAt,
-          }),
+          headers: { Prefer: `${was ? '' : 'resolution=ignore-duplicates,'}return=representation` },
+          body: JSON.stringify(was ? body : { user_id: session.userId, key, ...body }),
         },
         fetchImpl,
       );
-      if (!res.ok) {
-        throw new Error(
-          translateSupabaseError(res.status, (res.data as Record<string, unknown>) ?? null),
-        );
+      if (res.ok) {
+        const went = reached(res, [key]).has(key);
+        if (!went) needsFollowUp = true;
+        return went;
       }
+      if (!isRefusal(res)) throw failure(res);
+      refuse(`#${key}`, contentHash, key === 'study' ? 'Progresso de estudo' : 'Pastas e categorias', why(res));
+      return false;
     };
 
     if (!remoteWsRow) {
       const u = Date.now();
-      await pushStateRow('workspace', structure, lsh, u);
-      state.structure = { h: lsh, u };
+      if (await pushStateRow('workspace', structure, lsh, u)) state.structure = { h: lsh, u };
     } else if (lsh !== rsh) {
       const localChanged = !state.structure || lsh !== state.structure.h;
       const remoteChanged = !state.structure || rsh !== state.structure.h;
       if (localChanged && !remoteChanged) {
         const u = Date.now();
-        await pushStateRow('workspace', structure, lsh, u);
-        state.structure = { h: lsh, u };
+        if (await pushStateRow('workspace', structure, lsh, u)) state.structure = { h: lsh, u };
       } else {
         const remoteStructure = adapter.normalizeStructure(await remotePayload('workspace'));
         if (remoteStructure) {
@@ -1224,19 +1401,21 @@ async function runSupabaseSyncPass(
               const seen = new Set(a.map((x) => x.id));
               return [...a, ...b.filter((x) => !seen.has(x.id))];
             };
+            const own = withoutUnusedSeeds(structure, notes);
             const merged: WorkspaceStructure = state.structure
               ? {
                   folders: merge(structure.folders, remoteStructure.folders),
                   categories: merge(structure.categories, remoteStructure.categories),
                 }
               : {
-                  folders: merge(remoteStructure.folders, structure.folders),
-                  categories: merge(remoteStructure.categories, structure.categories),
+                  folders: merge(remoteStructure.folders, own.folders),
+                  categories: merge(remoteStructure.categories, own.categories),
                 };
             const mh = computeStructureSyncHash(adapter.normalizeStructure(merged) ?? merged);
             const u = Date.now();
-            await pushStateRow('workspace', merged, mh, u);
-            pendingStructure = { value: merged, h: mh, u };
+            if (mh === rsh || (await pushStateRow('workspace', merged, mh, u))) {
+              pendingStructure = { value: merged, h: mh, u };
+            }
           } else {
             pendingStructure = {
               value: remoteStructure,
@@ -1258,15 +1437,13 @@ async function runSupabaseSyncPass(
     if (!remoteStudyRow) {
       state.study = undefined;
       if (!isStudySyncDataEmpty(localStudy)) {
-        await pushStateRow('study', localStudy, lsth, Date.now());
-        state.study = { h: lsth };
+        if (await pushStateRow('study', localStudy, lsth, Date.now())) state.study = { h: lsth };
       }
     } else if (lsth !== rsth) {
       const localChanged = !state.study || lsth !== state.study.h;
       const remoteChanged = !state.study || rsth !== state.study.h;
       if (localChanged && !remoteChanged) {
-        await pushStateRow('study', localStudy, lsth, Date.now());
-        state.study = { h: lsth };
+        if (await pushStateRow('study', localStudy, lsth, Date.now())) state.study = { h: lsth };
       } else {
         const remoteStudy = normalizeStudySyncData(await remotePayload('study'));
         if (remoteStudy) {
@@ -1276,10 +1453,7 @@ async function runSupabaseSyncPass(
           if (mh !== computeStudySyncHash(current)) {
             writeStudySyncData(merged, 'sync');
           }
-          if (mh !== rsth) {
-            await pushStateRow('study', merged, mh, Date.now());
-          }
-          state.study = { h: mh };
+          if (mh === rsth || (await pushStateRow('study', merged, mh, Date.now()))) state.study = { h: mh };
         }
       }
     } else {
@@ -1309,7 +1483,8 @@ async function runSupabaseSyncPass(
           continue;
         }
         finalUpserts.push(item.note);
-        state.notes[item.note.id] = { h: item.rh, u: item.note.updatedAt };
+        const h = computeNoteSyncHash(item.note, adapter.normalize);
+        state.notes[item.note.id] = { h, u: item.note.updatedAt, ...(h === item.rh ? {} : { r: item.rh }) };
         result.downloaded += 1;
       }
 
@@ -1362,10 +1537,14 @@ async function runSupabaseSyncPass(
     state.lastSyncAt = Date.now();
     state.lastError = undefined;
     state.accountEmail = session.email;
+    state.refused = Object.keys(refused).length ? refused : undefined;
+    state.saved = adapter.savedMark?.();
     const latest = loadSupabaseState();
     saveSupabaseState({
       ...latest,
       ...state,
+      // A backup may have been restored in the meantime.
+      restored: latest.restored?.filter((id) => !(restored.has(id) && state.notes[id])),
       enabled: latest.enabled,
     });
 
@@ -1373,7 +1552,12 @@ async function runSupabaseSyncPass(
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Falha ao sincronizar com o Supabase.';
     const latest = loadSupabaseState();
-    saveSupabaseState({ ...latest, lastError: message });
+    saveSupabaseState({
+      ...latest,
+      // What already went up: an edit made from now on is not one made on two devices.
+      ...(sentSoFar && latest.enabled ? { notes: sentSoFar, saved: adapter.savedMark?.() } : {}),
+      lastError: message,
+    });
     throw err;
   }
 }

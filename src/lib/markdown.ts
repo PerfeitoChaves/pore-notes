@@ -423,8 +423,9 @@ export function splitTableRow(line: string): string[] {
   const cells: string[] = [];
   let current = '';
   for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
-      current += '|';
+    // As the editor writes them: left as they are, the backslashes would double at every save.
+    if (trimmed[i] === '\\' && (trimmed[i + 1] === '|' || trimmed[i + 1] === '\\')) {
+      current += trimmed[i + 1];
       i += 1;
     } else if (trimmed[i] === '|') {
       cells.push(current.trim());

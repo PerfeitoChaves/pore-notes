@@ -39,6 +39,7 @@ interface UseWorkspaceSyncOptions {
   unlockedIds: Set<string>;
   getBackupSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
   applyRemoteChanges: SyncAdapter['apply'];
+  savedMark: NonNullable<SyncAdapter['savedMark']>;
   createNewNote: (
     opts?: {
       pageType?: PageType;
@@ -114,6 +115,7 @@ export function useWorkspaceSync({
   unlockedIds,
   getBackupSnapshot,
   applyRemoteChanges,
+  savedMark,
   createNewNote,
   updateNote,
   pushFallbackHistorySnap,
@@ -293,10 +295,11 @@ export function useWorkspaceSync({
           throw new Error('Conflito pendente. Não foi possível preservar as duas versões.');
         }
       },
+      savedMark,
       normalize: normalizeNote,
       normalizeStructure: normalizeWorkspaceStructure,
     }),
-    [getBackupSnapshot, applyRemoteChanges],
+    [getBackupSnapshot, applyRemoteChanges, savedMark],
   );
 
   const {
@@ -306,8 +309,9 @@ export function useWorkspaceSync({
   } = useSupabaseSync(driveAdapter, notes, folders, categories, readOnly);
 
   const supabaseActive = supabaseStatus.phase !== 'off';
+  // Since the app opened, and not some day: a page still on its way would leave its files with no owner.
   const supabaseNotesSynced =
-    !supabaseActive || (supabaseStatus.phase === 'idle' && Boolean(supabaseStatus.lastSyncAt));
+    !supabaseActive || (supabaseStatus.phase === 'idle' && Boolean(supabaseStatus.lastResult));
 
   const {
     status: driveStatus,
@@ -489,7 +493,8 @@ export function useWorkspaceSync({
     supabaseStatus.pending ||
       driveStatus.pending ||
       pendingDriveConflicts.length > 0 ||
-      driveStatus.stuck.length > 0,
+      driveStatus.stuck.length > 0 ||
+      supabaseStatus.refused?.length,
   );
 
   const driveCloudTitle = useMemo(() => {
@@ -530,8 +535,12 @@ export function useWorkspaceSync({
 
     const conflicts = pendingDriveConflicts.length;
     const files = driveStatus.stuck.length;
+    const refused = supabaseStatus.refused?.length ?? 0;
     if (conflicts) {
       segments.push(`${conflicts} ${conflicts === 1 ? 'conflito pendente' : 'conflitos pendentes'}`);
+    }
+    if (refused) {
+      segments.push(`${refused} ${refused === 1 ? 'página não subiu' : 'páginas não subiram'}`);
     }
     if (files) {
       segments.push(`${files} ${files === 1 ? 'arquivo esperando' : 'arquivos esperando'}`);

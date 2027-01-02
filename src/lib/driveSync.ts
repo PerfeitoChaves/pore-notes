@@ -112,6 +112,10 @@ export interface DriveSyncState {
   unused?: Record<string, number>;
   /** mediaId → where Google takes the rest of a file that goes in parts, and which file that is. */
   uploads?: Record<string, { uri: string; key: string }>;
+  /** How far the storage of this device has to be for `notes` and `structure` to be true. */
+  saved?: SavedMark;
+  /** Passes that only looked at the files went by, and what they saw of the notes is not known. */
+  notesSkipped?: boolean;
 }
 
 export function loadDriveState(): DriveSyncState {
@@ -146,6 +150,8 @@ export function loadDriveState(): DriveSyncState {
         stuck: raw.stuck,
         unused: raw.unused,
         uploads: raw.uploads,
+        saved: raw.saved && typeof raw.saved.notes === 'number' ? raw.saved : undefined,
+        notesSkipped: raw.notesSkipped === true,
       };
     }
   } catch {
@@ -178,6 +184,7 @@ const NO_BASELINE = {
   stuck: undefined,
   unused: undefined,
   uploads: undefined,
+  saved: undefined,
 } satisfies Partial<DriveSyncState>;
 
 /**
@@ -187,6 +194,12 @@ const NO_BASELINE = {
  */
 export function forgetDriveBaseline(): void {
   saveDriveState({ ...loadDriveState(), ...NO_BASELINE });
+}
+
+/** See `forgetBaselineIfBehind` in `supabaseSync.ts`: the same, for the notes in Drive. */
+export function forgetDriveBaselineIfBehind(loaded: SavedMark): void {
+  const { saved } = loadDriveState();
+  if (saved && (loaded.notes < saved.notes || loaded.workspace < saved.workspace)) forgetDriveBaseline();
 }
 
 /* ───────────────────────── token cache & local backend auth ───────────────────────── */
@@ -1402,6 +1415,12 @@ export function structureHash(s: WorkspaceStructure): string {
   return hashText(canonical({ f: s.folders.map(strip), c: s.categories.map(strip) }));
 }
 
+/** How far the storage of this device is, by record: see `savedMark` in `persistence.ts`. */
+export interface SavedMark {
+  notes: number;
+  workspace: number;
+}
+
 export interface SyncAdapter {
   getSnapshot: () => Promise<{ notes: Note[]; structure: WorkspaceStructure }>;
   /** From when it resolves, `getSnapshot` gives what it applied. */
@@ -1412,6 +1431,8 @@ export interface SyncAdapter {
     note: Note,
     meta?: { side: 'local' | 'remote'; isSeed?: boolean },
   ) => Promise<void>;
+  /** What the storage must have on the next start for what was agreed on now to be true there. */
+  savedMark?: () => SavedMark;
   normalize: (raw: unknown) => Note | null;
   normalizeStructure: (raw: unknown) => WorkspaceStructure | null;
 }
@@ -1596,6 +1617,13 @@ export function syncWithDrive(adapter: SyncAdapter, opts?: SyncOptions): Promise
   return queuedSync.promise;
 }
 
+/** What is in a page's file is not a page that this version can read. */
+class BrokenPage extends Error {
+  constructor() {
+    super('Página inválida no Drive. A cópia local foi mantida.');
+  }
+}
+
 async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<InternalSyncOutcome> {
   const state = loadDriveState();
   if (!state.enabled) throw new Error('Sincronização desligada.');
@@ -1604,6 +1632,13 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
   let needsFollowUp = false;
   let remoteMutated = false;
   const extras: Record<string, string[]> = { ...state.extraNoteFiles };
+  /**
+   * What is agreed on even if what came does not get saved here. Otherwise, in the next pass a new page
+   * would pass for one deleted on this device, and the old version of another for an edit.
+   */
+  let beforeApply: Pick<DriveSyncState, 'notes' | 'structure'> | undefined;
+  /** One broken page does not hold the others, but the sync is not all right until it goes. */
+  let broken: BrokenPage | undefined;
 
   try {
     if (state.encrypted) await openLockedFolder(state);
@@ -1614,6 +1649,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       !state.remoteMedia ||
       !state.mediaVersions ||
       !state.studyScanned ||
+      (state.notesSkipped && !opts?.mediaOnly) ||
       Date.now() - (state.lastFullSyncAt ?? 0) > FULL_SYNC_INTERVAL_MS;
 
     const remoteNotesFull = new Map<string, DriveFile>();
@@ -1797,11 +1833,15 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     const fetchNote = async (f: DriveFile): Promise<Note> => {
       const bytes = await downloadFile(f.id);
       if (!bytes) throw new Error('Página indisponível no Drive. Tente novamente.');
-      const raw = JSON.parse(dec.decode(readable(bytes)));
-      const note = adapter.normalize(raw);
-      if (!note || note.id !== f.appProperties?.id || (raw.lock && !note.lock)) {
-        throw new Error('Página inválida no Drive. A cópia local foi mantida.');
+      const text = dec.decode(readable(bytes));
+      let raw: Partial<Note> | undefined;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        // Cut in the middle.
       }
+      const note = adapter.normalize(raw);
+      if (!note || note.id !== f.appProperties?.id || (raw?.lock && !note.lock)) throw new BrokenPage();
       return note;
     };
     const ownNoteState = (id: string) =>
@@ -1828,7 +1868,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       delete extras[id];
     };
 
-    await pool([...ids], 4, async (id) => {
+    const compare = async (id: string) => {
       const L = local.get(id);
       const R = getRemoteNote(id);
       const S = ownNoteState(id);
@@ -1884,6 +1924,15 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       } else {
         await dropExtraFiles(id);
         delete state.notes[id];
+      }
+    };
+    await pool([...ids], 4, async (id) => {
+      try {
+        await compare(id);
+      } catch (err) {
+        if (!(err instanceof BrokenPage)) throw err;
+        broken = err;
+        unsettled.add(id);
       }
     });
 
@@ -1950,6 +1999,8 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
                 };
             const mh = structureHash(adapter.normalizeStructure(merged) ?? merged);
             await pushStructure(merged, mh);
+            // Agreed on once it is here too.
+            beforeApply = { notes: state.notes, structure: agreedStructure };
             pendingStructure = { value: merged, h: mh, f: state.structure!.f, u: state.structure!.u };
           } else {
             pendingStructure = { value: remote, h: rsh, f: remoteStructure.id, u: fileStamp(remoteStructure) };
@@ -2008,6 +2059,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     // Mid-flight local edit guard: never clobber a note the user edited while Drive calls were in flight.
     const finalDeletes: string[] = [];
     let finalStructure: WorkspaceStructure | undefined;
+    beforeApply = { notes: { ...state.notes }, structure: pendingStructure ? agreedStructure : state.structure };
 
     if (pendingUpserts.length || pendingDeletes.length || pendingStructure) {
       const snapNow = await adapter.getSnapshot();
@@ -2066,6 +2118,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
         upserts: finalUpserts, deletes: finalDeletes, structure: finalStructure, expected, expectedStructure: lsh,
       });
     }
+    beforeApply = undefined;
     }
 
     // The files of the pages, now that these are through. What was agreed on of one that changed on
@@ -2075,10 +2128,13 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     }
     state.extraNoteFiles = Object.fromEntries(Object.entries(extras).filter(([, f]) => f.length));
     if (!needsFollowUp) {
-      state.changePageToken = nextPageToken || state.changePageToken;
+      // With a broken page, everything is listed again: what it holds must not be taken for agreed on.
+      state.changePageToken = broken ? undefined : nextPageToken || state.changePageToken;
     }
     if (useFull && !needsFollowUp) state.lastFullSyncAt = Date.now();
     if (useFull) state.studyScanned = true;
+    if (!opts?.mediaOnly) state.saved = adapter.savedMark?.();
+    state.notesSkipped = Boolean(opts?.mediaOnly);
     state.lastSyncAt = Date.now();
     state.lastError = undefined;
     const keep = () => {
@@ -2098,7 +2154,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
     keep();
     await syncFiles({
       state, remote: remoteMediaMap, versions: mediaVersions, removed: removedMedia,
-      full: useFull, allowRemotePrune: !opts?.mediaOnly || opts.notesSynced !== false,
+      full: useFull, allowRemotePrune: !broken && (!opts?.mediaOnly || opts.notesSynced !== false),
       asked: Boolean(opts?.forceFull), conflicts: result.conflicts > 0,
       came: new Set(finalUpserts.map((n) => n.id)), sent: noteUploads, unsettled,
       pages: async () => new Map((await adapter.getSnapshot()).notes.map((n) => [n.id, n])),
@@ -2131,6 +2187,7 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       },
       erase: deleteFile,
     }).finally(keep);
+    if (broken) throw broken;
 
     return { result, needsFollowUp };
   } catch (err) {
@@ -2142,10 +2199,11 @@ async function runSync(adapter: SyncAdapter, opts?: SyncOptions): Promise<Intern
       if (remoteMutated) {
         saveDriveState({
           ...latest,
-          notes: state.notes,
+          notes: (beforeApply ?? state).notes,
           extraNoteFiles: Object.fromEntries(Object.entries(extras).filter(([, f]) => f.length)),
-          structure: state.structure,
+          structure: (beforeApply ?? state).structure,
           study: state.study,
+          saved: adapter.savedMark?.() ?? latest.saved,
           lastError: message,
         });
       } else {

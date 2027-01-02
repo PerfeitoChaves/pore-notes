@@ -65,7 +65,7 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
   };
   /** Another page, written elsewhere by this person, to be found in their account. */
   const wroteElsewhere = (cloud, email, title) => {
-    const id = `00000000-0000-4000-8000-${title.length.toString().padStart(12, '0')}`;
+    const id = cloud.users.get(email) ?? `00000000-0000-4000-8000-${title.length.toString().padStart(12, '0')}`;
     cloud.users.set(email, id);
     cloud.notes.set(`${id}/de-fora`, {
       user_id: id, id: 'de-fora', title, content: 'Veio de outro aparelho.', page_type: 'note', meta: { pinned: false },
@@ -116,6 +116,71 @@ test('Sua conta', { skip, timeout: 240_000 }, async (t) => {
       await until(() => cloud.of(BIA).length > 0, 'nothing came');
       assert.deepEqual(cloud.of(BIA).map((r) => r.title), ['Da Bia']);
       assert.equal(cloud.of(ANA).length, hers, 'leaving erased them from the account');
+    }),
+
+    t.test('a page that came and was not saved here comes again, and is not erased from the account', async (st) => {
+      const { cloud, page, card, openWindow } = await device(st);
+      await google(card).click();
+      await has(card, 'Tudo em dia');
+      /** What the app keeps the notes in, whole: as it is, or as it was. */
+      const storage = (old) => page.evaluate(async (put) => {
+        const db = await new Promise((resolve, reject) => {
+          const opening = indexedDB.open('pore.data.v1');
+          opening.onsuccess = () => resolve(opening.result);
+          opening.onerror = () => reject(opening.error);
+        });
+        const names = [...db.objectStoreNames];
+        const tx = db.transaction(names, put ? 'readwrite' : 'readonly');
+        const ended = new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        const all = {};
+        for (const name of names) {
+          const store = tx.objectStore(name);
+          if (put) store.clear();
+          for (const [key, value] of put?.[name] ?? []) store.put(value, ...(store.keyPath ? [] : [key]));
+          const keys = store.getAllKeys();
+          const values = store.getAll();
+          all[name] = () => keys.result.map((key, i) => [key, values.result[i]]);
+        }
+        await ended;
+        db.close();
+        return Object.fromEntries(Object.entries(all).map(([name, read]) => [name, read()]));
+      }, old);
+      await page.waitForTimeout(600);
+      const before = await storage();
+      wroteElsewhere(cloud, ANA, 'Veio e sumiu');
+      await press(card, 'Sincronizar agora');
+      const came = page.locator('.sidebar').getByText('Veio e sumiu').first();
+      await came.waitFor({ state: 'attached' });
+      await page.waitForTimeout(600);
+      // As if the phone had run out of battery before it was on the disk.
+      await storage(before);
+      await page.reload();
+      await openWindow();
+      await has(card, 'Tudo em dia');
+      await came.waitFor({ state: 'attached' });
+      assert.ok(cloud.of(ANA).some((r) => r.title === 'Veio e sumiu'), 'it was erased from the account');
+    }),
+
+    t.test('says which page the cloud refused and why, and does not let it go from here', async (st) => {
+      const { cloud, card } = await device(st);
+      let refusedHash = '';
+      cloud.refuses = (row) => {
+        refusedHash ||= row.content_hash;
+        return row.content_hash === refusedHash;
+      };
+      await google(card).click();
+      await has(card, ANA);
+      await has(card, 'limite de espaço');
+      await until(() => cloud.of(ANA).length > 1, 'one refused page held the others');
+      assert.equal(await card.getByText('Tudo em dia').count(), 0);
+      if (process.env.PORE_SHOTS) await card.screenshot({ path: `${process.env.PORE_SHOTS}/recusada.png` });
+      await press(card, 'Sair');
+      await press(card, /Sair e tirar as notas/);
+      await has(card, 'este aparelho tem a única cópia');
+      cloud.refuses = null;
     }),
 
     t.test('someone else on the same device is asked, and nothing is joined by itself', async (st) => {

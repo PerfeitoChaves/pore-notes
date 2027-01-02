@@ -31,6 +31,17 @@ describe('Empty lines of a note', () => {
   });
 });
 
+describe('A table of a note', () => {
+  it('reads what it wrote, however many times it is saved', () => {
+    const table = { ...createDefaultTableBlock(), headers: ['Pasta', 'a|b'], rows: [['C:\\Notas\\pore', '\\|'], ['fim\\', '\\\\servidor']] };
+    const once = serializeBlocksToContent([table]);
+    const [read] = parseContentToBlocks(once);
+    assert.ok(read.type === 'table');
+    assert.deepEqual([read.headers, read.rows], [table.headers, table.rows]);
+    assert.equal(serializeBlocksToContent([read]), once);
+  });
+});
+
 describe('Lines opened with a click under the Markdown text', () => {
   const opened = '\n\n\n\n';
 

@@ -23,6 +23,8 @@ export function pretendSupabase() {
     /** Who the person picks at Google when the browser goes there. */
     email: 'ana@exemplo.com',
     codes: new Map(),
+    /** What another device does right before the next write gets here. Called once. */
+    meanwhile: null,
   };
   const json = (status, body, headers = {}) =>
     new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
@@ -44,6 +46,7 @@ export function pretendSupabase() {
     for (const [column, test] of params) {
       if (['select', 'order', 'limit', 'on_conflict'].includes(column)) continue;
       if (test.startsWith('eq.')) left = left.filter((r) => String(r[column]) === test.slice(3));
+      else if (test === 'is.null') left = left.filter((r) => r[column] == null);
       else if (test.startsWith('gt.')) left = left.filter((r) => String(r[column]) > test.slice(3));
       else if (test.startsWith('in.(')) {
         const wanted = new Set(JSON.parse(`[${test.slice(4, -1)}]`));
@@ -98,6 +101,11 @@ export function pretendSupabase() {
       return json(204);
     }
 
+    if (method !== 'GET' && db.meanwhile) {
+      const other = db.meanwhile;
+      db.meanwhile = null;
+      await other();
+    }
     const [table, key] = { '/rest/v1/pore_notes': [db.notes, 'id'], '/rest/v1/pore_state': [db.states, 'key'] }[url.pathname] ?? [];
     if (!table) return json(404, { message: `no ${url.pathname}` });
     const mine = [...table.values()].filter((r) => r.user_id === me);
@@ -107,16 +115,40 @@ export function pretendSupabase() {
       db.sent += JSON.stringify(left).length;
       return res;
     }
-    if (method === 'POST') {
-      for (const row of [body].flat()) {
-        if (row.user_id !== me) return json(403, { message: 'new row violates row-level security policy' });
-        table.set(`${me}/${row[key]}`, { deleted_at: null, ...row });
+    const prefer = headers.get('Prefer') ?? '';
+    /** The rows that were written, for who asks for them. */
+    const wrote = (status, rows) => {
+      if (!prefer.includes('return=representation')) return json(status === 201 ? 201 : 204, null);
+      return json(status, query(rows, new URLSearchParams({ select: url.searchParams.get('select') ?? '*' })).left);
+    };
+    /** What Postgres does not take. One bad row and none of the request goes in. */
+    const refusal = (rows) => {
+      if (/\\u0000/.test(JSON.stringify(rows).replaceAll('\\\\', ''))) {
+        return json(400, { code: '22P05', message: 'unsupported Unicode escape sequence' });
       }
-      return json(201, null);
+      if (rows.some((r) => Buffer.byteLength(r.content ?? '') > 2 * 1024 * 1024)) {
+        return json(400, { code: '23514', message: 'new row for relation "pore_notes" violates check constraint "pore_notes_text_size_cap"' });
+      }
+      return rows.some((r) => db.refuses?.(r)) ? json(400, { code: 'P0001', message: 'pore_quota_exceeded' }) : null;
+    };
+    if (method === 'POST') {
+      const rows = [body].flat();
+      if (rows.some((row) => row.user_id !== me)) return json(403, { message: 'new row violates row-level security policy' });
+      const refused = refusal(rows);
+      if (refused) return refused;
+      const taken = rows.filter((row) => table.has(`${me}/${row[key]}`));
+      if (taken.length && !/resolution=(merge|ignore)-duplicates/.test(prefer)) return json(409, { code: '23505', message: 'duplicate key value' });
+      const fresh = prefer.includes('ignore-duplicates') ? rows.filter((row) => !taken.includes(row)) : rows;
+      for (const row of fresh) table.set(`${me}/${row[key]}`, { deleted_at: null, ...row });
+      return wrote(201, fresh);
     }
     if (method === 'PATCH') {
-      for (const row of query(mine, url.searchParams).left) table.set(`${me}/${row[key]}`, { ...row, ...body });
-      return json(204);
+      const filters = [...url.searchParams].filter(([name]) => name !== 'select');
+      const rows = query(mine, new URLSearchParams(filters)).left.map((row) => ({ ...row, ...body }));
+      const refused = refusal(rows);
+      if (refused) return refused;
+      for (const row of rows) table.set(`${me}/${row[key]}`, row);
+      return wrote(200, rows);
     }
     return json(405, { message: method });
   };

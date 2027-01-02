@@ -157,6 +157,11 @@ export function normalizeNote(item: unknown): Note | null {
  * Returns the notes loaded by `initPersistence()`. Seeds the sample workspace only when
  * nothing has ever been saved.
  */
+/** Whether every page in the record opens. One that does not is left out, and would pass for deleted. */
+export function notesAreWhole(record: unknown): boolean {
+  return Array.isArray(record) && record.every((n) => normalizeNote(n) !== null);
+}
+
 export function loadNotes(): Note[] {
   try {
     if (!hasRecord('notes')) {
