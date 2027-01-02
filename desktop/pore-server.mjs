@@ -179,7 +179,14 @@ function readJsonBody(req) {
 function writeJsonAtomic(filePath, payload) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-  fs.writeFileSync(tmpPath, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+  const file = fs.openSync(tmpPath, 'w', 0o600);
+  try {
+    fs.writeFileSync(file, JSON.stringify(payload), 'utf8');
+    // On the disk before it takes the name of the good one: with the power cut in between, neither would be.
+    fs.fsyncSync(file);
+  } finally {
+    fs.closeSync(file);
+  }
   try {
     fs.chmodSync(tmpPath, 0o600);
   } catch {
@@ -201,6 +208,33 @@ function readJsonSafe(filePath) {
   } catch {
     return null;
   }
+}
+
+const isRecord = (rec) => Boolean(rec) && typeof rec.savedAt === 'number' && 'data' in rec;
+
+/**
+ * The pages, or the folders, as they are on the disk. One that is there and does not open, as when
+ * another program holds it, is an error and not an empty disk: the app would start anew over it. One
+ * that is broken is put aside, and the copy of the last day that has one takes its place.
+ */
+function readVaultRecord(key) {
+  const filePath = path.join(VAULT_DIR, `${key}.json`);
+  let raw;
+  try {
+    raw = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  try {
+    const record = JSON.parse(raw);
+    if (isRecord(record)) return record;
+  } catch {
+    // Broken.
+  }
+  fs.renameSync(filePath, path.join(VAULT_DIR, `${key}-danificado-${Date.now()}.json`));
+  if (key !== 'notes') return null;
+  return listSnapshotFiles().reverse().map((name) => readJsonSafe(path.join(SNAPSHOTS_DIR, name))).find(isRecord) ?? null;
 }
 
 function listSnapshotFiles() {
@@ -368,22 +402,12 @@ async function handleRequest(req, res) {
       sendJson(res, 403, { ok: false, error: 'Origem não autorizada' });
       return;
     }
-    const notesRec = readJsonSafe(path.join(VAULT_DIR, 'notes.json'));
-    const workspaceRec = readJsonSafe(path.join(VAULT_DIR, 'workspace.json'));
-    const snapshots = listSnapshotFiles();
-    sendJson(res, 200, {
-      ok: true,
-      vaultDir: VAULT_DIR,
-      records: {
-        notes:
-          notesRec && typeof notesRec.savedAt === 'number' && 'data' in notesRec ? notesRec : null,
-        workspace:
-          workspaceRec && typeof workspaceRec.savedAt === 'number' && 'data' in workspaceRec
-            ? workspaceRec
-            : null,
-      },
-      snapshots,
-    });
+    try {
+      const records = { notes: readVaultRecord('notes'), workspace: readVaultRecord('workspace') };
+      sendJson(res, 200, { ok: true, vaultDir: VAULT_DIR, records, snapshots: listSnapshotFiles() });
+    } catch {
+      sendJson(res, 500, { ok: false, error: 'Não foi possível ler as notas no disco' });
+    }
     return;
   }
 
@@ -401,8 +425,8 @@ async function handleRequest(req, res) {
         return;
       }
       const targetPath = path.join(VAULT_DIR, `${key}.json`);
-      const existing = readJsonSafe(targetPath);
-      if (existing && typeof existing.savedAt === 'number' && existing.savedAt > savedAt) {
+      const existing = readVaultRecord(key);
+      if (existing && existing.savedAt > savedAt) {
         sendJson(res, 200, {
           ok: true,
           skipped: true,

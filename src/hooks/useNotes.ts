@@ -3,7 +3,8 @@ import { redactNoteTitleInActivityLog } from '../lib/activityLog';
 import { logDiagnostic } from '../lib/diagnostics';
 import { loadDriveState, noteHash, structureHash, type SyncAdapter } from '../lib/driveSync';
 import { normalizeNote, normalizeWorkspaceStructure } from '../lib/storage';
-import { commitWorkspaceChange, trackPendingWrite } from '../lib/persistence';
+import { commitWorkspaceChange, storedMark, trackPendingWrite } from '../lib/persistence';
+import { markRestoredNotes } from '../lib/supabaseSync';
 import type { StoredMediaRecord } from '../lib/mediaStore';
 import type { StoredVersionSnapshot } from '../lib/versionHistory';
 import type { SessionNoteKey } from '../lib/noteLock';
@@ -339,6 +340,15 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     return { notes, structure };
   }, [serializeForStorage]);
 
+  const savedMark = useCallback(
+    () =>
+      storedMark({
+        notes: hasPendingSaveRef.current || pendingEncryptRef.current !== null,
+        workspace: hasPendingStructureSaveRef.current,
+      }),
+    [],
+  );
+
   const restoreWorkspaceBackup = useCallback(
     async (backup: { notes: Note[]; structure: WorkspaceStructure; mediaRecords: StoredMediaRecord[] }) => {
       if (readOnly) throw new Error('Somente leitura.');
@@ -349,6 +359,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
         notes: backup.notes, workspace: backup.structure, media: backup.mediaRecords, versions: [],
       }, () => latestNotesRef.current === current && latestFoldersRef.current === folders &&
         latestCategoriesRef.current === categories);
+      markRestoredNotes(backup.notes.map((n) => n.id));
       // Invalidate any stale in-flight writeRecord callbacks started before restore.
       noteSaveSeqRef.current += 1;
       structureSaveSeqRef.current += 1;
@@ -2588,6 +2599,7 @@ export function useNotes({ readOnly = false }: { readOnly?: boolean } = {}) {
     moveNotesBatchToContainer,
     restoreNotePlaces,
     getBackupSnapshot,
+    savedMark,
     restoreWorkspaceBackup,
     reloadFromStorage,
     applyRemoteChanges,

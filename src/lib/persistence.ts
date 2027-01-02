@@ -23,6 +23,7 @@ import { notifyWorkspaceUpdated } from './tabLock';
 import { commitRecords, DatabaseUnavailable, openDb, readWorkspace,
   type RecordKey, type StoredRecord } from './noteDatabase';
 export type { RecordKey } from './noteDatabase';
+import type { SavedMark } from './driveSync';
 
 const STORE_NAME = 'kv';
 
@@ -105,23 +106,30 @@ interface VaultReadResponse {
   snapshots?: string[];
 }
 
+/** The disk of a busy PC may take a while. Who has no local server gets its 404 at once. */
+const VAULT_TIMEOUT_MS = 10_000;
+/** The local server should have answered with the pages on the disk, and did not. */
+let vaultSilent = false;
+
 async function fetchNativeVaultRecords(): Promise<VaultReadResponse | null> {
   if (!canUseNativeVaultOrigin()) return null;
   try {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? window.setTimeout(() => controller.abort(), 700) : null;
     const res = await fetch('/__pore_vault/read', {
       method: 'GET',
       cache: 'no-store',
       headers: {
         'X-Pore-Client': '1',
       },
-      signal: controller?.signal,
+      signal: AbortSignal.timeout(VAULT_TIMEOUT_MS),
     });
-    if (timer !== null) window.clearTimeout(timer);
+    vaultSilent = res.status >= 500;
     if (!res.ok) return null;
-    const json = (await res.json()) as VaultReadResponse;
-    if (!json.ok) return null;
+    const json = (await res.json().catch((error: unknown) => {
+      // Cut in the middle, and not a page that is no vault at all.
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    })) as VaultReadResponse | null;
+    if (!json?.ok) return null;
     nativeVaultInfo = {
       active: true,
       vaultDir: json.vaultDir ?? null,
@@ -129,9 +137,13 @@ async function fetchNativeVaultRecords(): Promise<VaultReadResponse | null> {
     };
     return json;
   } catch {
+    vaultSilent = true;
     return null;
   }
 }
+
+/** With nothing here and no word from the disk, what is on it is not known: samples saved now would replace it. */
+const SILENT_VAULT = 'O programa do pore. neste PC não conseguiu ler as notas guardadas no disco.';
 
 async function pushRecordToNativeVault(
   key: RecordKey,
@@ -240,11 +252,24 @@ function markIdbHoldsData(): void {
 let db: IDBDatabase | null = null;
 let initPromise: Promise<void> | null = null;
 let lastSavedAt = 0;
+/** `savedAt` of the last version of each record given to the storage, even if it refused it. */
+const given: Record<RecordKey, number> = { notes: 0, workspace: 0 };
 const loaded: Partial<Record<RecordKey, unknown>> = {};
 
 function nextSavedAt(): number {
   lastSavedAt = Math.max(Date.now(), lastSavedAt + 1);
   return lastSavedAt;
+}
+
+/**
+ * The `savedAt` from which the storage has what is in memory now. `pending`: what is still to be saved.
+ * A sync that agreed on a version the storage never got would take the old one for an edit made here.
+ */
+export function storedMark(pending: { notes: boolean; workspace: boolean } = { notes: false, workspace: false }): SavedMark {
+  return {
+    notes: given.notes + (pending.notes ? 1 : 0),
+    workspace: given.workspace + (pending.workspace ? 1 : 0),
+  };
 }
 
 function readLocal(key: string): string | null {
@@ -429,9 +454,10 @@ async function runWorkspaceChange(
           localStorage.setItem(LEGACY_KEYS[key], JSON.stringify(record.data));
           localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
           committedChanges[key] += 1;
+          given[key] = record.savedAt;
           loaded[key] = record.data;
           removeSnapshotIfSuperseded(key, record.savedAt);
-          if (nativeVaultInfo.active) queueDiskWrite(key, record);
+          if (hasVault()) queueDiskWrite(key, record);
         }
         void acknowledgeCaptures(changes.notes);
         notifyWorkspaceUpdated();
@@ -468,9 +494,10 @@ async function runWorkspaceChange(
     markIdbHoldsData();
     for (const [key, record] of entries) {
       committedChanges[key] += 1;
+      given[key] = record.savedAt;
       loaded[key] = record.data;
       removeLocalCopiesIfSuperseded(key, record.savedAt);
-      if (nativeVaultInfo.active) queueDiskWrite(key, record);
+      if (hasVault()) queueDiskWrite(key, record);
     }
     void acknowledgeCaptures(changes.notes);
     notifyWorkspaceUpdated();
@@ -492,6 +519,8 @@ async function runWorkspaceChange(
   }
 }
 
+/** One that did not answer at the start is tried at every save, and the app warns while it fails. */
+const hasVault = () => nativeVaultInfo.active || vaultSilent;
 const vaultFailures = new Set<RecordKey>();
 const diskSeq = { notes: 0, workspace: 0 };
 export function hasVaultFailure() { return vaultFailures.size > 0; }
@@ -514,8 +543,8 @@ export function getStartupProblem(): string | null {
   return startupProblem;
 }
 
-async function initIdb(readOnly = false): Promise<void> {
-  const [rawDatabase, diskVault] = await Promise.all([openDb(), fetchNativeVaultRecords()]);
+async function initIdb(vault: Promise<VaultReadResponse | null>, readOnly: boolean): Promise<void> {
+  const [rawDatabase, diskVault] = await Promise.all([openDb(), vault]);
   const database = attachDbLifecycle(rawDatabase);
   try {
     await recoverPendingChange(database, readOnly);
@@ -544,6 +573,11 @@ async function initIdb(readOnly = false): Promise<void> {
       if (rec) lastSavedAt = Math.max(lastSavedAt, rec.savedAt);
     }
   });
+
+  if (vaultSilent && !winners.notes) {
+    database.close();
+    throw new DatabaseUnavailable(SILENT_VAULT);
+  }
 
   if (!readOnly) {
     // Reconcile legacy or pending records before publishing a snapshot to disk.
@@ -576,12 +610,13 @@ async function initIdb(readOnly = false): Promise<void> {
       }
     }
   }
+  for (const key of keys) given[key] = winners[key]?.savedAt ?? 0;
 
   db = database;
   backend = 'idb';
 }
 
-function initLocal(readOnly = false): void {
+async function initLocal(vault: Promise<VaultReadResponse | null>, readOnly: boolean): Promise<void> {
   // Once IndexedDB has held the workspace it is the source of truth. Whatever survives in
   // localStorage (a close snapshot of one record, say) may be partial or older than it, and
   // seeding or saving on top would later replace the real data. So refuse to run at all;
@@ -595,12 +630,19 @@ function initLocal(readOnly = false): void {
     return;
   }
 
+  const disk = (await vault)?.records;
+  if (vaultSilent && !readLegacy('notes') && !readPending('notes')) {
+    backend = 'unavailable';
+    startupProblem = SILENT_VAULT;
+    return;
+  }
   backend = 'local';
   for (const key of ['notes', 'workspace'] as RecordKey[]) {
-    const best = newest(readLegacy(key), readPending(key));
+    const best = newest(readLegacy(key), readPending(key), disk?.[key]);
     // Only fill in what is found; never drop data that is already loaded.
     if (best) {
       loaded[key] = best.data;
+      given[key] = best.savedAt;
       lastSavedAt = Math.max(lastSavedAt, best.savedAt);
     }
   }
@@ -625,11 +667,11 @@ export function initPersistence(options?: { readOnly?: boolean }): Promise<void>
     suspended = true;
   }
   if (!initPromise) {
-    initPromise = initIdb(readOnly).catch(error => {
-      if (error instanceof DatabaseUnavailable) {
-        backend = 'unavailable';
-        startupProblem = error.message;
-      } else initLocal(readOnly);
+    const vault = fetchNativeVaultRecords();
+    initPromise = initIdb(vault, readOnly).catch(error => {
+      if (!(error instanceof DatabaseUnavailable)) return initLocal(vault, readOnly);
+      backend = 'unavailable';
+      startupProblem = error.message;
     });
   }
   return initPromise;
@@ -713,6 +755,7 @@ export async function writeRecord(
   loaded[key] = data;
 
   const record: StoredRecord = { savedAt: nextSavedAt(), data };
+  given[key] = record.savedAt;
 
   const activeDb = backend === 'idb' ? await ensureOpenDb() : null;
   if (backend === 'local' || !activeDb) {
@@ -721,7 +764,7 @@ export async function writeRecord(
       // Versioned so that, once IndexedDB is back, these edits beat its older copy.
       localStorage.setItem(LEGACY_VERSION_KEYS[key], String(record.savedAt));
       removeSnapshotIfSuperseded(key, record.savedAt);
-      if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
+      if (hasVault()) queueDiskWrite(key, record, Boolean(options.urgent));
       if (key === 'notes') void acknowledgeCaptures(data);
       notifyWorkspaceUpdated();
       return Promise.resolve(true);
@@ -741,7 +784,7 @@ export async function writeRecord(
   const write = commitRecords(activeDb, [[key, record]], undefined, () => !suspended).then(() => {
     markIdbHoldsData();
     removeSnapshotIfSuperseded(key, record.savedAt);
-    if (nativeVaultInfo.active) queueDiskWrite(key, record, Boolean(options.urgent));
+    if (hasVault()) queueDiskWrite(key, record, Boolean(options.urgent));
     if (key === 'notes') void acknowledgeCaptures(data);
     if (!suspended) notifyWorkspaceUpdated();
     return true;

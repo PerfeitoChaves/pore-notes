@@ -440,6 +440,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     moveNotesBatchToContainer,
     restoreNotePlaces,
     getBackupSnapshot,
+    savedMark,
     restoreWorkspaceBackup,
     reloadFromStorage,
     applyRemoteChanges,
@@ -881,6 +882,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
     unlockedIds,
     getBackupSnapshot,
     applyRemoteChanges,
+    savedMark,
     createNewNote,
     updateNote,
     pushFallbackHistorySnap,
@@ -5308,6 +5310,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
             noteCount={notes.length}
             folderCount={folders.length}
             keepsCurrent={Boolean(copies?.on && copies.shelf)}
+            synced={cloudPhase !== 'off'}
             onExport={handleRunExportBackup}
             onConfirmDownload={handleConfirmBackupDownload}
             onDecrypted={(parsed) => setBackupModal({ kind: 'confirm', parsed })}

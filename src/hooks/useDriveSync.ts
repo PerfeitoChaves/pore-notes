@@ -106,6 +106,7 @@ export function useDriveSync(
       }
     },
     keepConflictCopy: (note, meta) => adapterRef.current.keepConflictCopy(note, meta),
+    savedMark: () => adapterRef.current.savedMark?.() ?? { notes: 0, workspace: 0 },
     normalize: (raw) => adapterRef.current.normalize(raw),
     normalizeStructure: (raw) => adapterRef.current.normalizeStructure(raw),
   });

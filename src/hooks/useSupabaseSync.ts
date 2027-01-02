@@ -12,6 +12,7 @@ import {
   SupabaseConfigError,
   syncWithSupabase,
   type RealtimeSubscription,
+  type RefusedPage,
 } from '../lib/supabaseSync';
 import type { Note, WorkspaceCategory, WorkspaceFolder } from '../types/note';
 
@@ -24,6 +25,8 @@ export interface SupabaseStatus {
   lastResult?: SyncResult;
   accountEmail?: string;
   realtimeConnected: boolean;
+  /** What the cloud did not take: this device has the only copy of it as it is now. */
+  refused?: RefusedPage[];
   /** Local edits not yet sent to Supabase. */
   pending?: boolean;
 }
@@ -49,6 +52,7 @@ function initialStatus(): SupabaseStatus {
     lastSyncAt: s.lastSyncAt,
     lastError: s.lastError,
     accountEmail: s.accountEmail,
+    refused: Object.values(s.refused ?? {}),
     realtimeConnected: false,
   };
 }
@@ -105,6 +109,7 @@ export function useSupabaseSync(
       }
     },
     keepConflictCopy: (note, meta) => adapterRef.current.keepConflictCopy(note, meta),
+    savedMark: () => adapterRef.current.savedMark?.() ?? { notes: 0, workspace: 0 },
     normalize: (raw) => adapterRef.current.normalize(raw),
     normalizeStructure: (raw) => adapterRef.current.normalizeStructure(raw),
   });
@@ -159,6 +164,7 @@ export function useSupabaseSync(
         lastSyncAt: latest.lastSyncAt ?? Date.now(),
         lastError: undefined,
         lastResult: result,
+        refused: Object.values(latest.refused ?? {}),
         accountEmail: latest.accountEmail ?? session.email ?? s.accountEmail,
         pending: dirtyRef.current,
       }));

@@ -13,6 +13,7 @@ import {
 import { onlyHere } from '../lib/driveShared';
 import { loadDriveState } from '../lib/driveSync';
 import { formatRelativeTime } from '../lib/storage';
+import { loadSupabaseState, type RefusedPage } from '../lib/supabaseSync';
 import { GoogleSignIn } from './GoogleSignIn';
 import { CheckIcon, RefreshCwIcon } from './Icons';
 
@@ -59,6 +60,7 @@ export function AccountPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(arrivalError);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
+  const refused = status.refused ?? [];
   const [asking, setAsking] = useState<'leave' | 'erase' | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -95,6 +97,7 @@ export function AccountPanel({
         // What has not gone up yet would be lost.
         const sent = (await onSyncNow()) && (driveStatus.phase === 'off' || (await onDriveSyncNow({ forceFull: true })));
         if (!sent) throw new Error('Nem tudo subiu para a nuvem ainda, e as notas continuam aqui. Confira a internet e tente de novo.');
+        if (loadSupabaseState().refused) throw new Error('Nem tudo subiu: a nuvem recusou o que está na lista em Sua conta, e este aparelho tem a única cópia. As notas continuam aqui.');
         if (onlyHere(Object.values(loadDriveState().stuck ?? {}))) throw new Error('Há arquivos que não subiram para o Drive, e este aparelho tem a única cópia. Veja quais são no quadro do Google Drive.');
       }
       await leaveAccount(withNotes ? onEmptyWorkspace : undefined);
@@ -270,9 +273,12 @@ export function AccountPanel({
           <p className="drive-text" role="status">
             {status.phase === 'syncing' && 'Sincronizando…'}
             {status.phase === 'idle' &&
-              (status.lastSyncAt ? `Tudo em dia. Última vez ${formatRelativeTime(status.lastSyncAt)}.` : 'Pronto para sincronizar.')}
+              (status.lastSyncAt
+                ? `${refused.length ? '' : 'Tudo em dia. '}Última vez ${formatRelativeTime(status.lastSyncAt)}.`
+                : 'Pronto para sincronizar.')}
             {status.phase === 'error' && (status.lastError ?? 'Falha ao sincronizar.')}
           </p>
+          {refused.length > 0 && <Refused pages={refused} />}
           {pendingConflictsCount > 0 && onOpenConflictResolver && (
             <div className="drive-conflict-card" role="alert">
               <span>
@@ -311,6 +317,27 @@ export function AccountPanel({
         </>
       )}
     </Card>
+  );
+}
+
+/** What did not go up. The pages that wait for the same reason are told together. */
+function Refused({ pages }: { pages: RefusedPage[] }) {
+  const groups = new Map<string, string[]>();
+  for (const { why, title } of pages) groups.set(why, [...(groups.get(why) ?? []), title || 'Sem título']);
+  return (
+    <ul className="drive-warn drive-stuck" aria-label="Páginas que não subiram">
+      {[...groups].map(([why, titles]) => (
+        <li key={why}>
+          <strong>
+            {titles.slice(0, 3).join(', ')}
+            {titles.length > 3 && ` e mais ${titles.length - 3}`}
+          </strong>
+          <span>
+            {titles.length === 1 ? 'Só está' : 'Só estão'} neste aparelho. {why}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

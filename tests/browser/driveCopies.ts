@@ -1,11 +1,12 @@
 // Sync cases that cost data: two Drive files for one page, reconnecting with newer local
 // edits, folders edited during a merge, a new workspace on a device that was synced,
-// reconnecting with another account, and a folder that an older version locked.
+// reconnecting with another account, a folder that an older version locked, and a device that
+// could not save what it got.
 import { lockedFiles, lockFolder, type Send } from './oldLock';
 import type { Note, WorkspaceStructure } from '../../src/types/note';
 import { createSeedNotes } from '../../src/data/seedNotes';
 import { createNote, normalizeNote, normalizeWorkspaceStructure } from '../../src/lib/storage';
-import { disableDriveSync, enableDriveSync, forgetDriveBaseline, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
+import { disableDriveSync, enableDriveSync, forgetDriveBaseline, forgetDriveBaselineIfBehind, syncWithDrive, type SyncAdapter } from '../../src/lib/driveSync';
 
 const STATE = 'pore.drive.state.v1';
 const check = (ok: unknown, message: string) => {
@@ -50,6 +51,9 @@ function device(start: Note[] = []) {
     notes: start,
     structure: { folders: [], categories: [] } as WorkspaceStructure,
     history: [] as string[],
+    /** How many times its storage has saved, and whether it refuses to. */
+    saves: 1,
+    full: false,
     onSnapshot: undefined as undefined | ((n: number) => void),
     text: (id: string) => d.notes.find((n) => n.id === id)?.content,
     edit: (id: string, content: string, at: number) => {
@@ -62,11 +66,14 @@ function device(start: Note[] = []) {
     async use(fn: () => Promise<unknown>) {
       if (state) localStorage.setItem(STATE, state);
       else localStorage.removeItem(STATE);
-      await fn();
-      state = localStorage.getItem(STATE);
+      try {
+        await fn();
+      } finally {
+        state = localStorage.getItem(STATE);
+      }
     },
     connect: (how?: Parameters<typeof enableDriveSync>[0]) => d.use(() => enableDriveSync(how)),
-    sync: (forceFull = false) => {
+    sync: (forceFull = false, mediaOnly = false) => {
       let snapshots = 0;
       const adapter: SyncAdapter = {
         normalize: normalizeNote,
@@ -75,14 +82,16 @@ function device(start: Note[] = []) {
           d.onSnapshot?.(++snapshots);
           return { notes: d.notes, structure: d.structure };
         },
+        savedMark: () => ({ notes: d.saves, workspace: 1 }),
         apply: async (c) => {
+          if (d.full) throw new Error('Sem espaço');
           const incoming = new Set([...c.upserts.map((n) => n.id), ...c.deletes]);
           d.notes = [...d.notes.filter((n) => !incoming.has(n.id)), ...c.upserts];
           if (c.structure) d.structure = c.structure;
         },
         keepConflictCopy: async (n) => void d.history.push(n.content),
       };
-      return d.use(() => syncWithDrive(adapter, { forceFull }));
+      return d.use(() => syncWithDrive(adapter, { forceFull, mediaOnly }));
     },
   };
   return d;
@@ -271,6 +280,57 @@ async function run() {
   await tablet.sync();
   await phone.sync();
   for (const d of [tablet, phone]) check(ids(d) === 'diary,list,trip', 'The two were not joined');
+
+  // What came and could not be saved is not something this device has, much less something it deleted.
+  phone.edit('diary', 'newer on the phone', 20000);
+  phone.notes = [...phone.notes, note('new', 'made on the phone', 20000)];
+  phone.folder('fnew');
+  await phone.sync();
+  tablet.edit('trip', 'edited on the tablet', 20000);
+  tablet.folder('ftab');
+  tablet.full = true;
+  check(/Sem espaço/.test(await refused(tablet.sync())), 'The storage did not refuse');
+  tablet.full = false;
+  await tablet.sync();
+  await phone.sync();
+  for (const d of [tablet, phone]) {
+    check(d.text('new') === 'made on the phone', 'A page that was not saved here was erased there');
+    check(d.text('diary') === 'newer on the phone', 'The old version replaced the one that was not saved');
+    check(d.text('trip') === 'edited on the tablet', 'The edit made here did not go');
+    check(d.folders() === 'fnew,fpc,ftab', 'A folder that was not saved here was erased there: ' + d.folders());
+  }
+
+  // The app closed before saving: what it opens with is older than what was agreed on.
+  const unsaved = tablet.notes;
+  phone.notes = [...phone.notes, note('late', 'came at the end', 21000)];
+  phone.edit('diary', 'the last one', 21000);
+  await phone.sync();
+  tablet.saves = 2;
+  await tablet.sync();
+  tablet.notes = unsaved;
+  await tablet.use(async () => forgetDriveBaselineIfBehind({ notes: 1, workspace: 1 }));
+  await tablet.sync();
+  await phone.sync();
+  for (const d of [tablet, phone]) {
+    check(d.text('late') === 'came at the end', 'What was not saved was taken for deleted');
+    check(d.text('diary') === 'the last one', 'What was not saved was taken for an edit');
+  }
+
+  // While the texts go by the account, Drive only takes the files. Back to Drive, nothing was missed.
+  phone.edit('diary', 'while the tablet was not looking', 22000);
+  await phone.sync();
+  await tablet.sync(false, true);
+  await tablet.sync();
+  check(tablet.text('diary') === 'while the tablet was not looking', 'An edit made meanwhile was missed');
+
+  // A page that does not open holds nobody else, and is never written over.
+  const meta = { name: 'note-broken.json', appProperties: { k: 'note', id: 'broken', h: 'x', u: '23000' } };
+  await request('/locked/upload/drive/v3/files', {
+    method: 'POST', body: `--b\r\n\r\n${JSON.stringify(meta)}\r\n--b\r\n\r\n{}\r\n--b--`,
+  });
+  phone.edit('trip', 'past the broken one', 23000);
+  for (const d of [phone, tablet, tablet]) check(/inválida/.test(await refused(d.sync())), 'The broken page went unnoticed');
+  check(tablet.text('trip') === 'past the broken one', 'A broken page stopped the others');
 }
 
 run().then(

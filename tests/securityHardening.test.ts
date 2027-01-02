@@ -34,7 +34,7 @@ const { randomToken } = await import('../src/lib/randomId.ts');
 const { AI_CONFIG_STORAGE_KEY, createDefaultAiConfig, loadAiConfig, saveAiConfig } = await import('../src/lib/aiSettings.ts');
 const { serializeBlocksToContent } = await import('../src/lib/blocks.ts');
 const { verifyArchive, sha256 } = await import('../src/lib/archiveIntegrity.ts');
-const { parseWorkspaceBackup, createNote } = await import('../src/lib/storage.ts');
+const { parseWorkspaceBackup, createNote, notesAreWhole } = await import('../src/lib/storage.ts');
 const { mergeStudySyncData } = await import('../src/lib/studySystem.ts');
 const {
   normalizeLockPayload,
@@ -362,5 +362,12 @@ describe('pure-TS SVG sanitizer, URL escaping, AI key encoding, and CSPRNG token
       tokens.add(t);
     }
     assert.equal(tokens.size, 32);
+  });
+});
+
+describe('Notes on this device that do not open', () => {
+  it('are told from notes that were deleted', () => {
+    assert.ok(notesAreWhole([createNote({ title: 'a' }), createNote({ title: 'b' })]) && notesAreWhole([]));
+    for (const broken of [null, {}, [createNote({ title: 'a' }), null], [createNote({ title: 'a' }), { ...createNote({ title: 'b' }), content: undefined }]]) assert.ok(!notesAreWhole(broken));
   });
 });

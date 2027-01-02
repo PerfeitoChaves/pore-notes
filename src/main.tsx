@@ -6,14 +6,16 @@ import { App } from './App';
 import { ContextMenuProvider } from './components/ContextMenu';
 import { OpenElsewhere } from './components/OpenElsewhere';
 import { StorageUnavailable } from './components/StorageUnavailable';
-import { forgetDriveBaseline } from './lib/driveSync';
+import { forgetDriveBaseline, forgetDriveBaselineIfBehind } from './lib/driveSync';
 import { arriveFromGoogle } from './lib/account';
-import { forgetSupabaseBaseline } from './lib/supabaseSync';
+import { forgetBaselineIfBehind, forgetSupabaseBaseline } from './lib/supabaseSync';
 import {
   getPersistenceStatus,
   hasRecord,
   initPersistence,
+  readRecord,
   requestPersistentStorage,
+  storedMark,
   suspendPersistence,
   whenWritesSettled,
 } from './lib/persistence';
@@ -25,6 +27,7 @@ import {
   requestTakeover,
 } from './lib/tabLock';
 import { installMotion } from './lib/motion';
+import { notesAreWhole } from './lib/storage';
 import './index.css';
 
 installMotion();
@@ -150,9 +153,13 @@ async function start(): Promise<void> {
   if (getPersistenceStatus() === 'unavailable') return render(<StorageUnavailable />);
   // A browser may clear the pages and leave the state of the sync. It is of a workspace that is not here
   // any more: with it, every page would pass for one deleted here, and go from the other devices too.
-  if (!hasRecord('notes')) {
+  // The same goes for one that no longer opens.
+  if (!hasRecord('notes') || !notesAreWhole(readRecord('notes'))) {
     forgetDriveBaseline();
     forgetSupabaseBaseline();
+  } else {
+    forgetDriveBaselineIfBehind(storedMark());
+    forgetBaselineIfBehind(storedMark());
   }
   await arriveFromGoogle();
   render(<App />);
