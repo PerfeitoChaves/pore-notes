@@ -1,7 +1,7 @@
 /**
  * An e-mail written in HTML, made safe to be shown in a frame of its own. Whoever wrote it is a stranger:
- * it runs nothing, sends nothing, and until the person says so it does not even fetch its own pictures,
- * which is how a sender finds out that it was opened.
+ * it runs nothing and sends nothing. Its pictures are all it may fetch, and not even those for who does
+ * not want it: that is how a sender finds out that it was opened.
  */
 
 /** What runs, plays, asks or brings something else in. */

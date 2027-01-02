@@ -21,6 +21,8 @@ const [RULES] = /default-src 'self';[^"]+/.exec(await readFile(new URL('../pore-
 const QUOTED = '<div class="gmail_quote"><div class="gmail_attr">Em sex., Ana escreveu:</div><blockquote>Consegue até sábado?</blockquote></div>';
 /** Everything a stranger may try. `OUT` is any address outside. */
 const OUT = 'https://fora.exemplo';
+/** What the shop's e-mail shows from outside, without the one that is there to spy. */
+const PICTURES = ['antiga.png', 'foto.png', 'fundo.png'].map((name) => `${OUT}/${name}`);
 const HOSTILE = `<html><head>
   <meta http-equiv="refresh" content="0;url=${OUT}/refresh"><base href="${OUT}/base/">
   <link rel="stylesheet" href="${OUT}/folha.css">
@@ -407,12 +409,21 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       assert.equal(hash(await readFile(await download.path())), hash(INVOICE));
     });
 
-    await st.test('what a stranger wrote runs nothing and fetches nothing', async () => {
+    await st.test('the pictures from outside are there, and nothing else is fetched, the spy least of all', async () => {
       await box('Promoções').click();
       await open('Só hoje');
+      await shows(() => reader.frameLocator('iframe').getByRole('img', { name: 'A foto' }).evaluate((img) => img.naturalWidth).catch(() => 0), 1);
+      await shows(async () => [...new Set(outside)].sort(), PICTURES);
+      assert.equal(await reader.getByText('As imagens de fora').count(), 0);
+    });
+
+    await st.test('for who does not want them, what a stranger wrote runs nothing and fetches nothing', async () => {
+      await screen.getByRole('button', { name: 'Opções dos e-mails' }).click();
+      await choose('Sempre mostrar imagens');
       const paper = reader.frameLocator('iframe');
       await paper.getByRole('heading', { name: 'Só hoje' }).waitFor();
       await reader.getByText('As imagens de fora estão bloqueadas').waitFor();
+      outside.length = 0;
       await paper.locator('#mau').click();
       await paper.getByRole('button', { name: 'Entrar' }).click();
       await paper.locator('#parte').click();
@@ -465,11 +476,11 @@ test('e-mails', { skip, timeout: 240_000 }, async (t) => {
       assert.match(page.url(), /127\.0\.0\.1/);
     });
 
-    await st.test('the pictures from outside come when the person says so, but never the spy', async () => {
+    await st.test('blocked, they come when the person says so, but never the spy', async () => {
       outside.length = 0;
       await reader.getByRole('button', { name: 'Mostrar imagens' }).click();
       await shows(() => reader.frameLocator('iframe').getByRole('img', { name: 'A foto' }).evaluate((img) => img.naturalWidth).catch(() => 0), 1);
-      await shows(async () => [...new Set(outside)].sort(), ['antiga.png', 'foto.png', 'fundo.png'].map((name) => `${OUT}/${name}`));
+      await shows(async () => [...new Set(outside)].sort(), PICTURES);
       assert.equal(await reader.getByText('As imagens de fora').count(), 0);
       // The next one asks again, unless the person always wants them.
       await box('Entrada').click();

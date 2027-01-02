@@ -56,7 +56,7 @@ export function MailScreen({ dark, onCreateTask, onCreatePage, onNotify }: MailS
   const list = useSyncExternalStore(onMail, () => getMailList(query));
   const tags = useSyncExternalStore(onMail, getMailTags);
   const mail = useSyncExternalStore(onMail, () => getMail(thread));
-  const [pictures, setPictures] = useKept('pore.mail.pictures', PICTURES, 'ask');
+  const [pictures, setPictures] = useKept('pore.mail.pictures', PICTURES, 'always');
   const [asking, setAsking] = useState(false);
   const menuButton = useMenuButton();
   const listRef = useRef<HTMLUListElement>(null);
