@@ -444,6 +444,8 @@ describe('The app on an Android', () => {
       ['abrir galeria', 'Abrir Galeria', '.library-screen'],
       ['abrir arquivos', 'Abrir Arquivos', '.library-screen'],
       ['abrir livros', 'Abrir Livros', '.books-screen'],
+      // Nobody is signed in: it says what it does, and waits.
+      ['abrir emails', 'Abrir E-mails', '.mail-off'],
     ]) {
       await command(words, label);
       await page.locator(place).first().waitFor();

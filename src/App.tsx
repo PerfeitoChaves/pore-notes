@@ -113,6 +113,7 @@ import {
   setLibraryMediaName,
 } from './lib/mediaLibrary';
 import { addTaskToContent } from './lib/calendar';
+import { canReadGoogle } from './lib/googleService';
 import { pageFromMail, type Mail } from './lib/mailList';
 import type { MediaDiagnosticItem } from './lib/mediaDiagnostics';
 import { revealMedia } from './lib/revealMedia';
@@ -252,6 +253,9 @@ const FinancesPage = lazyScreen(() =>
 );
 const EventsPage = lazyScreen(() =>
   import('./components/pages/EventsPage').then((m) => ({ default: m.EventsPage })),
+);
+const MailScreen = lazyScreen(() =>
+  import('./components/MailScreen').then((m) => ({ default: m.MailScreen })),
 );
 const StreamPage = lazyScreen(() =>
   import('./components/pages/StreamPage').then((m) => ({ default: m.StreamPage })),
@@ -3773,6 +3777,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
   const calendarActive = !myDayOpen && getNotePageType(activeNote) === 'calendar';
   const financesActive = myDayOpen && libraryScreen === 'finances';
   const eventsActive = myDayOpen && libraryScreen === 'events';
+  const mailActive = myDayOpen && libraryScreen === 'mail' && !graphOpen;
   // The rail replaces the sidebar's own shortcuts on desktop; phones keep the
   // bottom nav, and focus mode hides all chrome.
   const showRail = !isMobileScreen && !focusMode;
@@ -3812,6 +3817,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           financesPendingCount={financesPendingCount}
           eventsActive={eventsActive && !graphOpen}
           eventsPendingCount={eventsPendingCount}
+          mailActive={mailActive}
           galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
           filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
           cofreActive={cofreShown && !graphOpen}
@@ -3823,6 +3829,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
           onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
           onOpenFinances={leaveGalaxy(handleOpenFinances)}
           onOpenEvents={leaveGalaxy(handleOpenEvents)}
+          onOpenMail={canReadGoogle() ? leaveGalaxy(() => handleOpenLibrary('mail')) : undefined}
           onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
           onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
           onOpenCofre={leaveGalaxy(() => handleOpenLibrary('cofre'))}
@@ -3894,6 +3901,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         onOpenCalendar={leaveGalaxy(handleOpenCalendar)}
         onOpenFinances={leaveGalaxy(handleOpenFinances)}
         onOpenEvents={leaveGalaxy(handleOpenEvents)}
+        onOpenMail={canReadGoogle() ? leaveGalaxy(() => handleOpenLibrary('mail')) : undefined}
         onOpenBooks={leaveGalaxy(() => handleOpenLibrary('books'))}
         onOpenGallery={leaveGalaxy(() => handleOpenLibrary('gallery'))}
         onOpenFiles={leaveGalaxy(() => handleOpenLibrary('files'))}
@@ -3906,6 +3914,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
         financesPendingCount={financesPendingCount}
         eventsActive={eventsActive && !graphOpen}
         eventsPendingCount={eventsPendingCount}
+        mailActive={mailActive}
         booksActive={myDayOpen && libraryScreen === 'books' && !graphOpen}
         galleryActive={myDayOpen && libraryScreen === 'gallery' && !graphOpen}
         filesActive={myDayOpen && libraryScreen === 'files' && !graphOpen}
@@ -4048,7 +4057,9 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                         ? 'Finanças'
                         : libraryScreen === 'events'
                           ? 'Eventos'
-                          : undefined
+                          : libraryScreen === 'mail'
+                            ? 'E-mails'
+                            : undefined
             }
             unlockedProtectedCount={unlockedProtectedCount}
             isPinned={Boolean(activeNote?.pinned)}
@@ -4453,6 +4464,13 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
               )
             ) : libraryScreen === 'cofre' ? (
               <CofreScreen onNotify={showFeedback} />
+            ) : libraryScreen === 'mail' ? (
+              <MailScreen
+                dark={prefs.theme === 'dark'}
+                onNotify={showFeedback}
+                onCreateTask={readOnly ? undefined : handleCreateTaskFromMail}
+                onCreatePage={readOnly ? undefined : handleCreatePageFromMail}
+              />
             ) : (
               <MyDayView
                 notes={myDaySourceNotes}
@@ -4464,6 +4482,7 @@ export function App({ readOnly = false, onRequestWriteAccess }: AppProps = {}) {
                 onOpenFinances={handleOpenFinances}
                 onOpenEvents={handleOpenEvents}
                 onOpenBooks={() => handleOpenLibrary('books')}
+                onOpenMail={() => handleOpenLibrary('mail')}
                 onOpenStudyDeck={handleOpenOrCreateStudyDeck}
                 onNotify={showFeedback}
                 onCreateTaskFromMail={readOnly ? undefined : handleCreateTaskFromMail}

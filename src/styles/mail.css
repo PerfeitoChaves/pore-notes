@@ -1,0 +1,802 @@
+/* The e-mails: where they are kept, the list, and the one that is open. Side by side while there is
+   room, one over the other as it shrinks, and one at a time on a phone. */
+
+.mail-screen {
+  container: mail / inline-size;
+  flex: 1;
+  min-height: 0;
+}
+
+.mail-places {
+  display: grid;
+  grid-template: 'side column reader' minmax(0, 1fr) / 196px minmax(300px, 380px) minmax(0, 1fr);
+  height: 100%;
+}
+
+.mail-side,
+.mail-column,
+.mail-reader {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mail-side {
+  grid-area: side;
+  padding: 20px 10px 20px 16px;
+}
+
+.mail-column {
+  grid-area: column;
+  border-inline: 1px solid var(--border-hairline);
+}
+
+.mail-reader {
+  grid-area: reader;
+}
+
+.mail-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 14px;
+}
+
+.mail-head h1,
+.mail-off h1 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-20);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.mail-head h1 {
+  padding-left: 10px;
+}
+
+.icon-btn.is-asking svg {
+  animation: mail-asking 900ms linear infinite;
+}
+
+@keyframes mail-asking {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .icon-btn.is-asking svg { animation: none; opacity: 0.5; }
+}
+
+/* ── boxes and tags ── */
+
+.mail-boxes {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.mail-boxes h2 {
+  margin: 18px 0 4px;
+  padding-left: 10px;
+  font-size: var(--text-12);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.mail-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: var(--ctl-h-md);
+  padding: 4px 10px;
+  border-radius: 8px;
+  font-size: var(--text-14);
+  color: var(--ink-secondary);
+  text-align: left;
+  overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.mail-box:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.mail-box[aria-current='true'] {
+  background-color: var(--icon-accent-soft);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.mail-tag-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--ink-muted);
+  box-shadow: inset 0 0 0 1px var(--border-specular);
+}
+
+/* ── search and filters ── */
+
+.mail-ask {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  padding: 20px 14px 10px;
+  background-color: var(--bg-canvas);
+}
+
+.mail-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 4px 0 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  color: var(--ink-muted);
+}
+
+.mail-search:focus-within {
+  border-color: var(--border-strong);
+}
+
+.mail-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font: inherit;
+  font-size: var(--text-14);
+}
+
+.mail-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.mail-search .icon-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.mail-filters {
+  display: flex;
+  gap: 6px;
+}
+
+.mail-filter {
+  height: var(--ctl-h-sm);
+  padding: 0 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+  transition: background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+
+@media (hover: hover) {
+  .mail-filter:hover {
+    border-color: var(--border-strong);
+    color: var(--ink-primary);
+  }
+}
+
+.mail-filter[aria-pressed='true'] {
+  border-color: transparent;
+  background-color: var(--icon-accent-soft);
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+/* ── the list ── */
+
+.mail-column > .drive-error {
+  padding: 6px 14px 10px;
+}
+
+.mail-list {
+  margin: 0;
+  padding: 0 6px;
+  list-style: none;
+}
+
+.mail-list > li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.mail-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: baseline;
+  width: 100%;
+  margin: 2px 0;
+  padding: 9px 10px 9px 20px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--ink-secondary);
+  transition: background-color var(--dur-fast) ease;
+}
+
+.mail-row:hover {
+  background-color: var(--bg-hover);
+}
+
+.mail-row[aria-current='true'] {
+  background-color: var(--bg-active);
+}
+
+.mail-row.is-unread::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 16px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--icon-accent);
+}
+
+.mail-row-who {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-14);
+  color: var(--ink-primary);
+}
+
+.mail-row-who > span:not(.sr-only, .mail-row-count),
+.mail-row-subject,
+.mail-row-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mail-row-count {
+  flex-shrink: 0;
+  font-size: var(--text-12);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.mail-row-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-star {
+  display: inline-flex;
+  color: var(--icon-accent);
+}
+
+.mail-row-subject,
+.mail-row-snippet,
+.mail-row > .mail-tags {
+  grid-column: 1 / -1;
+  font-size: var(--text-13);
+}
+
+.mail-row-snippet {
+  color: var(--ink-muted);
+}
+
+.mail-row.is-unread .mail-row-who,
+.mail-row.is-unread .mail-row-subject {
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.mail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.mail-row > .mail-tags {
+  margin-top: 3px;
+}
+
+.mail-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: var(--bg-active);
+  font-size: var(--text-12);
+  color: var(--ink-secondary);
+}
+
+.mail-row[aria-current='true'] .mail-tag {
+  background-color: var(--bg-canvas);
+}
+
+.mail-more {
+  display: block;
+  min-height: 40px;
+  margin: 6px auto 20px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+}
+
+.mail-more:hover:not(:disabled) {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.mail-empty {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 40px 20px;
+  font-size: var(--text-14);
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.mail-empty p {
+  margin: 0;
+}
+
+/* ── the one that is open ── */
+
+.mail-actions {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 20px 8px;
+  background-color: var(--bg-canvas);
+}
+
+.mail-back {
+  display: none;
+}
+
+.mail-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--ctl-h-lg);
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: var(--text-13);
+  /* One is a link among buttons, and each brings its own. */
+  line-height: 20px;
+  color: var(--ink-secondary);
+  text-decoration: none;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.mail-action-short {
+  display: none;
+}
+
+.mail-action:hover {
+  background-color: var(--bg-hover);
+  color: var(--ink-primary);
+}
+
+.mail-open {
+  max-width: 860px;
+  padding: 6px 30px 60px;
+}
+
+.mail-open > h2 {
+  margin: 0 0 10px;
+  font-size: var(--text-20);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+
+.mail-open > .drive-error {
+  margin-top: 14px;
+}
+
+.letter {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.mail-tags + .letter,
+h2 + .letter {
+  margin-top: 16px;
+}
+
+.letter-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 14px;
+  align-items: baseline;
+  width: 100%;
+  padding: 14px 0;
+  text-align: left;
+}
+
+.letter-from {
+  font-size: var(--text-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.letter-address {
+  margin-left: 8px;
+  font-size: var(--text-13);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.letter-when {
+  font-size: var(--text-12);
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.letter-to {
+  grid-column: 1 / -1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+.letter-head[aria-expanded='true'] .letter-to {
+  white-space: normal;
+}
+
+@media (hover: hover) {
+  .letter-head:hover .letter-from {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.letter-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding-bottom: 22px;
+}
+
+.letter-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  background-color: var(--bg-hover);
+  font-size: var(--text-13);
+  color: var(--ink-secondary);
+}
+
+.letter-blocked > span {
+  flex: 1 1 240px;
+}
+
+/* What comes from outside was made for white paper, whatever the theme. */
+.letter-frame {
+  display: block;
+  width: 100%;
+  height: 0;
+  border: 0;
+  border-radius: 10px;
+  background-color: #fff;
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] .letter-frame {
+  border: 12px solid #fff;
+}
+
+/* One that chose no colours is on the paper of the app. */
+.letter-frame.is-plain {
+  border-radius: 0;
+  background-color: transparent;
+}
+
+:root[data-theme='dark'] .letter-frame.is-plain {
+  border: 0;
+  color-scheme: dark;
+}
+
+.letter-none {
+  margin: 0;
+  font-size: var(--text-14);
+  color: var(--ink-muted);
+}
+
+.letter-text {
+  font-size: var(--text-16);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.letter-text p {
+  margin: 0;
+}
+
+.letter-text a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.letter-text details {
+  margin: 12px 0;
+  color: var(--ink-muted);
+}
+
+.letter-text summary {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 8px;
+  background-color: var(--bg-active);
+  font-size: var(--text-14);
+  font-weight: 600;
+  letter-spacing: 1px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.letter-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.letter-files > li {
+  max-width: 100%;
+}
+
+.letter-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 0 14px 0 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  font-size: var(--text-13);
+  color: var(--ink-primary);
+  transition: border-color var(--dur-fast) ease;
+}
+
+.letter-file:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+.letter-file svg {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+.letter-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.letter-file-size {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+}
+
+/* ── before it is connected ── */
+
+.mail-off {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: 72px 24px;
+}
+
+.mail-off p {
+  margin: 0;
+  font-size: var(--text-16);
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.mail-off .mail-off-note {
+  font-size: var(--text-13);
+  color: var(--ink-muted);
+}
+
+/* ── with less room ── */
+
+@container mail (max-width: 1080px) {
+  .mail-places {
+    grid-template: 'side reader' auto 'column reader' minmax(0, 1fr) / minmax(280px, 340px) minmax(0, 1fr);
+  }
+
+  /* The boxes are one line over the list, which runs off the side. */
+  .mail-side {
+    padding: 16px 0 0;
+    overflow: visible;
+    border-right: 1px solid var(--border-hairline);
+  }
+
+  .mail-head {
+    margin-bottom: 8px;
+    padding: 0 10px 0 6px;
+  }
+
+  .mail-boxes {
+    flex-direction: row;
+    gap: 2px;
+    padding: 0 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mail-boxes h2 {
+    display: none;
+  }
+
+  .mail-box {
+    white-space: nowrap;
+  }
+
+  .mail-column {
+    border-left: 0;
+  }
+
+  .mail-ask {
+    padding-top: 10px;
+  }
+}
+
+@container mail (max-width: 680px) {
+  .mail-places {
+    grid-template: 'side' auto 'column' minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  .mail-side,
+  .mail-column {
+    border: 0;
+  }
+
+  /* The bar over it already says where this is. */
+  .mail-side {
+    display: flex;
+    align-items: center;
+    padding-top: 8px;
+  }
+
+  .mail-head {
+    order: 1;
+    margin: 0;
+    padding: 0 4px;
+  }
+
+  .mail-head h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .mail-boxes {
+    flex: 1;
+    min-width: 0;
+    padding-right: 0;
+  }
+
+  .mail-reader {
+    display: none;
+    grid-area: 1 / 1 / -1 / -1;
+  }
+
+  .mail-places.is-reading > .mail-side,
+  .mail-places.is-reading > .mail-column {
+    display: none;
+  }
+
+  .mail-places.is-reading > .mail-reader {
+    display: block;
+  }
+
+  .mail-back {
+    display: inline-flex;
+    flex-shrink: 0;
+    margin-right: auto;
+  }
+
+  .mail-actions {
+    flex-wrap: nowrap;
+    padding: 8px 8px 4px;
+  }
+
+  .mail-action-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .mail-action-short {
+    display: inline;
+  }
+
+  .mail-open {
+    padding: 6px 16px 60px;
+  }
+
+  .letter-address {
+    display: block;
+    margin-left: 0;
+  }
+}
+
+/* A finger's size for all that is touched. */
+@media (max-width: 767px) {
+  .mail-head .icon-btn,
+  .mail-search .icon-btn,
+  .mail-back {
+    width: 44px;
+    height: 44px;
+  }
+
+  .mail-box,
+  .mail-search,
+  .mail-filter,
+  .mail-action,
+  .mail-more,
+  .letter-file,
+  .letter-blocked .drive-btn,
+  .mail-empty .drive-btn {
+    min-height: 44px;
+  }
+
+  .mail-box {
+    padding-inline: 13px;
+  }
+
+  .mail-search {
+    padding-right: 0;
+  }
+
+  .mail-filter {
+    padding-inline: 14px;
+  }
+
+  .letter-text summary {
+    padding: 12px 18px;
+  }
+}

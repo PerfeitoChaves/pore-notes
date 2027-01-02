@@ -64,6 +64,7 @@ import {
   DownloadIcon,
   DumbbellIcon,
   EventsIcon,
+  MailIcon,
   FileDocIcon,
   FilePlusIcon,
   FlashcardsIcon,
@@ -110,6 +111,7 @@ import {
   VideoIcon,
   ZapIcon,
 } from './Icons';
+import { canReadGoogle } from '../lib/googleService';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -252,6 +254,7 @@ interface PaletteEntry {
     | 'calendar'
     | 'finances'
     | 'events'
+    | 'mail'
     | 'library'
     | 'book'
     | 'stream'
@@ -435,7 +438,7 @@ export function CommandPalette({
         section: 'Ações',
         label: 'Abrir Meu Dia (visão global de hoje)',
         shortcut: 'Alt+H',
-        keywords: 'meu dia hoje agenda treinos prioridades resumo emails gmail',
+        keywords: 'meu dia hoje agenda treinos prioridades resumo',
         icon: 'myday',
         run: onOpenMyDay,
       },
@@ -462,6 +465,18 @@ export function CommandPalette({
               keywords: 'eventos casamento festa cronograma fornecedores convidados rsvp datas orcamento',
               icon: 'events' as const,
               run: onOpenEvents,
+            },
+          ]
+        : []),
+      ...(onOpenLibrary && canReadGoogle()
+        ? [
+            {
+              id: 'action-mail',
+              section: 'Ações' as const,
+              label: 'Abrir E-mails (o seu Gmail)',
+              keywords: 'abrir emails e-mail gmail correio mensagens caixa de entrada tags',
+              icon: 'mail' as const,
+              run: () => onOpenLibrary('mail'),
             },
           ]
         : []),
@@ -1735,6 +1750,8 @@ export function CommandPalette({
         return <CreditCardIcon size={14} />;
       case 'events':
         return <EventsIcon size={14} />;
+      case 'mail':
+        return <MailIcon size={14} />;
       case 'library':
         return <FolderIcon size={14} />;
       case 'myday':

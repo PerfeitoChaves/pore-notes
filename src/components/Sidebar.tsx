@@ -61,6 +61,7 @@ import {
   UnlockIcon,
   UploadIcon,
   EventsIcon,
+  MailIcon,
   WalletIcon,
 } from './Icons';
 import { getBookSummaryFromNote, type BookNoteSummary } from '../lib/bookLibrary';
@@ -98,6 +99,7 @@ interface SidebarProps {
   onOpenCalendar: () => void;
   onOpenFinances?: () => void;
   onOpenEvents?: () => void;
+  onOpenMail?: () => void;
   onOpenBooks?: () => void;
   onOpenGallery?: () => void;
   onOpenFiles?: () => void;
@@ -106,6 +108,7 @@ interface SidebarProps {
   financesActive?: boolean;
   financesPendingCount?: number;
   eventsActive?: boolean;
+  mailActive?: boolean;
   eventsPendingCount?: number;
   booksActive?: boolean;
   galleryActive?: boolean;
@@ -225,6 +228,7 @@ export function Sidebar({
   onOpenCalendar,
   onOpenFinances,
   onOpenEvents,
+  onOpenMail,
   onOpenBooks,
   onOpenGallery,
   onOpenFiles,
@@ -233,6 +237,7 @@ export function Sidebar({
   financesActive = false,
   financesPendingCount = 0,
   eventsActive = false,
+  mailActive = false,
   eventsPendingCount = 0,
   booksActive = false,
   galleryActive = false,
@@ -1795,7 +1800,7 @@ export function Sidebar({
             )}
             <button
               type="button"
-              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive && !eventsActive ? ' is-active' : ''}`}
+              className={`sidebar-nav-item${myDayOpen && !booksActive && !galleryActive && !filesActive && !financesActive && !eventsActive && !mailActive ? ' is-active' : ''}`}
               data-opens="screen:myday"
               onClick={onOpenMyDay}
               title="Painel Meu Dia (Alt+H)"
@@ -1837,6 +1842,19 @@ export function Sidebar({
                 {eventsPendingCount > 0 && (
                   <span className="sidebar-nav-badge">{eventsPendingCount}</span>
                 )}
+              </button>
+            )}
+            {onOpenMail && (
+              <button
+                type="button"
+                className={`sidebar-nav-item${mailActive ? ' is-active' : ''}`}
+                data-opens="screen:mail"
+                onClick={onOpenMail}
+                title="E-mails: o seu Gmail, para ler e procurar"
+                tabIndex={open ? 0 : -1}
+              >
+                <MailIcon size={14} />
+                <span className="sidebar-nav-label">E-mails</span>
               </button>
             )}
             <button

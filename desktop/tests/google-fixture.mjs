@@ -25,7 +25,7 @@ const outside = globalThis.fetch;
 const DRIVE = 'https://www.googleapis.com/auth/drive.appdata';
 /** What the keys and the sessions of each permission are called here, besides the Drive's. */
 const CALENDAR = 'https://www.googleapis.com/auth/calendar.readonly';
-const MAIL = 'https://www.googleapis.com/auth/gmail.metadata';
+const MAIL = 'https://www.googleapis.com/auth/gmail.readonly';
 const NAMES = { [CALENDAR]: 'agenda', [MAIL]: 'correio' };
 
 /** Google's side: what it knows, who is at the browser, and what was asked of it. */

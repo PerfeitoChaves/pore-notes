@@ -47,7 +47,7 @@ import java.util.List;
 public class PoreGoogleAuthTest {
     private static final String DRIVE = "https://www.googleapis.com/auth/drive.appdata";
     private static final String CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
-    private static final String MAIL = "https://www.googleapis.com/auth/gmail.metadata";
+    private static final String MAIL = "https://www.googleapis.com/auth/gmail.readonly";
 
     private final Context phone = RuntimeEnvironment.getApplication();
 

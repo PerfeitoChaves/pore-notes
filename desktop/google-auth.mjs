@@ -29,8 +29,8 @@ const SERVICES = {
     refused: 'O Google não deixou o pore. ler a sua agenda. Conecte de novo e permita na página dele.',
   },
   mail: {
-    // Who wrote, the subject and the date. With it, Google never hands over what a message says.
-    scope: 'https://www.googleapis.com/auth/gmail.metadata',
+    // The e-mails, only to read: with it nothing can be sent, changed or deleted.
+    scope: 'https://www.googleapis.com/auth/gmail.readonly',
     file: 'google-mail.json',
     account: 'https://gmail.googleapis.com/gmail/v1/users/me/profile?fields=emailAddress',
     emailIn: (body) => body?.emailAddress,

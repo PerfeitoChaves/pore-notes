@@ -64,6 +64,7 @@ interface MyDayViewProps {
   onOpenBooks?: () => void;
   onOpenStudyDeck?: () => void;
   onNotify?: (msg: string) => void;
+  onOpenMail: () => void;
   onCreateTaskFromMail?: (mail: Mail, url: string) => void;
   onCreatePageFromMail?: (mail: Mail, url: string) => void;
   /** Cards the user turned off in Settings. */
@@ -151,6 +152,7 @@ export function MyDayView({
   onOpenBooks,
   onOpenStudyDeck,
   onNotify,
+  onOpenMail,
   onCreateTaskFromMail,
   onCreatePageFromMail,
   hiddenSections = [],
@@ -818,6 +820,7 @@ export function MyDayView({
             <aside className="day-aside">
               {showMail && (
                 <MyDayMail
+                  onOpen={onOpenMail}
                   onHide={() => onHideSection('mail')}
                   onCreateTask={onCreateTaskFromMail}
                   onCreatePage={onCreatePageFromMail}

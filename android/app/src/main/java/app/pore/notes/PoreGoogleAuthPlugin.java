@@ -67,8 +67,8 @@ public class PoreGoogleAuthPlugin extends Plugin {
     private static final String KEY_EMAIL = "email";
     private static final String SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
     private static final String SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.readonly";
-    /** Who wrote, the subject and the date. With it, Google never hands over what a message says. */
-    private static final String SCOPE_MAIL = "https://www.googleapis.com/auth/gmail.metadata";
+    /** The e-mails, only to read: with it nothing can be sent, changed or deleted. */
+    private static final String SCOPE_MAIL = "https://www.googleapis.com/auth/gmail.readonly";
     private static final long TOKEN_TTL_MS = 50L * 60L * 1000L;
 
     private final ExecutorService ioExecutor = Executors.newSingleThreadExecutor();

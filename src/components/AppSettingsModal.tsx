@@ -168,6 +168,7 @@ const RAIL_ITEM_OPTIONS: { id: RailItem; label: string }[] = [
   { id: 'calendar', label: 'Calendário' },
   { id: 'finances', label: 'Finanças' },
   { id: 'events', label: 'Eventos' },
+  { id: 'mail', label: 'E-mails' },
   { id: 'graph', label: 'Galáxia' },
   { id: 'theme', label: 'Tema claro/escuro' },
 ];
@@ -1325,7 +1326,7 @@ export function AppSettingsModal({
                       </span>
                     </div>
                     <VisibilityChips<RailItem>
-                      options={RAIL_ITEM_OPTIONS.filter(({ id }) => id !== 'cofre' || hasCofre)}
+                      options={RAIL_ITEM_OPTIONS.filter(({ id }) => (id !== 'cofre' || hasCofre) && (id !== 'mail' || canReadGoogle()))}
                       hidden={prefs.railHidden}
                       label="Itens visíveis na barra de ícones"
                       onChange={(railHidden) => onUpdatePrefs({ railHidden })}

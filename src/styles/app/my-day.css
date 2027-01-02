@@ -888,8 +888,7 @@ html[data-theme='dark'] .day-row-dot[style] {
   min-width: 0;
   padding: 7px 4px 7px 10px;
   border-radius: inherit;
-  color: inherit;
-  text-decoration: none;
+  text-align: left;
 }
 
 .day-mail-from,
@@ -986,7 +985,6 @@ html[data-theme='dark'] .day-row-dot[style] {
   }
 
   .day-mail-tools .day-row-source,
-  .day-mail-more,
   .day-mail-off > .day-row-source {
     min-height: 44px;
     margin-block: 0;

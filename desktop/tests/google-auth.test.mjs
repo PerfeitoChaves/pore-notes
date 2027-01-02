@@ -166,7 +166,7 @@ describe('signing in with Google on the PC', () => {
 
   for (const { service, name, scope, refused } of [
     { service: 'calendar', name: 'agenda', scope: 'https://www.googleapis.com/auth/calendar.readonly', refused: /agenda/ },
-    { service: 'mail', name: 'correio', scope: 'https://www.googleapis.com/auth/gmail.metadata', refused: /e-mails/ },
+    { service: 'mail', name: 'correio', scope: 'https://www.googleapis.com/auth/gmail.readonly', refused: /e-mails/ },
   ]) describe(`for the ${service}`, () => {
     const only = { service };
     const status = () => pc.call(`status?service=${service}`);

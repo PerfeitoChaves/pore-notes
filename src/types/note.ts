@@ -179,10 +179,10 @@ export type TypingAnimationStyle = 'comet' | 'glide';
 export type StartupView = 'last' | 'myday' | 'new';
 
 /** Rail destinations that can be hidden from the desktop icon rail. */
-export type RailItem = 'books' | 'gallery' | 'files' | 'cofre' | 'myday' | 'calendar' | 'finances' | 'events' | 'graph' | 'theme';
+export type RailItem = 'books' | 'gallery' | 'files' | 'cofre' | 'myday' | 'calendar' | 'finances' | 'events' | 'mail' | 'graph' | 'theme';
 
 /** Full-page system screens that are not user pages. */
-export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre' | 'finances' | 'events';
+export type LibraryScreen = 'books' | 'gallery' | 'files' | 'cofre' | 'finances' | 'events' | 'mail';
 
 /** What the side panel shows next to the icon rail, as in an editor's activity bar. */
 export type SideView = 'pages' | 'search' | 'books';
