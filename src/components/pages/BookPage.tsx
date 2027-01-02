@@ -205,6 +205,8 @@ interface BookPageProps {
 const HAND_EVENTS = ['pointerdown', 'keydown', 'wheel'] as const;
 /** Travel, in px, before the page comes loose and goes with the finger. */
 const PAGE_LOCK = 8;
+/** No flick goes on for longer than this, as the browser sees it, ms. */
+const FLICK_LASTS = 5000;
 
 type Panel = 'contents' | 'search' | 'settings' | 'stats' | 'listen' | null;
 type ContentsTab = 'toc' | 'bookmarks' | 'notes';
@@ -2304,18 +2306,22 @@ export function BookPage({
     doc.addEventListener('touchend', (e) => {
       const held = touch;
       touch = null;
-      // For a moment after a flick the browser takes a tap for "stop the scroll" and sends no
-      // click: a reader leafing quickly would lose that page.
+      // While it takes a flick to be still going the browser takes a tap for "stop the scroll"
+      // and sends no click: a reader leafing quickly would lose that page. How long that is goes
+      // by the flick and the phone, over a second as a rule. Longer does no harm: the click sent
+      // here is answered like any other, and the browser's own does not come on top of it.
       const end = e.changedTouches[0];
       if (
         held?.state === 'waiting' &&
         end &&
-        performance.now() - flickedAtRef.current < 800 &&
+        performance.now() - flickedAtRef.current < FLICK_LASTS &&
         e.timeStamp - held.at < 300 &&
         !(e.target as Element | null)?.closest?.(`a, img, image, [${MARK_ATTR}]`)
       ) {
         e.preventDefault();
-        tapPage(end.clientX, end.clientY);
+        e.target?.dispatchEvent(
+          new MouseEvent('click', { bubbles: true, cancelable: true, clientX: end.clientX, clientY: end.clientY }),
+        );
         return;
       }
       if (held?.state !== 'dragging') return;

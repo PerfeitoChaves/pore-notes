@@ -117,6 +117,17 @@ test('Reading a book', { skip, timeout: 180000, concurrency: 2 }, async (t) => {
       now = await rested(page);
       assert.deepEqual([now.page, now.square], [4, true]);
 
+      // For a second or so after a flick the browser takes a tap for "stop the scroll", and sends no click.
+      for (const [to, pause] of [[3, 900], [4, 1150]]) {
+        await flick(width * (to === 3 ? 0.15 : 0.9), width * (to === 3 ? 0.9 : 0.15));
+        await page.waitForTimeout(pause);
+        await page.touchscreen.tap(width / 2, height / 2);
+        await page.locator('.book-page:not(.is-immersive)').waitFor({ timeout: 2000 })
+          .catch(() => assert.fail(`a tap ${pause} ms after a flick was lost`));
+        await page.touchscreen.tap(width / 2, height / 2);
+        assert.equal((await quiet(page)).page, to);
+      }
+
       // On through both chapters of the file and into the next file, every page square on.
       const chapters = [now.chapter];
       for (let i = 0; i < 40 && now.chapter !== 'A volta'; i++) {
