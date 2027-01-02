@@ -52,14 +52,14 @@ details.pore-quote > summary { background: #ffffff1f; color: #ddd8e2; }
 const QUOTE = '.gmail_quote, .yahoo_quoted, blockquote[type="cite"], #appendonsend, #divRplyFwdMsg';
 const FOLLOWED = ['appendonsend', 'divRplyFwdMsg'];
 
-/** A picture that is at a site out there: its address, and how the name of the site ends. */
-function outsideOf(written: string): { url: string; ending: string } | null {
-  const url = written.trim().replace(/^(?:http:)?\/\//i, 'https://');
-  if (!/^https:\/\//i.test(url)) return null;
+/** A picture that is at a site out there: what comes after "https://" in its address, and how the name of the site ends. */
+function outsideOf(written: string): { at: string; ending: string } | null {
+  const at = /^(?:https?:)?\/\/(.+)$/is.exec(written.trim())?.[1];
+  if (!at) return null;
   try {
-    const { hostname, port } = new URL(url);
+    const { hostname, port } = new URL(`https://${at}`);
     const ending = port ? null : endingOf(hostname);
-    return ending ? { url, ending } : null;
+    return ending ? { at, ending } : null;
   } catch {
     return null;
   }
@@ -80,6 +80,7 @@ function pictureOf(cid: string, pictures: ReadonlyMap<string, string>): string |
 
 /** Holds the place of a picture that is yet to be asked for, so that it can be told whether it is seen. */
 const PLACE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="25"/>')}`;
+/** Where it is, without the "https://". */
 const LATER = 'data-pore-src';
 
 function isSeen(img: HTMLImageElement): boolean {
@@ -101,7 +102,8 @@ function isSeen(img: HTMLImageElement): boolean {
 export function bringPictures(doc: Document): void {
   // All are looked at before the first one changes the page.
   for (const img of [...doc.querySelectorAll<HTMLImageElement>(`img[${LATER}]`)].filter(isSeen)) {
-    img.src = img.getAttribute(LATER)!;
+    // Whatever is there, it can only be an address of this kind.
+    img.src = `https://${img.getAttribute(LATER)}`;
     img.removeAttribute(LATER);
   }
 }
@@ -185,8 +187,8 @@ export function safeMail(html: string, { pictures, remote, fold, dark }: {
       else if (remote && outside) {
         endings.add(outside.ending);
         const waits = name === 'src' && el.localName === 'img';
-        if (waits) el.setAttribute(LATER, outside.url);
-        el.setAttribute(name, waits ? PLACE : outside.url);
+        if (waits) el.setAttribute(LATER, outside.at);
+        el.setAttribute(name, waits ? PLACE : `https://${outside.at}`);
       } else {
         if (outside) blocked = true;
         el.removeAttribute(name);

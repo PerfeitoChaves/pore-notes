@@ -39,7 +39,7 @@ const HOSTILE = `<html><head>
     '<img src="*" style="width: 1px; height: 1px">', '<img src="*" class="ponto">', '<div style="display: none"><img src="*"></div>',
     '<div style="max-height: 0; overflow: hidden"><img src="*"></div>', '<img src="*" style="opacity: 0">', '<img src="*" width="0">',
     '<img src="*" style="position: absolute; left: -9999px">',
-  ].map((spy, i) => spy.replace('*', `${OUT}/espiao${i}.gif`)).join('\n  ')}
+  ].map((spy, i) => spy.replaceAll('*', `${OUT}/espiao${i}.gif`)).join('\n  ')}
   <img src="https://192.168.0.1/reiniciar" alt=""><img src="//localhost/a" alt=""><img src="http://roteador.local/b" alt=""><img src="https://[::1]/c" alt="">
   <img src="https://3232235521/d" alt=""><img src="${OUT}:8443/e" alt=""><p class="casa" background="https://10.0.0.1/f">Em casa</p>
   <img src="/icon-192.png" alt="Do app">
