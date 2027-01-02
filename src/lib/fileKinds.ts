@@ -11,6 +11,8 @@ export interface ReadableFile {
   mime: string;
   size: number;
   load: () => Promise<Blob | null>;
+  /** It came from a stranger: what is in it fetches nothing from outside. */
+  offline?: boolean;
   /** An address that plays it from any point, without loading all of it first. */
   url?: string;
   /** Set for files of the Cofre, which are not just downloaded: takes this one out, or one from inside it. */

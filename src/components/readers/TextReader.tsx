@@ -113,7 +113,7 @@ export function TextReader({ file, shape, actions }: { file: ReadableFile; shape
       ) : (
         <div className="reader-body reader-prose">
           <Suspense fallback={null}>
-            <MarkdownBody content={text} offline={Boolean(file.saveOutside)} />
+            <MarkdownBody content={text} offline={file.offline || Boolean(file.saveOutside)} />
           </Suspense>
         </div>
       )}

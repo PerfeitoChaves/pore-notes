@@ -39,11 +39,17 @@ export interface MailList {
 const AT_ONCE = 6;
 /** Conversations kept open in memory, for going back to them. */
 const OPEN = 20;
+/** Files kept in memory, in bytes: one that was looked at is often saved next. */
+const HELD = 40 * 1024 * 1024;
+/** All there is to an e-mail but what is written in it, which a list has no need of. */
+const PART = 'mimeType,filename,headers,body(attachmentId,size)';
+const PARTS = Array.from({ length: 5 }).reduce<string>((inside) => `${PART},parts(${inside})`, PART);
 
 const nothing = () => ({
   lists: new Map<string, MailList>(),
   mails: new Map<string, Mail>(),
   letters: new Map<string, Letter[]>(),
+  files: new Map<string, { size: number; coming: Promise<Blob> }>(),
   tags: null as MailTag[] | null,
 });
 /** All that is known of this account. Another one starts from nothing. */
@@ -110,9 +116,8 @@ async function readList(query: MailQuery, size: number, more: boolean): Promise<
   // Only what changed since the last look is asked for.
   await each(threads.filter(({ id, historyId }) => mine.mails.get(id)?.version !== historyId), async ({ id, snippet }) => {
     const thread = await google.ask<GmailThread>(`threads/${id}`, [
-      ['format', 'metadata'],
-      ...['From', 'To', 'Subject'].map((name): [string, string] => ['metadataHeaders', name]),
-      ['fields', 'id,historyId,messages(id,labelIds,internalDate,payload/headers)'],
+      ['format', 'full'],
+      ['fields', `id,historyId,messages(id,labelIds,internalDate,payload(${PARTS}))`],
     ]);
     const mail = thread && mailOf({ ...thread, snippet }, google.getLink()?.email);
     if (mail) mine.mails.set(id, mail);
@@ -199,10 +204,23 @@ export function readLetters(mail: Mail): Promise<Letter[]> {
   });
 }
 
-export async function readMailFile(message: string, { id, type }: MailFile): Promise<Blob> {
-  const data = (await fileAt(message, id))?.data;
-  if (data === undefined) throw new Error('Este arquivo não está mais no Gmail.');
-  return new Blob([bytesOf(data)], { type });
+export function readMailFile({ key, message, id, type, size }: MailFile): Promise<Blob> {
+  const { files } = known;
+  const coming = files.get(key)?.coming ?? fileAt(message, id).then((answer) => {
+    if (answer?.data === undefined) throw new Error('Este arquivo não está mais no Gmail.');
+    return new Blob([bytesOf(answer.data)], { type });
+  });
+  // The one that was last asked for is the last to go.
+  files.delete(key);
+  files.set(key, { size, coming });
+  coming.catch(() => files.delete(key));
+  let held = [...files.values()].reduce((sum, file) => sum + file.size, 0);
+  for (const [oldest, file] of files) {
+    if (held <= HELD || oldest === key) break;
+    files.delete(oldest);
+    held -= file.size;
+  }
+  return coming;
 }
 
 /* ───────────────────────── where the screen is ───────────────────────── */

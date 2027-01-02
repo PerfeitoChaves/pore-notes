@@ -16,6 +16,8 @@ export interface Mail {
   unread: boolean;
   starred: boolean;
   labels: string[];
+  /** What came with it, the newest first. */
+  files: MailFile[];
 }
 
 interface GmailPart {
@@ -115,6 +117,7 @@ export function mailOf({ id, historyId = '', snippet = '', messages = [] }: Gmai
     unread: shown.some(({ labelIds }) => labelIds?.includes('UNREAD')),
     starred: shown.some(({ labelIds }) => labelIds?.includes('STARRED')),
     labels: [...new Set(shown.flatMap(({ labelIds = [] }) => labelIds))],
+    files: [...shown].reverse().flatMap(filesOf),
   };
 }
 
@@ -183,12 +186,17 @@ export interface MailTag {
 /* ───────────────────────── what one says ───────────────────────── */
 
 export interface MailFile {
+  /** Always the same one. What Gmail calls it changes each time it is asked. */
+  key: string;
+  message: string;
   /** What Gmail wants, with the id of the message, to give it. */
   id: string;
   name: string;
   type: string;
   size: number;
   cid?: string;
+  /** By what it says of itself, a picture of the text. */
+  drawn?: boolean;
 }
 
 /** A piece of what is written. `later`: too long to come along, it has to be asked for. */
@@ -233,18 +241,27 @@ export function textOf(data: string, charset?: string): string {
 const fileName = (name: string) =>
   name.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/[\\/:*?"<>|]/g, '_').trim() || 'arquivo';
 
-function textsIn(part: GmailPart, files: MailFile[]): MailText[] {
+function textsIn(part: GmailPart, message: string, files: MailFile[]): MailText[] {
   const { mimeType: type = 'text/plain', filename, body = {}, parts = [] } = part;
   const isText = (type === 'text/html' || type === 'text/plain') && !filename;
   if (!isText && (filename || body.attachmentId)) {
     if (body.attachmentId) {
       const cid = headerOf(part, 'content-id').replace(/^<|>$/g, '');
-      files.push({ id: body.attachmentId, name: fileName(filename || 'arquivo'), type, size: body.size ?? 0, ...(cid && { cid }) });
+      files.push({
+        key: `${message}/${files.length}`,
+        message,
+        id: body.attachmentId,
+        name: fileName(filename || 'arquivo'),
+        type,
+        size: body.size ?? 0,
+        ...(cid && { cid }),
+        ...(cid && type.startsWith('image/') && !/^attachment/i.test(headerOf(part, 'content-disposition')) && { drawn: true }),
+      });
     }
     return [];
   }
   if (type.startsWith('multipart/')) {
-    const ways = parts.map((one) => textsIn(one, files));
+    const ways = parts.map((one) => textsIn(one, message, files));
     if (type !== 'multipart/alternative') return ways.flat();
     // The same thing said in many ways, the best one last.
     ways.reverse();
@@ -259,6 +276,13 @@ function textsIn(part: GmailPart, files: MailFile[]): MailText[] {
   }];
 }
 
+/** Without what is written in it, that is all there is to go by to leave the pictures of the text out. */
+function filesOf({ id, payload = {} }: GmailMessage): MailFile[] {
+  const files: MailFile[] = [];
+  textsIn(payload, id, files);
+  return files.filter(({ drawn }) => !drawn);
+}
+
 export function letterOf({ id, labelIds = [], internalDate, payload = {} }: GmailMessage): Letter {
   const files: MailFile[] = [];
   return {
@@ -267,7 +291,7 @@ export function letterOf({ id, labelIds = [], internalDate, payload = {} }: Gmai
     to: peopleOf([headerOf(payload, 'to'), headerOf(payload, 'cc')].filter(Boolean).join(', ')).map(({ name }) => name).join(', '),
     at: Number(internalDate ?? 0),
     unread: labelIds.includes('UNREAD'),
-    texts: textsIn(payload, files),
+    texts: textsIn(payload, id, files),
     files,
   };
 }
