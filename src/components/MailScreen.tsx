@@ -15,7 +15,7 @@ import {
   readMailList,
   readMailTags,
 } from '../lib/googleMail';
-import { bringPictures, safeMail } from '../lib/mailHtml';
+import { bringPictures, safeMail, type SafeMail } from '../lib/mailHtml';
 import { foldQuotes, INBOX, isInText, MAIL_BOXES, mailUrl, mailWhen, type Letter, type Mail, type MailFile, type MailQuery, type MailTag } from '../lib/mailList';
 import { isSafeLinkUrl } from '../lib/mediaSafety';
 import { downloadBlob, formatFileSize } from '../lib/mediaStore';
@@ -539,7 +539,7 @@ function LetterBody({ letter, fold, remote, onRemote, dark, onLook, onNotify }: 
         pieces.map((piece, i) =>
           typeof piece === 'string'
             ? <PlainText key={i} text={piece} fold={fold} />
-            : <MailFrame key={i} page={piece.page} plain={piece.plain} title={`E-mail de ${letter.from.name}`} />)
+            : <MailFrame key={i} mail={piece} title={`E-mail de ${letter.from.name}`} />)
       )}
       {files.length > 0 && (
         <ul className="letter-files" aria-label="Anexos">
@@ -598,7 +598,7 @@ function PlainText({ text, fold }: { text: string; fold: boolean }) {
 }
 
 /** What a stranger wrote, in a frame that runs nothing. It is as tall as what is in it, and as wide as there is room for. */
-function MailFrame({ page, plain, title }: { page: string; plain: boolean; title: string }) {
+function MailFrame({ mail: { page, outside, plain }, title }: { mail: SafeMail; title: string }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const watching = useRef<ResizeObserver | null>(null);
   useLayoutEffect(() => () => watching.current?.disconnect(), []);
@@ -615,7 +615,7 @@ function MailFrame({ page, plain, title }: { page: string; plain: boolean; title
     /** One made for a wide screen is drawn smaller, instead of going off the side. */
     const fitWidth = () => {
       body.style.setProperty('zoom', '1');
-      bringPictures(doc);
+      bringPictures(doc, outside);
       if (root.scrollWidth > root.clientWidth + 1) body.style.setProperty('zoom', String(Math.max(0.35, root.clientWidth / root.scrollWidth)));
       fitHeight();
     };

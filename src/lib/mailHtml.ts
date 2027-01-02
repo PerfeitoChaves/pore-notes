@@ -80,7 +80,7 @@ function pictureOf(cid: string, pictures: ReadonlyMap<string, string>): string |
 
 /** Holds the place of a picture that is yet to be asked for, so that it can be told whether it is seen. */
 const PLACE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="25"/>')}`;
-/** Where it is, without the "https://". */
+/** Which of the `outside` it is. The page does not say where that is: nothing in it chooses what is fetched. */
 const LATER = 'data-pore-src';
 
 function isSeen(img: HTMLImageElement): boolean {
@@ -99,11 +99,10 @@ function isSeen(img: HTMLImageElement): boolean {
  * Asks for the pictures that can be seen in the page of `safeMail`, which is the only way to know which ones
  * can. One that nobody sees is there to tell who opened it. Again when the page changes: some were folded away.
  */
-export function bringPictures(doc: Document): void {
+export function bringPictures(doc: Document, outside: readonly string[]): void {
   // All are looked at before the first one changes the page.
   for (const img of [...doc.querySelectorAll<HTMLImageElement>(`img[${LATER}]`)].filter(isSeen)) {
-    // Whatever is there, it can only be an address of this kind.
-    img.src = `https://${img.getAttribute(LATER)}`;
+    img.src = `https://${outside[Number(img.getAttribute(LATER))]}`;
     img.removeAttribute(LATER);
   }
 }
@@ -134,8 +133,10 @@ const isPlain = (doc: Document): boolean =>
 const COLOURS = /(?:^|[;{\s])(?:background|background-color|background-image|color)\s*:/i;
 
 export interface SafeMail {
-  /** The whole page, for a frame with no scripts. Its pictures come with `bringPictures`. */
+  /** The whole page, for a frame with no scripts. */
   page: string;
+  /** Where its pictures are, without the "https://", for `bringPictures`. */
+  outside: string[];
   /** It has pictures that are not in it, and they were left there. */
   blocked: boolean;
   /** It has no colours of its own: the ones of the app are in it, and the frame shows through. */
@@ -158,6 +159,7 @@ export function safeMail(html: string, { pictures, remote, fold, dark }: {
   const plain = isPlain(doc);
   let blocked = false;
   const endings = new Set(remote ? COMMON : []);
+  const outside: string[] = [];
 
   const css = (text: string) => {
     for (const [, host] of text.matchAll(/url\(\s*["']?\s*(?:https?:)?\/\/([a-z\d.-]+)/gi)) {
@@ -182,15 +184,15 @@ export function safeMail(html: string, { pictures, remote, fold, dark }: {
       const url = el.getAttribute(name);
       if (url === null) continue;
       const own = CID.test(url) ? pictureOf(url, pictures) : isOwn(url) ? url : undefined;
-      const outside = own || isDot ? null : outsideOf(url);
+      const site = own || isDot ? null : outsideOf(url);
       if (own) el.setAttribute(name, own);
-      else if (remote && outside) {
-        endings.add(outside.ending);
+      else if (remote && site) {
+        endings.add(site.ending);
         const waits = name === 'src' && el.localName === 'img';
-        if (waits) el.setAttribute(LATER, outside.at);
-        el.setAttribute(name, waits ? PLACE : `https://${outside.at}`);
+        if (waits) el.setAttribute(LATER, String(outside.push(site.at) - 1));
+        el.setAttribute(name, waits ? PLACE : `https://${site.at}`);
       } else {
-        if (outside) blocked = true;
+        if (site) blocked = true;
         el.removeAttribute(name);
       }
     }
@@ -214,6 +216,7 @@ export function safeMail(html: string, { pictures, remote, fold, dark }: {
   const styles = [...(doc.head?.querySelectorAll('style') ?? [])].map((style) => style.outerHTML).join('');
   return {
     page: `<!doctype html><html${plain ? ' class="plain"' : ''}><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rulesOf(endings)}"><meta name="referrer" content="no-referrer"><style>${BEFORE}</style>${styles}<style>${AFTER}${plain && dark ? NIGHT : ''}</style></head>${body?.outerHTML ?? ''}</html>`,
+    outside,
     blocked,
     plain,
   };
